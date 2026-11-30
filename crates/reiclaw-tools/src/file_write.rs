@@ -34,8 +34,8 @@ impl FileWriteTool {
 
 #[async_trait]
 impl Tool for FileWriteTool {
-    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
-        reiclaw_api::tool::ToolOperation::Act
+    fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
+        Some(reiclaw_api::policy::ToolOperation::Act)
     }
 
     fn name(&self) -> &str {

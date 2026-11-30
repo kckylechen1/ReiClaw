@@ -91,8 +91,8 @@ reiclaw_api::tool_attribution!(EpisodeReadTool, reiclaw_api::attribution::ToolKi
 
 #[async_trait]
 impl Tool for EpisodeReadTool {
-    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
-        reiclaw_api::tool::ToolOperation::Read
+    fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
+        Some(reiclaw_api::policy::ToolOperation::Read)
     }
 
     fn name(&self) -> &str {

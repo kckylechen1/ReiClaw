@@ -118,7 +118,7 @@ pub enum SubAgentRecursionPolicyV1 {
 /// A v1 child tool name. Parse-time refusal of every banned name means no
 /// v1 profile field path can name them (SA-7b, SA-12, SA-7e, SA-29):
 ///
-/// - `spawn_subagent`, `delegate`: D1 strict local ban (SA-7b/SA-12);
+/// - `reasoning_subagent`, `spawn_subagent`, `delegate`: D1 strict local ban (SA-7b/SA-12);
 /// - `memory_store`, `memory_forget`, `memory_purge`: D2 — no
 ///   personal-memory mutation handle reaches a child (SA-7e/SA-17);
 /// - `ask_user`: no live channel handle reaches a child (SA-7c/SA-25);
@@ -127,6 +127,7 @@ pub enum SubAgentRecursionPolicyV1 {
 ///   named transitional admission under SA-30/SA-29, which V1 does not
 ///   open (deny until the owner picks).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct SubAgentToolNameV1(String);
 
 /// Tool names that can never appear in a v1 profile, with the clause that
@@ -137,6 +138,10 @@ pub const V1_BANNED_TOOL_NAMES: &[(&str, &str)] = &[
         "SA-7e/SA-17 (no owner-model mutation)",
     ),
     ("spawn_subagent", "SA-7b/SA-12 (D1 strict local spawn ban)"),
+    (
+        "reasoning_subagent",
+        "SA-7b/SA-12 (D1 strict local spawn ban)",
+    ),
     ("delegate", "SA-7b/SA-12 (D1 strict local spawn ban)"),
     ("tachi_start", "SA-7b/SA-12 (L1 cannot delegate L2 work)"),
     ("tachi_status", "SA-7e/SA-17 (no parent delegation handle)"),
@@ -175,6 +180,14 @@ pub const V1_BANNED_TOOL_NAMES: &[(&str, &str)] = &[
 pub struct BannedToolNameError {
     pub name: String,
     pub clause: &'static str,
+}
+
+impl TryFrom<String> for SubAgentToolNameV1 {
+    type Error = BannedToolNameError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
 }
 
 impl SubAgentToolNameV1 {
@@ -1432,6 +1445,31 @@ mod tests {
         }
         assert!(SubAgentToolNameV1::parse("").is_err());
         assert!(SubAgentToolNameV1::parse("read_context").is_ok());
+    }
+
+    #[test]
+    fn wire_tool_policy_uses_the_same_name_admission_as_rust() {
+        for name in V1_BANNED_TOOL_NAMES
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(["", " "])
+        {
+            let wire = serde_json::json!({ "tools": [format!(" {name} ")] });
+            assert!(
+                serde_json::from_value::<SubAgentToolPolicyV1>(wire).is_err(),
+                "{name:?}"
+            );
+        }
+        let wire = serde_json::json!({ "tools": [" read_context "] });
+        let policy: SubAgentToolPolicyV1 = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            policy.tools,
+            [SubAgentToolNameV1::parse("read_context").unwrap()]
+        );
+        assert_eq!(
+            serde_json::to_value(policy).unwrap(),
+            serde_json::json!({ "tools": ["read_context"] })
+        );
     }
 
     // SA-27: the budget type carries all three ceilings.

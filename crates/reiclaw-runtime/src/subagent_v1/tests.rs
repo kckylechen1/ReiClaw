@@ -203,9 +203,36 @@ fn admission_refuses_non_empty_tool_list_and_banned_names_are_unnameable() {
         "{err}"
     );
 
-    // The D1 pair cannot even be named: the tool-name type refuses them.
-    for banned in ["spawn_subagent", "delegate"] {
+    // Both retired entry points and the active reasoning tool are unnameable.
+    for banned in ["spawn_subagent", "delegate", "reasoning_subagent"] {
         assert!(SubAgentToolNameV1::parse(banned).is_err());
+    }
+}
+
+#[test]
+fn reasoning_run_refuses_supervisor_profiles_and_authority() {
+    use reiclaw_api::subagent_v1::{SubAgentRoleV1, SupervisorAuthority};
+
+    for (role, authorities) in [
+        (SubAgentRoleV1::Supervisor, vec![]),
+        (
+            SubAgentRoleV1::Reasoning,
+            vec![SupervisorAuthority::ObserveTask],
+        ),
+    ] {
+        let mut profile = test_profile();
+        profile.role = role;
+        profile.supervisor_authority_set = authorities;
+        profile.digest = profile.compute_digest();
+        let result = SubAgentRunV1::from_profile(
+            profile,
+            &root_lineage(),
+            stub_binding(StubResolver::json(ok_report_body("unused"))),
+        );
+        assert!(matches!(
+            result,
+            Err(super::RunAdmissionError::SupervisorProfileDenied)
+        ));
     }
 }
 
@@ -246,28 +273,22 @@ fn child_admission_refuses_user_reaching_tools_sa7c() {
     // SA-7c: the surviving child path refuses any tool declaration at run
     // admission and rejects banned tool names at parse time.
     assert!(SubAgentToolNameV1::parse("ask_user").is_err());
-    for name in ["ask_user", "escalate_to_human"] {
-        // Deserialized profiles still cross the run-admission gate, even
-        // when they bypass the tool-name parser. Keep the digest valid so
-        // a refusal proves the capability boundary rather than a malformed
-        // profile.
-        let mut serialized = serde_json::to_value(test_profile()).unwrap();
-        serialized["tool_policy"]["tools"] = serde_json::json!([name]);
-        let mut profile: SubAgentProfileV1 = serde_json::from_value(serialized).unwrap();
-        profile.digest = profile.compute_digest();
-        profile.verify_digest().unwrap();
+    let mut serialized = serde_json::to_value(test_profile()).unwrap();
+    serialized["tool_policy"]["tools"] = serde_json::json!(["ask_user"]);
+    assert!(serde_json::from_value::<SubAgentProfileV1>(serialized.clone()).is_err());
 
-        match SubAgentRunV1::from_profile(
-            profile,
-            &root_lineage(),
-            stub_binding(StubResolver::json(ok_report_body("ok"))),
-        ) {
-            Err(super::RunAdmissionError::NonEmptyToolPolicy { first, .. }) => {
-                assert_eq!(first, name);
-            }
-            other => panic!("run admission must refuse {name}: {other:?}"),
-        }
-    }
+    // An unlisted tool name parses but remains outside the reasoning run catalog.
+    serialized["tool_policy"]["tools"] = serde_json::json!(["escalate_to_human"]);
+    let mut profile: SubAgentProfileV1 = serde_json::from_value(serialized).unwrap();
+    profile.digest = profile.compute_digest();
+    let result = SubAgentRunV1::from_profile(
+        profile,
+        &root_lineage(),
+        stub_binding(StubResolver::json(ok_report_body("ok"))),
+    );
+    assert!(
+        matches!(result, Err(super::RunAdmissionError::NonEmptyToolPolicy { first, .. }) if first == "escalate_to_human")
+    );
 }
 
 #[test]
