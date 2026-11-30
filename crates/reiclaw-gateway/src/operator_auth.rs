@@ -10,6 +10,7 @@
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::response::{IntoResponse, Json};
+use reiclaw_config::schema::GatewayOperatorConfig;
 use reiclaw_runtime::security::pairing::{PairingGuard, constant_time_eq};
 use std::net::SocketAddr;
 
@@ -29,22 +30,38 @@ pub(crate) fn warn_legacy_operator(config: &reiclaw_config::schema::GatewayOpera
 
 pub(crate) use crate::auth::bearer_token as extract_bearer;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OperatorCredential {
+    Configured,
+    LegacyPaired,
+}
+
 pub(crate) fn require_operator(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<(), (StatusCode, &'static str)> {
+) -> Result<OperatorCredential, (StatusCode, &'static str)> {
+    classify_operator(
+        &state.config.read().gateway.operator,
+        &state.pairing,
+        headers,
+    )
+}
+
+fn classify_operator(
+    operator: &GatewayOperatorConfig,
+    pairing: &PairingGuard,
+    headers: &HeaderMap,
+) -> Result<OperatorCredential, (StatusCode, &'static str)> {
     let token = extract_bearer(headers).unwrap_or("");
     if token.is_empty() {
         return Err((StatusCode::UNAUTHORIZED, "Unauthorized"));
     }
-    let config = state.config.read();
-    if config.gateway.operator.is_configured() {
-        if config.gateway.operator.authenticates(token) {
-            return Ok(());
+    if operator.is_configured() {
+        if operator.authenticates(token) {
+            return Ok(OperatorCredential::Configured);
         }
         let hashed = PairingGuard::token_hash(token);
-        return if state
-            .pairing
+        return if pairing
             .tokens()
             .iter()
             .any(|stored| constant_time_eq(stored, &hashed))
@@ -55,11 +72,11 @@ pub(crate) fn require_operator(
         };
     }
     let hashed = PairingGuard::token_hash(token);
-    let known = state.pairing.tokens();
+    let known = pairing.tokens();
     if !known.iter().any(|stored| constant_time_eq(stored, &hashed)) {
         return Err((StatusCode::UNAUTHORIZED, "Unauthorized"));
     }
-    Ok(())
+    Ok(OperatorCredential::LegacyPaired)
 }
 
 pub(crate) fn gate_operator_identity(
@@ -107,6 +124,16 @@ pub struct OperatorAuth {
 }
 
 impl OperatorAuth {
+    /// Recheck the credential against the policy at the action's admission point.
+    /// Rate limiting remains the responsibility of the request extractor.
+    pub(crate) fn current_credential(
+        &self,
+        operator: &GatewayOperatorConfig,
+        pairing: &PairingGuard,
+    ) -> Result<OperatorCredential, (StatusCode, &'static str)> {
+        classify_operator(operator, pairing, &self.headers)
+    }
+
     pub(crate) fn token(&self) -> &str {
         // gate_operator_identity rejected absent/empty credentials already.
         extract_bearer(&self.headers).unwrap_or("")

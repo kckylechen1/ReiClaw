@@ -834,20 +834,34 @@ or anonymous caller is refused even with `require_pairing = false`:
   Clients may also send a stable `request_id` in canonical
   `<unix-seconds>:<uuid-v4>` form. Generate it once per explicit owner action
   and reuse it unchanged for retries. The request timestamp bounds replay
-  admission (24 hours old, at most 60 seconds ahead); the gateway's clock
-  records the actual occurrence time. An identical replay within that window
+  admission (24 hours old, at most 60 seconds ahead). The outbox samples the
+  gateway clock after acquiring the SQLite write transaction for both admission
+  and the recorded occurrence time. An identical replay within that window
   returns the original success without reapplying the action, including after
   a later snooze or candidate cleanup. Reuse with a different actor, source,
-  candidate or payload is rejected.
+  candidate or payload is rejected. Unmuting a live candidate whose source is
+  already unmuted returns HTTP 204. An identified request records an unchanged
+  outcome. Retrying that request within the admission window returns HTTP 204
+  and preserves any later mute, including after restart.
 
 Identified action receipts are recorded atomically with the outbox mutation
 in the existing outbox database. The evidence log is bounded by 30 days and
 10,000 rows per bridge; capacity can evict only evidence outside the replay
 window, and a still-replayable full log refuses a new identified action.
-Retention gaps are recorded before deletion. Legacy clients without
+A receipt with `mutation_applied = 1` records an applied operation. An unchanged
+unmute has `mutation_applied = 0` and only acknowledges the desired state.
+Receipts created by an older identified writer have an unknown disposition
+(`NULL`). They still support scoped replay, and their occurrence marks the
+bridge's evidence window incomplete. Retention gaps are recorded before deletion.
+Legacy clients without
 `request_id` retain their action behavior but mark the evidence window
-incomplete. Legacy paired-token operator access also does not establish
-configured-operator feedback provenance. These receipts are not delivery ACKs,
+incomplete. Once the outbox holds the SQLite write transaction, the gateway
+checks the bearer and the active data directory before admitting an action
+or replay. A credential revoked while waiting for the writer is refused.
+If configuration is busy or the active data directory changed, the gateway
+returns HTTP 503 before applying the action. Retry with the same request ID.
+Evidence records whether the check used a configured
+operator credential or legacy pairing. These receipts are not delivery ACKs,
 do not prove engagement, and do not authorize learning or execution.
 
 Snooze applies only before an attempt. Dismiss resolves the notification and

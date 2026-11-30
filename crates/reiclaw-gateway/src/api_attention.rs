@@ -1,6 +1,6 @@
 //! Owner-only controls over the existing bridge outbox; never source execution.
 use crate::AppState;
-use crate::operator_auth::OperatorAuth;
+use crate::operator_auth::{OperatorAuth, OperatorCredential};
 use axum::{
     Router,
     body::Bytes,
@@ -78,6 +78,25 @@ async fn inspect(
     }
 }
 
+fn action_credential(
+    state: &AppState,
+    auth: &OperatorAuth,
+    outbox: &BridgeOutbox,
+) -> Result<OperatorCredential, (StatusCode, &'static str)> {
+    let unavailable = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "attention_store_unavailable",
+    );
+    // Notification writers can hold config while entering this outbox. Never
+    // wait for config while holding the outbox writer in the opposite order.
+    let config = state.config.try_read().ok_or(unavailable)?;
+    let credential = auth.current_credential(&config.gateway.operator, &state.pairing)?;
+    if !outbox.is_for_data_dir(&config.data_dir) {
+        return Err(unavailable);
+    }
+    Ok(credential)
+}
+
 async fn act(
     State(state): State<AppState>,
     Path((bridge, id)): Path<(String, String)>,
@@ -88,14 +107,7 @@ async fn act(
         return failure(StatusCode::BAD_REQUEST, "attention_invalid_action");
     };
     let owner = reiclaw_runtime::security::pairing::PairingGuard::token_hash(auth.token());
-    let (data_dir, verified_operator) = {
-        let config = state.config.read();
-        (
-            config.data_dir.clone(),
-            config.gateway.operator.is_configured()
-                && config.gateway.operator.authenticates(auth.token()),
-        )
-    };
+    let data_dir = state.config.read().data_dir.clone();
     let outbox = match BridgeOutbox::shared(&data_dir) {
         Ok(outbox) => outbox,
         Err(_) => {
@@ -105,20 +117,27 @@ async fn act(
             );
         }
     };
-    match outbox.owner_action_with_request(OwnerActionRequest {
-        bridge: &bridge,
-        recipient: &action.recipient,
-        source_kind: &action.source_kind,
-        source_id: &action.source_id,
-        candidate_id: &id,
-        action: &action.action,
-        until: action.until,
-        owner: &owner,
-        request_id: action.request_id.as_deref(),
-        verified_operator,
+    match outbox.owner_action_with_admission(|| {
+        let credential = action_credential(&state, &auth, &outbox)?;
+        Ok(OwnerActionRequest {
+            bridge: &bridge,
+            recipient: &action.recipient,
+            source_kind: &action.source_kind,
+            source_id: &action.source_id,
+            candidate_id: &id,
+            action: &action.action,
+            until: action.until,
+            owner: &owner,
+            request_id: action.request_id.as_deref(),
+            verified_operator: credential == OperatorCredential::Configured,
+        })
     }) {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => failure(StatusCode::NOT_FOUND, "attention_candidate_not_found"),
+        Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(false)) => failure(StatusCode::NOT_FOUND, "attention_candidate_not_found"),
+        Ok(Err((StatusCode::SERVICE_UNAVAILABLE, code))) => {
+            failure(StatusCode::SERVICE_UNAVAILABLE, code)
+        }
+        Ok(Err(denial)) => denial.into_response(),
         Err(error) if error.downcast_ref::<rusqlite::Error>().is_some() => failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "attention_store_unavailable",
@@ -184,6 +203,135 @@ mod tests {
         // The operator credential and verification posture are host-owned.
         body["verified_operator"] = serde_json::json!(true);
         assert!(serde_json::from_value::<Action>(body).is_err());
+    }
+
+    #[tokio::test]
+    async fn action_admission_refuses_a_busy_or_replaced_configuration() {
+        use axum::extract::{ConnectInfo, FromRequestParts};
+        use axum::http::Request;
+        use std::sync::mpsc;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = crate::tests::admin_paircode_state(&tmp, false, false);
+        state.config.write().gateway.operator.token_hashes =
+            vec![PairingGuard::token_hash("owner-test")];
+        let outbox = BridgeOutbox::shared(&state.config.read().data_dir).unwrap();
+        let (mut parts, ()) = Request::get("/")
+            .header("authorization", "Bearer owner-test")
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))))
+            .body(())
+            .unwrap()
+            .into_parts();
+        let auth = OperatorAuth::from_request_parts(&mut parts, &state)
+            .await
+            .unwrap();
+        let unavailable = Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "attention_store_unavailable",
+        ));
+
+        let config = state.config.clone();
+        std::thread::scope(|scope| {
+            let (ready, held) = mpsc::channel();
+            let (release, done) = mpsc::channel();
+            scope.spawn(move || {
+                let _write = config.write();
+                ready.send(()).unwrap();
+                // A blocking read regression must fail the assertion, never hang the suite.
+                let _ = done.recv_timeout(std::time::Duration::from_secs(3));
+            });
+            held.recv().unwrap();
+            assert_eq!(action_credential(&state, &auth, &outbox), unavailable);
+            release.send(()).unwrap();
+        });
+        assert_eq!(
+            action_credential(&state, &auth, &outbox),
+            Ok(OperatorCredential::Configured)
+        );
+        state.config.write().data_dir = tmp.path().join("replacement");
+        assert_eq!(action_credential(&state, &auth, &outbox), unavailable);
+    }
+
+    #[tokio::test]
+    async fn identified_action_records_the_current_operator_credential() {
+        use axum::{body::Body, extract::ConnectInfo, http::Request};
+        use rusqlite::OptionalExtension;
+        use tower::ServiceExt;
+
+        for (configured, rotate_during_body, status, expected_verified) in [
+            (true, false, StatusCode::NO_CONTENT, Some(true)),
+            (false, false, StatusCode::NO_CONTENT, Some(false)),
+            (true, true, StatusCode::UNAUTHORIZED, None),
+            (false, true, StatusCode::FORBIDDEN, None),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut state = crate::tests::admin_paircode_state(&tmp, false, false);
+            state.pairing = Arc::new(PairingGuard::new(
+                true,
+                &[PairingGuard::token_hash("paired-test")],
+            ));
+            let token = if configured {
+                "operator-test"
+            } else {
+                "paired-test"
+            };
+            let actor = PairingGuard::token_hash(token);
+            if configured {
+                state.config.write().gateway.operator.token_hashes = vec![actor.clone()];
+            }
+            let data_dir = state.config.read().data_dir.clone();
+            let outbox = BridgeOutbox::shared(&data_dir).unwrap();
+            let id = outbox
+                .enqueue_source("tg", "42", None, "notice", "cron", "job", "run")
+                .unwrap();
+            let request_id = format!(
+                "{}:{}",
+                reiclaw_api::time::epoch_second(jiff::Timestamp::now()),
+                uuid::Uuid::new_v4()
+            );
+            let body = serde_json::json!({
+                "recipient": "42", "source_kind": "cron", "source_id": "job",
+                "action": "dismiss", "request_id": request_id,
+            })
+            .to_string();
+            let config = state.config.clone();
+            // Axum completes the parts extractors before it polls the body.
+            let body = Body::from_stream(futures_util::stream::once(async move {
+                if rotate_during_body {
+                    config.write().gateway.operator.token_hashes =
+                        vec![PairingGuard::token_hash("replacement-test")];
+                }
+                Ok::<_, std::convert::Infallible>(Bytes::from(body))
+            }));
+            let request = Request::post(format!("/api/attention/tg/{id}"))
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))))
+                .header("authorization", format!("Bearer {token}"))
+                .body(body)
+                .unwrap();
+            let response = routes().with_state(state).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status);
+
+            let db =
+                rusqlite::Connection::open(data_dir.join("sessions/bridge_outbox.db")).unwrap();
+            let evidence: Option<(String, bool)> = db.query_row(
+                "SELECT actor, verified_operator FROM bridge_attention_action_evidence WHERE request_id=?1",
+                [&request_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional().unwrap();
+            assert_eq!(
+                evidence,
+                expected_verified.map(|verified| (actor, verified))
+            );
+            let receipt = outbox.inspect("tg", &id).unwrap().unwrap();
+            assert_eq!(
+                receipt["delivery_state"],
+                if expected_verified.is_some() {
+                    "dismissed"
+                } else {
+                    "accepted"
+                }
+            );
+        }
     }
 
     #[tokio::test]
@@ -271,6 +419,31 @@ mod tests {
             store.inspect("tg", &id).unwrap().unwrap()["delivery_state"],
             "dismissed"
         );
+        let identified = |action: &str| {
+            let now = reiclaw_api::time::epoch_second(jiff::Timestamp::now());
+            serde_json::json!({
+                "recipient": "42", "source_kind": "cron", "source_id": "job",
+                "action": action, "request_id": format!("{now}:{}", uuid::Uuid::new_v4()),
+            })
+            .to_string()
+        };
+        // A client can lose the response even when the source was already unmuted.
+        let old_unmute = identified("unmute");
+        assert_eq!(
+            request(addr, "POST", &path, owner, &old_unmute).await.0,
+            204
+        );
+        assert_eq!(
+            request(addr, "POST", &path, owner, &identified("mute"))
+                .await
+                .0,
+            204
+        );
+        assert_eq!(
+            request(addr, "POST", &path, owner, &old_unmute).await.0,
+            204
+        );
+        assert_eq!(store.inspect("tg", &id).unwrap().unwrap()["muted"], true);
         server.abort();
     }
 }
