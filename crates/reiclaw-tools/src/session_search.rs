@@ -94,6 +94,10 @@ reiclaw_api::tool_attribution!(
 
 #[async_trait]
 impl Tool for SessionSearchTool {
+    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
+        reiclaw_api::tool::ToolOperation::Read
+    }
+
     fn name(&self) -> &str {
         "session_search"
     }

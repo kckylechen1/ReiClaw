@@ -47,6 +47,10 @@ impl FileReadTool {
 
 #[async_trait]
 impl Tool for FileReadTool {
+    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
+        reiclaw_api::tool::ToolOperation::Read
+    }
+
     fn name(&self) -> &str {
         "file_read"
     }

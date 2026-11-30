@@ -310,10 +310,35 @@ impl OptionEntry {
     }
 }
 
+/// Host-defined effect classification for a concrete tool implementation.
+///
+/// This is not a grant: a confined consumer must also enforce the parent's
+/// admitted registry, caller privacy scope, and approval policy. Unverified
+/// discovery metadata (including MCP read-only hints) cannot establish this
+/// classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolOperation {
+    /// Reads without an intentional external mutation.
+    Read,
+    /// Can mutate state or launch arbitrary execution, including mixed tools.
+    Act,
+    /// No trusted classification is available. Confined consumers must deny.
+    #[default]
+    Unknown,
+}
+
 #[async_trait]
 pub trait Tool: Send + Sync + crate::attribution::Attributable {
     /// Tool name (used in LLM function calling)
     fn name(&self) -> &str;
+
+    /// Trusted operation classification, independent of tool names and schemas.
+    ///
+    /// The default is fail-closed. Transparent wrappers may forward the inner
+    /// classification only if they do not introduce additional external effects.
+    fn operation(&self) -> ToolOperation {
+        ToolOperation::Unknown
+    }
 
     /// Human-readable description
     fn description(&self) -> &str;

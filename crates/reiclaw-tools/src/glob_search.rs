@@ -19,6 +19,10 @@ impl GlobSearchTool {
 
 #[async_trait]
 impl Tool for GlobSearchTool {
+    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
+        reiclaw_api::tool::ToolOperation::Read
+    }
+
     fn name(&self) -> &str {
         "glob_search"
     }

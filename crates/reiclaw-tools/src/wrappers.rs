@@ -33,6 +33,10 @@ impl<T: Tool> Attributable for RateLimitedTool<T> {
 
 #[async_trait]
 impl<T: Tool> Tool for RateLimitedTool<T> {
+    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
+        self.inner.operation()
+    }
+
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -128,6 +132,10 @@ impl<T: Tool> Attributable for PathGuardedTool<T> {
 
 #[async_trait]
 impl<T: Tool> Tool for PathGuardedTool<T> {
+    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
+        self.inner.operation()
+    }
+
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -238,6 +246,19 @@ mod tests {
                 error: None,
             })
         }
+    }
+
+    #[test]
+    fn unclassified_tool_stays_unknown_through_security_wrappers() {
+        use reiclaw_api::tool::ToolOperation;
+
+        let (inner, _) = CountingTool::new();
+        let security = policy(AutonomyLevel::Full);
+        assert_eq!(inner.operation(), ToolOperation::Unknown);
+        let guarded = PathGuardedTool::new(inner, security.clone());
+        assert_eq!(guarded.operation(), ToolOperation::Unknown);
+        let limited = RateLimitedTool::new(guarded, security);
+        assert_eq!(limited.operation(), ToolOperation::Unknown);
     }
 
     // ── RateLimitedTool tests ─────────────────────────────────────────────────

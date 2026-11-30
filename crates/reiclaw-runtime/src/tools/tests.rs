@@ -42,6 +42,47 @@ fn default_tools_has_expected_count() {
     assert_eq!(tools.len(), 6);
 }
 
+#[test]
+fn default_tool_operations_are_explicit_and_fail_closed() {
+    use reiclaw_api::tool::ToolOperation;
+
+    let tools = default_tools(Arc::new(SecurityPolicy::default()));
+    let operations: HashMap<_, _> = tools
+        .iter()
+        .map(|tool| (tool.name(), tool.operation()))
+        .collect();
+
+    assert_eq!(operations.len(), tools.len());
+    assert_eq!(operations["file_read"], ToolOperation::Read);
+    assert_eq!(operations["glob_search"], ToolOperation::Read);
+    assert_eq!(operations["shell"], ToolOperation::Act);
+    assert_eq!(operations["file_write"], ToolOperation::Act);
+    assert_eq!(operations["file_edit"], ToolOperation::Act);
+    // Content search can launch an external process. Keep it unclassified
+    // until a process-free confined read path is proven.
+    assert_eq!(operations["content_search"], ToolOperation::Unknown);
+}
+
+#[test]
+fn arc_tool_wrappers_preserve_operation_metadata() {
+    use reiclaw_api::tool::ToolOperation;
+
+    let security = Arc::new(SecurityPolicy::default());
+    let read: Arc<dyn Tool> = Arc::new(GlobSearchTool::new(security.clone()));
+    let act: Arc<dyn Tool> = Arc::new(FileWriteTool::new(security));
+
+    assert_eq!(ArcToolRef(read.clone()).operation(), ToolOperation::Read);
+    assert_eq!(
+        ArcDelegatingTool::boxed(read).operation(),
+        ToolOperation::Read
+    );
+    assert_eq!(ArcToolRef(act.clone()).operation(), ToolOperation::Act);
+    assert_eq!(
+        ArcDelegatingTool::boxed(act).operation(),
+        ToolOperation::Act
+    );
+}
+
 /// Discrimination guard for the retired SOP run side: the
 /// legacy agent-facing run tools must never re-enter the registry. Run
 /// truth is Tachi-side (procedure_v1 seam); definitions have no tool

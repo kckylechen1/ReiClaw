@@ -30,6 +30,10 @@ impl FileEditTool {
 
 #[async_trait]
 impl Tool for FileEditTool {
+    fn operation(&self) -> reiclaw_api::tool::ToolOperation {
+        reiclaw_api::tool::ToolOperation::Act
+    }
+
     fn name(&self) -> &str {
         "file_edit"
     }
