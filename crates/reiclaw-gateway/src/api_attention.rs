@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use reiclaw_infra::bridge_outbox::BridgeOutbox;
+use reiclaw_infra::bridge_outbox::{BridgeOutbox, OwnerActionRequest};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -25,6 +25,7 @@ struct Action {
     source_id: String,
     action: String,
     until: Option<i64>,
+    request_id: Option<String>,
 }
 
 fn failure(status: StatusCode, code: &str) -> Response {
@@ -87,7 +88,14 @@ async fn act(
         return failure(StatusCode::BAD_REQUEST, "attention_invalid_action");
     };
     let owner = reiclaw_runtime::security::pairing::PairingGuard::token_hash(auth.token());
-    let data_dir = state.config.read().data_dir.clone();
+    let (data_dir, verified_operator) = {
+        let config = state.config.read();
+        (
+            config.data_dir.clone(),
+            config.gateway.operator.is_configured()
+                && config.gateway.operator.authenticates(auth.token()),
+        )
+    };
     let outbox = match BridgeOutbox::shared(&data_dir) {
         Ok(outbox) => outbox,
         Err(_) => {
@@ -97,16 +105,18 @@ async fn act(
             );
         }
     };
-    match outbox.owner_action(
-        &bridge,
-        &action.recipient,
-        &action.source_kind,
-        &action.source_id,
-        &id,
-        &action.action,
-        action.until,
-        &owner,
-    ) {
+    match outbox.owner_action_with_request(OwnerActionRequest {
+        bridge: &bridge,
+        recipient: &action.recipient,
+        source_kind: &action.source_kind,
+        source_id: &action.source_id,
+        candidate_id: &id,
+        action: &action.action,
+        until: action.until,
+        owner: &owner,
+        request_id: action.request_id.as_deref(),
+        verified_operator,
+    }) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => failure(StatusCode::NOT_FOUND, "attention_candidate_not_found"),
         Err(error) if error.downcast_ref::<rusqlite::Error>().is_some() => failure(
@@ -154,6 +164,26 @@ mod tests {
             head.split_whitespace().nth(1).unwrap().parse().unwrap(),
             body.into(),
         )
+    }
+
+    #[test]
+    fn attention_request_identity_is_optional_and_not_an_authority_claim() {
+        let mut body = serde_json::json!({
+            "recipient": "42",
+            "source_kind": "cron",
+            "source_id": "job",
+            "action": "dismiss"
+        });
+        let legacy: Action = serde_json::from_value(body.clone()).unwrap();
+        assert!(legacy.request_id.is_none());
+
+        body["request_id"] = serde_json::json!("123:example");
+        let identified: Action = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(identified.request_id.as_deref(), Some("123:example"));
+
+        // The operator credential and verification posture are host-owned.
+        body["verified_operator"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<Action>(body).is_err());
     }
 
     #[tokio::test]

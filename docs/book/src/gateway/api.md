@@ -831,6 +831,24 @@ or anonymous caller is refused even with `require_pairing = false`:
   must match the exact `recipient`, `source_kind` and `source_id` shown by GET,
   and contains `action` (`snooze`, `dismiss`, `mute`, or `unmute`). `snooze`
   additionally requires a future Unix-seconds `until`; it does not extend expiry.
+  Clients may also send a stable `request_id` in canonical
+  `<unix-seconds>:<uuid-v4>` form. Generate it once per explicit owner action
+  and reuse it unchanged for retries. The request timestamp bounds replay
+  admission (24 hours old, at most 60 seconds ahead); the gateway's clock
+  records the actual occurrence time. An identical replay within that window
+  returns the original success without reapplying the action, including after
+  a later snooze or candidate cleanup. Reuse with a different actor, source,
+  candidate or payload is rejected.
+
+Identified action receipts are recorded atomically with the outbox mutation
+in the existing outbox database. The evidence log is bounded by 30 days and
+10,000 rows per bridge; capacity can evict only evidence outside the replay
+window, and a still-replayable full log refuses a new identified action.
+Retention gaps are recorded before deletion. Legacy clients without
+`request_id` retain their action behavior but mark the evidence window
+incomplete. Legacy paired-token operator access also does not establish
+configured-operator feedback provenance. These receipts are not delivery ACKs,
+do not prove engagement, and do not authorize learning or execution.
 
 Snooze applies only before an attempt. Dismiss resolves the notification and
 never cancels the underlying job. Mute persists for that exact recipient/source
