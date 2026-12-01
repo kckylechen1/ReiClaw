@@ -206,7 +206,9 @@ jobs:
     name: ${{ matrix.label }} ${{ matrix.target }}
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
-    runs-on: ${{ matrix.os }}
+    # First-party PRs use the disposable local VM for the Darwin target.
+    # Fork PRs, merge groups, and default-branch cache warming use hosted jobs.
+    runs-on: ${{ matrix.target == 'aarch64-apple-darwin' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'reiclaw-macos-vm' || matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
