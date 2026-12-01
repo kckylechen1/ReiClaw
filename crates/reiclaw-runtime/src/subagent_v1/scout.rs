@@ -779,7 +779,9 @@ impl ModelProvider for ScoutModelProvider {
         model: &str,
         temperature: Option<f64>,
     ) -> anyhow::Result<ChatResponse> {
-        self.control.chat(self, request, model, temperature).await
+        self.control
+            .run_model_round(self, request, model, temperature)
+            .await
     }
 }
 

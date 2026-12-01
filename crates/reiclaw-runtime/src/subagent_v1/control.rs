@@ -129,7 +129,7 @@ impl ChildPort {
             .map_err(|_| anyhow!("parent ended the control exchange"))
     }
 
-    pub(super) async fn chat(
+    pub(super) async fn run_model_round(
         &self,
         provider: &ScoutModelProvider,
         request: ChatRequest<'_>,
