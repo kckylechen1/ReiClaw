@@ -323,6 +323,13 @@ pub trait Tool: Send + Sync + crate::attribution::Attributable {
         None
     }
 
+    /// The shared handle behind this tool when it is Arc-backed: the very
+    /// instance the enclosing registry dispatches to. `None` for a tool that
+    /// exists only as an owned box.
+    fn shared_handle(&self) -> Option<std::sync::Arc<dyn Tool>> {
+        None
+    }
+
     /// Human-readable description
     fn description(&self) -> &str;
 

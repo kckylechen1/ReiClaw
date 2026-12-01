@@ -17,16 +17,22 @@ pub(crate) struct CollectedResults {
 
 /// Collect every completed or synthetic result without choosing whether the
 /// turn continues. The caller appends these results before any disposition.
+/// When `suppress_media_markers` is `true` (confined text-only loops), tool
+/// outputs neither promote bare local image paths nor carry live media markers.
 pub(crate) fn collect_tool_results(
     ordered_results: Vec<Option<(String, Option<String>, ToolExecutionOutcome)>>,
     max_tool_result_chars: usize,
     collected_receipts: Option<&Mutex<Vec<String>>>,
+    suppress_media_markers: bool,
 ) -> CollectedResults {
     let mut tool_results = String::new();
     let mut individual_results: Vec<(Option<String>, String)> = Vec::new();
     for (tool_name, tool_call_id, outcome) in ordered_results.into_iter().flatten() {
-        let canonical_output =
-            canonicalize_tool_result_media_markers_for(&tool_name, &outcome.output);
+        let canonical_output = if suppress_media_markers {
+            reiclaw_providers::multimodal::quote_attachment_media_markers(&outcome.output)
+        } else {
+            canonicalize_tool_result_media_markers_for(&tool_name, &outcome.output)
+        };
         let mut result_output = truncate_tool_result(&canonical_output, max_tool_result_chars);
         // Append HMAC receipt to tool result when receipts are enabled
         if let Some(ref receipt) = outcome.receipt {
@@ -88,6 +94,7 @@ mod tests {
             ],
             30,
             Some(&receipts),
+            false,
         );
         assert_eq!(collected.individual_results.len(), 2);
         let (first_id, first_output) = &collected.individual_results[0];

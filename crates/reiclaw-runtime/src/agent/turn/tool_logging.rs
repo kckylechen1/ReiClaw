@@ -8,6 +8,24 @@ use serde_json::{Map, Value};
 const INPUT_FIELDS: &[&str] = &["input", "arguments"];
 const OUTPUT_FIELDS: &[&str] = &["output", "result", "error", "error_reason", "reason"];
 
+tokio::task_local! {
+    /// Omit raw Scout I/O from logs (ADR-027 §2.5).
+    static SUPPRESS_TOOL_LOG_BODIES: bool;
+}
+
+pub(crate) async fn scope_suppress_tool_log_bodies<F: std::future::Future>(
+    suppress: bool,
+    future: F,
+) -> F::Output {
+    SUPPRESS_TOOL_LOG_BODIES.scope(suppress, future).await
+}
+
+pub(crate) fn tool_log_bodies_suppressed() -> bool {
+    SUPPRESS_TOOL_LOG_BODIES
+        .try_with(|flag| *flag)
+        .unwrap_or(false)
+}
+
 /// Keep diagnostic metadata while applying the live policy to every body
 /// field used by canonical tool-call logging. Input and output each share one
 /// byte budget, including error text, so duplicate fields cannot multiply the
@@ -17,6 +35,12 @@ pub(crate) fn tool_log_attributes(tool: &str, mut attributes: Value) -> Value {
     let Some(fields) = attributes.as_object_mut() else {
         return Value::Null;
     };
+    if tool_log_bodies_suppressed() {
+        strip_body_fields_metadata_only(fields, INPUT_FIELDS, "tool_input");
+        strip_body_fields_metadata_only(fields, OUTPUT_FIELDS, "tool_output");
+        fields.insert("tool_log_metadata_only".to_string(), Value::Bool(true));
+        return attributes;
+    }
     let policy = reiclaw_log::tool_io_policy();
     capture_fields(
         fields,
@@ -35,6 +59,29 @@ pub(crate) fn tool_log_attributes(tool: &str, mut attributes: Value) -> Value {
         false,
     );
     attributes
+}
+
+fn strip_body_fields_metadata_only(
+    fields: &mut Map<String, Value>,
+    body_fields: &[&str],
+    metadata_prefix: &str,
+) {
+    let original_bytes = body_fields
+        .iter()
+        .filter_map(|name| fields.remove(*name))
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_str()
+                .map_or_else(|| value.to_string().len(), str::len)
+        })
+        .reduce(usize::saturating_add);
+    if let Some(original_bytes) = original_bytes {
+        fields.insert(
+            format!("{metadata_prefix}_original_bytes"),
+            Value::from(original_bytes),
+        );
+    }
 }
 
 fn capture_fields(

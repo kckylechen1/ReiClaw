@@ -25,7 +25,7 @@ use reiclaw_api::memory_traits::{
     SemanticSubtype, StoreOptions, validate_non_soul_key,
 };
 use reiclaw_api::tool::Tool;
-use reiclaw_config::schema::{Config, MemoryConfig, MultimodalConfig, PacingConfig};
+use reiclaw_config::schema::{Config, MemoryConfig};
 use reiclaw_infra::session_backend::{
     SessionBackend, SessionCheckpoint, SessionWindow, TimestampedMessage,
 };
@@ -38,11 +38,8 @@ use reiclaw_memory::policy_gate;
 use reiclaw_providers::{ChatMessage, ModelProvider, ProviderDispatch};
 use serde::{Deserialize, Serialize};
 
+use crate::agent::confined_loop::ConfinedLoopSpec;
 use crate::agent::history::{estimate_history_tokens, floor_char_boundary};
-use crate::agent::loop_::{
-    LoopKnobs, ResolvedAgentExecution, ResolvedIo, ResolvedModelAccess, ResolvedRuntimeKnobs,
-    ToolLoop, run_tool_call_loop_with_security,
-};
 use crate::agent::session_model_provider::build_session_model_provider;
 use crate::observability::NoopObserver;
 use crate::security::SecurityPolicy;
@@ -581,69 +578,31 @@ pub(super) async fn run_confined_loop(
     max_iterations: usize,
     security: Option<&SecurityPolicy>,
 ) -> Result<String> {
-    let pacing = PacingConfig::default();
-    let multimodal = MultimodalConfig::default();
-    let knobs = LoopKnobs::default();
-    let observer = NoopObserver;
-    let mut history = vec![
-        ChatMessage::system(system_prompt),
-        ChatMessage::user(user_prompt),
-    ];
-    let turn_id = format!("sleep_{}", uuid::Uuid::new_v4());
-    run_tool_call_loop_with_security(
-        ToolLoop {
-            exec: ResolvedAgentExecution::resolve(
-                ResolvedModelAccess {
-                    model_provider: provider,
-                    provider_name,
-                    model,
-                    temperature,
-                },
-                ResolvedIo {
-                    tools_registry: &tools,
-                    observer: &observer,
-                    silent: true,
-                    approval: None,
-                    multimodal_config: &multimodal,
-                    config: None,
-                    hooks: None,
-                    activated_tools: None,
-                    receipt_generator: None,
-                },
-                ResolvedRuntimeKnobs {
-                    max_tool_iterations: max_iterations,
-                    excluded_tools: &[],
-                    dedup_exempt_tools: &[],
-                    pacing: &pacing,
-                    strict_tool_parsing: false,
-                    parallel_tools: false,
-                    max_tool_result_chars: 16_000,
-                    keep_tool_context_turns: usize::MAX,
-                    context_token_budget: 0,
-                    knobs: &knobs,
-                },
-            ),
-            history: &mut history,
-            channel_name: "sleep_compactor",
-            channel_reply_target: None,
-            cancellation_token: None,
-            on_delta: None,
-            shared_budget: None,
-            channel: None,
-            collected_receipts: None,
-            event_tx: None,
-            steering: None,
-            new_messages_out: None,
-            image_cache: None,
-            memory: None,
-            ingress: reiclaw_api::ingress::IngressContext::sub_turn(),
-            agent_alias: Some(agent_alias),
-            parent_agent_alias: None,
-            turn_id: &turn_id,
-        },
+    // Sleep primitives never need approval, so sleep runs without a gate
+    // (every call is NotRequired) exactly as before the seam was shared.
+    crate::agent::confined_loop::run_confined_loop(ConfinedLoopSpec {
+        provider,
+        provider_name,
+        model,
+        temperature,
+        agent_alias: Some(agent_alias),
+        parent_agent_alias: None,
+        tools: &tools,
+        system_prompt,
+        user_prompt,
+        max_iterations,
+        channel_label: "sleep_compactor",
+        turn_id: format!("sleep_{}", uuid::Uuid::new_v4()),
+        cancellation_token: None,
+        approval: None,
         security,
-    )
+        estop_override: None,
+        suppress_tool_log_bodies: false,
+        suppress_tool_media_markers: false,
+        observer: &NoopObserver,
+    })
     .await
+    .map(|output| output.text)
 }
 
 // ── Consolidation Turn Parity Path ──────────────────────────────────────────

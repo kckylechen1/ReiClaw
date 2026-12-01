@@ -40,7 +40,7 @@ Registered alongside the built-ins under `full`/`legacy` composition (the minima
 | `cron_*` | Manage scheduled jobs: `cron_add`, `cron_list`, `cron_remove`, `cron_update`, `cron_run`, `cron_runs` |
 | `schedule` | Shell-only one-shot/recurring scheduling |
 | `memory_forget` | Long-term memory management |
-| `reasoning_subagent` | V1 SubAgent entry point: one bounded, contract-admitted ReasoningSubAgent run returning a structured report. Also the SubAgent entry point of the minimal composition. |
+| `reasoning_subagent` | V1 SubAgent entry point: one bounded, contract-admitted ReasoningSubAgent run returning a structured report. Also the SubAgent entry point of the minimal composition. With `mode = "scout"`, on an agent with `scout = true`, it runs a read-only child over the files the call designates (see [Scout](../agents/delegation.md#scout)). |
 
 Conditionally registered:
 

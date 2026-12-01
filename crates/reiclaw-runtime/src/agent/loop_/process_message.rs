@@ -227,7 +227,7 @@ pub async fn process_message_with_hooks(
             provider_name,
             provider_alias.as_str(),
         );
-        let model_provider: Box<dyn ModelProvider> =
+        let model_provider: Arc<dyn ModelProvider> = Arc::from(
             reiclaw_providers::create_routed_model_provider_with_options(
                 &config,
                 &format!("{provider_name}.{provider_alias}"),
@@ -239,7 +239,8 @@ pub async fn process_message_with_hooks(
                 &config.model_routes,
                 &model_name,
                 &provider_runtime_options,
-            )?;
+            )?,
+        );
 
         let mut tool_descs: Vec<(&str, &str)> = vec![
             ("shell", "Execute terminal commands."),
@@ -384,7 +385,11 @@ pub async fn process_message_with_hooks(
         reiclaw_api::NATIVE_THINKING_OVERRIDE
             .scope(
                 thinking_params.native_thinking,
-                super::agent_turn::agent_turn(turn, Some(security.as_ref())),
+                super::agent_turn::agent_turn_with_provider(
+                    turn,
+                    Some(security.as_ref()),
+                    Some(&model_provider),
+                ),
             )
             .await
     };

@@ -203,8 +203,18 @@ fn is_path_listing_tool(tool_name: &str) -> bool {
     )
 }
 
+/// Subagent reports carry untrusted child text and evidence pointers: never
+/// promote bare image paths into attachments or allow embedded `[IMAGE:...]`
+/// / `[AUDIO:...]` markers to trigger implicit local-file or URL reads in the
+/// parent loop.
+fn suppresses_media_markers_for_tool(tool_name: &str) -> bool {
+    tool_name.eq_ignore_ascii_case("reasoning_subagent")
+}
+
 pub fn canonicalize_tool_result_media_markers_for(tool_name: &str, output: &str) -> String {
-    if is_path_listing_tool(tool_name) {
+    if suppresses_media_markers_for_tool(tool_name) {
+        reiclaw_providers::multimodal::quote_attachment_media_markers(output)
+    } else if is_path_listing_tool(tool_name) {
         output.to_string()
     } else {
         canonicalize_tool_result_media_markers(output)

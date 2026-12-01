@@ -304,6 +304,22 @@ impl<'a> TurnState<'a> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct TurnGuardOptions<'a> {
+    pub(crate) yield_to_steering: bool,
+    pub(crate) side_query: Option<(
+        &'a crate::agent::side_query::SideQueryHandle,
+        &'a Arc<dyn ModelProvider>,
+    )>,
+    pub(crate) parent_provider: Option<&'a Arc<dyn ModelProvider>>,
+    pub(crate) dispatched_route: Option<&'a DispatchedModelRouteSink>,
+    pub(crate) security: Option<&'a crate::security::SecurityPolicy>,
+    pub(crate) estop_override: Option<Arc<crate::security::estop::EstopHandle>>,
+    pub(crate) suppress_tool_log_bodies: bool,
+    pub(crate) suppress_tool_media_markers: bool,
+    pub(crate) hit_max_iterations_out: Option<&'a mut bool>,
+}
+
 pub async fn run_tool_call_loop(p: ToolLoop<'_>) -> Result<String> {
     run_tool_call_loop_with_security(p, None).await
 }
@@ -312,8 +328,25 @@ pub async fn run_tool_call_loop_with_security(
     p: ToolLoop<'_>,
     security: Option<&crate::security::SecurityPolicy>,
 ) -> Result<String> {
+    run_tool_call_loop_with_security_and_provider(p, security, None).await
+}
+
+pub(crate) async fn run_tool_call_loop_with_security_and_provider(
+    p: ToolLoop<'_>,
+    security: Option<&crate::security::SecurityPolicy>,
+    parent_provider: Option<&Arc<dyn ModelProvider>>,
+) -> Result<String> {
     let repetition_guard = std::sync::Mutex::new(repetition::RepetitionGuard::default());
-    run_tool_call_loop_with_guard(p, &repetition_guard, false, None, None, security).await
+    run_tool_call_loop_with_options(
+        p,
+        &repetition_guard,
+        TurnGuardOptions {
+            parent_provider,
+            security,
+            ..TurnGuardOptions::default()
+        },
+    )
+    .await
 }
 
 /// Agent owns this guard for the full API turn, including steering rounds.
@@ -330,6 +363,25 @@ pub(crate) async fn run_tool_call_loop_with_guard(
     )>,
     dispatched_route: Option<&DispatchedModelRouteSink>,
     security: Option<&crate::security::SecurityPolicy>,
+) -> Result<String> {
+    run_tool_call_loop_with_options(
+        p,
+        repetition_guard,
+        TurnGuardOptions {
+            yield_to_steering,
+            side_query,
+            dispatched_route,
+            security,
+            ..TurnGuardOptions::default()
+        },
+    )
+    .await
+}
+
+pub(crate) async fn run_tool_call_loop_with_options(
+    p: ToolLoop<'_>,
+    repetition_guard: &std::sync::Mutex<repetition::RepetitionGuard>,
+    opts: TurnGuardOptions<'_>,
 ) -> Result<String> {
     // One loop invocation is one agent turn: advisor consultations made by
     // its tools count against a fresh per-turn budget (#405).
@@ -370,22 +422,54 @@ pub(crate) async fn run_tool_call_loop_with_guard(
         );
     let affect_session_key = crate::agent::announce_claim::current_session_key()
         .or_else(|| memory_sessions.first().cloned());
-    let estop_handle = security.and_then(|s| s.estop_handle().cloned());
-    let turn = execution::CURRENT_TURN_ESTOP.scope(
-        estop_handle,
-        reiclaw_api::TOOL_LOOP_MEMORY_SESSIONS.scope(
-            memory_sessions,
-            reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.scope(
-                read_policy,
-                crate::subagent_v1::scope_advisor_turn(run_tool_call_loop_turn(
-                    p,
-                    repetition_guard,
-                    yield_to_steering,
-                    side_query,
-                    dispatched_route,
-                    security,
-                    affect_session_key,
-                )),
+    let estop_handle = opts
+        .estop_override
+        .or_else(|| opts.security.and_then(|s| s.estop_handle().cloned()));
+    let base_provider: Option<Arc<dyn ModelProvider>> = opts
+        .parent_provider
+        .or_else(|| opts.side_query.map(|(_, provider)| provider))
+        .cloned();
+    // What this invocation actually admits, for an L1 child that one of its
+    // tools spawns. Minted here, where the effective registry, dispatch
+    // exclusions, approval manager, hooks, origin, route, estop and token are
+    // known.
+    let parent_turn_grant = std::sync::Arc::new(crate::subagent_v1::ParentTurnGrant::mint(
+        &p,
+        base_provider.clone(),
+        estop_handle.clone(),
+    ));
+    let suppress_log_bodies =
+        opts.suppress_tool_log_bodies || tool_logging::tool_log_bodies_suppressed();
+    // Erase the inner future before layering task-local scopes so gateway
+    // callers do not need to resolve the full HTTP client's Send bounds.
+    let loop_future: futures_util::future::BoxFuture<'_, _> = Box::pin(run_tool_call_loop_turn(
+        p,
+        repetition_guard,
+        opts.yield_to_steering,
+        opts.side_query,
+        base_provider.as_ref(),
+        &parent_turn_grant,
+        opts.dispatched_route,
+        opts.security,
+        affect_session_key,
+        opts.suppress_tool_media_markers,
+        opts.hit_max_iterations_out,
+    ));
+    let turn = tool_logging::scope_suppress_tool_log_bodies(
+        suppress_log_bodies,
+        execution::CURRENT_TURN_ESTOP.scope(
+            estop_handle,
+            reiclaw_api::TOOL_LOOP_MEMORY_SESSIONS.scope(
+                memory_sessions,
+                reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.scope(
+                    read_policy,
+                    crate::subagent_v1::scope_parent_turn_grant(
+                        Arc::clone(&parent_turn_grant),
+                        crate::subagent_v1::scope_scout_turn(
+                            crate::subagent_v1::scope_advisor_turn(loop_future),
+                        ),
+                    ),
+                ),
             ),
         ),
     );
@@ -399,6 +483,7 @@ pub(crate) async fn run_tool_call_loop_with_guard(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_tool_call_loop_turn(
     p: ToolLoop<'_>,
     repetition_guard: &std::sync::Mutex<repetition::RepetitionGuard>,
@@ -407,9 +492,13 @@ async fn run_tool_call_loop_turn(
         &crate::agent::side_query::SideQueryHandle,
         &Arc<dyn ModelProvider>,
     )>,
+    base_provider: Option<&Arc<dyn ModelProvider>>,
+    parent_turn_grant: &crate::subagent_v1::ParentTurnGrant,
     dispatched_route: Option<&DispatchedModelRouteSink>,
     security: Option<&crate::security::SecurityPolicy>,
     affect_session_key: Option<String>,
+    suppress_tool_media_markers: bool,
+    hit_max_iterations_out: Option<&mut bool>,
 ) -> Result<String> {
     let ToolLoop {
         exec,
@@ -777,6 +866,16 @@ async fn run_tool_call_loop_turn(
         // Explicit execution context prevents a nested peer turn inheriting
         // the parent's task owner. Every production entry point uses this seam.
         refresh_task_context(turn_state.history, task_owner);
+        let active_provider_arc = vision_model_provider_box
+            .as_ref()
+            .map(|resolved| Arc::clone(&resolved.provider))
+            .or_else(|| base_provider.cloned());
+        parent_turn_grant.set_active_route(
+            active_provider_arc,
+            active_model_provider_name,
+            active_model,
+            temperature,
+        );
         if let Some((sq, base_provider)) = side_query {
             let effective_provider = vision_model_provider_box.as_ref().map_or_else(
                 || Arc::clone(base_provider),
@@ -1001,21 +1100,37 @@ async fn run_tool_call_loop_turn(
                     })),
                 "tool_call_parse_feedback"
             );
-            ::reiclaw_log::record!(
-                DEBUG,
-                ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
-                    .with_category(::reiclaw_log::EventCategory::Provider)
-                    .with_attrs(serde_json::json!({
-                    "iteration": iteration + 1,
-                    "retry": malformed_tool_protocol_retries,
-                    "max_retries": MAX_MALFORMED_TOOL_PROTOCOL_RETRIES,
-                    "response_excerpt": truncate_with_ellipsis(
-                        &scrub_credentials(&response_text),
-                        600
-                    ),
-                    })),
-                "tool_call_parse_feedback_details"
-            );
+            if tool_logging::tool_log_bodies_suppressed() {
+                ::reiclaw_log::record!(
+                    DEBUG,
+                    ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
+                        .with_category(::reiclaw_log::EventCategory::Provider)
+                        .with_attrs(serde_json::json!({
+                            "iteration": iteration + 1,
+                            "retry": malformed_tool_protocol_retries,
+                            "max_retries": MAX_MALFORMED_TOOL_PROTOCOL_RETRIES,
+                            "response_bytes": response_text.len(),
+                            "tool_log_metadata_only": true,
+                        })),
+                    "tool_call_parse_feedback_details"
+                );
+            } else {
+                ::reiclaw_log::record!(
+                    DEBUG,
+                    ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
+                        .with_category(::reiclaw_log::EventCategory::Provider)
+                        .with_attrs(serde_json::json!({
+                        "iteration": iteration + 1,
+                        "retry": malformed_tool_protocol_retries,
+                        "max_retries": MAX_MALFORMED_TOOL_PROTOCOL_RETRIES,
+                        "response_excerpt": truncate_with_ellipsis(
+                            &scrub_credentials(&response_text),
+                            600
+                        ),
+                        })),
+                    "tool_call_parse_feedback_details"
+                );
+            }
 
             if malformed_tool_protocol_retries <= MAX_MALFORMED_TOOL_PROTOCOL_RETRIES {
                 // This is model feedback, not a tool result: malformed protocol
@@ -1080,17 +1195,28 @@ async fn run_tool_call_loop_turn(
                 )
                 .await;
             }
+            let final_attrs = if tool_logging::tool_log_bodies_suppressed() {
+                ::serde_json::json!({
+                    "model": model,
+                    "iteration": iteration + 1,
+                    "text_bytes": display_text.len(),
+                    "tool_log_metadata_only": true,
+                    "trace_id": turn_id,
+                })
+            } else {
+                ::serde_json::json!({
+                    "model": model,
+                    "iteration": iteration + 1,
+                    "text": scrub_credentials(&display_text),
+                    "trace_id": turn_id,
+                })
+            };
             ::reiclaw_log::record!(
                 INFO,
                 ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Complete)
                     .with_category(::reiclaw_log::EventCategory::Agent)
                     .with_outcome(::reiclaw_log::EventOutcome::Success)
-                    .with_attrs(::serde_json::json!({
-                        "model": model,
-                        "iteration": iteration + 1,
-                        "text": scrub_credentials(&display_text),
-                        "trace_id": turn_id,
-                    })),
+                    .with_attrs(final_attrs),
                 "turn_final_response"
             );
             // No tool calls — this is the final response.
@@ -1360,7 +1486,12 @@ async fn run_tool_call_loop_turn(
         let CollectedResults {
             individual_results,
             tool_results,
-        } = collect_tool_results(ordered_results, max_tool_result_chars, collected_receipts);
+        } = collect_tool_results(
+            ordered_results,
+            max_tool_result_chars,
+            collected_receipts,
+            suppress_tool_media_markers,
+        );
 
         turn_state.append_tool_round(
             assistant_history_content,
@@ -1424,6 +1555,9 @@ async fn run_tool_call_loop_turn(
         }
     }
 
+    if let Some(hit_flag) = hit_max_iterations_out {
+        *hit_flag = true;
+    }
     let summary = finish_after_max_iterations(
         model_provider,
         turn_state.history,

@@ -79,7 +79,7 @@ pub(crate) struct ToolDispatchContext<'a> {
     pub excluded_tools: &'a [String],
 }
 
-fn is_excluded_tool(name: &str, excluded_tools: &[String]) -> bool {
+pub(crate) fn is_excluded_tool(name: &str, excluded_tools: &[String]) -> bool {
     let name = name.trim();
     excluded_tools
         .iter()

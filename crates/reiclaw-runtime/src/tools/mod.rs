@@ -113,6 +113,10 @@ impl Tool for ArcToolRef {
         self.0.operation()
     }
 
+    fn shared_handle(&self) -> Option<Arc<dyn Tool>> {
+        Some(Arc::clone(&self.0))
+    }
+
     fn name(&self) -> &str {
         self.0.name()
     }
@@ -169,6 +173,10 @@ impl ::reiclaw_api::attribution::Attributable for ArcDelegatingTool {
 impl Tool for ArcDelegatingTool {
     fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
         self.inner.operation()
+    }
+
+    fn shared_handle(&self) -> Option<Arc<dyn Tool>> {
+        Some(Arc::clone(&self.inner))
     }
 
     fn name(&self) -> &str {
@@ -413,6 +421,7 @@ fn reasoning_spawn_tool_for_registry(
     let Some(agent) = root_config.agents.get(agent_alias) else {
         return tool;
     };
+    let tool = tool.with_scout(agent.scout);
     match agent
         .advisor
         .as_ref()

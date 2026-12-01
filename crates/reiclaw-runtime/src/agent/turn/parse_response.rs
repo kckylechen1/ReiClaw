@@ -272,7 +272,10 @@ pub(crate) async fn interpret_chat_response(
     // call preparation after canonical resolution, under the per-tool policy,
     // instead of duplicating them in a provider record that bypasses denylist
     // and byte caps. Malformed protocol has no trustworthy tool identity.
-    if calls.is_empty() && parse_issue.is_none() {
+    // Confined runs with body suppression omit raw replies completely.
+    if super::tool_logging::tool_log_bodies_suppressed() {
+        response_attrs["tool_log_metadata_only"] = serde_json::Value::Bool(true);
+    } else if calls.is_empty() && parse_issue.is_none() {
         response_attrs["raw_response"] =
             serde_json::Value::String(scrub_credentials(&response_text));
     }
