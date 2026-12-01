@@ -2,16 +2,16 @@
 //! source, but only the parent chooses its next focus. No arbitrary text is
 //! carried in either direction, and neither side can add a tool or source.
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Error, Result, ensure};
 use parking_lot::Mutex;
 use reiclaw_api::model_provider::{ChatMessage, ChatRequest, ChatResponse};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use super::ReportCore;
 use super::scout::ScoutModelProvider;
 use crate::agent::loop_::ToolLoopCancelled;
 
@@ -66,16 +66,25 @@ struct Exchange {
     reply: oneshot::Sender<Directive>,
 }
 
+enum ChildMessage {
+    Update(Exchange),
+    ClosingReport(Box<ReportCore>),
+}
+
+pub(super) enum Completion<T> {
+    Finished(T),
+    Stopped(Box<ReportCore>),
+}
+
 pub(super) struct ChildPort {
-    sender: mpsc::Sender<Exchange>,
+    sender: mpsc::Sender<ChildMessage>,
     sent: Mutex<u8>,
     focus: Mutex<Option<String>>,
-    stopped: AtomicBool,
     source_count: usize,
 }
 
 pub(super) struct ParentPort {
-    receiver: mpsc::Receiver<Exchange>,
+    receiver: mpsc::Receiver<ChildMessage>,
     source_count: usize,
 }
 
@@ -86,7 +95,6 @@ pub(super) fn channel(source_count: usize) -> (ChildPort, ParentPort) {
             sender,
             sent: Mutex::new(0),
             focus: Mutex::new(None),
-            stopped: AtomicBool::new(false),
             source_count,
         },
         ParentPort {
@@ -97,9 +105,6 @@ pub(super) fn channel(source_count: usize) -> (ChildPort, ParentPort) {
 }
 
 impl ChildPort {
-    pub(super) fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::Acquire)
-    }
     async fn exchange(&self, update: Update) -> Result<Directive> {
         if let Update::Partial { source, .. } = &update {
             ensure!(
@@ -118,15 +123,15 @@ impl ChildPort {
         };
         let (reply, received) = oneshot::channel();
         self.sender
-            .try_send(Exchange {
+            .try_send(ChildMessage::Update(Exchange {
                 update,
                 sequence,
                 reply,
-            })
-            .map_err(|_| anyhow!("parent control channel unavailable"))?;
+            }))
+            .map_err(|_| Error::msg("parent control channel unavailable"))?;
         received
             .await
-            .map_err(|_| anyhow!("parent ended the control exchange"))
+            .map_err(|_| Error::msg("parent ended the control exchange"))
     }
 
     pub(super) async fn run_model_round(
@@ -208,14 +213,22 @@ impl ChildPort {
                 )
                 .await?;
             if finish {
-                if !response.tool_calls.is_empty()
-                    || super::parse_report_core(response.text_or_empty()).is_err()
-                {
-                    provider.record_intermediate_usage(&response, model);
-                    anyhow::bail!("invalid closing report after graceful stop");
-                }
-                self.stopped.store(true, Ordering::Release);
-                break;
+                // This is the final provider receipt. The parent takes the parsed
+                // report directly, before the child loop can interpret any of its
+                // prose as tool syntax or request another model round.
+                provider.record_intermediate_usage(&response, model);
+                ensure!(
+                    response.tool_calls.is_empty(),
+                    "invalid closing report after graceful stop"
+                );
+                let core = super::parse_report_core(response.text_or_empty())
+                    .map_err(|_| Error::msg("invalid closing report after graceful stop"))?;
+                self.sender
+                    .try_send(ChildMessage::ClosingReport(Box::new(core)))
+                    .map_err(|_| Error::msg("parent ended the control exchange"))?;
+                // The supervisor owns this future and drops it when it receives
+                // ClosingReport (or the turn is cancelled). No task is spawned.
+                return std::future::pending().await;
             }
         }
         Ok(response)
@@ -238,14 +251,18 @@ impl ParentPort {
         temperature: Option<f64>,
         assignment: Assignment<'_>,
         cancellation: &CancellationToken,
-    ) -> Result<T> {
+    ) -> Result<Completion<T>> {
         let supervise = async {
             tokio::pin!(child);
             let mut next_signal = tokio::time::Instant::now();
             loop {
-                let exchange = tokio::select! {
-                    result = &mut child => return result,
-                    msg = self.receiver.recv() => msg.ok_or_else(|| anyhow!("child control channel closed"))?,
+                let message = tokio::select! {
+                    result = &mut child => return result.map(Completion::Finished),
+                    msg = self.receiver.recv() => msg.ok_or_else(|| Error::msg("child control channel closed"))?,
+                };
+                let exchange = match message {
+                    ChildMessage::ClosingReport(core) => return Ok(Completion::Stopped(core)),
+                    ChildMessage::Update(exchange) => exchange,
                 };
                 // One exchange in flight, two per run, separated by at least 250ms.
                 tokio::time::sleep_until(next_signal).await;
@@ -276,7 +293,7 @@ impl ParentPort {
                     "invalid parent control reply"
                 );
                 let directive: Directive = serde_json::from_str(response.text_or_empty())
-                    .map_err(|_| anyhow!("invalid parent control reply"))?;
+                    .map_err(|_| Error::msg("invalid parent control reply"))?;
                 if let Directive::Focus { source } = &directive {
                     ensure!(
                         (1..=self.source_count).contains(source),
@@ -286,7 +303,7 @@ impl ParentPort {
                 exchange
                     .reply
                     .send(directive)
-                    .map_err(|_| anyhow!("child ended the control exchange"))?;
+                    .map_err(|_| Error::msg("child ended the control exchange"))?;
             }
         };
         tokio::select! {
@@ -306,7 +323,9 @@ mod tests {
         let (child, mut parent) = channel(1);
         let pending = child.exchange(Update::Blocked {});
         let (reply, ()) = tokio::join!(pending, async move {
-            let first = parent.receiver.recv().await.unwrap();
+            let ChildMessage::Update(first) = parent.receiver.recv().await.unwrap() else {
+                panic!("expected update");
+            };
             assert_eq!(first.sequence, 1);
             drop(parent);
             drop(first);
@@ -332,7 +351,9 @@ mod tests {
         let (child, mut parent) = channel(1);
         for sequence in 1..=MAX_SIGNALS {
             let (answer, ()) = tokio::join!(child.exchange(Update::NeedContext {}), async {
-                let first = parent.receiver.recv().await.unwrap();
+                let ChildMessage::Update(first) = parent.receiver.recv().await.unwrap() else {
+                    panic!("expected update");
+                };
                 assert_eq!(first.sequence, sequence);
                 assert!(first.reply.send(Directive::Continue {}).is_ok());
             });

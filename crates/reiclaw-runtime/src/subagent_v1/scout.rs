@@ -1342,15 +1342,12 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
             )
         }
         Ok(Err(error)) => (Failed, format!("tool loop failed: {error}"), None),
-        Ok(Ok(output)) if metered.control.stopped() => {
-            let (_, _, core) = terminal_from_output(output);
-            (
-                SubAgentTerminalFact::Stopped,
-                "the parent requested a graceful stop: ".into(),
-                core,
-            )
-        }
-        Ok(Ok(output)) => terminal_from_output(output),
+        Ok(Ok(super::control::Completion::Stopped(core))) => (
+            SubAgentTerminalFact::Stopped,
+            "the parent requested a graceful stop: ".into(),
+            Some(*core),
+        ),
+        Ok(Ok(super::control::Completion::Finished(output))) => terminal_from_output(output),
     };
     report(end, &ledger.note(mode))
 }
