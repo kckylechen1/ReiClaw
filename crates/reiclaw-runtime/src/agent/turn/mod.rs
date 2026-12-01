@@ -440,6 +440,21 @@ pub(crate) async fn run_tool_call_loop_with_options(
     ));
     let suppress_log_bodies =
         opts.suppress_tool_log_bodies || tool_logging::tool_log_bodies_suppressed();
+    // Erase the inner future before layering task-local scopes so gateway
+    // callers do not need to resolve the full HTTP client's Send bounds.
+    let loop_future: futures_util::future::BoxFuture<'_, _> = Box::pin(run_tool_call_loop_turn(
+        p,
+        repetition_guard,
+        opts.yield_to_steering,
+        opts.side_query,
+        base_provider.as_ref(),
+        &parent_turn_grant,
+        opts.dispatched_route,
+        opts.security,
+        affect_session_key,
+        opts.suppress_tool_media_markers,
+        opts.hit_max_iterations_out,
+    ));
     let turn = tool_logging::scope_suppress_tool_log_bodies(
         suppress_log_bodies,
         execution::CURRENT_TURN_ESTOP.scope(
@@ -451,19 +466,7 @@ pub(crate) async fn run_tool_call_loop_with_options(
                     crate::subagent_v1::scope_parent_turn_grant(
                         Arc::clone(&parent_turn_grant),
                         crate::subagent_v1::scope_scout_turn(
-                            crate::subagent_v1::scope_advisor_turn(run_tool_call_loop_turn(
-                                p,
-                                repetition_guard,
-                                opts.yield_to_steering,
-                                opts.side_query,
-                                base_provider.as_ref(),
-                                &parent_turn_grant,
-                                opts.dispatched_route,
-                                opts.security,
-                                affect_session_key,
-                                opts.suppress_tool_media_markers,
-                                opts.hit_max_iterations_out,
-                            )),
+                            crate::subagent_v1::scope_advisor_turn(loop_future),
                         ),
                     ),
                 ),
