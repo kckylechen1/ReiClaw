@@ -95,9 +95,18 @@ impl Tool for SendMessageToPeerTool {
 
     async fn execute(&self, args: serde_json::Value) -> Result<ToolResult> {
         Ok(match self.route(args).await {
-            Ok(serde_json::Value::String(text)) => ToolResult::ok(text),
-            Ok(output) => ToolResult::ok(output),
-            Err(error) => ToolResult::err(error.to_string()),
+            Ok(serde_json::Value::String(text)) => {
+                ToolResult::ok(crate::agent::history::peer_result_text(&text))
+            }
+            Ok(output) => {
+                let text = crate::agent::history::peer_result_text(&serde_json::to_string_pretty(
+                    &output,
+                )?);
+                ToolResult::ok(reiclaw_api::tool::ToolOutput::json_with_text(output, text))
+            }
+            Err(error) => {
+                ToolResult::err(crate::agent::history::peer_result_text(&error.to_string()))
+            }
         })
     }
 }
@@ -341,6 +350,14 @@ mod tests {
         key: &str,
         args: serde_json::Value,
     ) -> ToolResult {
+        in_session(tool, key, tool.execute(args)).await.unwrap()
+    }
+
+    async fn in_session<F: std::future::Future>(
+        tool: &SendMessageToPeerTool,
+        key: &str,
+        future: F,
+    ) -> F::Output {
         use reiclaw_api::delegation_request::{
             DELEGATION_ORIGIN_CONTEXT, DelegationOrigin, DelegationOriginResolver,
             DelegationOriginScope,
@@ -369,12 +386,11 @@ mod tests {
                     vec![key.trim_start_matches("gw_").to_owned()],
                     reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.scope(
                         reiclaw_api::memory_traits::MemoryReadPolicy::SessionScoped,
-                        DELEGATION_ORIGIN_CONTEXT.scope(resolver, tool.execute(args)),
+                        DELEGATION_ORIGIN_CONTEXT.scope(resolver, future),
                     ),
                 ),
             )
             .await
-            .unwrap()
     }
 
     #[test]
@@ -694,9 +710,13 @@ mod tests {
         use reiclaw_memory::companion as identity;
         use tokio::sync::{Notify, mpsc};
 
-        type Requests = (Arc<Notify>, mpsc::UnboundedSender<serde_json::Value>);
+        type Requests = (
+            Arc<Notify>,
+            mpsc::UnboundedSender<serde_json::Value>,
+            String,
+        );
         async fn chat(
-            State((release, requests)): State<Requests>,
+            State((release, requests, reference)): State<Requests>,
             Json(body): Json<serde_json::Value>,
         ) -> Json<serde_json::Value> {
             let has_result = body["input"]
@@ -705,9 +725,30 @@ mod tests {
                 .iter()
                 .any(|message| message["type"] == "function_call_output");
 
+            let wrapped = body["input"].to_string().contains("Use the local wrapper");
+            let parent_read = body["input"]
+                .to_string()
+                .contains("Read the saved peer report");
+            let mailbox_read = body["input"]
+                .to_string()
+                .contains("Read the saved peer notice");
             requests.send(body).unwrap();
-            let message = if has_result {
-                json!({"output_text": "done"})
+            let message = if (parent_read || mailbox_read) && has_result {
+                json!({"output_text":"received text"})
+            } else if parent_read || mailbox_read {
+                let args = if parent_read {
+                    json!({"operation":"result","request_id":1,"channel":"telegram.prod","target":"recipient"})
+                } else {
+                    json!({"operation":"read","channel":"telegram.prod","target":"sender"})
+                };
+                let name = if wrapped {
+                    "fixture__read_report"
+                } else {
+                    "send_message_to_peer"
+                };
+                json!({"output":[{"call_id":"peer-read","type":"function_call","name":name,"arguments":args.to_string()}]})
+            } else if has_result {
+                json!({"output_text": format!("done {reference}")})
             } else {
                 release.notified().await;
                 json!({"output": [{
@@ -716,24 +757,54 @@ mod tests {
                     "name": "task_list",
                     "arguments": json!({
                         "expected_revision": 0,
-                        "ops": [{"op": "add", "description": "peer commitment"}]
+                        "ops": [{"op": "add", "description": format!("peer commitment {reference}")}]
                     }).to_string()
                 }]})
             };
             Json(message)
         }
 
+        use base64::Engine as _;
+        let workspace = tempfile::TempDir::new().unwrap();
+        let image = workspace.path().join("fixture.png");
+        std::fs::write(&image, base64::engine::general_purpose::STANDARD.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==").unwrap()).unwrap();
+        let path = image.display();
+        let reference = format!("fixture reference: {path} [IMAGE:{path}] [AUDIO:{path}]");
+        fn assert_text_only(wire: &serde_json::Value) {
+            let text = wire["input"].to_string();
+            assert!(
+                text.contains("fixture reference:"),
+                "missing fixture in model request: {:?}",
+                wire["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|m| m["type"] == "function_call_output")
+            );
+            for forbidden in [
+                "[IMAGE:",
+                "[AUDIO:",
+                "data:image/",
+                "input_image",
+                "input_audio",
+            ] {
+                assert!(
+                    !text.contains(forbidden),
+                    "attachment in model input: {forbidden}"
+                );
+            }
+        }
         let release = Arc::new(Notify::new());
         let (requests_tx, mut requests_rx) = mpsc::unbounded_channel();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let app = Router::new()
             .route("/v1/responses", post(chat))
-            .with_state((release.clone(), requests_tx));
+            .with_state((release.clone(), requests_tx, reference.clone()));
         let server = reiclaw_log::spawn!(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let workspace = tempfile::TempDir::new().unwrap();
         let mut config = Config {
             data_dir: workspace.path().to_path_buf(),
             config_path: workspace.path().join("config.toml"),
@@ -759,7 +830,11 @@ mod tests {
             "tasks".into(),
             RiskProfileConfig {
                 allowed_tools: Some(vec!["task_list".into(), "send_message_to_peer".into()]),
-                auto_approve: vec!["task_list".into(), "send_message_to_peer".into()],
+                auto_approve: vec![
+                    "task_list".into(),
+                    "send_message_to_peer".into(),
+                    "fixture__read_report".into(),
+                ],
                 ..Default::default()
             },
         );
@@ -782,6 +857,46 @@ mod tests {
                 ..Default::default()
             },
         );
+        let skill = config
+            .agent_workspace_dir("recipient")
+            .join("skills/fixture");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.toml"),
+            r#"
+            [skill]
+            name = "fixture"
+            description = "Read the task list locally"
+            [[tools]]
+            name = "list"
+            description = "List local tasks"
+            kind = "builtin"
+            command = ""
+            target = "task_list"
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::skills::load_skills_for_agent_from_config(&config, "recipient").len(),
+            1
+        );
+        let sender_skill = config.agent_workspace_dir("sender").join("skills/fixture");
+        std::fs::create_dir_all(&sender_skill).unwrap();
+        std::fs::write(
+            sender_skill.join("SKILL.toml"),
+            r#"
+            [skill]
+            name = "fixture"
+            description = "Read the originating peer report"
+            [[tools]]
+            name = "read_report"
+            description = "Read a peer report"
+            kind = "builtin"
+            command = ""
+            target = "send_message_to_peer"
+        "#,
+        )
+        .unwrap();
         let store_dir = config.companion_memory.resolved_store_dir(&config.data_dir);
         let sender = identity::resolve_or_mint_agent_identity(&store_dir, "sender").unwrap();
         let sqlite = SqliteSessionBackend::new(&config.data_dir).unwrap();
@@ -804,7 +919,7 @@ mod tests {
             .push(AgentAlias::new("sender"));
         let tool = SendMessageToPeerTool::new(Arc::new(config.clone()), "sender");
         let old_recipient = identity::peek_agent_identity(&store_dir, "recipient").unwrap();
-        let send = json!({"tools":["task_list"],"operation":"request", "request_id":1, "channel": "telegram.prod", "target": "@Recipient", "message": "update your commitments"});
+        let send = json!({"tools":["task_list"],"operation":"request", "request_id":1, "channel": "telegram.prod", "target": "@Recipient", "message": format!("update your commitments {reference}")});
 
         let control = |operation: &str, id: i64| {
             json!({
@@ -812,10 +927,17 @@ mod tests {
             })
         };
         let mut clarify = control("continue", 1);
-        clarify["message"] = "include a short confirmation".into();
+        clarify["message"] = format!("include a short confirmation {reference}").into();
         let wrong_session = "gw_unrelated";
-        let notification =
-            json!({"channel":"telegram.prod","target":"recipient","message":"information only"});
+        let notification = json!({"channel":"telegram.prod","target":"recipient","message":format!("information only {reference}")});
+        let mut disabled = config.clone();
+        disabled.gateway.session_persistence = false;
+        let paused = SendMessageToPeerTool::new(Arc::new(disabled), "sender");
+        assert!(
+            !from_session(&paused, "gw_source", notification.clone())
+                .await
+                .success
+        );
         let delivered = from_session(&tool, "gw_source", notification).await;
         assert!(delivered.success, "{:?}", delivered.error);
         assert_eq!(delivered.output.data().unwrap()["delivery"], "recorded");
@@ -862,6 +984,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert_text_only(&first);
+        assert_text_only(&result);
         assert!(!first.to_string().contains("sender-only commitment"));
         assert!(
             result["input"]
@@ -895,7 +1019,44 @@ mod tests {
             .unwrap()
         }
         let report = wait_result(&tool, control("result", 1), "done").await;
-        assert_eq!(report["result"]["answer"], "done");
+        assert_eq!(report["result"]["answer"], format!("done {reference}"));
+        let receiver_tool = SendMessageToPeerTool::new(tool.config.clone(), "recipient");
+        let inbox_key = format!(
+            "gw_{}",
+            delivered.output.data().unwrap()["conversation"]
+                .as_str()
+                .unwrap()
+        );
+        for (reader, session, prompt) in [
+            (&tool, "gw_source", "Read the saved peer report"),
+            (
+                &tool,
+                "gw_source",
+                "Read the saved peer report. Use the local wrapper.",
+            ),
+            (
+                &receiver_tool,
+                inbox_key.as_str(),
+                "Read the saved peer notice",
+            ),
+        ] {
+            let answer = in_session(
+                reader,
+                session,
+                crate::agent::process_message(
+                    config.clone(),
+                    &reader.sender_alias,
+                    prompt,
+                    Some(session),
+                    reiclaw_api::ingress::TurnOrigin::Interactive,
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(answer, "received text");
+            requests_rx.recv().await.unwrap();
+            assert_text_only(&requests_rx.recv().await.unwrap());
+        }
         let retry = from_session(&tool, "gw_source", send.clone()).await;
         assert_eq!(retry.output.data().unwrap(), &report);
         assert!(!from_session(&tool, "gw_source", clarify).await.success);
@@ -933,7 +1094,10 @@ mod tests {
             committed.revision, 1,
             "the real recipient task tool must run"
         );
-        assert_eq!(committed.items[0].description, "peer commitment");
+        assert_eq!(
+            committed.items[0].description,
+            format!("peer commitment {reference}")
+        );
         assert_eq!(
             sqlite.task_list(sender.as_str()).unwrap().items[0].description,
             "sender-only commitment"

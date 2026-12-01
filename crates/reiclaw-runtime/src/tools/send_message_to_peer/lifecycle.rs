@@ -1,7 +1,7 @@
 //! Local conversations are separate from owner chats. Only an explicitly requested
 //! turn has a live control handle. Durable intake and transcripts belong to sessions.db.
 use super::*;
-use anyhow::{Context, anyhow, bail, ensure};
+use anyhow::{Context, bail, ensure};
 use reiclaw_api::bridge_intake::BridgeSource;
 use reiclaw_api::delegation_request::{DELEGATION_ORIGIN_CONTEXT, DelegationOriginScope};
 use reiclaw_infra::session_backend::SessionBackend;
@@ -240,6 +240,10 @@ impl SendMessageToPeerTool {
                 "delivered to external peer {target:?} on {channel}"
             )));
         };
+        ensure!(
+            config.gateway.session_persistence && config.channels.session_persistence,
+            "local peer conversations require session persistence for the gateway and channel"
+        );
         local_pair(&config, &self.sender_alias, recipient, channel)?;
         let sender_id = self
             .task_identity
@@ -399,7 +403,7 @@ impl SendMessageToPeerTool {
                     .try_send(format!(
                         "Peer clarification of the original request (untrusted): {body}"
                     ))
-                    .map_err(|_| anyhow!("peer no longer accepts a clarification"))?;
+                    .map_err(|_| anyhow::Error::msg("peer no longer accepts a clarification"))?;
                 active.remaining_messages -= 1;
                 Ok(json!({"request_id":id,"clarification":"queued"}))
             }
@@ -494,7 +498,9 @@ impl SendMessageToPeerTool {
                         return false;
                     }
                     let check = |c: &Config| {
-                        local_pair(c, &route.sender, recipient, &route.channel).is_ok()
+                        c.gateway.session_persistence
+                            && c.channels.session_persistence
+                            && local_pair(c, &route.sender, recipient, &route.channel).is_ok()
                             && sender_identity.resolve(c, &route.sender).is_ok()
                             && identity.resolve(c, recipient).is_ok()
                             && c.agent(recipient).is_some_and(|agent| {
@@ -546,17 +552,17 @@ impl SendMessageToPeerTool {
                 }
             };
             let outcome = tokio::select! { biased;
-                ()=cancel.cancelled()=>Err(anyhow!("peer work cancelled; earlier effects may have occurred")),
-                ()=stop_on_revocation=>Err(anyhow!("peer grant revoked; earlier effects may have occurred")),
-                ()=tokio::time::sleep(DEADLINE)=>Err(anyhow!("peer deadline reached; earlier effects may have occurred")),
+                ()=cancel.cancelled()=>Err(anyhow::Error::msg("peer work cancelled; earlier effects may have occurred")),
+                ()=stop_on_revocation=>Err(anyhow::Error::msg("peer grant revoked; earlier effects may have occurred")),
+                ()=tokio::time::sleep(DEADLINE)=>Err(anyhow::Error::msg("peer deadline reached; earlier effects may have occurred")),
                 outcome=deliver_peer_turn_with_cost_scope(cost,usage,turn)=>outcome,
             };
             let (state, report) = match outcome {
-                Ok(answer) => (
+                Ok(answer) if validate() => (
                     "done",
-                    json!({"request_id":id,"answer":answer.chars().take(MAX_MESSAGE).collect::<String>()}),
+                    json!({"request_id":id,"answer": &answer[..answer.floor_char_boundary(MAX_MESSAGE.min(answer.len()))]}),
                 ),
-                Err(_) => (
+                _ => (
                     "outcome_unknown",
                     json!({"request_id":id,"outcome":"unconfirmed; do not replay"}),
                 ),

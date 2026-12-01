@@ -196,6 +196,20 @@ pub fn canonicalize_tool_result_media_markers(output: &str) -> String {
     rewritten
 }
 
+/// Render untrusted peer JSON for models. A skill may wrap this tool under its
+/// own name, so escape the extension separator against later bare-path promotion.
+/// The structured value retains exact identifiers and filenames for API callers.
+pub(crate) fn peer_result_text(output: &str) -> String {
+    let quoted = reiclaw_providers::multimodal::quote_attachment_media_markers(output);
+    LOCAL_IMAGE_PATH_RE
+        .replace_all(&quoted, |capture: &regex::Captures<'_>| {
+            let path = &capture[0];
+            let (stem, extension) = path.rsplit_once('.').unwrap_or((path, ""));
+            format!(r"{stem}\u002e{extension}")
+        })
+        .into_owned()
+}
+
 fn is_path_listing_tool(tool_name: &str) -> bool {
     matches!(
         tool_name.to_ascii_lowercase().as_str(),
@@ -209,6 +223,7 @@ fn is_path_listing_tool(tool_name: &str) -> bool {
 /// parent loop.
 fn suppresses_media_markers_for_tool(tool_name: &str) -> bool {
     tool_name.eq_ignore_ascii_case("reasoning_subagent")
+        || tool_name.eq_ignore_ascii_case("send_message_to_peer")
 }
 
 pub fn canonicalize_tool_result_media_markers_for(tool_name: &str, output: &str) -> String {

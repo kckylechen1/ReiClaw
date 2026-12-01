@@ -32,7 +32,8 @@ transport. Local peers have the following operations.
 
 For example, add `accept_peer_work_from = ["researcher"]` under
 `[agents.summariser]` to admit work requests from `researcher` on their shared
-channels. The default list is empty. A scoped run uses the recipient's
+channels. The default list is empty. Local peer conversations require gateway and channel
+session persistence. A scoped run uses the recipient's
 provider, cost account, policies and time budget. Tools default to empty.
 The optional `tools = ["task_list"]` requests the recipient's own task list,
 subject to its existing permissions. A run can consume up to four tool rounds
