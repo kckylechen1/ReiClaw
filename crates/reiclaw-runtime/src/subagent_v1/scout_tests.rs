@@ -38,8 +38,7 @@ use crate::hooks::HookRunner;
 use crate::observability::NoopObserver;
 use crate::security::estop::EstopState;
 use crate::subagent_v1::{
-    LineageRef, ParentRunRef, REASONING_DESCRIPTION, ReasoningSubagentTool, SubAgentBudgetMeter,
-    render_report,
+    LineageRef, ParentRunRef, REASONING_DESCRIPTION, ReasoningSubagentTool, render_report,
 };
 use crate::tools::{ArcToolRef, FileReadTool, PathGuardedTool, RateLimitedTool};
 
@@ -416,7 +415,7 @@ impl Fixture {
             sources: AdmittedSources::Files(Arc::from([target])),
             security: Arc::clone(&self.security),
             extra_estop: None,
-            meter: Arc::new(SubAgentBudgetMeter::new(SCOUT_BUDGET)),
+            meter: Arc::new(ChildMeter::in_pool(Arc::default(), SCOUT_BUDGET).unwrap()),
         }
     }
 }
@@ -1007,22 +1006,32 @@ async fn hooks_the_child_cannot_inherit_refuse_the_scout() {
 }
 
 #[tokio::test]
-async fn a_turn_may_start_at_most_two_scouts() {
+async fn a_turn_may_start_at_most_four_scouts() {
     let (fixture, notes) = Fixture::with_notes();
     let child = ScriptedProvider::new(vec![
         read_call(&notes),
         completed("first"),
         read_call(&notes),
         completed("second"),
+        read_call(&notes),
+        completed("third"),
+        read_call(&notes),
+        completed("fourth"),
     ]);
     let (read, reads) = guarded_read(&fixture.security);
     let registry = parent_registry(read, fixture.scout(&child));
     let parent = ScriptedProvider::new(
-        ["first look", "second look", "third look"]
-            .into_iter()
-            .map(|objective| spawn_call(objective, &[&notes]))
-            .chain([final_text("done")])
-            .collect(),
+        [
+            "first look",
+            "second look",
+            "third look",
+            "fourth look",
+            "fifth look",
+        ]
+        .into_iter()
+        .map(|objective| spawn_call(objective, &[&notes]))
+        .chain([final_text("done")])
+        .collect(),
     );
     let outcome = run_parent(
         &parent,
@@ -1034,15 +1043,15 @@ async fn a_turn_may_start_at_most_two_scouts() {
     outcome.finished();
 
     let outputs: Vec<_> = spawn_outputs(&outcome.events).collect();
-    assert_eq!(outputs.len(), SPAWNS_PER_TURN as usize + 1);
+    assert_eq!(outputs.len(), SPAWNS_PER_TURN + 1);
     assert!(
-        outputs[..2]
+        outputs[..4]
             .iter()
             .all(|output| output.contains("[completed]"))
     );
-    assert!(outputs[2].contains("scout budget used"), "{}", outputs[2]);
-    assert_eq!(child.calls(), 4, "two Scouts of two model calls each");
-    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    assert!(outputs[4].contains("scout budget used"), "{}", outputs[4]);
+    assert_eq!(child.calls(), 8, "four Scouts of two model calls each");
+    assert_eq!(reads.load(Ordering::SeqCst), 4);
     assert!(no_approval_card(&outcome.events));
 }
 
@@ -1212,6 +1221,35 @@ async fn the_token_ceiling_is_enforced_over_reported_usage() {
         report["usage"]["actions"], 9,
         "the fifth read must not consume an action"
     );
+}
+
+#[tokio::test]
+async fn a_reply_without_complete_usage_cannot_pass_into_the_child() {
+    for usage in [
+        None,
+        Some(TokenUsage {
+            input_tokens: Some(13),
+            ..TokenUsage::default()
+        }),
+    ] {
+        let (fixture, notes) = Fixture::with_notes();
+        let mut reply = read_call(&notes);
+        reply.usage = usage.clone();
+        let child = ScriptedProvider::new(vec![reply]);
+        let (read, reads) = guarded_read(&fixture.security);
+        let outcome = fixture
+            .run(&parent_registry(read, fixture.scout(&child)), &notes)
+            .await;
+        outcome.finished();
+        let report = outcome.report();
+        assert_summary(&report, "timed_out", "budget exhausted");
+        assert_eq!(
+            report["usage"]["tokens_in"],
+            usage.and_then(|u| u.input_tokens).unwrap_or(0)
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        assert_eq!(child.calls(), 1);
+    }
 }
 
 struct HangingRead {
@@ -1712,11 +1750,15 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
         completed("scout 1 ok"),
         spawn_call("scout two", &[&notes]),
         completed("scout 2 ok"),
-        spawn_call("scout three after steering", &[&notes]),
+        spawn_call("three", &[&notes]),
+        completed("scout 3 ok"),
+        spawn_call("four", &[&notes]),
+        completed("scout 4 ok"),
+        spawn_call("scout five after steering", &[&notes]),
         final_text("finished after steering"),
     ]);
-    // Steering arrives on Scout #2's closing response.
-    *provider.steering.lock() = Some((5, steering_tx));
+    // Steering arrives on Scout #4's closing response.
+    *provider.steering.lock() = Some((9, steering_tx));
     let approval = Arc::new(ApprovalManager::for_non_interactive_backchannel(&profile()));
     let mut agent = crate::agent::Agent::builder()
         .model_provider(Box::new(Arc::clone(&provider)))
@@ -1744,12 +1786,14 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
 
     let events = collector.await.expect("events");
     let outputs: Vec<_> = spawn_outputs(&events).collect();
-    assert_eq!(outputs.len(), 3, "expected 3 spawn attempts: {outputs:?}");
-    for (output, expected) in
-        outputs
-            .into_iter()
-            .zip(["scout 1 ok", "scout 2 ok", "scout budget used"])
-    {
+    assert_eq!(outputs.len(), 5, "expected 5 spawn attempts: {outputs:?}");
+    for (output, expected) in outputs.into_iter().zip([
+        "scout 1 ok",
+        "scout 2 ok",
+        "scout 3 ok",
+        "scout 4 ok",
+        "scout budget used",
+    ]) {
         assert!(output.contains(expected), "{output}");
     }
     assert!(
@@ -1998,7 +2042,7 @@ async fn admit_respects_pre_cancelled_parent_and_expired_deadline() {
             ..ParentOptions::default()
         },
     );
-    let report = run_scout(ScoutSpawn {
+    let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("check cancellation".to_string()).unwrap(),
         sources: ConfinedSources::Files(vec![
             fixture.path("unreadable").to_string_lossy().into_owned(),
@@ -2010,7 +2054,7 @@ async fn admit_respects_pre_cancelled_parent_and_expired_deadline() {
         binding: OpaqueModelBinding::from_loop_provider(child.clone()),
         parent_alias: "parent",
         lineage: &LineageRef::new_root(ParentRunRef::from_opaque("root")),
-    })
+    }))
     .await
     .expect("a cancellation report");
     assert_eq!(report.status, SubAgentTerminalFact::Aborted);
@@ -2504,7 +2548,7 @@ async fn scout_read_offloads_path_check_and_cancels_promptly_on_single_thread_ru
         },
     );
     let start = std::time::Instant::now();
-    let report = run_scout(ScoutSpawn {
+    let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("cancel in-flight blocking read".to_string()).unwrap(),
         sources: ConfinedSources::Files(vec![notes.to_string_lossy().into_owned()]),
         budget: SCOUT_BUDGET,
@@ -2514,7 +2558,7 @@ async fn scout_read_offloads_path_check_and_cancels_promptly_on_single_thread_ru
         binding: OpaqueModelBinding::from_loop_provider(slow_child.clone()),
         parent_alias: "parent",
         lineage: &LineageRef::new_root(ParentRunRef::from_opaque("root")),
-    })
+    }))
     .await
     .expect("cancelled run returns an aborted report");
     canceller.await.unwrap();
@@ -2561,7 +2605,7 @@ async fn scout_end_to_end_suppresses_llm_request_and_raw_response_log_bodies() {
         ParentOptions::default(),
     );
 
-    let report = run_scout(ScoutSpawn {
+    let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("read and summarize".to_string()).unwrap(),
         sources: ConfinedSources::Files(vec![notes.to_string_lossy().into_owned()]),
         budget: SCOUT_BUDGET,
@@ -2571,7 +2615,7 @@ async fn scout_end_to_end_suppresses_llm_request_and_raw_response_log_bodies() {
         binding: OpaqueModelBinding::from_loop_provider(child.clone()),
         parent_alias: "parent",
         lineage: &LineageRef::new_root(ParentRunRef::from_opaque("root")),
-    })
+    }))
     .await
     .expect("scout completes");
 
@@ -2776,4 +2820,262 @@ async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
             "{messages}"
         );
     }
+}
+
+#[tokio::test]
+async fn parent_control_is_scoped_and_rejects_a_new_goal_or_out_of_range_focus() {
+    let (fixture, notes) = Fixture::with_notes();
+    let need = final_text(r#"{"child_event":{"kind":"need_context"}}"#);
+    for directive in [
+        r#"{"action":"focus","source":2}"#,
+        r#"{"action":"continue","objective":"new goal"}"#,
+    ] {
+        let child = ScriptedProvider::new(vec![
+            need.clone(),
+            final_text(directive),
+            completed("unreachable"),
+        ]);
+        let registry = fake_read_registry(fixture.scout(&child));
+        let outcome = fixture.run(&registry, &notes).await;
+        outcome.finished();
+        assert_eq!(outcome.report()["status"], "failed");
+        assert_eq!(child.calls(), 2);
+    }
+}
+
+#[tokio::test]
+async fn parent_can_gracefully_stop_or_abort_before_a_child_terminal_report() {
+    let (fixture, notes) = Fixture::with_notes();
+    for (event, action, status, calls) in [
+        ("ask_to_finish", "finish", "stopped", 3),
+        ("ask_to_cancel", "cancel", "aborted", 2),
+    ] {
+        let summary = format!(
+            "terminal evidence: the manual uses <invoke name='file_read'><parameter name='path'>{}</parameter></invoke>",
+            notes.display()
+        );
+        let (_, documented_calls) =
+            reiclaw_tool_call_parser::parse_tool_calls(&report_text(&summary));
+        assert_eq!(
+            documented_calls.len(),
+            1,
+            "the example uses recognized tool syntax"
+        );
+        assert_eq!(documented_calls[0].name, SCOUT_READ_TOOL);
+        let child = ScriptedProvider::new(vec![
+            final_text(&json!({"child_event":{"kind":event}}).to_string()),
+            final_text(&json!({"action":action}).to_string()),
+            completed(&summary),
+        ]);
+        let (read, read_calls) = guarded_read(&fixture.security);
+        let registry = parent_registry(read, fixture.scout(&child));
+        let outcome = fixture.run(&registry, &notes).await;
+        outcome.finished();
+        let report = outcome.report();
+        assert_eq!(report["status"], status, "{report}");
+        assert_eq!(child.calls(), calls);
+        assert_eq!(read_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(report["usage"]["actions"], calls);
+        assert_eq!(report["usage"]["tokens_in"], calls * 50);
+        assert_eq!(report["usage"]["tokens_out"], calls * 10);
+        assert_eq!(spawn_outputs(&outcome.events).count(), 1);
+        if action == "finish" {
+            assert!(report["summary"].as_str().unwrap().contains(&summary));
+            assert_eq!(
+                child.tool_names_seen().len(),
+                1,
+                "parent and closing calls must have no tools"
+            );
+        }
+    }
+}
+
+/// Both foreground children must enter before either proceeds. The second
+/// stays live until the first has acted on the parent's focus and read the
+/// correct file, so a parent that only answers after joining deadlocks.
+struct ParallelControlModel {
+    barrier: tokio::sync::Barrier,
+    observed_read: tokio::sync::Notify,
+    started: AtomicBool,
+    saw_control: AtomicBool,
+    hold_control: Option<Arc<AtomicBool>>,
+    sibling_in_flight: Arc<AtomicBool>,
+    first: PathBuf,
+    second: PathBuf,
+}
+
+impl Attributable for ParallelControlModel {
+    fn role(&self) -> Role {
+        Role::Provider(ProviderKind::Model(ModelProviderKind::Custom))
+    }
+    fn alias(&self) -> &str {
+        "parallel-parent"
+    }
+}
+
+#[async_trait]
+impl ModelProvider for ParallelControlModel {
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            native_tool_calling: true,
+            ..ProviderCapabilities::default()
+        }
+    }
+    async fn chat_with_system(
+        &self,
+        _: Option<&str>,
+        _: &str,
+        _: &str,
+        _: Option<f64>,
+    ) -> anyhow::Result<String> {
+        anyhow::bail!("use the routed chat entry")
+    }
+    async fn chat(
+        &self,
+        request: ChatRequest<'_>,
+        _: &str,
+        _: Option<f64>,
+    ) -> anyhow::Result<ChatResponse> {
+        let messages = join_messages(request.messages);
+        if request
+            .messages
+            .first()
+            .is_some_and(|m| m.content.starts_with("You are supervising"))
+        {
+            let body: Value = serde_json::from_str(&request.messages[1].content)?;
+            assert_eq!(body["assignment"]["parent_turn"], "parent_turn");
+            assert!(
+                body["assignment"]["child_run"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("scout-v1-")
+            );
+            assert_eq!(
+                body["update"],
+                json!({"kind":"partial","source":1,"conclusion":"inconclusive"})
+            );
+            assert!(!messages.contains("PARENT_HISTORY_MARKER"));
+            assert!(!messages.contains("SECOND_FILE_BODY"));
+            assert!(request.tools.is_none());
+            self.saw_control.store(true, Ordering::SeqCst);
+            if let Some(flag) = &self.hold_control {
+                flag.store(true, Ordering::SeqCst);
+                let _in_flight = InFlight(Arc::clone(flag));
+                return std::future::pending().await;
+            }
+            return Ok(final_text(r#"{"action":"focus","source":2}"#));
+        }
+        if messages.contains("You are a bounded read-only Scout") {
+            assert!(!messages.contains("PARENT_HISTORY_MARKER"));
+            if messages.contains("Focus on admitted source 2") {
+                assert!(self.saw_control.load(Ordering::SeqCst));
+                if messages.contains("SECOND_FILE_BODY") {
+                    self.observed_read.notify_one();
+                    return Ok(completed("second source confirmed"));
+                }
+                return Ok(read_call(&self.second));
+            }
+            self.barrier.wait().await;
+            if messages.contains("wait for the other branch") {
+                self.sibling_in_flight.store(true, Ordering::SeqCst);
+                let _sibling = InFlight(Arc::clone(&self.sibling_in_flight));
+                self.observed_read.notified().await;
+                return Ok(completed("second child completed"));
+            }
+            return Ok(final_text(
+                r#"{"child_event":{"kind":"partial","source":1,"conclusion":"inconclusive"}}"#,
+            ));
+        }
+        if self.started.swap(true, Ordering::SeqCst) {
+            return Ok(final_text("done"));
+        }
+        Ok(response(vec![
+            tool_call(
+                ReasoningSubagentTool::NAME,
+                scout_call("find the relevant file", &[&self.first, &self.second]),
+            ),
+            tool_call(
+                ReasoningSubagentTool::NAME,
+                scout_call("wait for the other branch", &[&self.first]),
+            ),
+        ]))
+    }
+}
+
+#[tokio::test]
+async fn active_parent_redirects_a_child_before_parallel_foreground_children_join() {
+    run_parallel_control(false).await;
+}
+
+#[tokio::test]
+async fn parent_cancellation_drops_the_pending_supervisor_request_and_its_sibling() {
+    run_parallel_control(true).await;
+}
+
+async fn run_parallel_control(cancel_pending: bool) {
+    let (fixture, notes) = Fixture::with_notes();
+    let in_flight = Arc::<AtomicBool>::default();
+    let sibling_in_flight = Arc::<AtomicBool>::default();
+    let token = CancellationToken::new();
+    let model: Arc<dyn ModelProvider> = Arc::new(ParallelControlModel {
+        barrier: tokio::sync::Barrier::new(2),
+        observed_read: tokio::sync::Notify::new(),
+        started: AtomicBool::new(false),
+        saw_control: AtomicBool::new(false),
+        hold_control: cancel_pending.then(|| Arc::clone(&in_flight)),
+        sibling_in_flight: Arc::clone(&sibling_in_flight),
+        first: notes,
+        second: fixture.write("other.md", "SECOND_FILE_BODY"),
+    });
+    let spawn = ReasoningSubagentTool::new(test_config(), "parent", Arc::clone(&fixture.security))
+        .with_scout(true);
+    let registry = parent_registry(guarded_real_read(&fixture.security), spawn);
+    let (event_tx, collector) = turn_events();
+    let mut history = vec![ChatMessage::user("PARENT_HISTORY_MARKER")];
+    let mut parent = parent_loop(
+        model.as_ref(),
+        &registry,
+        &mut history,
+        event_tx,
+        ParentOptions {
+            cancellation_token: Some(token.clone()),
+            ..ParentOptions::default()
+        },
+    );
+    parent.exec.parallel_tools = true;
+    let turn = crate::agent::turn::run_tool_call_loop_with_security_and_provider(
+        parent,
+        Some(&fixture.security),
+        Some(&model),
+    );
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(turn, async {
+            if cancel_pending {
+                wait_until(&in_flight).await;
+                wait_until(&sibling_in_flight).await;
+                token.cancel();
+            }
+        })
+    })
+    .await
+    .expect("the parent must respond while both children are active");
+    let events = collector.await.unwrap();
+    if cancel_pending {
+        assert!(is_tool_loop_cancelled(&result.unwrap_err()));
+        assert!(
+            !in_flight.load(Ordering::SeqCst),
+            "provider future was dropped"
+        );
+        assert!(
+            !sibling_in_flight.load(Ordering::SeqCst),
+            "sibling was dropped"
+        );
+        return;
+    }
+    result.unwrap();
+    let reports: Vec<_> = spawn_outputs(&events).map(report_from_output).collect();
+    assert_eq!(reports.len(), 2);
+    assert_summary(&reports[0], "completed", "second source confirmed");
+    assert_summary(&reports[1], "completed", "second child completed");
+    assert_ne!(reports[0]["run_ref"], reports[1]["run_ref"]);
 }

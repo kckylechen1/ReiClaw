@@ -150,7 +150,10 @@ pub(crate) async fn finish_after_max_iterations(
             history.pop();
             anyhow::bail!("Final summary LLM call timed out after {step_secs}s (step_timeout_secs)")
         }
-        SummaryCall::Done(Err(e)) if super::provider_call::is_estop_aborted(&e) => {
+        SummaryCall::Done(Err(e))
+            if super::provider_call::is_estop_aborted(&e)
+                || e.is::<reiclaw_providers::reliable::ChatBudgetExhausted>() =>
+        {
             history.pop();
             return Err(e);
         }

@@ -41,12 +41,14 @@ use reiclaw_api::subagent_v1::{
 use reiclaw_api::tool::{Tool, ToolOutput, ToolResult};
 use reiclaw_config::schema::Config;
 
+mod control;
 mod parent_turn;
+mod pool_budget;
 mod scout;
 
 pub(crate) use parent_turn::{ParentTurnGrant, parent_turn_grant, scope_parent_turn_grant};
-use scout::{MAX_SOURCES, SPAWNS_PER_TURN, ScoutSpawn};
-pub(crate) use scout::{scope_scout_turn, scope_scout_turn_with};
+pub(crate) use pool_budget::{scope_scout_turn, scope_scout_turn_with};
+use scout::{MAX_SOURCES, ScoutSpawn};
 
 // ─────────────────────────────────────────────────────────────────────────
 // Advisor per-turn budget (#405)
@@ -1488,13 +1490,6 @@ impl ReasoningSubagentTool {
             Ok(binding) => binding,
             Err(reason) => return refused(format!("{label} refused: {reason}")),
         };
-        if !scout::try_reserve_scout_spawn() {
-            return refused(format!(
-                "{label} budget used — this turn already started {} read-only children, the per-turn \
-                 limit; read the files yourself or continue with what you have",
-                SPAWNS_PER_TURN
-            ));
-        }
         let lineage = self.effective_lineage();
         #[cfg(test)]
         let budget = self.scout_budget_override.unwrap_or(scout::SCOUT_BUDGET);
