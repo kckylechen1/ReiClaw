@@ -89,9 +89,31 @@ async fn two_agents_on_one_install_have_isolated_memory() {
     );
 }
 
+async fn deliver_from_alpha(
+    tool: &reiclaw_runtime::tools::SendMessageToPeerTool,
+    args: serde_json::Value,
+) -> reiclaw_api::tool::ToolResult {
+    use reiclaw_api::delegation_request::{
+        DELEGATION_ORIGIN_CONTEXT, DelegationOrigin, DelegationOriginScope,
+    };
+    use reiclaw_api::tool::Tool;
+
+    DELEGATION_ORIGIN_CONTEXT
+        .scope(
+            std::sync::Arc::new(|alias| {
+                (alias == "alpha").then(|| DelegationOrigin {
+                    session_key: "gw_alpha_source".into(),
+                    scope: DelegationOriginScope::SourceOnly,
+                })
+            }),
+            tool.execute(args),
+        )
+        .await
+        .expect("execute returns Ok with a structured result")
+}
+
 #[tokio::test]
 async fn peer_group_routes_messages_only_within_resolved_peer_set() {
-    use reiclaw_api::tool::Tool;
     use reiclaw_config::multi_agent::{AgentAlias, PeerGroupConfig, PeerUsername};
     use reiclaw_config::providers::ChannelRef;
     use reiclaw_config::schema::{AliasedAgentConfig, Config, RiskProfileConfig};
@@ -100,7 +122,12 @@ async fn peer_group_routes_messages_only_within_resolved_peer_set() {
     use serde_json::json;
     use std::sync::Arc;
 
-    let mut cfg = Config::default();
+    let tmp = TempDir::new().unwrap();
+    let mut cfg = Config {
+        data_dir: tmp.path().to_path_buf(),
+        config_path: tmp.path().join("config.toml"),
+        ..Default::default()
+    };
     cfg.risk_profiles
         .insert("research-floor".into(), RiskProfileConfig::default());
     for alias in ["alpha", "beta", "gamma"] {
@@ -147,14 +174,15 @@ async fn peer_group_routes_messages_only_within_resolved_peer_set() {
     let cfg = Arc::new(cfg);
     let tool = SendMessageToPeerTool::new(cfg.clone(), "alpha");
 
-    let to_gamma = tool
-        .execute(json!({
+    let to_gamma = deliver_from_alpha(
+        &tool,
+        json!({
             "channel": "telegram.prod",
             "target": "gamma",
             "message": "hi"
-        }))
-        .await
-        .expect("execute returns Ok with structured failure");
+        }),
+    )
+    .await;
     assert!(!to_gamma.success, "send to non-peer must be rejected");
     assert!(
         to_gamma
@@ -166,14 +194,15 @@ async fn peer_group_routes_messages_only_within_resolved_peer_set() {
         to_gamma.error
     );
 
-    let to_beta = tool
-        .execute(json!({
+    let to_beta = deliver_from_alpha(
+        &tool,
+        json!({
             "channel": "telegram.prod",
             "target": "beta",
             "message": "hi"
-        }))
-        .await
-        .expect("execute returns Ok");
+        }),
+    )
+    .await;
     assert!(
         to_beta.success,
         "in-process peer delivery must return success without blocking the sender, got: {to_beta:?}"
@@ -187,7 +216,6 @@ async fn peer_group_routes_messages_only_within_resolved_peer_set() {
 
 #[tokio::test]
 async fn peer_group_dotted_channel_refs_remain_alias_scoped_for_dispatch() {
-    use reiclaw_api::tool::Tool;
     use reiclaw_config::multi_agent::{AgentAlias, PeerGroupConfig};
     use reiclaw_config::providers::ChannelRef;
     use reiclaw_config::schema::{AliasedAgentConfig, Config, RiskProfileConfig};
@@ -196,7 +224,12 @@ async fn peer_group_dotted_channel_refs_remain_alias_scoped_for_dispatch() {
     use serde_json::json;
     use std::sync::Arc;
 
-    let mut cfg = Config::default();
+    let tmp = TempDir::new().unwrap();
+    let mut cfg = Config {
+        data_dir: tmp.path().to_path_buf(),
+        config_path: tmp.path().join("config.toml"),
+        ..Default::default()
+    };
     cfg.risk_profiles
         .insert("research-floor".into(), RiskProfileConfig::default());
     for alias in ["alpha", "beta"] {
@@ -228,27 +261,29 @@ async fn peer_group_dotted_channel_refs_remain_alias_scoped_for_dispatch() {
 
     let cfg = Arc::new(cfg);
     let tool = SendMessageToPeerTool::new(cfg, "alpha");
-    let prod = tool
-        .execute(json!({
+    let prod = deliver_from_alpha(
+        &tool,
+        json!({
             "channel": "telegram.prod",
             "target": "beta",
             "message": "hi"
-        }))
-        .await
-        .expect("execute returns Ok");
+        }),
+    )
+    .await;
     assert!(
         prod.success,
         "exact alias dispatch should succeed: {prod:?}"
     );
 
-    let dev = tool
-        .execute(json!({
+    let dev = deliver_from_alpha(
+        &tool,
+        json!({
             "channel": "telegram.dev",
             "target": "beta",
             "message": "hi"
-        }))
-        .await
-        .expect("execute returns Ok with structured failure");
+        }),
+    )
+    .await;
     assert!(
         !dev.success,
         "sibling alias dispatch must not inherit telegram.prod peers"

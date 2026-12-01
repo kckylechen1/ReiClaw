@@ -130,7 +130,7 @@ fn local_pair(config: &Config, sender: &str, recipient: &str, channel: &str) -> 
     };
     ensure!(
         admits(channel) || kind.is_some_and(admits),
-        "target is not a configured agent peer on this channel"
+        "target is outside the resolved peer set for this channel"
     );
     for alias in [sender, recipient] {
         ensure!(
@@ -351,7 +351,9 @@ impl SendMessageToPeerTool {
         ensure!(body.len() <= MAX_MESSAGE, "peer message exceeds 4096 bytes");
         if input.operation == Operation::Deliver {
             db.admit_peer_input(&route.source, None, body)?;
-            return Ok(json!({"delivery":"recorded","conversation":thread}));
+            return Ok(
+                json!({"delivery":"recorded","transport":"in-process","conversation":thread}),
+            );
         }
         ensure!(
             config.agent(recipient).is_some_and(|a| a
