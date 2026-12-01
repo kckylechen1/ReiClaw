@@ -70,6 +70,21 @@ pub struct EpisodeRecord {
     pub source_kind: EpisodeSourceKind,
 }
 
+/// Only runtime-produced complete batches may advance automatic Episode
+/// coverage. Old records remain readable but their unversioned watermarks may
+/// describe a truncated transcript, so they must not hide the raw suffix.
+pub fn complete_batch_episode_id(session_key: &str, watermark: i64) -> String {
+    format!("ep_complete_v1_{session_key}_{watermark}")
+}
+
+/// Returns the positive watermark only for a canonical complete-batch identity.
+pub fn complete_batch_episode_watermark(episode: &EpisodeRecord) -> Option<i64> {
+    episode.up_to_message_id.filter(|watermark| {
+        *watermark > 0
+            && episode.episode_id == complete_batch_episode_id(&episode.session_key, *watermark)
+    })
+}
+
 impl EpisodeRecord {
     /// Validate required fields, RFC 3339 timestamps, and Soul namespace isolation.
     pub fn validate(&self) -> anyhow::Result<()> {

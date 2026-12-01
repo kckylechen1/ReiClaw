@@ -913,6 +913,12 @@ pub struct AliasedAgentConfig {
     #[serde(default, skip_serializing_if = "is_false")]
     pub scout: bool,
 
+    /// Admit a session-bound Recall child for a paired operator. The child
+    /// may project archive timestamps through the parent's admitted episode reader.
+    #[tab(Providers)]
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recall: bool,
+
     // ── Resolved runtime tunables (populated by `resolved_agent_config`
     // from the runtime profile; not config-settable on the agent). ──
     #[serde(skip)]
@@ -982,6 +988,7 @@ impl Default for AliasedAgentConfig {
             advisor: None,
             advisor_max_calls_per_turn: None,
             scout: false,
+            recall: false,
             resolved: ResolvedRuntime::default(),
             workspace: crate::multi_agent::AgentWorkspaceConfig::default(),
             memory: crate::multi_agent::AgentMemoryConfig::default(),

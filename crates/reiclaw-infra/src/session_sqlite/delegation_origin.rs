@@ -174,3 +174,67 @@ impl SqliteSessionBackend {
         }))
     }
 }
+
+impl SqliteSessionBackend {
+    /// Candidate result Episodes, strictly from this still-authorized source.
+    /// Local request identities are used to look up canonical Episode rows;
+    /// never expose these arbitrary strings as child-visible evidence.
+    pub fn recall_archived_requests(
+        &self,
+        alias: &str,
+        origin: &DelegationOrigin,
+        limit: u8,
+    ) -> Result<Vec<String>> {
+        ensure!(
+            matches!(origin.scope, DelegationOriginScope::SessionFacts { .. }),
+            "no session fact grant"
+        );
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT d.request_id FROM session_delegations d
+             JOIN session_metadata s ON s.session_key = json_extract(d.origin_context, '$.session_key')
+             WHERE json_extract(d.origin_context, '$.session_key') = ?1 AND d.agent_alias = ?2
+               AND s.agent_alias = d.agent_alias AND d.origin_context = ?3 AND d.origin_revoked = 0
+               AND d.dispatch_id IS NOT NULL AND d.route_digest IS NOT NULL
+               AND d.terminal_digest = 'stored'
+             ORDER BY d.rowid DESC LIMIT ?4",
+        )?;
+        Ok(stmt
+            .query_map(
+                params![
+                    origin.session_key,
+                    alias,
+                    serde_json::to_string(origin)?,
+                    limit
+                ],
+                |row| row.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    /// Verify archived dialogue boundaries against the live session generation.
+    /// Project the timestamp written by the history store, never Episode prose.
+    pub fn recall_completed_windows(
+        &self,
+        alias: &str,
+        session_key: &str,
+        watermarks: &[i64],
+    ) -> Result<Vec<jiff::Timestamp>> {
+        use rusqlite::OptionalExtension;
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT r.created_at FROM sessions r
+             JOIN session_metadata s ON s.session_key = r.session_key
+             WHERE r.id = ?1 AND r.session_key = ?2 AND s.agent_alias = ?3 AND r.role = 'assistant'",
+        )?;
+        let mut times = Vec::new();
+        for id in watermarks {
+            let timestamp: Option<String> = stmt
+                .query_row(params![id, session_key, alias], |row| row.get(0))
+                .optional()?;
+            if let Some(timestamp) = timestamp {
+                times.push(reiclaw_api::time::parse_rfc3339(&timestamp)?);
+            }
+        }
+        Ok(times)
+    }
+}

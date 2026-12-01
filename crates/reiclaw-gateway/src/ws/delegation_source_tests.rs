@@ -403,3 +403,24 @@ async fn real_tool_loop_denies_inherited_delegation_origin_in_nested_and_schedul
         }
     }
 }
+
+#[tokio::test]
+async fn recall_child_rechecks_real_operator_grant_without_inheriting_ambient_memory() {
+    use reiclaw_tools::episode_read::recall::RecallScope;
+    let mut fixture = OriginFixture::new();
+    fixture.scope.session_id = "source.a".into();
+    fixture.scope.session_key = "gw_source.a".into();
+
+    reiclaw_api::TOOL_LOOP_SESSION_KEY.scope(Some("gw_source.a".into()), async {
+        let scope = reiclaw_api::TOOL_LOOP_MEMORY_SESSIONS.scope(vec!["source_a".into()],
+            reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.scope(MemoryReadPolicy::SessionScoped,
+                DELEGATION_ORIGIN_CONTEXT.scope(fixture.resolver(true), async { RecallScope::from_parent("web").unwrap() }))).await;
+        reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.scope(MemoryReadPolicy::Disabled, async {
+            assert!(scope.is_current());
+            assert_eq!(reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.with(|p| *p), MemoryReadPolicy::Disabled);
+            reiclaw_api::TOOL_LOOP_SESSION_KEY.scope(Some("gw_source_a".into()),async { assert!(!scope.is_current()) }).await;
+            assert!(fixture.state.pairing.revoke_token(TOKEN));
+            assert!(!scope.is_current());
+        }).await;
+    }).await;
+}

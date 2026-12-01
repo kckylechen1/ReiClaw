@@ -69,10 +69,31 @@ const MAX_ID_CHARS: usize = 64;
 const MAX_REF_CHARS: usize = 256;
 const MAX_REPORT_BYTES: usize = 32 * 1024;
 
-pub(crate) struct ScoutSpawn<'a> {
+pub(super) enum ConfinedSources {
+    Files(Vec<String>),
+    Archive(reiclaw_tools::episode_read::recall::RecallScope),
+}
+
+impl ConfinedSources {
+    fn mode(&self) -> &'static str {
+        match self {
+            Self::Files(_) => "scout",
+            Self::Archive(_) => "recall",
+        }
+    }
+
+    fn tool(&self) -> &'static str {
+        match self {
+            Self::Files(_) => SCOUT_READ_TOOL,
+            Self::Archive(_) => "episode_read",
+        }
+    }
+}
+
+pub(super) struct ScoutSpawn<'a> {
     pub objective: ObjectiveV1,
     /// The files the caller designated, as written in the call.
-    pub sources: Vec<String>,
+    pub sources: ConfinedSources,
     /// The ceilings of this run; the spawn tool passes [`SCOUT_BUDGET`].
     pub budget: SubAgentBudgetV1,
     pub grant: Arc<ParentTurnGrant>,
@@ -333,38 +354,41 @@ fn designate_source(
 }
 
 fn admit_read(spawn: &ScoutSpawn<'_>) -> Result<Arc<dyn Tool>, String> {
-    let name = SCOUT_READ_TOOL;
+    let name = spawn.sources.tool();
     let tool = spawn
         .grant
         .tool(name)
-        .ok_or_else(|| "the parent turn does not admit a file_read tool".to_string())?;
+        .ok_or_else(|| format!("the parent turn does not admit a {name} tool"))?;
     if tool.operation() != Some(ToolOperation::Read) {
-        return Err("the parent's file_read is not a trusted read".into());
+        return Err(format!("the parent's {name} is not a trusted read"));
     }
     if !spawn.security.is_tool_allowed(name) {
-        return Err("the parent's policy does not admit file_read".into());
+        return Err(format!("the parent's policy does not admit {name}"));
     }
     if !is_explicitly_approval_free(&spawn.security, name) {
-        return Err(
-            "file_read is not explicitly approval-free: list it in the profile's auto_approve \
-             and not in always_ask"
-                .into(),
-        );
+        return Err(format!(
+            "{name} is not explicitly approval-free: list it in the profile's auto_approve and not in always_ask"
+        ));
     }
     if spawn.grant.approval_requirement(name) != Some(ApprovalRequirement::Approved) {
-        return Err(
-            "the parent's approval policy does not auto-approve file_read this turn".into(),
-        );
+        return Err(format!(
+            "the parent's approval policy does not auto-approve {name} this turn"
+        ));
     }
-    if spawn.sources.is_empty() {
+    if matches!(&spawn.sources, ConfinedSources::Files(files) if files.is_empty()) {
         return Err("no sources designated".into());
     }
     Ok(tool)
 }
 
+enum AdmittedSources {
+    Files(Arc<[PinnedFileTarget]>),
+    Archive(reiclaw_tools::episode_read::recall::RecallScope),
+}
+
 struct ScoutReadTool {
     inner: Arc<dyn Tool>,
-    sources: Arc<[PinnedFileTarget]>,
+    sources: AdmittedSources,
     security: Arc<SecurityPolicy>,
     extra_estop: Option<Arc<EstopHandle>>,
     meter: Arc<SubAgentBudgetMeter>,
@@ -391,22 +415,46 @@ impl Tool for ScoutReadTool {
     }
 
     fn description(&self) -> &str {
-        self.inner.description()
+        match &self.sources {
+            AdmittedSources::Files(_) => self.inner.description(),
+            AdmittedSources::Archive(_) => {
+                "Find archived dialogue boundaries and delegated result times for this session. Responses contain structured timestamps only. Up to eight recent source records of each kind are examined."
+            }
+        }
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
-        self.inner.parameters_schema()
+        match &self.sources {
+            AdmittedSources::Files(_) => self.inner.parameters_schema(),
+            AdmittedSources::Archive(_) => serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "since": {"type": "string", "description": "Inclusive RFC 3339 start."},
+                    "until": {"type": "string", "description": "Inclusive RFC 3339 end."}
+                },
+                "additionalProperties": false
+            }),
+        }
     }
 
     fn output_schema(&self) -> Option<serde_json::Value> {
-        self.inner.output_schema()
+        match &self.sources {
+            AdmittedSources::Files(_) => self.inner.output_schema(),
+            AdmittedSources::Archive(_) => None,
+        }
     }
 
     fn param_domains(&self) -> Vec<(&'static str, reiclaw_api::tool::OptionDomain)> {
-        self.inner.param_domains()
+        match &self.sources {
+            AdmittedSources::Files(_) => self.inner.param_domains(),
+            AdmittedSources::Archive(_) => Vec::new(),
+        }
     }
 
     fn spec(&self) -> reiclaw_api::tool::ToolSpec {
+        if matches!(self.sources, AdmittedSources::Archive(_)) {
+            return ToolSpec::new(self.name(), self.description(), self.parameters_schema());
+        }
         let mut spec = self.inner.spec();
         spec.description = format!(
             "{} Scout restriction: only the designated source files may be read.",
@@ -438,35 +486,38 @@ impl Tool for ScoutReadTool {
                 "{name} is no longer explicitly approval-free"
             )));
         }
-        let Some(requested) = args
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-        else {
-            return Ok(refusal("missing path"));
-        };
-        let security = Arc::clone(&self.security);
-        let sources = Arc::clone(&self.sources);
-        let verified = tokio::task::spawn_blocking(move || {
-            let undesignated = || format!("{requested:?} is not a designated source file");
-            let canonical = std::fs::canonicalize(security.resolve_tool_path(&requested))
-                .map_err(|_| undesignated())?;
-            let target = sources
-                .iter()
-                .find(|entry| entry.canonical == canonical)
-                .ok_or_else(undesignated)?;
-            let (_, meta) = open_source(&canonical, &requested)?;
-            if !target.matches_inode(&meta) {
-                return Err(format!("{requested:?} changed after admission"));
+        if let AdmittedSources::Files(sources) = &self.sources {
+            let Some(requested) = args
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+            else {
+                return Ok(refusal("missing path"));
+            };
+            let security = Arc::clone(&self.security);
+            let sources = Arc::clone(sources);
+            let verified = tokio::task::spawn_blocking(move || {
+                let undesignated = || format!("{requested:?} is not a designated source file");
+                let canonical = std::fs::canonicalize(security.resolve_tool_path(&requested))
+                    .map_err(|_| undesignated())?;
+                let target = sources
+                    .iter()
+                    .find(|entry| entry.canonical == canonical)
+                    .ok_or_else(undesignated)?;
+                let (_, meta) = open_source(&canonical, &requested)?;
+                if !target.matches_inode(&meta) {
+                    return Err(format!("{requested:?} changed after admission"));
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|error| {
+                anyhow::Error::msg(format!("source verification join failed: {error}"))
+            })?;
+            if let Err(reason) = verified {
+                return Ok(refusal(reason));
             }
-            Ok(())
-        })
-        .await
-        .map_err(|error| anyhow::Error::msg(format!("source verification join failed: {error}")))?;
-        if let Err(reason) = verified {
-            return Ok(refusal(reason));
         }
-
         if self.meter.time_exhausted() {
             return Ok(refusal("time budget exhausted"));
         }
@@ -479,11 +530,19 @@ impl Tool for ScoutReadTool {
 
         // Keep the caller's spelling for PathGuardedTool (e.g. /var on macOS).
         // FileReadTool rechecks the pin on the descriptor it actually reads.
-        match scope_scout_pinned_file_read(Arc::clone(&self.sources), self.inner.execute(args))
-            .await
-        {
-            Ok(result) => Ok(result),
-            Err(error) => Ok(refusal(format!("{name} failed: {error}"))),
+        match &self.sources {
+            AdmittedSources::Files(files) => {
+                match scope_scout_pinned_file_read(Arc::clone(files), self.inner.execute(args))
+                    .await
+                {
+                    Ok(result) => Ok(result),
+                    Err(error) => Ok(refusal(format!("{name} failed: {error}"))),
+                }
+            }
+            AdmittedSources::Archive(scope) => match scope.read(self.inner.as_ref(), args).await {
+                Ok(result) => Ok(result),
+                Err(_) => Ok(refusal("the scoped archive projection is unavailable")),
+            },
         }
     }
 }
@@ -532,7 +591,7 @@ impl RefusalLedger {
     }
 
     /// The note appended to the report summary; empty when nothing was refused.
-    fn note(&self) -> String {
+    fn note(&self, mode: &str) -> String {
         let state = self.state.lock();
         if state.entries.is_empty() {
             return String::new();
@@ -546,7 +605,7 @@ impl RefusalLedger {
         if state.overflow_count > 0 {
             listed.push_str(&format!("; +{} more", state.overflow_count));
         }
-        format!(" [scout refused calls: {listed}]")
+        format!(" [{mode} refused calls: {listed}]")
     }
 }
 
@@ -570,10 +629,10 @@ impl Observer for RefusalLedger {
 }
 
 // Use the interactive manager: the non-interactive one can exempt shell from prompting.
-fn child_approval_manager() -> ApprovalManager {
+fn child_approval_manager(name: &str) -> ApprovalManager {
     let profile = RiskProfileConfig {
         level: AutonomyLevel::Supervised,
-        auto_approve: vec![SCOUT_READ_TOOL.to_string()],
+        auto_approve: vec![name.to_owned()],
         always_ask: Vec::new(),
         ..RiskProfileConfig::default()
     };
@@ -582,6 +641,7 @@ fn child_approval_manager() -> ApprovalManager {
 
 /// Budgeted text-only access to the parent's routed provider.
 struct ScoutModelProvider {
+    recall_scope: Option<reiclaw_tools::episode_read::recall::RecallScope>,
     inner: Arc<dyn ModelProvider>,
     provider_name: String,
     extra_estop: Option<Arc<EstopHandle>>,
@@ -604,6 +664,20 @@ impl ScoutModelProvider {
     ) -> anyhow::Result<ChatResponse> {
         let dispatch = ProviderDispatch::from_ref(self.inner.as_ref());
         let chat = dispatch.chat(request, model, temperature);
+        let network_guard = guard;
+        let dispatch_network_guard = network_guard.clone();
+        let guard = match self.recall_scope.clone() {
+            Some(recall) => Some(Arc::new(move |host: Option<&str>| {
+                if !recall.is_current() {
+                    return Err("Recall session access expired".into());
+                }
+                if let Some(ref guard) = dispatch_network_guard {
+                    guard(host)?;
+                }
+                Ok(())
+            }) as reiclaw_api::EstopHostGuard),
+            None => network_guard.clone(),
+        };
         let Some(guard) = guard else {
             return chat.await;
         };
@@ -642,7 +716,11 @@ impl ScoutModelProvider {
                     }
                     return result;
                 }
-                () = tokio::time::sleep(std::time::Duration::from_millis(100)) => enforce()?,
+                () = tokio::time::sleep(std::time::Duration::from_millis(100)), if network_guard.is_some() => {
+                    if let Some(network) = &network_guard {
+                        network(active_host.lock().as_deref()).map_err(EstopAbortedError)?;
+                    }
+                },
             }
         }
     }
@@ -857,9 +935,9 @@ impl OpaqueModelBinding {
     }
 }
 
-fn scout_profile_ref() -> VersionedProfileRef {
+fn scout_profile_ref(mode: &str) -> VersionedProfileRef {
     let mut profile = default_reasoning_profile();
-    profile.profile_id = "default-scout-v1".to_string();
+    profile.profile_id = format!("default-{mode}-v1");
     profile.budget = SCOUT_BUDGET;
     profile.digest = profile.compute_digest();
     VersionedProfileRef {
@@ -968,10 +1046,16 @@ fn build_report(
     usage: SubAgentUsage,
     max_parent_chars: usize,
 ) -> Result<SubAgentReportV1, String> {
+    let is_recall = profile_ref.profile_id == "default-recall-v1";
     let mut report = SubAgentReportV1 {
         run_ref,
         profile_ref,
-        context_bundle_ref: "scout-designated-sources".to_string(),
+        context_bundle_ref: if is_recall {
+            "recall-session-archive"
+        } else {
+            "scout-designated-sources"
+        }
+        .to_string(),
         status,
         summary: prefix,
         findings: Vec::new(),
@@ -1003,7 +1087,7 @@ fn build_report(
             continue;
         }
         match report.summary.chars().count() {
-            0 => return Err("the parent tool-result limit cannot fit a Scout report".into()),
+            0 => return Err("the parent tool-result limit cannot fit the child report".into()),
             1 | 2 => report.summary.clear(),
             len => truncate(&mut report.summary, len / 2),
         }
@@ -1065,15 +1149,17 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
 
     // The deadline includes source admission, which can block on filesystem I/O.
     let meter = Arc::new(SubAgentBudgetMeter::new(spawn.budget));
+    let mode = spawn.sources.mode();
+    let name = spawn.sources.tool();
     let tool = admit_read(&spawn)?;
     let access = spawn
         .binding
         .scout_access()
         .map_err(|error| format!("the parent model route cannot be used for Scout: {error}"))?;
-    let run_ref = SubAgentRunRef::from_opaque(format!("scout-v1-{}", uuid::Uuid::new_v4()));
+    let run_ref = SubAgentRunRef::from_opaque(format!("{mode}-v1-{}", uuid::Uuid::new_v4()));
     let report = |end, note| {
         build_report(
-            scout_profile_ref(),
+            scout_profile_ref(mode),
             run_ref.clone(),
             end,
             note,
@@ -1089,6 +1175,10 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
     let admit_cancel = child_token.clone();
     let admit_meter = Arc::clone(&meter);
     let admit = async move {
+        let sources = match sources {
+            ConfinedSources::Archive(scope) => return Ok(AdmittedSources::Archive(scope)),
+            ConfinedSources::Files(files) => files,
+        };
         tokio::task::spawn_blocking(move || {
             let mut admitted = Vec::with_capacity(sources.len());
             for raw in &sources {
@@ -1097,7 +1187,7 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
                 }
                 admitted.push(designate_source(&config, &parent_alias, &security, raw)?);
             }
-            Ok::<Arc<[_]>, String>(admitted.into())
+            Ok::<_, String>(AdmittedSources::Files(admitted.into()))
         })
         .await
         .map_err(|error| format!("source admission failed: {error}"))?
@@ -1130,8 +1220,19 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
         })
         .cloned();
     let estop_override = parent_estop.or_else(|| tool_estop.cloned());
-    let (system_prompt, user_prompt) =
-        assemble_scout_prompt(&spawn.objective, &sources, spawn.lineage);
+    let (system_prompt, user_prompt) = match &sources {
+        AdmittedSources::Files(files) => {
+            assemble_scout_prompt(&spawn.objective, files, spawn.lineage)
+        }
+        AdmittedSources::Archive(_) => (
+            "You are a bounded Recall child. Use episode_read to answer questions about when this session's dialogue was archived or a completed or partial delegated result was archived. These bounded local observations do not establish live task status. Respond with a JSON object containing summary, findings (finding_id, statement, evidence_refs) and evidence_refs. Cite the returned timestamp. Do not invent task names, contents, outcomes or missing history.",
+            spawn.objective.as_str().to_string(),
+        ),
+    };
+    let recall_scope = match &sources {
+        AdmittedSources::Archive(scope) => Some(scope.clone()),
+        AdmittedSources::Files(_) => None,
+    };
     let tools: [Box<dyn Tool>; 1] = [Box::new(ScoutReadTool {
         inner: tool,
         sources,
@@ -1139,9 +1240,10 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
         extra_estop: extra_estop.clone(),
         meter: Arc::clone(&meter),
     })];
-    let approval = child_approval_manager();
+    let approval = child_approval_manager(name);
     let ledger = RefusalLedger::default();
     let metered = ScoutModelProvider {
+        recall_scope,
         inner: access.provider,
         provider_name: access.provider_name,
         extra_estop,
@@ -1160,8 +1262,12 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
             system_prompt,
             user_prompt: &user_prompt,
             max_iterations: MAX_TOOL_ROUNDS,
-            channel_label: "scout_subagent",
-            turn_id: format!("scout_{}", run_ref.as_str()),
+            channel_label: if mode == "recall" {
+                "recall_subagent"
+            } else {
+                "scout_subagent"
+            },
+            turn_id: format!("{mode}_{}", run_ref.as_str()),
             cancellation_token: Some(child_token),
             approval: Some(&approval),
             security: Some(&spawn.security),
@@ -1199,7 +1305,7 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
         Ok(Err(error)) => (Failed, format!("tool loop failed: {error}"), None),
         Ok(Ok(output)) => terminal_from_output(output),
     };
-    report(end, &ledger.note())
+    report(end, &ledger.note(mode))
 }
 
 #[cfg(test)]

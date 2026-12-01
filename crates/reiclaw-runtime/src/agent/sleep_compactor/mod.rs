@@ -14,6 +14,7 @@
 //! - Existing `owner_edited = true` `DailyDigest`s for a `day_key` are never
 //!   overwritten by machine runs.
 
+use reiclaw_api::sleep_records::{complete_batch_episode_id, complete_batch_episode_watermark};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -922,20 +923,6 @@ pub async fn maybe_compact_ws_turn(
 pub(super) struct TranscriptBatch<'a> {
     messages: &'a [(i64, TimestampedMessage)],
     transcript: String,
-}
-
-/// Only runtime-produced complete batches may advance automatic Episode
-/// coverage. Old records remain readable but their unversioned watermarks may
-/// describe a truncated transcript, so they must not hide the raw suffix.
-fn complete_batch_episode_id(session_key: &str, watermark: i64) -> String {
-    format!("ep_complete_v1_{session_key}_{watermark}")
-}
-
-fn complete_batch_episode_watermark(episode: &EpisodeRecord) -> Option<i64> {
-    episode.up_to_message_id.filter(|watermark| {
-        *watermark > 0
-            && episode.episode_id == complete_batch_episode_id(&episode.session_key, *watermark)
-    })
 }
 
 impl TranscriptBatch<'_> {
