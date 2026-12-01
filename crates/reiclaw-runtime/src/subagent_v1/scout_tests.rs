@@ -2777,3 +2777,205 @@ async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
         );
     }
 }
+
+#[tokio::test]
+async fn parent_control_is_scoped_and_rejects_a_new_goal_or_out_of_range_focus() {
+    let (fixture, notes) = Fixture::with_notes();
+    let need = final_text(r#"{"child_event":{"kind":"need_context"}}"#);
+    for directive in [
+        r#"{"action":"focus","source":2}"#,
+        r#"{"action":"continue","objective":"new goal"}"#,
+    ] {
+        let child = ScriptedProvider::new(vec![
+            need.clone(),
+            final_text(directive),
+            completed("unreachable"),
+        ]);
+        let registry = fake_read_registry(fixture.scout(&child));
+        let outcome = fixture.run(&registry, &notes).await;
+        outcome.finished();
+        assert_eq!(outcome.report()["status"], "failed");
+        assert_eq!(child.calls(), 2);
+    }
+}
+
+#[tokio::test]
+async fn parent_can_gracefully_stop_or_abort_before_a_child_terminal_report() {
+    let (fixture, notes) = Fixture::with_notes();
+    for (event, action, status, calls) in [
+        ("ask_to_finish", "finish", "stopped", 3),
+        ("ask_to_cancel", "cancel", "aborted", 2),
+    ] {
+        let child = ScriptedProvider::new(vec![
+            final_text(&json!({"child_event":{"kind":event}}).to_string()),
+            final_text(&json!({"action":action}).to_string()),
+            completed("terminal evidence"),
+        ]);
+        let registry = fake_read_registry(fixture.scout(&child));
+        let outcome = fixture.run(&registry, &notes).await;
+        outcome.finished();
+        let report = outcome.report();
+        assert_eq!(report["status"], status, "{report}");
+        assert_eq!(child.calls(), calls);
+        assert_eq!(spawn_outputs(&outcome.events).count(), 1);
+        if action == "finish" {
+            assert!(
+                report["summary"]
+                    .as_str()
+                    .unwrap()
+                    .contains("terminal evidence")
+            );
+            assert_eq!(
+                child.tool_names_seen().len(),
+                1,
+                "parent and closing calls must have no tools"
+            );
+        }
+    }
+}
+
+/// Both foreground children must enter before either proceeds. The second
+/// stays live until the first has acted on the parent's focus and read the
+/// correct file, so a parent that only answers after joining deadlocks.
+struct ParallelControlModel {
+    barrier: tokio::sync::Barrier,
+    observed_read: tokio::sync::Notify,
+    started: AtomicBool,
+    saw_control: AtomicBool,
+    first: PathBuf,
+    second: PathBuf,
+}
+
+impl Attributable for ParallelControlModel {
+    fn role(&self) -> Role {
+        Role::Provider(ProviderKind::Model(ModelProviderKind::Custom))
+    }
+    fn alias(&self) -> &str {
+        "parallel-parent"
+    }
+}
+
+#[async_trait]
+impl ModelProvider for ParallelControlModel {
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            native_tool_calling: true,
+            ..ProviderCapabilities::default()
+        }
+    }
+    async fn chat_with_system(
+        &self,
+        _: Option<&str>,
+        _: &str,
+        _: &str,
+        _: Option<f64>,
+    ) -> anyhow::Result<String> {
+        anyhow::bail!("use the routed chat entry")
+    }
+    async fn chat(
+        &self,
+        request: ChatRequest<'_>,
+        _: &str,
+        _: Option<f64>,
+    ) -> anyhow::Result<ChatResponse> {
+        let messages = join_messages(request.messages);
+        if request
+            .messages
+            .first()
+            .is_some_and(|m| m.content.starts_with("You are supervising"))
+        {
+            let body: Value = serde_json::from_str(&request.messages[1].content)?;
+            assert_eq!(body["assignment"]["parent_turn"], "parent_turn");
+            assert!(
+                body["assignment"]["child_run"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("scout-v1-")
+            );
+            assert_eq!(
+                body["update"],
+                json!({"kind":"partial","source":1,"conclusion":"inconclusive"})
+            );
+            assert!(!messages.contains("PARENT_HISTORY_MARKER"));
+            assert!(!messages.contains("SECOND_FILE_BODY"));
+            assert!(request.tools.is_none());
+            self.saw_control.store(true, Ordering::SeqCst);
+            return Ok(final_text(r#"{"action":"focus","source":2}"#));
+        }
+        if messages.contains("You are a bounded read-only Scout") {
+            assert!(!messages.contains("PARENT_HISTORY_MARKER"));
+            if messages.contains("Focus on admitted source 2") {
+                assert!(self.saw_control.load(Ordering::SeqCst));
+                if messages.contains("SECOND_FILE_BODY") {
+                    self.observed_read.notify_one();
+                    return Ok(completed("second source confirmed"));
+                }
+                return Ok(read_call(&self.second));
+            }
+            self.barrier.wait().await;
+            if messages.contains("wait for the other branch") {
+                self.observed_read.notified().await;
+                return Ok(completed("second child completed"));
+            }
+            return Ok(final_text(
+                r#"{"child_event":{"kind":"partial","source":1,"conclusion":"inconclusive"}}"#,
+            ));
+        }
+        if self.started.swap(true, Ordering::SeqCst) {
+            return Ok(final_text("done"));
+        }
+        Ok(response(vec![
+            tool_call(
+                ReasoningSubagentTool::NAME,
+                scout_call("find the relevant file", &[&self.first, &self.second]),
+            ),
+            tool_call(
+                ReasoningSubagentTool::NAME,
+                scout_call("wait for the other branch", &[&self.first]),
+            ),
+        ]))
+    }
+}
+
+#[tokio::test]
+async fn active_parent_redirects_a_child_before_parallel_foreground_children_join() {
+    let (fixture, notes) = Fixture::with_notes();
+    let model: Arc<dyn ModelProvider> = Arc::new(ParallelControlModel {
+        barrier: tokio::sync::Barrier::new(2),
+        observed_read: tokio::sync::Notify::new(),
+        started: AtomicBool::new(false),
+        saw_control: AtomicBool::new(false),
+        first: notes,
+        second: fixture.write("other.md", "SECOND_FILE_BODY"),
+    });
+    let spawn = ReasoningSubagentTool::new(test_config(), "parent", Arc::clone(&fixture.security))
+        .with_scout(true);
+    let registry = parent_registry(guarded_real_read(&fixture.security), spawn);
+    let (event_tx, collector) = turn_events();
+    let mut history = vec![ChatMessage::user("PARENT_HISTORY_MARKER")];
+    let mut parent = parent_loop(
+        model.as_ref(),
+        &registry,
+        &mut history,
+        event_tx,
+        ParentOptions::default(),
+    );
+    parent.exec.parallel_tools = true;
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::agent::turn::run_tool_call_loop_with_security_and_provider(
+            parent,
+            Some(&fixture.security),
+            Some(&model),
+        ),
+    )
+    .await
+    .expect("second child and parent decision must proceed before the batch joins")
+    .unwrap();
+    let events = collector.await.unwrap();
+    let reports: Vec<_> = spawn_outputs(&events).map(report_from_output).collect();
+    assert_eq!(reports.len(), 2);
+    assert_summary(&reports[0], "completed", "second source confirmed");
+    assert_summary(&reports[1], "completed", "second child completed");
+    assert_ne!(reports[0]["run_ref"], reports[1]["run_ref"]);
+}

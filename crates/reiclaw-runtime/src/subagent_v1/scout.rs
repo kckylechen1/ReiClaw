@@ -640,7 +640,10 @@ fn child_approval_manager(name: &str) -> ApprovalManager {
 }
 
 /// Budgeted text-only access to the parent's routed provider.
-struct ScoutModelProvider {
+pub(super) struct ScoutModelProvider {
+    control: super::control::ChildPort,
+    // Parent-side control choices run outside the child tool loop's estop scope.
+    parent_estop: Option<Arc<EstopHandle>>,
     recall_scope: Option<reiclaw_tools::episode_read::recall::RecallScope>,
     inner: Arc<dyn ModelProvider>,
     provider_name: String,
@@ -815,6 +818,23 @@ impl ModelProvider for ScoutModelProvider {
         model: &str,
         temperature: Option<f64>,
     ) -> anyhow::Result<ChatResponse> {
+        self.control.chat(self, request, model, temperature).await
+    }
+}
+
+impl ScoutModelProvider {
+    pub(super) fn record_intermediate_usage(&self, response: &ChatResponse, model: &str) {
+        if let Some(usage) = &response.usage {
+            crate::agent::cost::record_tool_loop_cost_usage(&self.provider_name, model, usage);
+        }
+    }
+
+    pub(super) async fn chat_once(
+        &self,
+        request: ChatRequest<'_>,
+        model: &str,
+        temperature: Option<f64>,
+    ) -> anyhow::Result<ChatResponse> {
         if let Some(ref handle) = self.extra_estop {
             enforce_handle_provider_estop(handle, self.inner.as_ref(), model)?;
         }
@@ -844,6 +864,19 @@ impl ModelProvider for ScoutModelProvider {
             .try_with(Clone::clone)
             .ok()
             .flatten();
+        let parent_guard = outer_guard;
+        let outer_guard: Option<reiclaw_api::EstopHostGuard> = match &self.parent_estop {
+            Some(parent) => {
+                let parent = Arc::clone(parent);
+                Some(Arc::new(move |host| {
+                    if let Some(guard) = &parent_guard {
+                        guard(host)?;
+                    }
+                    parent.enforce_network(host)
+                }))
+            }
+            None => parent_guard,
+        };
         let combined_guard: Option<reiclaw_api::EstopHostGuard> =
             match (outer_guard, self.extra_estop.as_ref()) {
                 (Some(outer), Some(extra)) => {
@@ -1229,6 +1262,12 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
             spawn.objective.as_str().to_string(),
         ),
     };
+    let system_prompt = format!("{system_prompt}\n{}", super::control::CHILD_GUIDE);
+    let source_count = match &sources {
+        AdmittedSources::Files(files) => files.len(),
+        AdmittedSources::Archive(_) => 2,
+    };
+    let (child_port, parent_port) = super::control::channel(source_count);
     let recall_scope = match &sources {
         AdmittedSources::Archive(scope) => Some(scope.clone()),
         AdmittedSources::Files(_) => None,
@@ -1243,39 +1282,53 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
     let approval = child_approval_manager(name);
     let ledger = RefusalLedger::default();
     let metered = ScoutModelProvider {
+        control: child_port,
+        parent_estop: estop_override.clone(),
         recall_scope,
         inner: access.provider,
         provider_name: access.provider_name,
         extra_estop,
         meter: Arc::clone(&meter),
     };
+    let child = run_confined_loop(ConfinedLoopSpec {
+        provider: &metered,
+        provider_name: &metered.provider_name,
+        model: &access.model,
+        temperature: access.temperature,
+        agent_alias: Some(run_ref.as_str()),
+        parent_agent_alias: Some(spawn.parent_alias),
+        tools: &tools,
+        system_prompt: &system_prompt,
+        user_prompt: &user_prompt,
+        max_iterations: MAX_TOOL_ROUNDS,
+        channel_label: if mode == "recall" {
+            "recall_subagent"
+        } else {
+            "scout_subagent"
+        },
+        turn_id: format!("{mode}_{}", run_ref.as_str()),
+        cancellation_token: Some(child_token.clone()),
+        approval: Some(&approval),
+        security: Some(&spawn.security),
+        estop_override,
+        suppress_tool_log_bodies: true,
+        suppress_tool_media_markers: true,
+        observer: &ledger,
+    });
     let outcome = tokio::time::timeout(
         meter.remaining_time(),
-        run_confined_loop(ConfinedLoopSpec {
-            provider: &metered,
-            provider_name: &metered.provider_name,
-            model: &access.model,
-            temperature: access.temperature,
-            agent_alias: Some(run_ref.as_str()),
-            parent_agent_alias: Some(spawn.parent_alias),
-            tools: &tools,
-            system_prompt,
-            user_prompt: &user_prompt,
-            max_iterations: MAX_TOOL_ROUNDS,
-            channel_label: if mode == "recall" {
-                "recall_subagent"
-            } else {
-                "scout_subagent"
+        parent_port.supervise(
+            child,
+            &metered,
+            &access.model,
+            access.temperature,
+            super::control::Assignment {
+                parent_turn: &spawn.grant.turn_id,
+                child_run: run_ref.as_str(),
+                objective_and_sources: &user_prompt,
             },
-            turn_id: format!("{mode}_{}", run_ref.as_str()),
-            cancellation_token: Some(child_token),
-            approval: Some(&approval),
-            security: Some(&spawn.security),
-            estop_override,
-            suppress_tool_log_bodies: true,
-            suppress_tool_media_markers: true,
-            observer: &ledger,
-        }),
+            &child_token,
+        ),
     )
     .await;
 
@@ -1285,6 +1338,9 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
             "time budget exhausted before the Scout finished".into(),
             None,
         ),
+        Ok(Err(error)) if error.is::<super::control::ChildAborted>() => {
+            (Aborted, error.to_string(), None)
+        }
         Ok(Err(error)) if is_tool_loop_cancelled(&error) => {
             (Aborted, "the parent turn was cancelled".into(), None)
         }
@@ -1303,6 +1359,14 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
             )
         }
         Ok(Err(error)) => (Failed, format!("tool loop failed: {error}"), None),
+        Ok(Ok(output)) if metered.control.stopped() => {
+            let (_, _, core) = terminal_from_output(output);
+            (
+                SubAgentTerminalFact::Stopped,
+                "the parent requested a graceful stop: ".into(),
+                core,
+            )
+        }
         Ok(Ok(output)) => terminal_from_output(output),
     };
     report(end, &ledger.note(mode))

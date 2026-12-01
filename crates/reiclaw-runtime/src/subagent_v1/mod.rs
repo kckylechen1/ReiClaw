@@ -41,6 +41,7 @@ use reiclaw_api::subagent_v1::{
 use reiclaw_api::tool::{Tool, ToolOutput, ToolResult};
 use reiclaw_config::schema::Config;
 
+mod control;
 mod parent_turn;
 mod scout;
 
