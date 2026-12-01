@@ -1171,6 +1171,15 @@ impl Config {
             }
         }
         for (alias, agent) in &self.agents {
+            for sender in &agent.accept_peer_work_from {
+                if sender.as_str() == alias || !self.agents.contains_key(sender.as_str()) {
+                    validation_bail!(
+                        DanglingReference,
+                        format!("agents.{alias}.accept_peer_work_from"),
+                        "agents.{alias}.accept_peer_work_from must name other configured agents",
+                    );
+                }
+            }
             if agent.precheck.timeout_secs == 0 {
                 validation_bail!(
                     InvalidNumericRange,

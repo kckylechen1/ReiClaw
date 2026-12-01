@@ -8,9 +8,9 @@ independent, off-by-default settings. [Scout](#scout) reads designated files.
 [ADR-027](../architecture/decisions/ADR-027-owner-workflow-closure-and-scoped-services.md)
 also calls for Scout pooling, mid-run requests, partial results, and parent
 steering. These remain future work.
-Named-peer messaging remains a separate retained capability; its current
-detached-start behavior and replacement boundary are documented in
-[Peer groups](../channels/peer-groups.md).
+Named peers can deliver information, clarify an existing request, or explicitly
+request bounded work from an admitted receiver. See
+[Peer groups](../channels/peer-groups.md#delivery-and-execution-boundaries).
 
 ## Restricted bridge control
 

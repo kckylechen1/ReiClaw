@@ -22,6 +22,7 @@ type CapturedIdentities = BTreeMap<String, Result<AgentIdentityId, String>>;
 #[derive(Clone)]
 pub struct TaskIdentity {
     alias: String,
+    execution_grant: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     data_dir: PathBuf,
     store_dir: PathBuf,
     identities: Arc<Result<CapturedIdentities, String>>,
@@ -63,6 +64,7 @@ impl TaskIdentity {
             .collect();
         Self {
             alias: String::new(),
+            execution_grant: None,
             data_dir: config.data_dir.clone(),
             store_dir,
             identities: Arc::new(Ok(identities)),
@@ -72,6 +74,7 @@ impl TaskIdentity {
     pub(super) fn unavailable(config: &Config, alias: &str, error: &str) -> Self {
         Self {
             alias: alias.to_string(),
+            execution_grant: None,
             data_dir: config.data_dir.clone(),
             store_dir: config.companion_memory.resolved_store_dir(&config.data_dir),
             identities: Arc::new(Err(error.to_string())),
@@ -86,7 +89,19 @@ impl TaskIdentity {
         }
     }
 
-    fn resolve(&self, config: &Config, alias: &str) -> Result<(String, PathBuf), String> {
+    pub(super) fn with_execution_grant(
+        mut self,
+        grant: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
+        self.execution_grant = Some(grant);
+        self
+    }
+
+    pub(super) fn resolve(
+        &self,
+        config: &Config,
+        alias: &str,
+    ) -> Result<(String, PathBuf), String> {
         let identities = self.identities.as_ref().as_ref().map_err(Clone::clone)?;
         let identity = identities
             .get(alias)
@@ -132,6 +147,13 @@ pub(super) fn resolvers(
     let identity = identity.unwrap_or_else(|| TaskIdentity::capture(&config, alias));
     let alias = alias.to_string();
     let resolve = Arc::new(move |write: bool| {
+        if identity
+            .execution_grant
+            .as_ref()
+            .is_some_and(|grant| !grant())
+        {
+            return Err("peer execution grant was revoked".into());
+        }
         let validate = |current: &Config| {
             if !crate::platform::create_runtime(&current.runtime)
                 .is_ok_and(|runtime| runtime.has_filesystem_access())

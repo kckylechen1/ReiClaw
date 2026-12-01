@@ -758,6 +758,11 @@ pub struct AliasedAgentConfig {
     #[tab(Channels)]
     #[serde(default)]
     pub channels: Vec<crate::providers::ChannelRef>,
+    /// Named senders this agent permits to request new peer work on a shared channel.
+    /// Empty by default. Ordinary peer notifications do not need this grant.
+    #[tab(Channels)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accept_peer_work_from: Vec<crate::multi_agent::AgentAlias>,
     /// Dotted model-provider alias (e.g. `"anthropic.<alias>"`).
     /// Resolves through `model_providers.<type>.<alias>` at runtime;
     /// `Config::validate()` fails loud on dangling references.
@@ -970,6 +975,7 @@ impl Default for AliasedAgentConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            accept_peer_work_from: Vec::new(),
             channels: Vec::new(),
             model_provider: crate::providers::ModelProviderRef::default(),
             risk_profile: crate::providers::RiskProfileRef::default(),

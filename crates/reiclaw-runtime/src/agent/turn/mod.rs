@@ -826,6 +826,14 @@ async fn run_tool_call_loop_turn(
             }
         }
 
+        if suppress_tool_media_markers {
+            // Quote all inbound and model-generated text before selecting a vision
+            // route. Untrusted steering and prior tool arguments are also history.
+            for message in turn_state.history.iter_mut() {
+                message.content =
+                    reiclaw_providers::multimodal::quote_attachment_media_markers(&message.content);
+            }
+        }
         let mut iteration_tool_specs = build_iteration_tool_specs(
             model_provider,
             tools_registry,

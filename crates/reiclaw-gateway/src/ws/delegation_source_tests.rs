@@ -424,3 +424,70 @@ async fn recall_child_rechecks_real_operator_grant_without_inheriting_ambient_me
         }).await;
     }).await;
 }
+
+#[tokio::test]
+async fn ws_peer_delivery_is_read_only_from_the_bound_receiving_conversation() {
+    use reiclaw_api::tool::Tool;
+    use reiclaw_config::multi_agent::{AgentAlias, PeerGroupConfig};
+    use reiclaw_runtime::tools::SendMessageToPeerTool;
+
+    let fixture = OriginFixture::new();
+    let (config, other_id) = {
+        let mut config = fixture.state.config.write();
+        config.risk_profiles.insert("default".into(), Default::default());
+        let sender = config.agents.get_mut("web").unwrap();
+        sender.channels = vec!["telegram.local".into()];
+        sender.risk_profile = "default".into();
+        let receiver = sender.clone();
+        config.agents.insert("receiver".into(), receiver);
+        config.peer_groups.insert("local".into(), PeerGroupConfig {
+            channel: "telegram".into(),
+            agents: vec![AgentAlias::new("web"), AgentAlias::new("receiver")],
+            ..Default::default()
+        });
+        let other_id = reiclaw_memory::companion::resolve_or_mint_agent_identity(
+            &config.companion_memory.resolved_store_dir(&config.data_dir), "receiver"
+        ).unwrap();
+        (Arc::new(config.clone()), other_id)
+    };
+    async fn execute(
+        tool: &SendMessageToPeerTool, resolver: DelegationOriginResolver,
+        scope: &WsTurnScope, args: serde_json::Value,
+    ) -> reiclaw_api::tool::ToolResult {
+        DELEGATION_ORIGIN_CONTEXT.scope(resolver,
+            reiclaw_api::TOOL_LOOP_SESSION_KEY.scope(Some(scope.session_key.clone()),
+                reiclaw_api::TOOL_LOOP_MEMORY_SESSIONS.scope(vec![scope.session_id.clone()],
+                    reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.scope(MemoryReadPolicy::SessionScoped,
+                        tool.execute(args)))))
+            .await.unwrap()
+    }
+    let sender = SendMessageToPeerTool::new(config.clone(), "web");
+    let receiver = SendMessageToPeerTool::new(config, "receiver");
+    let delivery = execute(&sender, fixture.resolver(true), &fixture.scope, serde_json::json!({
+        "target":"receiver", "channel":"telegram.local", "message":"peer notice"
+    })).await;
+    assert!(delivery.success, "{:?}", delivery.error);
+    let conversation = delivery.output.data().unwrap()["conversation"].as_str().unwrap();
+    let mut scope = fixture.scope.clone();
+    scope.session_id = conversation.into();
+    scope.session_key = format!("{GW_SESSION_PREFIX}{conversation}");
+    let receive = serde_json::json!({"operation":"read","target":"web","channel":"telegram.local"});
+    let resolver = |scope: &WsTurnScope| delegation_origin_resolver(
+        &fixture.state, scope, "receiver", Some(&other_id), true, Some(fixture.invalidated.clone()), fixture.cancel.clone()
+    );
+    let refused = execute(&receiver, resolver(&fixture.scope), &fixture.scope, receive.clone()).await;
+    assert!(!refused.success);
+    let received = execute(&receiver, resolver(&scope), &scope, receive.clone()).await;
+    assert!(received.success, "{:?}", received.error);
+    assert_eq!(received.output.data().unwrap()["messages"], serde_json::json!(["peer notice"]));
+    let ungranted = serde_json::json!({"target":"receiver","channel":"telegram.local","message":"do work","operation":"request","request_id":1});
+    let refused = execute(&sender, fixture.resolver(true), &fixture.scope, ungranted.clone()).await;
+    assert!(refused.error.unwrap().contains("has not granted"));
+    let source_only = execute(&sender, fixture.resolver(false), &fixture.scope, ungranted).await;
+    assert!(source_only.error.unwrap().contains("session role"));
+    let source_only_notice = execute(&sender, fixture.resolver(false), &fixture.scope,
+        serde_json::json!({"target":"receiver","channel":"telegram.local","message":"admitted source notice"})).await;
+    assert!(source_only_notice.success, "{:?}", source_only_notice.error);
+    assert!(fixture.state.pairing.revoke_token(TOKEN));
+    assert!(!execute(&receiver, resolver(&scope), &scope, receive).await.success);
+}

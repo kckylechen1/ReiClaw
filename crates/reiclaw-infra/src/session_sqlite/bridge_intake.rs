@@ -6,6 +6,7 @@
 //! are never reclaimed automatically.
 
 use super::SqliteSessionBackend;
+mod peer;
 use reiclaw_api::bridge_intake::{BridgeInput, BridgeReceipt, BridgeResume, BridgeSource};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::io;
@@ -39,7 +40,16 @@ pub(super) fn initialize(conn: &Connection) -> rusqlite::Result<()> {
             CHECK (previous_cursor >= 0 AND update_id >= previous_cursor),
             FOREIGN KEY (source_key) REFERENCES bridge_sources(source_key)
          );",
-    )
+    )?;
+    let has_report: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bridge_inputs') WHERE name='peer_report')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_report {
+        conn.execute("ALTER TABLE bridge_inputs ADD COLUMN peer_report TEXT", [])?;
+    }
+    Ok(())
 }
 
 /// An explicit session deletion/clear removes the input body without erasing
@@ -48,7 +58,7 @@ pub(super) fn initialize(conn: &Connection) -> rusqlite::Result<()> {
 pub(super) fn redact_session_inputs(conn: &Connection, session_key: &str) -> io::Result<()> {
     conn.execute(
         "UPDATE bridge_inputs
-         SET payload = '',
+         SET payload = '', peer_report = NULL,
              state = CASE
                  WHEN state = 'pending' THEN 'rejected'
                  WHEN state IN ('running', 'steered') THEN 'outcome_unknown'
@@ -162,6 +172,118 @@ fn has_capacity(conn: &Connection, source: &BridgeSource, bytes: i64) -> io::Res
         && stored_bytes <= MAX_PAYLOAD_BYTES - bytes)
 }
 
+fn record_input(
+    tx: &Connection,
+    source: &BridgeSource,
+    input: &BridgeInput,
+) -> io::Result<BridgeReceipt> {
+    validate_input(input)?;
+    let bytes = i64::try_from(input.payload.len())
+        .map_err(|_| invalid("bridge input payload exceeds capacity"))?;
+    if bytes > MAX_PAYLOAD_BYTES {
+        return Err(invalid("bridge input payload exceeds capacity"));
+    }
+    let mut cursor = ensure_source(tx, source)?;
+    let known: Option<(BridgeInput, String)> = tx
+        .query_row(
+            "SELECT update_id, previous_cursor, request_id, payload, state, initial_state
+                 FROM bridge_inputs WHERE source_key = ?1 AND update_id = ?2",
+            params![source.key, input.update_id],
+            |row| Ok((read_input(row)?, row.get(5)?)),
+        )
+        .optional()
+        .map_err(io::Error::other)?;
+    if let Some((known, initial_state)) = known {
+        if known.previous_cursor != input.previous_cursor
+            || known.request_id != input.request_id
+            || known.payload != input.payload
+            || initial_state != input.state
+        {
+            return Err(invalid("bridge update conflicts with its persisted input"));
+        }
+        return Ok(BridgeReceipt {
+            cursor,
+            state: known.state,
+            duplicate: true,
+        });
+    }
+    if input.update_id < cursor || input.previous_cursor < cursor {
+        return Err(invalid(
+            "bridge update is older than the retained source watermark",
+        ));
+    }
+    let overlaps: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM bridge_inputs
+                 WHERE source_key = ?1 AND previous_cursor <= ?2 AND update_id >= ?3)",
+            params![source.key, input.update_id, input.previous_cursor],
+            |row| row.get(0),
+        )
+        .map_err(io::Error::other)?;
+    if overlaps {
+        return Err(invalid("bridge input forks the observed source sequence"));
+    }
+    if !has_capacity(tx, source, bytes)? {
+        // No pending/running/steered/unknown input can disappear here.
+        // The immutable source watermark survives all receipt pruning.
+        tx.execute(
+            "DELETE FROM bridge_inputs
+                 WHERE recorded_at < ?1
+                   AND state IN ('done', 'error', 'aborted', 'rejected', 'ignored', 'control')
+                   AND update_id < (
+                       SELECT cursor FROM bridge_sources
+                       WHERE bridge_sources.source_key = bridge_inputs.source_key
+                   )",
+            [reiclaw_api::time::epoch_second(jiff::Timestamp::now()) - RETAIN_SECONDS],
+        )
+        .map_err(io::Error::other)?;
+        if !has_capacity(tx, source, bytes)? {
+            return Err(io::Error::other(
+                "protected bridge input capacity exhausted",
+            ));
+        }
+    }
+    tx.execute(
+            "INSERT INTO bridge_inputs
+             (source_key, update_id, previous_cursor, request_id, payload, initial_state, state, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+            params![
+                source.key,
+                input.update_id,
+                input.previous_cursor,
+                input.request_id,
+                input.payload,
+                input.state,
+                reiclaw_api::time::epoch_second(jiff::Timestamp::now())
+            ],
+        )
+        .map_err(io::Error::other)?;
+    loop {
+        let next: Option<i64> = tx
+                .query_row(
+                    "SELECT update_id FROM bridge_inputs WHERE source_key = ?1 AND previous_cursor = ?2",
+                    params![source.key, cursor],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(io::Error::other)?;
+        let Some(next) = next else { break };
+        cursor = next
+            .checked_add(1)
+            .ok_or_else(|| invalid("invalid bridge source cursor"))?;
+    }
+    tx.execute(
+        "UPDATE bridge_sources SET cursor = ?1 WHERE source_key = ?2",
+        params![cursor, source.key],
+    )
+    .map_err(io::Error::other)?;
+    Ok(BridgeReceipt {
+        cursor,
+        state: input.state.clone(),
+        duplicate: false,
+    })
+}
+
 impl SqliteSessionBackend {
     pub(super) fn bridge_resume_impl(&self, source: &BridgeSource) -> io::Result<BridgeResume> {
         let mut conn = self.conn.lock();
@@ -224,116 +346,13 @@ impl SqliteSessionBackend {
         source: &BridgeSource,
         input: &BridgeInput,
     ) -> io::Result<BridgeReceipt> {
-        validate_input(input)?;
-        let bytes = i64::try_from(input.payload.len())
-            .map_err(|_| invalid("bridge input payload exceeds capacity"))?;
-        if bytes > MAX_PAYLOAD_BYTES {
-            return Err(invalid("bridge input payload exceeds capacity"));
-        }
         let mut conn = self.conn.lock();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(io::Error::other)?;
-        let mut cursor = ensure_source(&tx, source)?;
-        let known: Option<(BridgeInput, String)> = tx
-            .query_row(
-                "SELECT update_id, previous_cursor, request_id, payload, state, initial_state
-                 FROM bridge_inputs WHERE source_key = ?1 AND update_id = ?2",
-                params![source.key, input.update_id],
-                |row| Ok((read_input(row)?, row.get(5)?)),
-            )
-            .optional()
-            .map_err(io::Error::other)?;
-        if let Some((known, initial_state)) = known {
-            if known.previous_cursor != input.previous_cursor
-                || known.request_id != input.request_id
-                || known.payload != input.payload
-                || initial_state != input.state
-            {
-                return Err(invalid("bridge update conflicts with its persisted input"));
-            }
-            return Ok(BridgeReceipt {
-                cursor,
-                state: known.state,
-                duplicate: true,
-            });
-        }
-        if input.update_id < cursor || input.previous_cursor < cursor {
-            return Err(invalid(
-                "bridge update is older than the retained source watermark",
-            ));
-        }
-        let overlaps: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM bridge_inputs
-                 WHERE source_key = ?1 AND previous_cursor <= ?2 AND update_id >= ?3)",
-                params![source.key, input.update_id, input.previous_cursor],
-                |row| row.get(0),
-            )
-            .map_err(io::Error::other)?;
-        if overlaps {
-            return Err(invalid("bridge input forks the observed source sequence"));
-        }
-        if !has_capacity(&tx, source, bytes)? {
-            // No pending/running/steered/unknown input can disappear here.
-            // The immutable source watermark survives all receipt pruning.
-            tx.execute(
-                "DELETE FROM bridge_inputs
-                 WHERE recorded_at < ?1
-                   AND state IN ('done', 'error', 'aborted', 'rejected', 'ignored', 'control')
-                   AND update_id < (
-                       SELECT cursor FROM bridge_sources
-                       WHERE bridge_sources.source_key = bridge_inputs.source_key
-                   )",
-                [reiclaw_api::time::epoch_second(jiff::Timestamp::now()) - RETAIN_SECONDS],
-            )
-            .map_err(io::Error::other)?;
-            if !has_capacity(&tx, source, bytes)? {
-                return Err(io::Error::other(
-                    "protected bridge input capacity exhausted",
-                ));
-            }
-        }
-        tx.execute(
-            "INSERT INTO bridge_inputs
-             (source_key, update_id, previous_cursor, request_id, payload, initial_state, state, recorded_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
-            params![
-                source.key,
-                input.update_id,
-                input.previous_cursor,
-                input.request_id,
-                input.payload,
-                input.state,
-                reiclaw_api::time::epoch_second(jiff::Timestamp::now())
-            ],
-        )
-        .map_err(io::Error::other)?;
-        loop {
-            let next: Option<i64> = tx
-                .query_row(
-                    "SELECT update_id FROM bridge_inputs WHERE source_key = ?1 AND previous_cursor = ?2",
-                    params![source.key, cursor],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(io::Error::other)?;
-            let Some(next) = next else { break };
-            cursor = next
-                .checked_add(1)
-                .ok_or_else(|| invalid("invalid bridge source cursor"))?;
-        }
-        tx.execute(
-            "UPDATE bridge_sources SET cursor = ?1 WHERE source_key = ?2",
-            params![cursor, source.key],
-        )
-        .map_err(io::Error::other)?;
+        let receipt = record_input(&tx, source, input)?;
         tx.commit().map_err(io::Error::other)?;
-        Ok(BridgeReceipt {
-            cursor,
-            state: input.state.clone(),
-            duplicate: false,
-        })
+        Ok(receipt)
     }
 
     pub(super) fn bridge_claim_impl(
