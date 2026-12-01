@@ -230,13 +230,15 @@ Provider consolidation in #688 follows demonstrated replacements. It is not a li
 
 ### Installed-pair preflight, 2026-12-02
 
-An isolated `rei agent -m` turn used a temporary configuration, a test key and a loopback HTTP server. The installed `rei 0.8.3` (SHA-256 prefix `3d2936b21d65`) sent `/v1/chat/completions` when the wire was omitted. Setting `wire_api = "responses"` sent `/v1/responses`. ReiClaw source at `0c0c164d12` constructs only the Responses client. Record the binary and explicit wire when comparing clients. Retained consumers include interactive streaming, tool continuation and the non-streaming sleep compactor.
+Two `rei 0.8.3` binaries ran isolated `rei agent -m` turns against the same loopback server. With the wire omitted, the installed binary (SHA-256 prefix `3d2936b21d65`) sent `/v1/chat/completions`. Setting `wire_api = "responses"` selected `/v1/responses`. A fresh build from `0c0c164d12` (SHA-256 prefix `99d58042d1ab`) selected Responses by default. Retained consumers include interactive streaming, tool continuation and the non-streaming sleep compactor.
 
-| Direct Responses control | Observed result |
-| --- | --- |
-| Missing key, then upstream HTTP 401 with a test key | Zero sends with the missing key. The 401 produced one send, an authentication error and no retry. |
-| Interrupt a CLI turn after the upstream receives the request | SIGINT closed the socket after one send. Broker cancellation still requires an invocation ID and a terminal receipt. |
-| Select `tachi.fixture`, then restore the original direct configuration | ReiClaw rejected the unresolved provider before sending. The restored direct turn received the fixture reply in one request. No broker traffic was in flight. |
+| Direct Responses control | Installed binary | Source build |
+| --- | --- | --- |
+| Omit the key on a custom loopback endpoint | Rejected before sending. | Sent one request without an Authorization header and received the fixture reply. |
+| Omit the key on the official OpenAI endpoint | Untested. | Rejected before any connection to the test proxy. |
+| Return HTTP 401 for a test key | One request, authentication error, no retry. | Same result. |
+| Interrupt after the server receives the request | SIGINT closed the socket after one send. | Same result. |
+| Select `tachi.fixture`, then restore direct configuration | Unresolved provider, zero sends. The restored turn received the fixture reply in one request. | Same result. |
 
 The installed Tachi `2.2.0+cf199d6` started with an empty home and database. Its broker CLI exposed `aliases`, `plan` and `apply`, and its MCP tool list exposed no inference invocation. Slice 0 still needs the live recipient, consumer limits and observation criteria. Broker credential refusal, scoped cancellation and cutover rollback require the versioned Tachi invocation surface and a ReiClaw client before they can be measured.
 
