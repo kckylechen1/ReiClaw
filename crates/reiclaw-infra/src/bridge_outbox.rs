@@ -35,6 +35,31 @@ pub const MAX_ROWS_PER_BRIDGE: usize = 1000;
 pub const ROW_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 const DB_FILE: &str = "bridge_outbox.db";
+const ATTENTION_EVIDENCE_RETENTION_SECS: i64 = 30 * 86_400;
+const ATTENTION_REQUEST_MAX_AGE_SECS: i64 = 86_400;
+const ATTENTION_REQUEST_FUTURE_SKEW_SECS: i64 = 60;
+const MAX_ATTENTION_EVIDENCE_PER_BRIDGE: i64 = 10_000;
+
+/// An already authenticated host request. Identity and authority must come
+/// from the gateway, never from the model or request body. A missing request
+/// ID preserves legacy actions but cannot prove independent feedback.
+#[derive(Clone, Copy)]
+pub struct OwnerActionRequest<'a> {
+    pub bridge: &'a str,
+    pub recipient: &'a str,
+    pub source_kind: &'a str,
+    pub source_id: &'a str,
+    pub candidate_id: &'a str,
+    pub action: &'a str,
+    pub until: Option<i64>,
+    pub owner: &'a str,
+    /// Canonical `<unix-seconds>:<uuid-v4>`; the timestamp only limits
+    /// replay validity, never supplies the observed action time.
+    pub request_id: Option<&'a str>,
+    /// True only for a currently configured operator credential. Legacy
+    /// paired-token authority is not proof of owner feedback for learning.
+    pub verified_operator: bool,
+}
 
 /// One queued message.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -124,7 +149,56 @@ impl BridgeOutbox {
                 source_kind TEXT NOT NULL, source_id TEXT NOT NULL,
                 owner_action_by TEXT NOT NULL, candidate_id TEXT NOT NULL,
                 PRIMARY KEY (bridge, recipient, source_kind, source_id)
+             );
+             CREATE TABLE IF NOT EXISTS bridge_attention_action_evidence (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                request_id TEXT NOT NULL UNIQUE,
+                actor TEXT NOT NULL,
+                verified_operator INTEGER NOT NULL CHECK (verified_operator IN (0, 1)),
+                bridge TEXT NOT NULL, recipient TEXT NOT NULL,
+                source_kind TEXT NOT NULL, source_id TEXT NOT NULL,
+                candidate_id TEXT NOT NULL,
+                action TEXT NOT NULL CHECK (action IN ('mute','unmute','snooze','dismiss')),
+                snoozed_until INTEGER,
+                occurred_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_attention_evidence_bridge_time
+                 ON bridge_attention_action_evidence(bridge, occurred_at, seq);
+             CREATE INDEX IF NOT EXISTS idx_attention_evidence_time
+                 ON bridge_attention_action_evidence(occurred_at);
+             CREATE TABLE IF NOT EXISTS bridge_attention_evidence_coverage (
+                bridge TEXT PRIMARY KEY,
+                incomplete_through INTEGER NOT NULL
              );",
+        )?;
+        let has_disposition: bool = migration.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bridge_attention_action_evidence')
+                            WHERE name='mutation_applied')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_disposition {
+            // Old receipts remain replayable. Their outcome cannot be inferred from current state.
+            migration.execute_batch(
+                "ALTER TABLE bridge_attention_action_evidence ADD COLUMN
+                   mutation_applied INTEGER CHECK (mutation_applied IN (0, 1));
+                 INSERT INTO bridge_attention_evidence_coverage (bridge, incomplete_through)
+                   SELECT bridge, MAX(occurred_at) FROM bridge_attention_action_evidence
+                   WHERE mutation_applied IS NULL GROUP BY bridge
+                   ON CONFLICT(bridge) DO UPDATE SET incomplete_through =
+                     MAX(incomplete_through, excluded.incomplete_through);",
+            )?;
+        }
+        // An older identified writer can still insert using its original column list.
+        migration.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS bridge_attention_unknown_disposition
+               AFTER INSERT ON bridge_attention_action_evidence
+               WHEN NEW.mutation_applied IS NULL BEGIN
+                 INSERT INTO bridge_attention_evidence_coverage (bridge, incomplete_through)
+                   VALUES (NEW.bridge, NEW.occurred_at)
+                   ON CONFLICT(bridge) DO UPDATE SET incomplete_through =
+                     MAX(incomplete_through, excluded.incomplete_through);
+               END;",
         )?;
         migration.commit()?;
         crate::sqlite_perms::harden_sqlite_owner_only(&db_path);
@@ -330,8 +404,13 @@ impl BridgeOutbox {
 
     /// Purge rows past the TTL. Returns how many were dropped.
     pub fn purge_expired(&self) -> Result<usize> {
-        let conn = self.conn.lock();
-        self.purge_expired_locked(&conn, now_secs())
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_secs();
+        let expired = self.purge_expired_locked(&tx, now)?;
+        prune_attention_evidence(&tx, now)?;
+        tx.commit()?;
+        Ok(expired)
     }
 
     /// Queued rows for `bridge`.
@@ -425,9 +504,97 @@ impl BridgeOutbox {
         until: Option<i64>,
         owner: &str,
     ) -> Result<bool> {
-        anyhow::ensure!(!owner.is_empty(), "attention_owner_required");
+        self.owner_action_with_request(OwnerActionRequest {
+            bridge,
+            recipient,
+            source_kind,
+            source_id,
+            candidate_id: id,
+            action,
+            until,
+            owner,
+            request_id: None,
+            verified_operator: false,
+        })
+    }
+
+    /// Check the host's current admission after acquiring the SQLite writer, including
+    /// on replay. A rejected admission is returned unchanged as the inner error;
+    /// store failures and conflicting or invalid actions use the outer error.
+    pub fn owner_action_with_admission<'a, E>(
+        &self,
+        admit: impl FnOnce() -> std::result::Result<OwnerActionRequest<'a>, E>,
+    ) -> Result<std::result::Result<bool, E>> {
+        self.owner_action_in_transaction(|| admit().map(|request| (request, now_secs())))
+    }
+
+    fn owner_action_with_request(&self, request: OwnerActionRequest<'_>) -> Result<bool> {
+        self.owner_action_with_clock(request, now_secs)
+    }
+
+    fn owner_action_with_clock(
+        &self,
+        request: OwnerActionRequest<'_>,
+        clock: impl FnOnce() -> i64,
+    ) -> Result<bool> {
+        let Ok(applied) = self.owner_action_in_transaction(|| {
+            Ok::<_, std::convert::Infallible>((request, clock()))
+        })?;
+        Ok(applied)
+    }
+
+    fn owner_action_in_transaction<'a, E>(
+        &self,
+        admit: impl FnOnce() -> std::result::Result<(OwnerActionRequest<'a>, i64), E>,
+    ) -> Result<std::result::Result<bool, E>> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // Authority and request freshness can change while waiting for either writer lock.
+        let (request, now) = match admit() {
+            Ok(admitted) => admitted,
+            Err(denial) => return Ok(Err(denial)),
+        };
+        let OwnerActionRequest {
+            bridge,
+            recipient,
+            source_kind,
+            source_id,
+            candidate_id: id,
+            action,
+            until,
+            owner,
+            request_id,
+            ..
+        } = request;
+        anyhow::ensure!(!owner.is_empty(), "attention_owner_required");
+        if let Some(request_id) = request_id {
+            validate_attention_request_id(request_id, now)?;
+            let replay_matches: Option<bool> = tx
+                .query_row(
+                    "SELECT actor=?2 AND bridge=?3 AND recipient=?4
+                       AND source_kind=?5 AND source_id=?6 AND candidate_id=?7
+                       AND action=?8 AND snoozed_until IS ?9
+                     FROM bridge_attention_action_evidence WHERE request_id=?1",
+                    params![
+                        request_id,
+                        owner,
+                        bridge,
+                        recipient,
+                        source_kind,
+                        source_id,
+                        id,
+                        action,
+                        until
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(matches) = replay_matches {
+                anyhow::ensure!(matches, "attention_action_request_conflict");
+                tx.commit()?;
+                return Ok(Ok(true));
+            }
+        }
         let state: Option<String> = tx.query_row(
             "SELECT delivery_state FROM bridge_outbox WHERE bridge=?1 AND recipient=?2 AND source_kind=?3 AND source_id=?4 AND id=?5",
             params![bridge,recipient,source_kind,source_id,id], |row| row.get(0),
@@ -436,44 +603,52 @@ impl BridgeOutbox {
         // candidate that created it, so an owner can still undo it later.
         if action == "unmute" && state.is_none() {
             let removed = tx.execute("DELETE FROM bridge_attention_mutes WHERE bridge=?1 AND recipient=?2 AND source_kind=?3 AND source_id=?4 AND candidate_id=?5", params![bridge,recipient,source_kind,source_id,id])?;
+            if removed != 0 {
+                record_attention_evidence(&tx, request, now, true)?;
+            }
             tx.commit()?;
             self.wake();
-            return Ok(removed != 0);
+            return Ok(Ok(removed != 0));
         }
-        let Some(state) = state else { return Ok(false) };
-        match action {
+        let Some(state) = state else {
+            return Ok(Ok(false));
+        };
+        let rows_affected = match action {
             "mute" => {
                 let count: i64 = tx.query_row("SELECT COUNT(*) FROM bridge_attention_mutes WHERE bridge=?1 AND NOT (recipient=?2 AND source_kind=?3 AND source_id=?4)", params![bridge,recipient,source_kind,source_id], |row| row.get(0))?;
                 anyhow::ensure!(count < 1000, "attention_mute_capacity_reached");
                 tx.execute(
                     "INSERT OR REPLACE INTO bridge_attention_mutes VALUES (?1,?2,?3,?4,?5,?6)",
                     params![bridge, recipient, source_kind, source_id, owner, id],
-                )?;
+                )?
             }
             "unmute" => {
-                tx.execute("DELETE FROM bridge_attention_mutes WHERE bridge=?1 AND recipient=?2 AND source_kind=?3 AND source_id=?4", params![bridge,recipient,source_kind,source_id])?;
+                tx.execute("DELETE FROM bridge_attention_mutes WHERE bridge=?1 AND recipient=?2 AND source_kind=?3 AND source_id=?4", params![bridge,recipient,source_kind,source_id])?
             }
             "snooze" => {
                 anyhow::ensure!(state == "accepted", "attention_candidate_already_attempted");
                 let until = until.context("attention_snooze_until_required")?;
-                anyhow::ensure!(until > now_secs(), "attention_snooze_must_be_future");
+                anyhow::ensure!(until > now, "attention_snooze_must_be_future");
                 tx.execute(
                     "UPDATE bridge_outbox SET snoozed_until=?1, owner_action_by=?2 WHERE id=?3",
                     params![until, owner, id],
-                )?;
+                )?
             }
             "dismiss" => {
                 anyhow::ensure!(
                     matches!(state.as_str(), "accepted" | "unknown" | "sent"),
                     "attention_candidate_resolved"
                 );
-                tx.execute("UPDATE bridge_outbox SET delivery_state='dismissed', resolved_at=?1, owner_action_by=?2, content='' WHERE id=?3", params![now_secs(),owner,id])?;
+                tx.execute("UPDATE bridge_outbox SET delivery_state='dismissed', resolved_at=?1, owner_action_by=?2, content='' WHERE id=?3", params![now,owner,id])?
             }
             _ => anyhow::bail!("attention_unknown_action"),
-        }
+        };
+        // A live source already unmuted acknowledges the requested state. The
+        // unchanged receipt prevents delayed retries from clearing a later mute.
+        record_attention_evidence(&tx, request, now, rows_affected != 0)?;
         tx.commit()?;
         self.wake();
-        Ok(true)
+        Ok(Ok(true))
     }
 
     /// Bounded operator inbox ordered by insertion; payload content stays private.
@@ -525,6 +700,139 @@ impl BridgeOutbox {
     }
 }
 
+fn validate_attention_request_id(request_id: &str, now: i64) -> Result<()> {
+    anyhow::ensure!(request_id.len() <= 64, "attention_invalid_request_id");
+    let (issued, nonce) = request_id
+        .split_once(':')
+        .context("attention_invalid_request_id")?;
+    let issued_at = issued
+        .parse::<i64>()
+        .context("attention_invalid_request_id")?;
+    let uuid = uuid::Uuid::parse_str(nonce).context("attention_invalid_request_id")?;
+    anyhow::ensure!(
+        issued_at >= 0
+            && issued_at.to_string() == issued
+            && uuid.get_version_num() == 4
+            && uuid.get_variant() == uuid::Variant::RFC4122
+            && uuid.to_string() == nonce,
+        "attention_invalid_request_id"
+    );
+    anyhow::ensure!(
+        issued_at >= now.saturating_sub(ATTENTION_REQUEST_MAX_AGE_SECS)
+            && issued_at <= now.saturating_add(ATTENTION_REQUEST_FUTURE_SKEW_SECS),
+        "attention_action_request_expired"
+    );
+    Ok(())
+}
+
+/// Missing history is not evidence of no owner engagement. A later reader
+/// may only consider windows strictly after the recorded incomplete boundary.
+fn mark_attention_evidence_gap(conn: &Connection, bridge: &str, through: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO bridge_attention_evidence_coverage (bridge, incomplete_through)
+         VALUES (?1, ?2)
+         ON CONFLICT(bridge) DO UPDATE SET incomplete_through =
+            MAX(bridge_attention_evidence_coverage.incomplete_through, excluded.incomplete_through)",
+        params![bridge, through],
+    )?;
+    Ok(())
+}
+
+fn prune_attention_evidence(conn: &Connection, now: i64) -> Result<()> {
+    let cutoff = now.saturating_sub(ATTENTION_EVIDENCE_RETENTION_SECS);
+    // Record the coverage gap before deleting evidence. If a caller does not
+    // already own a transaction, interruption can only leave a conservative
+    // gap with the old evidence still present, never a falsely complete log.
+    conn.execute(
+        "INSERT INTO bridge_attention_evidence_coverage (bridge, incomplete_through)
+         SELECT bridge, MAX(occurred_at) FROM bridge_attention_action_evidence
+         WHERE occurred_at < ?1 GROUP BY bridge
+         ON CONFLICT(bridge) DO UPDATE SET incomplete_through =
+            MAX(bridge_attention_evidence_coverage.incomplete_through, excluded.incomplete_through)",
+        [cutoff],
+    )?;
+    conn.execute(
+        "DELETE FROM bridge_attention_action_evidence WHERE occurred_at < ?1",
+        [cutoff],
+    )?;
+    Ok(())
+}
+
+fn record_attention_evidence(
+    conn: &Connection,
+    request: OwnerActionRequest<'_>,
+    now: i64,
+    mutation_applied: bool,
+) -> Result<()> {
+    // No synthetic backfill: before the first recorded mutation this
+    // bridge's coverage is not known. Existing legacy actions still work.
+    conn.execute(
+        "INSERT OR IGNORE INTO bridge_attention_evidence_coverage
+         (bridge, incomplete_through) VALUES (?1, ?2)",
+        params![request.bridge, now],
+    )?;
+    let Some(request_id) = request.request_id else {
+        return mark_attention_evidence_gap(conn, request.bridge, now);
+    };
+
+    prune_attention_evidence(conn, now)?;
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM bridge_attention_action_evidence WHERE bridge=?1",
+        [request.bridge],
+        |row| row.get(0),
+    )?;
+    if count >= MAX_ATTENTION_EVIDENCE_PER_BRIDGE {
+        // Never evict an idempotency receipt that may still be replayed.
+        // Capacity eviction of older evidence must leave a coverage gap.
+        anyhow::ensure!(
+            count == MAX_ATTENTION_EVIDENCE_PER_BRIDGE,
+            "attention_action_evidence_capacity"
+        );
+        let safe_cutoff = now
+            .saturating_sub(ATTENTION_REQUEST_MAX_AGE_SECS)
+            .saturating_sub(ATTENTION_REQUEST_FUTURE_SKEW_SECS);
+        let oldest: Option<(i64, i64)> = conn
+            .query_row(
+                "SELECT seq, occurred_at FROM bridge_attention_action_evidence
+                 WHERE bridge=?1 AND occurred_at < ?2
+                 ORDER BY occurred_at, seq LIMIT 1",
+                params![request.bridge, safe_cutoff],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (seq, occurred_at) = oldest.context("attention_action_evidence_capacity")?;
+        mark_attention_evidence_gap(conn, request.bridge, occurred_at)?;
+        conn.execute(
+            "DELETE FROM bridge_attention_action_evidence WHERE seq=?1",
+            [seq],
+        )?;
+    }
+    conn.execute(
+        "INSERT INTO bridge_attention_action_evidence
+         (request_id,actor,verified_operator,bridge,recipient,source_kind,
+          source_id,candidate_id,action,snoozed_until,occurred_at,mutation_applied)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![
+            request_id,
+            request.owner,
+            request.verified_operator,
+            request.bridge,
+            request.recipient,
+            request.source_kind,
+            request.source_id,
+            request.candidate_id,
+            request.action,
+            request.until,
+            now,
+            mutation_applied,
+        ],
+    )?;
+    if !request.verified_operator {
+        mark_attention_evidence_gap(conn, request.bridge, now)?;
+    }
+    Ok(())
+}
+
 fn now_secs() -> i64 {
     reiclaw_api::time::epoch_second(jiff::Timestamp::now())
 }
@@ -537,6 +845,510 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outbox = BridgeOutbox::open(dir.path()).unwrap();
         (dir, outbox)
+    }
+
+    fn attention_request_id() -> String {
+        format!("{}:{}", now_secs(), uuid::Uuid::new_v4())
+    }
+
+    fn attention_request<'a>(
+        candidate_id: &'a str,
+        request_id: &'a str,
+        action: &'a str,
+        until: Option<i64>,
+    ) -> OwnerActionRequest<'a> {
+        OwnerActionRequest {
+            bridge: "tg",
+            recipient: "owner",
+            source_kind: "cron",
+            source_id: "job",
+            candidate_id,
+            action,
+            until,
+            owner: "operator",
+            request_id: Some(request_id),
+            verified_operator: true,
+        }
+    }
+
+    fn evidence_count(store: &BridgeOutbox) -> i64 {
+        store
+            .conn
+            .lock()
+            .query_row(
+                "SELECT COUNT(*) FROM bridge_attention_action_evidence",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn attention_evidence_replay_does_not_overwrite_a_newer_snooze() {
+        let (dir, store) = outbox();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let first = attention_request_id();
+        let second = attention_request_id();
+        let first_until = now_secs() + 3600;
+        let second_until = first_until + 3600;
+        let first_request = attention_request(&id, &first, "snooze", Some(first_until));
+        let second_request = attention_request(&id, &second, "snooze", Some(second_until));
+        assert!(store.owner_action_with_request(first_request).unwrap());
+        assert!(store.owner_action_with_request(second_request).unwrap());
+        assert_eq!(evidence_count(&store), 2);
+        drop(store);
+
+        let store = BridgeOutbox::open(dir.path()).unwrap();
+        assert!(store.owner_action_with_request(first_request).unwrap());
+        assert_eq!(evidence_count(&store), 2);
+        assert_eq!(
+            store.inspect("tg", &id).unwrap().unwrap()["snoozed_until"],
+            second_until
+        );
+        let conflicting = OwnerActionRequest {
+            until: Some(second_until),
+            ..first_request
+        };
+        assert!(store.owner_action_with_request(conflicting).is_err());
+        let other_actor = OwnerActionRequest {
+            owner: "other",
+            ..first_request
+        };
+        assert!(store.owner_action_with_request(other_actor).is_err());
+        let other_recipient = OwnerActionRequest {
+            recipient: "other",
+            ..first_request
+        };
+        assert!(store.owner_action_with_request(other_recipient).is_err());
+        let missing = attention_request_id();
+        let wrong_target = OwnerActionRequest {
+            recipient: "other",
+            request_id: Some(&missing),
+            ..first_request
+        };
+        assert!(!store.owner_action_with_request(wrong_target).unwrap());
+        assert_eq!(evidence_count(&store), 2);
+    }
+
+    #[test]
+    fn attention_request_id_requires_the_standard_uuid_v4_variant() {
+        let (dir, store) = outbox();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let issued_at = now_secs();
+        for variant in ["0", "c", "f"] {
+            let request_id = format!("{issued_at}:00000000-0000-4000-{variant}000-000000000001");
+            let err = store
+                .owner_action_with_request(attention_request(&id, &request_id, "dismiss", None))
+                .unwrap_err();
+            assert_eq!(err.to_string(), "attention_invalid_request_id");
+        }
+        drop(store);
+        let store = BridgeOutbox::open(dir.path()).unwrap();
+        assert_eq!(
+            store.inspect("tg", &id).unwrap().unwrap()["delivery_state"],
+            "accepted"
+        );
+        assert_eq!(evidence_count(&store), 0);
+    }
+
+    #[test]
+    fn admission_is_checked_under_the_writer_and_a_denial_leaves_no_mutation_or_receipt() {
+        let (dir, store) = outbox();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let mut observer = Connection::open(dir.path().join("sessions").join(DB_FILE)).unwrap();
+        observer.busy_timeout(Duration::ZERO).unwrap();
+        let request_id = attention_request_id();
+        let request = attention_request(&id, &request_id, "dismiss", None);
+        let deny = || {
+            let error = observer
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .expect_err("admission must run with the outbox write lock held");
+            assert_eq!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            Err("revoked")
+        };
+
+        assert_eq!(
+            store.owner_action_with_admission(deny).unwrap(),
+            Err("revoked")
+        );
+        assert_eq!(
+            store.inspect("tg", &id).unwrap().unwrap()["delivery_state"],
+            "accepted"
+        );
+        assert_eq!(evidence_count(&store), 0);
+        assert_eq!(
+            store
+                .owner_action_with_admission(|| Ok::<_, &str>(request))
+                .unwrap(),
+            Ok(true)
+        );
+        // Once a receipt exists, it still cannot turn a denied request into success.
+        assert_eq!(
+            store
+                .owner_action_with_admission(|| Err("revoked"))
+                .unwrap(),
+            Err("revoked")
+        );
+        assert_eq!(evidence_count(&store), 1);
+    }
+
+    #[test]
+    fn attention_request_time_is_sampled_under_the_sqlite_writer_lock() {
+        let (dir, store) = outbox();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let mut observer = Connection::open(dir.path().join("sessions").join(DB_FILE)).unwrap();
+        observer.busy_timeout(Duration::ZERO).unwrap();
+        let issued_at = now_secs();
+        let request_id = format!("{issued_at}:{}", uuid::Uuid::new_v4());
+        let request = attention_request(&id, &request_id, "dismiss", None);
+        let fresh_through = issued_at + ATTENTION_REQUEST_MAX_AGE_SECS;
+        let err = store
+            .owner_action_with_clock(request, || {
+                let err = observer
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .expect_err("the action must own the SQLite writer before it reads the clock");
+                assert_eq!(
+                    err.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy)
+                );
+                fresh_through + 1
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), "attention_action_request_expired");
+        assert_eq!(evidence_count(&store), 0);
+        assert_eq!(
+            store.inspect("tg", &id).unwrap().unwrap()["delivery_state"],
+            "accepted"
+        );
+
+        assert!(
+            store
+                .owner_action_with_clock(request, || fresh_through)
+                .unwrap()
+        );
+        let occurred_at: i64 = store
+            .conn
+            .lock()
+            .query_row(
+                "SELECT occurred_at FROM bridge_attention_action_evidence WHERE request_id=?1",
+                [&request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(occurred_at, fresh_through);
+    }
+
+    #[test]
+    fn unchanged_unmute_replays_without_removing_a_later_mute_after_restart() {
+        let (dir, store) = outbox();
+        let first = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run1")
+            .unwrap();
+        let second = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run2")
+            .unwrap();
+        let unused = attention_request_id();
+        let no_op = attention_request(&second, &unused, "unmute", None);
+        assert!(store.owner_action_with_request(no_op).unwrap());
+        assert!(
+            store
+                .owner_action_with_request(OwnerActionRequest {
+                    request_id: None,
+                    ..no_op
+                })
+                .unwrap()
+        );
+        assert_eq!(evidence_count(&store), 1);
+        assert_eq!(applied_evidence_count(&store), 0);
+
+        let mute = attention_request_id();
+        assert!(
+            store
+                .owner_action_with_request(attention_request(&first, &mute, "mute", None))
+                .unwrap()
+        );
+        drop(store);
+        let store = BridgeOutbox::open(dir.path()).unwrap();
+        assert!(store.owner_action_with_request(no_op).unwrap());
+        let wrong_scope = OwnerActionRequest {
+            recipient: "different",
+            ..no_op
+        };
+        assert!(store.owner_action_with_request(wrong_scope).is_err());
+        assert_eq!(store.mutes("tg").unwrap().len(), 1);
+        assert_eq!(evidence_count(&store), 2);
+        assert_eq!(applied_evidence_count(&store), 1);
+        let unchanged: bool = store.conn.lock().query_row(
+            "SELECT mutation_applied = 0 FROM bridge_attention_action_evidence WHERE request_id=?1",
+            [&unused], |row| row.get(0)
+        ).unwrap();
+        assert!(unchanged);
+
+        // A new request on another live candidate from this source can undo its mute.
+        let unmute = attention_request_id();
+        let applied = attention_request(&second, &unmute, "unmute", None);
+        assert!(store.owner_action_with_request(applied).unwrap());
+        assert!(store.mutes("tg").unwrap().is_empty());
+        let remute = attention_request_id();
+        assert!(
+            store
+                .owner_action_with_request(attention_request(&first, &remute, "mute", None))
+                .unwrap()
+        );
+        assert!(store.owner_action_with_request(applied).unwrap());
+        assert_eq!(store.mutes("tg").unwrap().len(), 1);
+        assert_eq!(evidence_count(&store), 4);
+        assert_eq!(applied_evidence_count(&store), 3);
+    }
+
+    fn applied_evidence_count(store: &BridgeOutbox) -> i64 {
+        store
+            .conn
+            .lock()
+            .query_row(
+                "SELECT COUNT(*) FROM bridge_attention_action_evidence WHERE mutation_applied=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn older_receipts_replay_with_unknown_disposition_and_mark_a_coverage_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_dir = dir.path().join("sessions");
+        std::fs::create_dir_all(&db_dir).unwrap();
+        let db = Connection::open(db_dir.join(DB_FILE)).unwrap();
+        // Original identified-writer schema and explicit insertion column list.
+        db.execute_batch(
+            "CREATE TABLE bridge_attention_action_evidence (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL UNIQUE,
+                actor TEXT NOT NULL, verified_operator INTEGER NOT NULL,
+                bridge TEXT NOT NULL, recipient TEXT NOT NULL, source_kind TEXT NOT NULL,
+                source_id TEXT NOT NULL, candidate_id TEXT NOT NULL, action TEXT NOT NULL,
+                snoozed_until INTEGER, occurred_at INTEGER NOT NULL
+            );",
+        )
+        .unwrap();
+        let old_insert = "INSERT INTO bridge_attention_action_evidence
+            (request_id,actor,verified_operator,bridge,recipient,source_kind,source_id,
+             candidate_id,action,snoozed_until,occurred_at)
+            VALUES (?1,'operator',1,'tg','owner','cron','job','gone','unmute',NULL,?2)";
+        let earlier = attention_request_id();
+        let now = now_secs();
+        db.execute(old_insert, params![earlier, now - 1]).unwrap();
+        let store = BridgeOutbox::open(dir.path()).unwrap();
+        let coverage = || {
+            db.query_row(
+            "SELECT incomplete_through FROM bridge_attention_evidence_coverage WHERE bridge='tg'",
+            [], |row| row.get::<_,i64>(0)
+        ).unwrap()
+        };
+        assert_eq!(coverage(), now - 1);
+        assert!(
+            store
+                .owner_action_with_request(attention_request("gone", &earlier, "unmute", None))
+                .unwrap()
+        );
+
+        // The same writer can still insert after an upgrade. Conservatively mark
+        // the missing outcome even if no new reader is opened after that write.
+        let later = attention_request_id();
+        db.execute(old_insert, params![later, now]).unwrap();
+        assert_eq!(coverage(), now);
+        assert!(
+            store
+                .owner_action_with_request(attention_request("gone", &later, "unmute", None))
+                .unwrap()
+        );
+        assert_eq!(evidence_count(&store), 2);
+        let unknown: i64 = db.query_row(
+            "SELECT COUNT(*) FROM bridge_attention_action_evidence WHERE mutation_applied IS NULL",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(unknown, 2);
+        assert_eq!(applied_evidence_count(&store), 0);
+    }
+
+    #[test]
+    fn attention_evidence_concurrent_replay_is_one_mutation() {
+        let (dir, store) = outbox();
+        let other = BridgeOutbox::open(dir.path()).unwrap();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let request_id = attention_request_id();
+        let request = attention_request(&id, &request_id, "dismiss", None);
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        std::thread::scope(|scope| {
+            let first_store = &store;
+            let second_store = &other;
+            let first_barrier = barrier.clone();
+            let first = scope.spawn(move || {
+                first_barrier.wait();
+                first_store.owner_action_with_request(request)
+            });
+            let second = scope.spawn(move || {
+                barrier.wait();
+                second_store.owner_action_with_request(request)
+            });
+            assert!(first.join().unwrap().unwrap());
+            assert!(second.join().unwrap().unwrap());
+        });
+        assert_eq!(evidence_count(&store), 1);
+        assert_eq!(
+            store.inspect("tg", &id).unwrap().unwrap()["delivery_state"],
+            "dismissed"
+        );
+    }
+
+    #[test]
+    fn attention_evidence_failure_rolls_back_the_owner_action() {
+        let (_dir, store) = outbox();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let request_id = attention_request_id();
+        let request = attention_request(&id, &request_id, "dismiss", None);
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "CREATE TRIGGER reject_attention_evidence BEFORE INSERT
+             ON bridge_attention_action_evidence BEGIN
+             SELECT RAISE(ABORT, 'test evidence failure'); END;",
+            )
+            .unwrap();
+        assert!(store.owner_action_with_request(request).is_err());
+        assert_eq!(
+            store.inspect("tg", &id).unwrap().unwrap()["delivery_state"],
+            "accepted"
+        );
+        assert_eq!(evidence_count(&store), 0);
+        store
+            .conn
+            .lock()
+            .execute_batch("DROP TRIGGER reject_attention_evidence")
+            .unwrap();
+        assert!(store.owner_action_with_request(request).unwrap());
+        assert!(store.owner_action_with_request(request).unwrap());
+        assert_eq!(evidence_count(&store), 1);
+        assert_eq!(
+            store.inspect("tg", &id).unwrap().unwrap()["delivery_state"],
+            "dismissed"
+        );
+    }
+
+    #[test]
+    fn attention_evidence_legacy_and_retention_gaps_are_explicit() {
+        let (_dir, store) = outbox();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let before = now_secs();
+        assert!(
+            store
+                .owner_action("tg", "owner", "cron", "job", &id, "mute", None, "operator")
+                .unwrap()
+        );
+        assert_eq!(evidence_count(&store), 0);
+        let gap: i64 = store.conn.lock().query_row(
+            "SELECT incomplete_through FROM bridge_attention_evidence_coverage WHERE bridge='tg'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(gap >= before);
+
+        let expired = format!(
+            "{}:{}",
+            now_secs() - ATTENTION_REQUEST_MAX_AGE_SECS - 10,
+            uuid::Uuid::new_v4()
+        );
+        assert!(
+            store
+                .owner_action_with_request(attention_request(&id, &expired, "unmute", None))
+                .is_err()
+        );
+        assert_eq!(evidence_count(&store), 0);
+        assert!(!store.mutes("tg").unwrap().is_empty());
+
+        let request_id = attention_request_id();
+        let request = OwnerActionRequest {
+            verified_operator: false,
+            ..attention_request(&id, &request_id, "unmute", None)
+        };
+        assert!(store.owner_action_with_request(request).unwrap());
+        assert_eq!(evidence_count(&store), 1);
+        let recorded: bool = store.conn.lock().query_row(
+            "SELECT verified_operator FROM bridge_attention_action_evidence WHERE request_id=?1",
+            [&request_id],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(!recorded);
+        let now = now_secs();
+        let old = now - ATTENTION_EVIDENCE_RETENTION_SECS - 1;
+        {
+            let conn = store.conn.lock();
+            conn.execute(
+                "UPDATE bridge_attention_action_evidence SET occurred_at=?1",
+                [old],
+            )
+            .unwrap();
+            conn.execute("DELETE FROM bridge_attention_evidence_coverage", [])
+                .unwrap();
+            prune_attention_evidence(&conn, now).unwrap();
+            let cutoff: i64 = conn.query_row(
+                "SELECT incomplete_through FROM bridge_attention_evidence_coverage WHERE bridge='tg'",
+                [],
+                |row| row.get(0),
+            ).unwrap();
+            assert_eq!(cutoff, old);
+        }
+        assert_eq!(evidence_count(&store), 0);
+    }
+
+    #[test]
+    fn explicit_unmute_evidence_survives_candidate_cleanup() {
+        let (_dir, store) = outbox();
+        let id = store
+            .enqueue_source("tg", "owner", None, "notice", "cron", "job", "run")
+            .unwrap();
+        let mute = attention_request_id();
+        let dismiss = attention_request_id();
+        assert!(
+            store
+                .owner_action_with_request(attention_request(&id, &mute, "mute", None))
+                .unwrap()
+        );
+        assert!(
+            store
+                .owner_action_with_request(attention_request(&id, &dismiss, "dismiss", None))
+                .unwrap()
+        );
+        store
+            .conn
+            .lock()
+            .execute("UPDATE bridge_outbox SET resolved_at=1", [])
+            .unwrap();
+        store.purge_expired().unwrap();
+        assert!(store.inspect("tg", &id).unwrap().is_none());
+        let unmute = attention_request_id();
+        let request = attention_request(&id, &unmute, "unmute", None);
+        assert!(store.owner_action_with_request(request).unwrap());
+        assert!(store.owner_action_with_request(request).unwrap());
+        assert!(store.mutes("tg").unwrap().is_empty());
+        assert_eq!(evidence_count(&store), 3);
     }
 
     fn contents(items: &[OutboxItem]) -> Vec<&str> {
