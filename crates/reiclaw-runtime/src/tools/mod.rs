@@ -713,6 +713,7 @@ pub fn all_tools_with_runtime(
             Arc::clone(&shared_root_config),
             agent_alias,
             task_identity.clone(),
+            live_config.clone(),
         )),
         // Operator/admin tools are deliberately absent from this registry:
         // model_routing_config, model_switch, and proxy_config mutate

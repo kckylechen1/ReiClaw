@@ -17,28 +17,40 @@ chat-channel senders.
 
 ## Delivery and execution boundaries
 
-Peer membership permits scoped communication; it does not grant owner identity,
-private-memory access, or universal authority to execute work. Each configured
-agent retains its own policy and session scope.
+`send_message_to_peer` takes a concrete shared `channel` and `target`.
+Sending information to a named external peer uses the channel's announcement
+transport. Local peers have the following operations.
 
-The current `send_message_to_peer` checks peer/channel membership. An internal
-agent target starts a detached turn and returns delivery acceptance; that
-response is not an automatically correlated completion receipt. External-peer
-delivery uses the existing channel path.
+| Operation | Who can call it and what it returns |
+|---|---|
+| `deliver` (default) | The sending agent posts `message`. Its receipt gives the receiving conversation ID. Delivery makes zero recipient model calls. |
+| `read` | Open that exact conversation as the receiving agent in paired gateway chat. Set `target` to the sender and use the same channel. The result contains up to eight recent messages. |
+| `request` | From the sending agent's paired operator chat, specify an increasing positive `request_id` and a `message` describing the work. The receipt gives the originating result conversation and the budget. The receiver must explicitly accept work from this sender. |
+| `continue` | Send a clarification to the attached run from its originating chat with the same pair, channel and request ID. The recipient takes queued text at its next model round. |
+| `result` | Read the correlated status and, on completion, the receiver's bounded answer from the originating chat. |
+| `cancel` | Request cancellation of that attached run. Earlier effects can survive cancellation. |
 
-[ADR-027](../architecture/decisions/ADR-027-owner-workflow-closure-and-scoped-services.md)
-retains this product capability and amends ADR-026's blanket retirement:
+For example, add `accept_peer_work_from = ["researcher"]` under
+`[agents.summariser]` to admit work requests from `researcher` on their shared
+channels. The default list is empty. A scoped run uses the recipient's
+provider, cost account, policies and time budget. Tools default to empty.
+The optional `tools = ["task_list"]` requests the recipient's own task list,
+subject to its existing permissions. A run can consume up to four tool rounds
+and 30 seconds. It accepts at most two clarifications. Each recipient can
+have one active run per process, with up to eight across all recipients.
 
-- informational messages route to an admitted peer/session with a delivery receipt;
-- clarification of existing work refers to that conversation or Tachi dispatch;
-- new work is explicitly admitted by its execution owner with request/result
-  correlation, scope, and budget, rather than arising implicitly from delivery.
+The sending chat, paired operator, stable agent identities and channel bind
+the conversation. CLI and admitted bridge turns can deliver information.
+Reading such notifications requires a paired operator in the exact receiving
+conversation. A peer inbox cannot initiate another work hop. External work
+uses the existing Tachi dispatch and its own status and cancellation controls.
 
-These improvements remain implementation work. Independent peers need not
-become L1 children or external CLI harnesses. Replace the old launcher only
-after retained communication works through the admitted path. Keep the
-`external_peers`, `ignore`, modality, and `admin_for_agent_scope` boundaries
-when changing routing; they are not exclusive launcher configuration.
+Retry the same work with the same request ID and scope to recover the saved
+result. If a process loses an attached run, its status is unconfirmed and a
+retry will not launch it again. Recent receipts share the existing bounded
+source intake in `sessions.db`. Under capacity pressure the store can reclaim
+settled receipts older than 16 minutes while preserving the request watermark.
+Deleting the receiving conversation erases its stored message and report text.
 
 ## Fields
 
