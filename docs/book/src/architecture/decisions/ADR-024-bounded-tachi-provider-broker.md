@@ -235,7 +235,7 @@ Two `rei 0.8.3` binaries ran isolated `rei agent -m` turns against the same loop
 | Direct Responses control | Installed binary | Source build |
 | --- | --- | --- |
 | Omit the key on a custom loopback endpoint | Rejected before sending. | Sent one request without an Authorization header and received the fixture reply. |
-| Omit the key on the official OpenAI endpoint | Untested. | Rejected before any connection to the test proxy. |
+| Omit the key on the official OpenAI endpoint | Rejected before any connection to the test proxy. | Same result. |
 | Return HTTP 401 for a test key | One request, authentication error, no retry. | Same result. |
 | Interrupt after the server receives the request | SIGINT closed the socket after one send. | Same result. |
 | Select `tachi.fixture`, then restore direct configuration | Unresolved provider, zero sends. The restored turn received the fixture reply in one request. | Same result. |
