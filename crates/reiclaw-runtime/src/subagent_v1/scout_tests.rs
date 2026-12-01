@@ -2886,6 +2886,8 @@ struct ParallelControlModel {
     observed_read: tokio::sync::Notify,
     started: AtomicBool,
     saw_control: AtomicBool,
+    hold_control: Option<Arc<AtomicBool>>,
+    sibling_in_flight: Arc<AtomicBool>,
     first: PathBuf,
     second: PathBuf,
 }
@@ -2944,6 +2946,11 @@ impl ModelProvider for ParallelControlModel {
             assert!(!messages.contains("SECOND_FILE_BODY"));
             assert!(request.tools.is_none());
             self.saw_control.store(true, Ordering::SeqCst);
+            if let Some(flag) = &self.hold_control {
+                flag.store(true, Ordering::SeqCst);
+                let _in_flight = InFlight(Arc::clone(flag));
+                return std::future::pending().await;
+            }
             return Ok(final_text(r#"{"action":"focus","source":2}"#));
         }
         if messages.contains("You are a bounded read-only Scout") {
@@ -2958,6 +2965,8 @@ impl ModelProvider for ParallelControlModel {
             }
             self.barrier.wait().await;
             if messages.contains("wait for the other branch") {
+                self.sibling_in_flight.store(true, Ordering::SeqCst);
+                let _sibling = InFlight(Arc::clone(&self.sibling_in_flight));
                 self.observed_read.notified().await;
                 return Ok(completed("second child completed"));
             }
@@ -2983,12 +2992,26 @@ impl ModelProvider for ParallelControlModel {
 
 #[tokio::test]
 async fn active_parent_redirects_a_child_before_parallel_foreground_children_join() {
+    run_parallel_control(false).await;
+}
+
+#[tokio::test]
+async fn parent_cancellation_drops_the_pending_supervisor_request_and_its_sibling() {
+    run_parallel_control(true).await;
+}
+
+async fn run_parallel_control(cancel_pending: bool) {
     let (fixture, notes) = Fixture::with_notes();
+    let in_flight = Arc::<AtomicBool>::default();
+    let sibling_in_flight = Arc::<AtomicBool>::default();
+    let token = CancellationToken::new();
     let model: Arc<dyn ModelProvider> = Arc::new(ParallelControlModel {
         barrier: tokio::sync::Barrier::new(2),
         observed_read: tokio::sync::Notify::new(),
         started: AtomicBool::new(false),
         saw_control: AtomicBool::new(false),
+        hold_control: cancel_pending.then(|| Arc::clone(&in_flight)),
+        sibling_in_flight: Arc::clone(&sibling_in_flight),
         first: notes,
         second: fixture.write("other.md", "SECOND_FILE_BODY"),
     });
@@ -3002,21 +3025,42 @@ async fn active_parent_redirects_a_child_before_parallel_foreground_children_joi
         &registry,
         &mut history,
         event_tx,
-        ParentOptions::default(),
+        ParentOptions {
+            cancellation_token: Some(token.clone()),
+            ..ParentOptions::default()
+        },
     );
     parent.exec.parallel_tools = true;
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        crate::agent::turn::run_tool_call_loop_with_security_and_provider(
-            parent,
-            Some(&fixture.security),
-            Some(&model),
-        ),
-    )
+    let turn = crate::agent::turn::run_tool_call_loop_with_security_and_provider(
+        parent,
+        Some(&fixture.security),
+        Some(&model),
+    );
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(turn, async {
+            if cancel_pending {
+                wait_until(&in_flight).await;
+                wait_until(&sibling_in_flight).await;
+                token.cancel();
+            }
+        })
+    })
     .await
-    .expect("second child and parent decision must proceed before the batch joins")
-    .unwrap();
+    .expect("the parent must respond while both children are active");
     let events = collector.await.unwrap();
+    if cancel_pending {
+        assert!(is_tool_loop_cancelled(&result.unwrap_err()));
+        assert!(
+            !in_flight.load(Ordering::SeqCst),
+            "provider future was dropped"
+        );
+        assert!(
+            !sibling_in_flight.load(Ordering::SeqCst),
+            "sibling was dropped"
+        );
+        return;
+    }
+    result.unwrap();
     let reports: Vec<_> = spawn_outputs(&events).map(report_from_output).collect();
     assert_eq!(reports.len(), 2);
     assert_summary(&reports[0], "completed", "second source confirmed");

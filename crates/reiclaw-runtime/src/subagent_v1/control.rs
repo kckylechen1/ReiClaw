@@ -100,6 +100,35 @@ impl ChildPort {
     pub(super) fn stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
+    async fn exchange(&self, update: Update) -> Result<Directive> {
+        if let Update::Partial { source, .. } = &update {
+            ensure!(
+                (1..=self.source_count).contains(source),
+                "source outside the admitted run"
+            );
+        }
+        let sequence = {
+            let mut sent = self.sent.lock();
+            ensure!(
+                *sent < MAX_SIGNALS,
+                "child control message budget exhausted"
+            );
+            *sent += 1;
+            *sent
+        };
+        let (reply, received) = oneshot::channel();
+        self.sender
+            .try_send(Exchange {
+                update,
+                sequence,
+                reply,
+            })
+            .map_err(|_| anyhow!("parent control channel unavailable"))?;
+        received
+            .await
+            .map_err(|_| anyhow!("parent ended the control exchange"))
+    }
+
     pub(super) async fn chat(
         &self,
         provider: &ScoutModelProvider,
@@ -145,32 +174,7 @@ impl ChildPort {
                 request.tools.is_some_and(|tools| !tools.is_empty()),
                 "no control exchange on the closing call"
             );
-            if let Update::Partial { source, .. } = &update {
-                ensure!(
-                    (1..=self.source_count).contains(source),
-                    "source outside the admitted run"
-                );
-            }
-            let sequence = {
-                let mut sent = self.sent.lock();
-                ensure!(
-                    *sent < MAX_SIGNALS,
-                    "child control message budget exhausted"
-                );
-                *sent += 1;
-                *sent
-            };
-            let (reply, received) = oneshot::channel();
-            self.sender
-                .try_send(Exchange {
-                    update,
-                    sequence,
-                    reply,
-                })
-                .map_err(|_| anyhow!("parent control channel unavailable"))?;
-            let directive = received
-                .await
-                .map_err(|_| anyhow!("parent ended the control exchange"))?;
+            let directive = self.exchange(update).await?;
             let finish = matches!(directive, Directive::Finish {});
             let instruction = match directive {
                 Directive::Continue {} => "Continue within your original assignment.".to_string(),
@@ -290,5 +294,58 @@ impl ParentPort {
             () = cancellation.cancelled() => Err(ToolLoopCancelled.into()),
             result = supervise => result,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closed_turn_rejects_a_late_update_and_drops_an_unanswered_exchange() {
+        let (child, mut parent) = channel(1);
+        let pending = child.exchange(Update::Blocked {});
+        let (reply, ()) = tokio::join!(pending, async move {
+            let first = parent.receiver.recv().await.unwrap();
+            assert_eq!(first.sequence, 1);
+            drop(parent);
+            drop(first);
+        });
+        assert!(
+            reply
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("ended the control exchange")
+        );
+        let late = child.exchange(Update::AskToFinish {}).await;
+        assert!(
+            late.err()
+                .unwrap()
+                .to_string()
+                .contains("channel unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn two_acknowledged_updates_exhaust_the_run_control_message_budget() {
+        let (child, mut parent) = channel(1);
+        for sequence in 1..=MAX_SIGNALS {
+            let (answer, ()) = tokio::join!(child.exchange(Update::NeedContext {}), async {
+                let first = parent.receiver.recv().await.unwrap();
+                assert_eq!(first.sequence, sequence);
+                assert!(first.reply.send(Directive::Continue {}).is_ok());
+            });
+            assert!(matches!(answer.unwrap(), Directive::Continue {}));
+        }
+        let extra = child.exchange(Update::Blocked {}).await;
+        assert!(
+            extra
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("message budget exhausted")
+        );
+        assert!(parent.receiver.try_recv().is_err());
     }
 }
