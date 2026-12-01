@@ -160,47 +160,68 @@ fn is_protected_filename(name: &str) -> bool {
             .any(|protected| name.eq_ignore_ascii_case(protected))
 }
 
-fn is_root_protected_target(root: &Path, canonical: &Path) -> bool {
-    let canonical_root = canonical_or_literal(root);
-    if is_under_memory_subdir(&canonical_root, canonical) {
-        return true;
+/// Missing optional workspaces, journals and dangling links have no target.
+/// Other filesystem errors leave the protected-target check incomplete.
+fn existing<T>(result: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
-    // Also reject targets reached through symlinked memory/, MEMORY.md, persona
-    // files, or symlinked entries inside memory/ that MarkdownMemory follows.
-    let Ok(entries) = std::fs::read_dir(&canonical_root) else {
-        return false;
+}
+
+fn is_root_protected_target(root: &Path, canonical: &Path) -> std::io::Result<bool> {
+    let Some(canonical_root) = existing(std::fs::canonicalize(root))? else {
+        return Ok(false);
     };
-    for entry in entries.flatten() {
+    if is_under_memory_subdir(&canonical_root, canonical) {
+        return Ok(true);
+    }
+    // A journal symlink may point anywhere in the parent's permitted roots.
+    // A partial directory listing cannot establish that a source is safe.
+    let Some(entries) = existing(std::fs::read_dir(&canonical_root))? else {
+        return Ok(false);
+    };
+    for entry in entries {
+        let entry = entry?;
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
         };
         if name_str.eq_ignore_ascii_case("memory") {
-            let Ok(mem_target) = std::fs::canonicalize(entry.path()) else {
+            let Some(mem_target) = existing(std::fs::canonicalize(entry.path()))? else {
                 continue;
             };
             if canonical.starts_with(&mem_target) {
-                return true;
+                return Ok(true);
             }
-            if let Ok(mem_entries) = std::fs::read_dir(&mem_target) {
-                for mem_entry in mem_entries.flatten() {
-                    if mem_entry.file_type().is_ok_and(|ft| ft.is_symlink())
-                        && std::fs::canonicalize(mem_entry.path()).is_ok_and(|target| {
-                            canonical == target || canonical.starts_with(&target)
-                        })
+            if let Some(mem_entries) = existing(std::fs::read_dir(&mem_target))? {
+                for mem_entry in mem_entries {
+                    let mem_entry = mem_entry?;
+                    if mem_entry.file_type()?.is_symlink()
+                        && existing(std::fs::canonicalize(mem_entry.path()))?
+                            .is_some_and(|target| canonical.starts_with(target))
                     {
-                        return true;
+                        return Ok(true);
                     }
                 }
             }
         } else if is_protected_filename(name_str)
-            && entry.file_type().is_ok_and(|ft| ft.is_symlink())
-            && std::fs::canonicalize(entry.path()).is_ok_and(|target| canonical == target)
+            && entry.file_type()?.is_symlink()
+            && existing(std::fs::canonicalize(entry.path()))?
+                .is_some_and(|target| canonical == target)
         {
-            return true;
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
 }
 
 fn is_protected_store(
@@ -209,7 +230,7 @@ fn is_protected_store(
     security: &SecurityPolicy,
     resolved: &Path,
     canonical: &Path,
-) -> bool {
+) -> std::io::Result<bool> {
     let canonical_name = canonical
         .file_name()
         .and_then(|name| name.to_str())
@@ -219,37 +240,43 @@ fn is_protected_store(
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     if is_protected_filename(canonical_name) || is_protected_filename(resolved_name) {
-        return true;
+        return Ok(true);
     }
     if security.is_runtime_config_path(canonical) {
-        return true;
+        return Ok(true);
     }
     if let Some(config_path) = security.config_path.as_deref() {
         if canonical == canonical_or_literal(config_path) {
-            return true;
+            return Ok(true);
         }
         // Protect files beside config.toml while allowing nested agent workspaces.
         if let Some(install) = config_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             let install = canonical_or_literal(install);
             if canonical.parent() == Some(install.as_path()) {
-                return true;
+                return Ok(true);
             }
         }
     }
     if security.data_dir.as_deref().is_some_and(|dir| {
         !dir.as_os_str().is_empty() && canonical.starts_with(canonical_or_literal(dir))
     }) {
-        return true;
+        return Ok(true);
     }
 
-    is_agent_workspace_memory_path(canonical)
-        || policy_roots(security).any(|root| is_root_protected_target(root, canonical))
-        || std::iter::once(parent_alias)
-            .chain(config.agents.keys().map(String::as_str))
-            .any(|alias| {
-                let workspace = config.agent_workspace_dir(alias);
-                is_root_protected_target(&workspace, canonical)
-            })
+    if is_agent_workspace_memory_path(canonical) {
+        return Ok(true);
+    }
+    for root in policy_roots(security) {
+        if is_root_protected_target(root, canonical)? {
+            return Ok(true);
+        }
+    }
+    for alias in std::iter::once(parent_alias).chain(config.agents.keys().map(String::as_str)) {
+        if is_root_protected_target(&config.agent_workspace_dir(alias), canonical)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn policy_roots(security: &SecurityPolicy) -> impl Iterator<Item = &Path> {
@@ -289,7 +316,9 @@ fn designate_source(
             "source {raw:?} is outside the parent's path policy or a protected store"
         ));
     }
-    if is_protected_store(config, parent_alias, security, &resolved, &canonical) {
+    if is_protected_store(config, parent_alias, security, &resolved, &canonical).map_err(|_| {
+        format!("source {raw:?} cannot be verified against the protected workspace stores")
+    })? {
         return Err(format!(
             "source {raw:?} is one of the agent's own stores (memory, persona, or runtime config)"
         ));
@@ -564,6 +593,60 @@ struct ScoutModelProvider {
 pub(crate) struct ScoutBudgetExhausted;
 
 impl ScoutModelProvider {
+    /// A reliable provider can select its actual endpoint only at dispatch.
+    /// Retain that attempt's host so a stop can cancel a pending response.
+    async fn chat_with_guard(
+        &self,
+        guard: Option<reiclaw_api::EstopHostGuard>,
+        request: ChatRequest<'_>,
+        model: &str,
+        temperature: Option<f64>,
+    ) -> anyhow::Result<ChatResponse> {
+        let dispatch = ProviderDispatch::from_ref(self.inner.as_ref());
+        let chat = dispatch.chat(request, model, temperature);
+        let Some(guard) = guard else {
+            return chat.await;
+        };
+        let active_host = Arc::new(Mutex::new(self.inner.endpoint_host_for_model(model)));
+        let enforce = || guard(active_host.lock().as_deref()).map_err(EstopAbortedError);
+        enforce()?;
+        let attempt_guard: reiclaw_api::EstopHostGuard = {
+            let active_host = Arc::clone(&active_host);
+            let guard = Arc::clone(&guard);
+            Arc::new(move |host| {
+                guard(host)?;
+                *active_host.lock() = host.map(str::to_owned);
+                Ok(())
+            })
+        };
+        let guarded = reiclaw_api::TOOL_LOOP_ESTOP_HOST_GUARD.scope(Some(attempt_guard), chat);
+        tokio::pin!(guarded);
+        loop {
+            tokio::select! {
+                result = &mut guarded => {
+                    if let Err(stop) = enforce() {
+                        // A reply can arrive in the same tick as a stop. Discard its
+                        // body, but retain usage the provider has already reported.
+                        if let Ok(response) = &result
+                            && let Some(usage) = &response.usage
+                        {
+                            self.meter.record_tokens(
+                                usage.input_tokens.unwrap_or(0),
+                                usage.output_tokens.unwrap_or(0),
+                            );
+                            crate::agent::cost::record_tool_loop_cost_usage(
+                                &self.provider_name, model, usage,
+                            );
+                        }
+                        return Err(stop.into());
+                    }
+                    return result;
+                }
+                () = tokio::time::sleep(std::time::Duration::from_millis(100)) => enforce()?,
+            }
+        }
+    }
+
     fn text_only(capabilities: ProviderCapabilities) -> ProviderCapabilities {
         ProviderCapabilities {
             vision: false,
@@ -696,15 +779,8 @@ impl ModelProvider for ScoutModelProvider {
                 (None, Some(extra)) => Some(estop_host_guard(Arc::clone(extra))),
                 (None, None) => None,
             };
-        let response = reiclaw_api::TOOL_LOOP_ESTOP_HOST_GUARD
-            .scope(
-                combined_guard,
-                ProviderDispatch::from_ref(self.inner.as_ref()).chat(
-                    sanitized_request,
-                    model,
-                    temperature,
-                ),
-            )
+        let response = self
+            .chat_with_guard(combined_guard, sanitized_request, model, temperature)
             .await?;
         if let Some(usage) = &response.usage {
             let within = self.meter.record_tokens(

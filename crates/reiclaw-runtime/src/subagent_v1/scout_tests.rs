@@ -1091,6 +1091,110 @@ async fn the_round_ceiling_is_a_timeout_not_a_lost_report() {
     );
 }
 
+/// Freeze the tool's policy after the closing request has passed dispatch.
+struct StopDuringSummary {
+    notes: PathBuf,
+    tool_state: PathBuf,
+    calls: AtomicUsize,
+    return_immediately: bool,
+}
+
+#[async_trait]
+impl ModelProvider for StopDuringSummary {
+    fn supports_native_tools(&self) -> bool {
+        true
+    }
+
+    async fn chat_with_system(
+        &self,
+        _: Option<&str>,
+        _: &str,
+        _: &str,
+        _: Option<f64>,
+    ) -> anyhow::Result<String> {
+        anyhow::bail!("expected a structured request")
+    }
+
+    async fn chat(
+        &self,
+        request: ChatRequest<'_>,
+        _: &str,
+        _: Option<f64>,
+    ) -> anyhow::Result<ChatResponse> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let host = "summary.scout-test.invalid";
+        // Like a reliable provider, the actual attempt supplies the hostname.
+        reiclaw_api::check_tool_loop_estop_host(Some(host))
+            .map_err(reiclaw_api::EstopBlockedError)?;
+        if request.tools.is_some() {
+            return Ok(read_call(&self.notes));
+        }
+        write_estop(
+            &self.tool_state,
+            &EstopState {
+                blocked_domains: vec![host.into()],
+                ..EstopState::default()
+            },
+        );
+        if self.return_immediately {
+            return Ok(completed("stopped response must be discarded"));
+        }
+        std::future::pending().await
+    }
+}
+
+impl Attributable for StopDuringSummary {
+    fn role(&self) -> Role {
+        Role::Provider(ProviderKind::Model(ModelProviderKind::Custom))
+    }
+    fn alias(&self) -> &str {
+        "closing-scout"
+    }
+}
+
+#[tokio::test]
+async fn closing_scout_request_obeys_independent_tool_estop_while_in_flight() {
+    for return_immediately in [false, true] {
+        let (fixture, notes) = Fixture::with_notes();
+        let parent_state = fixture.path("parent-stop.json");
+        let tool_state = fixture.path("tool-stop.json");
+        write_estop(&parent_state, &EstopState::default());
+        write_estop(&tool_state, &EstopState::default());
+        let parent_security = estop_policy(&fixture, &parent_state);
+        let tool_security = Arc::new(estop_policy(&fixture, &tool_state));
+        let child = Arc::new(StopDuringSummary {
+            notes: notes.clone(),
+            tool_state,
+            calls: AtomicUsize::new(0),
+            return_immediately,
+        });
+        let spawn = ReasoningSubagentTool::new(test_config(), "parent", tool_security)
+            .with_scout(true)
+            .with_scout_model_provider(child.clone());
+        let registry = parent_registry(guarded_real_read(&fixture.security), spawn);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_turn(
+                &parent_security,
+                &registry,
+                &notes,
+                ParentOptions::default(),
+            ),
+        )
+        .await
+        .expect("the pending summary must stop before the Scout deadline");
+        outcome.finished();
+        assert_eq!(child.calls.load(Ordering::SeqCst), MAX_TOOL_ROUNDS + 1);
+        let report = outcome.report();
+        assert_summary(&report, "failed", "summary.scout-test.invalid");
+        assert!(
+            !report
+                .to_string()
+                .contains("stopped response must be discarded")
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_token_ceiling_is_enforced_over_reported_usage() {
     let (fixture, notes) = Fixture::with_notes();
@@ -2051,6 +2155,38 @@ async fn symlinked_memory_dir_and_protected_files_are_refused() {
     install
         .designate(&install.security, &ok_file)
         .expect("ordinary workspace file remains admissible");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_searchable_but_unlistable_journal_cannot_expose_its_symlink_target() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let install = InstallFixture::new();
+    let target = install.write("agents/assistant/workspace/notes.md", "PRIVATE_DAILY_ENTRY");
+    let public = install.write("agents/assistant/workspace/task.md", "ordinary notes");
+    let journal_dir = install.root.join("agents/sibling/workspace/memory");
+    std::fs::create_dir(&journal_dir).unwrap();
+    let daily = journal_dir.join("2026-12-01.md");
+    symlink(&target, &daily).unwrap();
+
+    let previous_mode = std::fs::metadata(&journal_dir).unwrap().permissions();
+    std::fs::set_permissions(&journal_dir, std::fs::Permissions::from_mode(0o111)).unwrap();
+    // MarkdownMemory can still open the known journal path on a search-only
+    // directory. Enumeration must fail for this fixture to exercise the guard.
+    let known_entry = std::fs::read_to_string(&daily);
+    let scan = std::fs::read_dir(&journal_dir);
+    let admission = install.designate(&install.security, &target);
+    std::fs::set_permissions(&journal_dir, previous_mode).unwrap();
+
+    assert_eq!(known_entry.unwrap(), "PRIVATE_DAILY_ENTRY");
+    assert_eq!(
+        scan.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert!(admission.unwrap_err().contains("cannot be verified"));
+    assert_protected(&install, &install.security, &target);
+    install.designate(&install.security, &public).unwrap();
 }
 
 #[tokio::test]
