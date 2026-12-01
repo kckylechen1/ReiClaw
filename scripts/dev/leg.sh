@@ -201,6 +201,11 @@ run() {
 if [[ -z "$phase" || "$phase" == main ]]; then
   main=("${run_cmd[@]}" "${pkg_args[@]}")
   [[ -n "$features" ]] && main+=(--features "$features")
+  if [[ "$leg" == app ]]; then
+    # Runtime is a large library dependency here. Its own test leg keeps
+    # the regular profile; app spends most of its time building the library.
+    main+=(--config profile.test.package.reiclaw-runtime.opt-level=0)
+  fi
   run "${main[@]}" "$@"
 fi
 [[ "$phase" != main ]] || exit 0
