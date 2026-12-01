@@ -20,6 +20,7 @@ pub(crate) struct ParentTurnGrant {
     approval: Option<HashMap<String, ApprovalRequirement>>,
     hooks_configured: bool,
     origin: TurnOrigin,
+    pub(super) agent_alias: Option<String>,
     model_route: RwLock<ModelRoute>,
     cancellation: Option<CancellationToken>,
     estop: Option<Arc<EstopHandle>>,
@@ -59,6 +60,7 @@ impl ParentTurnGrant {
             approval,
             hooks_configured: exec.hooks.is_some(),
             origin: p.ingress.origin,
+            agent_alias: p.agent_alias.map(str::to_owned),
             model_route: RwLock::new(ModelRoute {
                 provider: base_provider,
                 provider_name: exec.model_access.provider_name.to_string(),

@@ -421,7 +421,7 @@ fn reasoning_spawn_tool_for_registry(
     let Some(agent) = root_config.agents.get(agent_alias) else {
         return tool;
     };
-    let tool = tool.with_scout(agent.scout);
+    let tool = tool.with_scout(agent.scout).with_recall(agent.recall);
     match agent
         .advisor
         .as_ref()
@@ -672,7 +672,9 @@ pub fn all_tools_with_runtime(
         Arc::new(CronRunsTool::new(config.clone())),
         Arc::new(MemoryStoreTool::new(memory.clone(), security.clone())),
         Arc::new(MemoryRecallTool::new(memory.clone())),
-        Arc::new(EpisodeReadTool::new(memory.clone(), agent_alias)),
+        Arc::new(
+            EpisodeReadTool::new(memory.clone(), agent_alias).with_session_store(&config.data_dir),
+        ),
         Arc::new(MemoryForgetTool::new(memory.clone(), security.clone())),
         Arc::new(ScheduleTool::new(
             security.clone(),

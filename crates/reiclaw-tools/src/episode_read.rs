@@ -1,5 +1,7 @@
 //! Agent-scoped sleep memory episode and daily digest drill-down tool (ADR-025).
 
+pub mod recall;
+
 use async_trait::async_trait;
 use reiclaw_api::memory_traits::MemoryReadPolicy;
 use reiclaw_api::sleep_records::{
@@ -76,6 +78,7 @@ fn format_daily_digest(digest: &DailyDigest) -> String {
 pub struct EpisodeReadTool {
     memory: Arc<dyn Memory>,
     agent_alias: String,
+    data_dir: Option<std::path::PathBuf>,
 }
 
 impl EpisodeReadTool {
@@ -83,7 +86,14 @@ impl EpisodeReadTool {
         Self {
             memory,
             agent_alias: agent_alias.into(),
+            data_dir: None,
         }
+    }
+    /// Bind the existing session evidence store for confined Recall.
+    #[must_use]
+    pub fn with_session_store(mut self, path: &std::path::Path) -> Self {
+        self.data_dir = Some(path.to_owned());
+        self
     }
 }
 
@@ -132,6 +142,9 @@ impl Tool for EpisodeReadTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        if let Some(result) = recall::project_if_requested(self).await? {
+            return Ok(result);
+        }
         let policy = reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY
             .try_with(|policy| *policy)
             .unwrap_or_default();
@@ -457,6 +470,120 @@ mod tests {
             entities: vec!["PinnedDigest".into(), "SessionCheckpoint".into()],
             source_kind: kind,
         }
+    }
+
+    #[tokio::test]
+    async fn recall_projects_only_host_verified_archive_times_and_observes_revocation() {
+        use reiclaw_api::delegation_request::{
+            DELEGATION_ORIGIN_CONTEXT, DelegationOrigin, DelegationOriginScope,
+        };
+        use reiclaw_api::model_provider::ChatMessage;
+        use reiclaw_infra::{
+            session_backend::SessionBackend, session_sqlite::SqliteSessionBackend,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let db = SqliteSessionBackend::new(dir.path()).unwrap();
+        let alias = "agent-a";
+        let key = "gw_current";
+        for session in [key, "gw_foreign"] {
+            db.append(session, &ChatMessage::assistant("PRIVATE TRANSCRIPT"))
+                .unwrap();
+            db.set_session_agent_alias(session, alias).unwrap();
+        }
+        let row = db
+            .load_session_window(key)
+            .unwrap()
+            .delta_messages
+            .pop()
+            .unwrap();
+        let source = DelegationOrigin {
+            session_key: key.into(),
+            scope: DelegationOriginScope::SessionFacts {
+                agent_id: "stable".into(),
+                operator_subject: "a".repeat(64),
+                memory_session_id: None,
+            },
+        };
+        let mut episodes = Vec::new();
+        for (request, session) in [("PRIVATE-REQUEST", key), ("OTHER-REQUEST", "gw_foreign")] {
+            let origin = DelegationOrigin {
+                session_key: session.into(),
+                ..source.clone()
+            };
+            db.claim_delegation_request_with_origin(
+                alias,
+                request,
+                "digest",
+                "route",
+                Some(&origin),
+            )
+            .unwrap();
+            db.bind_delegation_request(alias, request, "digest", "route", request)
+                .unwrap();
+            let binding = db
+                .dispatch_bindings_for_wake(request, 1)
+                .unwrap()
+                .pop()
+                .unwrap();
+            db.record_terminal_digest(&binding, None).unwrap();
+            let mut ep = sample_episode(alias, EpisodeSourceKind::DelegationDigest);
+            ep.session_key = request.into();
+            ep.episode_id = format!("delegation:{request}");
+            if session != key {
+                ep.ended_at = "2026-11-20T00:00:00Z".into();
+            }
+            ep.summary = "PRIVATE TASK BODY".into();
+            episodes.push(ep);
+        }
+        let mut ep = sample_episode(alias, EpisodeSourceKind::Dialogue);
+        ep.session_key = key.into();
+        ep.episode_id = reiclaw_api::sleep_records::complete_batch_episode_id(key, row.0);
+        ep.up_to_message_id = Some(row.0);
+        ep.summary = "PRIVATE RAW DIALOGUE".into();
+        episodes.push(ep);
+        let mem = Arc::new(MockSleepMemory {
+            episodes,
+            digests: vec![],
+        });
+        let reader = EpisodeReadTool::new(mem, alias).with_session_store(dir.path());
+        let origin = source.clone();
+        let scope = reiclaw_api::TOOL_LOOP_SESSION_KEY.sync_scope(Some(key.into()), || {
+            reiclaw_api::TOOL_LOOP_MEMORY_SESSIONS.sync_scope(vec!["current".into()], || {
+                reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.sync_scope(
+                    MemoryReadPolicy::SessionScoped,
+                    || {
+                        DELEGATION_ORIGIN_CONTEXT
+                            .sync_scope(Arc::new(move |_| Some(origin.clone())), || {
+                                recall::RecallScope::from_parent(alias).unwrap()
+                            })
+                    },
+                )
+            })
+        });
+        reiclaw_api::TOOL_LOOP_SESSION_KEY
+            .scope(Some(key.into()), async {
+                let read = scope.read(&reader, json!({})).await.unwrap();
+                assert_eq!(
+                    *read.output.data().unwrap(),
+                    json!({
+                        "dialogue_archived_through": [row.1.created_at.unwrap()],
+                        "delegated_results_archived_at": ["2026-11-18T08:30:00Z"]
+                    })
+                );
+                assert!(
+                    scope
+                        .read(&reader, json!({"session_id":"gw_foreign"}))
+                        .await
+                        .is_err()
+                );
+                db.clear_messages(key).unwrap();
+                let cleared = scope.read(&reader, json!({})).await.unwrap();
+                assert_eq!(
+                    *cleared.output.data().unwrap(),
+                    json!({"dialogue_archived_through": [], "delegated_results_archived_at": []})
+                );
+            })
+            .await;
     }
 
     #[tokio::test]
