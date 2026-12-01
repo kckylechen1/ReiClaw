@@ -93,7 +93,7 @@ check 1
 
 # A leg without extra runs emits only its main phase.
 run bash scripts/dev/leg.sh app
-check 0 'test --locked -p reiclaw -p reiclaw-config --features reiclaw/nodes'
+check 0 'test --locked -p reiclaw -p reiclaw-config --features reiclaw/nodes --config profile.test.package.reiclaw-runtime.opt-level=0'
 run bash scripts/dev/leg.sh channels
 check 0 \
   'test --locked -p reiclaw-gateway --features reiclaw-gateway/nodes\,reiclaw-gateway/memory-core' \
