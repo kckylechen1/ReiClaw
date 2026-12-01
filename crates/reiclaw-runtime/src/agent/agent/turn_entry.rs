@@ -531,7 +531,10 @@ impl Agent {
         // ── Round loop: one tool-call-loop run per steering round ──────────
         // Local to this API turn: trimming or resetting /btw state cannot erase
         // the completed request route, and a later turn cannot inherit it.
+        // One per-turn Scout counter spans every steering round of this turn so
+        // steering re-entry cannot reset the per-turn Scout spawn ceiling.
         let dispatched_route = crate::agent::turn::DispatchedModelRouteSink::default();
+        let scout_turn_calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
         for round in 0..self.config.resolved.max_tool_iterations {
             // Early exit if the caller cancelled this turn (e.g. user abort)
             if cancel_token
@@ -647,6 +650,10 @@ impl Agent {
                         self.security_policy.as_deref(),
                     ),
                 ),
+            );
+            let round_loop = crate::subagent_v1::scope_scout_turn_with(
+                Arc::clone(&scout_turn_calls),
+                round_loop,
             );
             // Scope the provider-fallback task-local around the round so the
             // resilient wrapper's requested-vs-served record is visible here,

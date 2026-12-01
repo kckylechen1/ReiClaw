@@ -902,6 +902,17 @@ pub struct AliasedAgentConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advisor_max_calls_per_turn: Option<u32>,
 
+    /// Admit the read-only Scout child for this agent. `reasoning_subagent`
+    /// then accepts `mode = "scout"`: the child reads only the files the
+    /// call designates (`sources`), through this agent's own `file_read`,
+    /// and only while `file_read` is listed in the risk profile's
+    /// `auto_approve` and not in `always_ask`. `false` (default) refuses
+    /// the mode. Memory, session and every write tool stay closed to the
+    /// child.
+    #[tab(Providers)]
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub scout: bool,
+
     // ── Resolved runtime tunables (populated by `resolved_agent_config`
     // from the runtime profile; not config-settable on the agent). ──
     #[serde(skip)]
@@ -970,6 +981,7 @@ impl Default for AliasedAgentConfig {
             summary_provider: crate::providers::ModelProviderRef::default(),
             advisor: None,
             advisor_max_calls_per_turn: None,
+            scout: false,
             resolved: ResolvedRuntime::default(),
             workspace: crate::multi_agent::AgentWorkspaceConfig::default(),
             memory: crate::multi_agent::AgentMemoryConfig::default(),
@@ -3810,6 +3822,10 @@ fn default_true() -> bool {
 
 fn default_false() -> bool {
     false
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn default_memory_backend() -> String {

@@ -291,7 +291,7 @@ pub async fn run(
         // (e.g. an anthropic key) to a different provider family that doesn't expect it.
         let (initial_api_key, initial_uri) =
             api_key_and_uri_for_provider(&config, &provider_name, agent_model_provider);
-        let model_provider: Box<dyn ModelProvider> =
+        let model_provider: Arc<dyn ModelProvider> = Arc::from(
             reiclaw_providers::create_routed_model_provider_with_options(
                 &config,
                 &provider_name,
@@ -301,7 +301,8 @@ pub async fn run(
                 &config.model_routes,
                 &model_name,
                 &provider_runtime_options,
-            )?;
+            )?,
+        );
 
         let mut turn_guard = crate::observability::AgentTurnGuard::start(
             observer.as_ref(),
@@ -542,7 +543,11 @@ pub async fn run(
                     thinking_params.native_thinking,
                     TOOL_LOOP_COST_TRACKING_CONTEXT.scope(
                         cost_tracking_context.clone(),
-                        crate::agent::turn::run_tool_call_loop_with_security(turn, Some(&security)),
+                        crate::agent::turn::run_tool_call_loop_with_security_and_provider(
+                            turn,
+                            Some(&security),
+                            Some(&model_provider),
+                        ),
                     ),
                 )
                 .await?;

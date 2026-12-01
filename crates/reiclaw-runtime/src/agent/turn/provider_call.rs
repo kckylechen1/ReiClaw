@@ -42,7 +42,19 @@ pub(crate) fn is_estop_aborted(err: &anyhow::Error) -> bool {
         || err.to_string().contains(reiclaw_api::ESTOP_ERROR_MARKER)
 }
 
+fn effective_ctx_estop_handle(
+    ctx: &TurnCtx<'_>,
+) -> Option<std::sync::Arc<crate::security::estop::EstopHandle>> {
+    super::execution::current_turn_estop()
+        .or_else(|| ctx.security.and_then(|s| s.estop_handle().cloned()))
+}
+
 pub(crate) fn enforce_ctx_estop_not_killed(ctx: &TurnCtx<'_>) -> Result<()> {
+    if let Some(handle) = effective_ctx_estop_handle(ctx) {
+        handle
+            .enforce_not_killed()
+            .map_err(|msg| anyhow::Error::new(EstopAbortedError(msg)))?;
+    }
     if let Some(sec) = ctx.security {
         sec.enforce_estop_not_killed()
             .map_err(|msg| anyhow::Error::new(EstopAbortedError(msg)))?;
@@ -78,10 +90,18 @@ pub(crate) fn enforce_ctx_provider_estop(
     provider: &dyn ModelProvider,
     model: &str,
 ) -> Result<()> {
-    let Some(handle) = ctx.security.and_then(|s| s.estop_handle()) else {
-        return Ok(());
-    };
-    enforce_handle_provider_estop(handle, provider, model)
+    let primary = effective_ctx_estop_handle(ctx);
+    if let Some(ref handle) = primary {
+        enforce_handle_provider_estop(handle, provider, model)?;
+    }
+    if let Some(sec_handle) = ctx.security.and_then(|s| s.estop_handle())
+        && primary
+            .as_ref()
+            .is_none_or(|p| !std::sync::Arc::ptr_eq(p, sec_handle))
+    {
+        enforce_handle_provider_estop(sec_handle, provider, model)?;
+    }
+    Ok(())
 }
 
 async fn run_provider_future_with_estop<F, T>(
@@ -96,7 +116,8 @@ where
     F: std::future::Future<Output = Result<T>>,
 {
     enforce_ctx_provider_estop(ctx, provider, model)?;
-    let has_estop = ctx.security.and_then(|s| s.estop_handle()).is_some();
+    let has_estop = effective_ctx_estop_handle(ctx).is_some()
+        || ctx.security.and_then(|s| s.estop_handle()).is_some();
     tokio::pin!(fut);
     let timeout_sleep = step_timeout.map(tokio::time::sleep);
     tokio::pin!(timeout_sleep);
@@ -174,9 +195,13 @@ pub(crate) async fn announce_llm_request(
             "trace_id": ctx.turn_id,
         });
         // Opt-in request payload capture (observability.log_llm_request_payload,
-        // default off). When enabled, attach the scrubbed + truncated message
-        // history; when off (or no writer installed) `attrs` is unchanged.
-        if let Some((policy, truncate_bytes)) = ::reiclaw_log::llm_request_payload_policy()
+        // default off). Confined runs with body suppression omit message bodies
+        // completely (ADR-027 §2.5).
+        if super::tool_logging::tool_log_bodies_suppressed() {
+            if let ::serde_json::Value::Object(map) = &mut attrs {
+                map.insert("tool_log_metadata_only".to_string(), true.into());
+            }
+        } else if let Some((policy, truncate_bytes)) = ::reiclaw_log::llm_request_payload_policy()
             && policy.captures_payload()
             && let ::serde_json::Value::Object(map) = &mut attrs
         {
@@ -336,11 +361,24 @@ pub(crate) async fn call_provider_with_affect(
 
     enforce_ctx_provider_estop(ctx, active_model_provider, active_model)?;
 
-    let estop_guard: Option<reiclaw_api::EstopHostGuard> = ctx
+    let primary_estop = effective_ctx_estop_handle(ctx);
+    let secondary_estop = ctx
         .security
         .and_then(|s| s.estop_handle())
-        .cloned()
-        .map(estop_host_guard);
+        .filter(|sec| {
+            primary_estop
+                .as_ref()
+                .is_none_or(|primary| !std::sync::Arc::ptr_eq(primary, sec))
+        })
+        .cloned();
+    let estop_guard: Option<reiclaw_api::EstopHostGuard> = match (primary_estop, secondary_estop) {
+        (Some(primary), Some(secondary)) => Some(std::sync::Arc::new(move |host: Option<&str>| {
+            primary.enforce_network(host)?;
+            secondary.enforce_network(host)
+        })),
+        (Some(handle), None) | (None, Some(handle)) => Some(estop_host_guard(handle)),
+        (None, None) => None,
+    };
 
     reiclaw_api::TOOL_LOOP_ESTOP_HOST_GUARD
         .scope(estop_guard, async {

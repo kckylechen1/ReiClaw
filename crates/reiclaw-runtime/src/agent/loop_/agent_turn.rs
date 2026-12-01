@@ -3,10 +3,13 @@
 //! The entry point owns the turn id, ingress and execution bundle. This adapter
 //! adds AgentStart/AgentEnd without resolving policy or rebuilding that bundle.
 
+use std::sync::Arc;
+
 use anyhow::Result;
+use reiclaw_providers::ModelProvider;
 
 use crate::agent::cost::TOOL_LOOP_COST_TRACKING_CONTEXT;
-use crate::agent::turn::{ToolLoop, run_tool_call_loop_with_security};
+use crate::agent::turn::{ToolLoop, run_tool_call_loop_with_security_and_provider};
 
 /// Run one resolved turn with exactly one lifecycle bracket. Callers that
 /// already opened a bracket (CLI `run`) invoke the engine with the same
@@ -14,6 +17,14 @@ use crate::agent::turn::{ToolLoop, run_tool_call_loop_with_security};
 pub async fn agent_turn(
     turn: ToolLoop<'_>,
     security: Option<&crate::security::SecurityPolicy>,
+) -> Result<String> {
+    agent_turn_with_provider(turn, security, None).await
+}
+
+pub(crate) async fn agent_turn_with_provider(
+    turn: ToolLoop<'_>,
+    security: Option<&crate::security::SecurityPolicy>,
+    parent_provider: Option<&Arc<dyn ModelProvider>>,
 ) -> Result<String> {
     let mut turn_guard = crate::observability::AgentTurnGuard::start(
         turn.exec.observer,
@@ -23,7 +34,8 @@ pub async fn agent_turn(
         turn.agent_alias.map(str::to_string),
         Some(turn.turn_id.to_string()),
     );
-    let result = run_tool_call_loop_with_security(turn, security).await;
+    let result =
+        run_tool_call_loop_with_security_and_provider(turn, security, parent_provider).await;
     // Snapshot token usage from the task-local cost context when the caller
     // scoped one around this call (the gateway scopes both
     // `TOOL_LOOP_TURN_USAGE` and `TOOL_LOOP_COST_TRACKING_CONTEXT` around

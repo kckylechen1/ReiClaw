@@ -4,6 +4,7 @@ pub mod agent;
 pub mod announce_claim;
 pub(crate) mod approval_bridge;
 pub mod classifier;
+pub(crate) mod confined_loop;
 pub mod cost;
 pub mod dispatcher;
 pub mod eval;

@@ -6,6 +6,167 @@ use std::sync::Arc;
 
 const MAX_FILE_SIZE_BYTES: u64 = 10 * 1024 * 1024;
 
+/// Keep the admitted inode alive so replacing the path cannot recycle its identity.
+#[derive(Clone, Debug)]
+pub(crate) struct PinnedFileTarget {
+    pub(crate) canonical: std::path::PathBuf,
+    _file: Arc<std::fs::File>,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+
+impl PinnedFileTarget {
+    pub(crate) fn new(
+        canonical: std::path::PathBuf,
+        file: std::fs::File,
+        meta: &std::fs::Metadata,
+    ) -> Self {
+        #[cfg(not(unix))]
+        let _ = meta;
+        Self {
+            canonical,
+            _file: Arc::new(file),
+            #[cfg(unix)]
+            identity: file_identity(meta),
+        }
+    }
+
+    pub(crate) fn matches_inode(&self, meta: &std::fs::Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            self.identity == file_identity(meta) && Self::has_unshared_inode(meta)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            true
+        }
+    }
+
+    pub(crate) fn has_unshared_inode(meta: &std::fs::Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            meta.nlink() <= 1
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            true
+        }
+    }
+}
+
+#[cfg(unix)]
+fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+// Scout callers pass a canonical path. Refuse symlinks introduced after
+// canonicalization, including a replacement anywhere in the parent path.
+#[cfg(target_vendor = "apple")]
+pub(crate) fn open_nonblocking_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    std::fs::OpenOptions::new()
+        .read(true)
+        // Darwin rejects combining O_NOFOLLOW_ANY with O_NOFOLLOW.
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY)
+        .open(path)
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+pub(crate) fn open_nonblocking_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    use std::path::Component;
+
+    let mut components = path.components().peekable();
+    if components.next() != Some(Component::RootDir) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let no_follow = OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    #[cfg(target_os = "linux")]
+    let directory_access = OFlags::PATH;
+    #[cfg(not(target_os = "linux"))]
+    let directory_access = OFlags::RDONLY;
+    let directory = directory_access | OFlags::DIRECTORY | no_follow;
+    let mut parent = openat(CWD, "/", directory, Mode::empty())?;
+    while let Some(Component::Normal(name)) = components.next() {
+        if components.peek().is_none() {
+            let flags = OFlags::RDONLY | OFlags::NONBLOCK | no_follow;
+            return Ok(openat(&parent, name, flags, Mode::empty())?.into());
+        }
+        parent = openat(&parent, name, directory, Mode::empty())?;
+    }
+    Err(std::io::ErrorKind::InvalidInput.into())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn open_nonblocking_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+tokio::task_local! {
+    static SCOUT_PINNED_FILE_READ: Arc<[PinnedFileTarget]>;
+}
+
+pub(crate) async fn scope_scout_pinned_file_read<F: std::future::Future>(
+    targets: Arc<[PinnedFileTarget]>,
+    future: F,
+) -> F::Output {
+    SCOUT_PINNED_FILE_READ.scope(targets, future).await
+}
+
+fn read_pinned_regular_file(
+    resolved_path: &std::path::Path,
+    pinned: &[PinnedFileTarget],
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+
+    let Some(target) = pinned.iter().find(|entry| entry.canonical == resolved_path) else {
+        return Err(format!(
+            "scout confinement refused: {:?} is not a designated source file",
+            resolved_path
+        ));
+    };
+
+    let file =
+        open_nonblocking_file(resolved_path).map_err(|e| format!("Failed to open file: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Failed to read file metadata: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "scout confinement refused: {:?} is not a regular file",
+            resolved_path
+        ));
+    }
+    if !target.matches_inode(&meta) {
+        return Err(format!(
+            "scout confinement refused: {:?} changed after admission",
+            resolved_path
+        ));
+    }
+    if meta.len() > MAX_FILE_SIZE_BYTES {
+        return Err(format!(
+            "File too large: {} bytes (limit: {MAX_FILE_SIZE_BYTES} bytes)",
+            meta.len()
+        ));
+    }
+
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(MAX_FILE_SIZE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Failed to read file: {e}"))?;
+    if bytes.len() as u64 > MAX_FILE_SIZE_BYTES {
+        return Err(format!(
+            "File too large: >{MAX_FILE_SIZE_BYTES} bytes (limit: {MAX_FILE_SIZE_BYTES} bytes)"
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Read file contents with workspace sandboxing.
 pub struct FileReadTool {
     security: Arc<SecurityPolicy>,
@@ -141,9 +302,58 @@ impl FileReadTool {
             }
         };
 
+        let encoding = args
+            .get("encoding")
+            .and_then(|v| v.as_str())
+            .unwrap_or("utf8");
+        if encoding != "utf8" && encoding != "base64" {
+            return Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(format!(
+                    "Unsupported encoding '{encoding}' (expected 'utf8' or 'base64')"
+                )),
+            });
+        }
+
+        // Verify readability and read the pinned descriptor off the async worker
+        // so stalled mounts cannot block cancellation or deadline timers.
+        if let Ok(pinned) = SCOUT_PINNED_FILE_READ.try_with(Arc::clone) {
+            let security_for_check = Arc::clone(&self.security);
+            let path_for_read = resolved_path.clone();
+            let raw_path = path.to_string();
+            let read_result = tokio::task::spawn_blocking(move || {
+                if !security_for_check.is_resolved_path_readable(&path_for_read) {
+                    return Err(format!("Path escapes workspace directory: {raw_path}"));
+                }
+                read_pinned_regular_file(&path_for_read, &pinned)
+            })
+            .await
+            .map_err(|e| anyhow::Error::msg(format!("Failed to join pinned file read: {e}")))?;
+            let bytes = match read_result {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return Ok(ToolResult {
+                        success: false,
+                        output: ToolOutput::default(),
+                        error: Some(error),
+                    });
+                }
+            };
+            return Ok(format_read_bytes(&resolved_path, &args, encoding, bytes));
+        }
+
         // Read access: workspace + read-write allowlist + read-only allowlist
-        // + universal POSIX device files (/dev/null, etc.).
-        if !self.security.is_resolved_path_readable(&resolved_path) {
+        // + universal POSIX device files (/dev/null, etc.). Run off the async
+        // worker because `is_resolved_path_readable` performs blocking stat/canonicalize.
+        let security_for_check = Arc::clone(&self.security);
+        let path_for_check = resolved_path.clone();
+        let readable = tokio::task::spawn_blocking(move || {
+            security_for_check.is_resolved_path_readable(&path_for_check)
+        })
+        .await
+        .map_err(|e| anyhow::Error::msg(format!("Failed to join path readability check: {e}")))?;
+        if !readable {
             return Ok(ToolResult {
                 success: false,
                 output: ToolOutput::default(),
@@ -174,11 +384,6 @@ impl FileReadTool {
             }
         }
 
-        let encoding = args
-            .get("encoding")
-            .and_then(|v| v.as_str())
-            .unwrap_or("utf8");
-
         if encoding == "base64" {
             // Binary read: return raw bytes base64-encoded. Line numbering and
             // offset/limit are text concepts and do not apply here.
@@ -192,137 +397,142 @@ impl FileReadTool {
                     });
                 }
             };
-            use base64::Engine;
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            return Ok(ToolResult {
-                success: true,
-                output: encoded.into(),
-                error: None,
-            });
-        } else if encoding != "utf8" {
-            return Ok(ToolResult {
-                success: false,
-                output: ToolOutput::default(),
-                error: Some(format!(
-                    "Unsupported encoding '{encoding}' (expected 'utf8' or 'base64')"
-                )),
-            });
+            return Ok(format_read_bytes(&resolved_path, &args, encoding, bytes));
         }
 
-        match tokio::fs::read_to_string(&resolved_path).await {
-            Ok(contents) => {
-                let lines: Vec<&str> = contents.lines().collect();
-                let total = lines.len();
-
-                if total == 0 {
-                    return Ok(ToolResult {
-                        success: true,
-                        output: ToolOutput::default(),
-                        error: None,
-                    });
-                }
-
-                let offset = args
-                    .get("offset")
-                    .and_then(|v| v.as_u64())
-                    .map(|v| {
-                        usize::try_from(v.max(1))
-                            .unwrap_or(usize::MAX)
-                            .saturating_sub(1)
-                    })
-                    .unwrap_or(0);
-                let start = offset.min(total);
-
-                let end = match args.get("limit").and_then(|v| v.as_u64()) {
-                    Some(l) => {
-                        let limit = usize::try_from(l).unwrap_or(usize::MAX);
-                        (start.saturating_add(limit)).min(total)
-                    }
-                    None => total,
-                };
-
-                if start >= end {
-                    return Ok(ToolResult {
-                        success: true,
-                        output: format!("[No lines in range, file has {total} lines]").into(),
-                        error: None,
-                    });
-                }
-
-                let numbered: String = lines[start..end]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, line)| format!("{}: {}", start + i + 1, line))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-
-                let partial = start > 0 || end < total;
-                let summary = if partial {
-                    format!("\n[Lines {}-{} of {total}]", start + 1, end)
-                } else {
-                    format!("\n[{total} lines total]")
-                };
-
-                Ok(ToolResult {
-                    success: true,
-                    output: format!("{numbered}{summary}").into(),
-                    error: None,
-                })
+        let bytes = match tokio::fs::read(&resolved_path).await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                ::reiclaw_log::record!(
+                    WARN,
+                    ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail)
+                        .with_outcome(::reiclaw_log::EventOutcome::Failure)
+                        .with_attrs(::serde_json::json!({
+                            "path": resolved_path.display().to_string(),
+                            "error": format!("{}", e),
+                        })),
+                    "file_read: read failed"
+                );
+                return Err(anyhow::Error::msg(format!("Failed to read file: {e}")));
             }
-            Err(_) => {
-                // Not valid UTF-8 — read raw bytes and try to extract text
-                let bytes = tokio::fs::read(&resolved_path).await.map_err(|e| {
-                    ::reiclaw_log::record!(
-                        WARN,
-                        ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail)
-                            .with_outcome(::reiclaw_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({
-                                "path": resolved_path.display().to_string(),
-                                "error": format!("{}", e),
-                            })),
-                        "file_read: raw byte fallback read failed"
-                    );
-                    anyhow::Error::msg(format!("Failed to read file: {e}"))
-                })?;
+        };
+        Ok(format_read_bytes(&resolved_path, &args, encoding, bytes))
+    }
+}
 
-                // PDF text extraction was removed with the `rag-pdf` feature
-                // Bytes still flow to the binary detection below.
+fn format_read_bytes(
+    resolved_path: &std::path::Path,
+    args: &serde_json::Value,
+    encoding: &str,
+    bytes: Vec<u8>,
+) -> ToolResult {
+    if encoding == "base64" {
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        return ToolResult {
+            success: true,
+            output: encoded.into(),
+            error: None,
+        };
+    }
 
-                // Reject confident binary instead of returning lossy garbage.
-                // Known image formats require the explicit raw-byte read mode.
-                if let Some(kind) = detect_image_format(&bytes) {
-                    return Ok(ToolResult {
-                        success: false,
-                        output: ToolOutput::default(),
-                        error: Some(format!(
-                            "Binary image file detected ({kind}): {}. Use encoding=\"base64\" to read the raw bytes.",
-                            resolved_path.display()
-                        )),
-                    });
-                }
+    match String::from_utf8(bytes) {
+        Ok(contents) => {
+            let lines: Vec<&str> = contents.lines().collect();
+            let total = lines.len();
 
-                // Other confident binary (NUL byte or a glut of control bytes).
-                if looks_binary(&bytes) {
-                    return Ok(ToolResult {
-                        success: false,
-                        output: ToolOutput::default(),
-                        error: Some(format!(
-                            "Binary file detected: {}. Use encoding=\"base64\" to read the \
-                             raw bytes.",
-                            resolved_path.display()
-                        )),
-                    });
-                }
-
-                // Not confidently binary — most likely text in a non-UTF-8 encoding
-                // (e.g. Windows-1251, Latin-1). Decode leniently for now; proper
-                // charset detection/transcoding is tracked as a follow-up.
-                let lossy = String::from_utf8_lossy(&bytes).into_owned();
-                Ok(ToolResult {
+            if total == 0 {
+                return ToolResult {
                     success: true,
-                    output: lossy.into(),
+                    output: ToolOutput::default(),
                     error: None,
+                };
+            }
+
+            let offset = args
+                .get("offset")
+                .and_then(|v| v.as_u64())
+                .map(|v| {
+                    usize::try_from(v.max(1))
+                        .unwrap_or(usize::MAX)
+                        .saturating_sub(1)
                 })
+                .unwrap_or(0);
+            let start = offset.min(total);
+
+            let end = match args.get("limit").and_then(|v| v.as_u64()) {
+                Some(l) => {
+                    let limit = usize::try_from(l).unwrap_or(usize::MAX);
+                    (start.saturating_add(limit)).min(total)
+                }
+                None => total,
+            };
+
+            if start >= end {
+                return ToolResult {
+                    success: true,
+                    output: format!("[No lines in range, file has {total} lines]").into(),
+                    error: None,
+                };
+            }
+
+            let numbered: String = lines[start..end]
+                .iter()
+                .enumerate()
+                .map(|(i, line)| format!("{}: {}", start + i + 1, line))
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            let partial = start > 0 || end < total;
+            let summary = if partial {
+                format!("\n[Lines {}-{} of {total}]", start + 1, end)
+            } else {
+                format!("\n[{total} lines total]")
+            };
+
+            ToolResult {
+                success: true,
+                output: format!("{numbered}{summary}").into(),
+                error: None,
+            }
+        }
+        Err(utf8_err) => {
+            let bytes = utf8_err.into_bytes();
+
+            // Reject confident binary instead of returning lossy garbage.
+            // Known image formats require the explicit raw-byte read mode.
+            if let Some(kind) = detect_image_format(&bytes) {
+                return ToolResult {
+                    success: false,
+                    output: ToolOutput::default(),
+                    error: Some(format!(
+                        "Binary image file detected ({kind}): {}. Use encoding=\"base64\" to read the raw bytes.",
+                        resolved_path.display()
+                    )),
+                };
+            }
+
+            // Other confident binary (NUL byte or a glut of control bytes).
+            if looks_binary(&bytes) {
+                return ToolResult {
+                    success: false,
+                    output: ToolOutput::default(),
+                    error: Some(format!(
+                        "Binary file detected: {}. Use encoding=\"base64\" to read the \
+                         raw bytes.",
+                        resolved_path.display()
+                    )),
+                };
+            }
+
+            // Not confidently binary — most likely text in a non-UTF-8 encoding
+            // (e.g. Windows-1251, Latin-1). Decode leniently for now; proper
+            // charset detection/transcoding is tracked as a follow-up.
+            let lossy = String::from_utf8_lossy(&bytes).into_owned();
+            ToolResult {
+                success: true,
+                output: lossy.into(),
+                error: None,
             }
         }
     }

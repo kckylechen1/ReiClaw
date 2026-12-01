@@ -41,6 +41,13 @@ use reiclaw_api::subagent_v1::{
 use reiclaw_api::tool::{Tool, ToolOutput, ToolResult};
 use reiclaw_config::schema::Config;
 
+mod parent_turn;
+mod scout;
+
+pub(crate) use parent_turn::{ParentTurnGrant, parent_turn_grant, scope_parent_turn_grant};
+use scout::{MAX_SOURCES, SPAWNS_PER_TURN, ScoutSpawn};
+pub(crate) use scout::{scope_scout_turn, scope_scout_turn_with};
+
 // ─────────────────────────────────────────────────────────────────────────
 // Advisor per-turn budget (#405)
 // ─────────────────────────────────────────────────────────────────────────
@@ -136,8 +143,19 @@ enum ModelBindingInner {
         config: Arc<Config>,
         policy: ModelPolicyV1,
     },
+    /// The live provider handle of the enclosing parent turn iteration (routed
+    /// and reliability-wrapped, or the iteration's active vision provider).
+    ParentProvider {
+        provider: Arc<dyn reiclaw_providers::ModelProvider>,
+        provider_name: String,
+        model: String,
+        temperature: Option<f64>,
+    },
     #[cfg(test)]
     Stub(Arc<tests::StubResolver>),
+    /// A provider for the child tool loop (Scout tests).
+    #[cfg(test)]
+    LoopProvider(Arc<dyn reiclaw_providers::ModelProvider>),
 }
 
 impl std::fmt::Debug for OpaqueModelBinding {
@@ -159,6 +177,26 @@ impl OpaqueModelBinding {
         }
     }
 
+    /// Construct an opaque binding over the enclosing parent turn iteration's
+    /// live provider handle (preserving `/ws/chat`, hint/vision routing, and
+    /// reliability wrappers without re-parsing provider names).
+    #[must_use]
+    pub(crate) fn from_parent_provider(
+        provider: Arc<dyn reiclaw_providers::ModelProvider>,
+        provider_name: String,
+        model: String,
+        temperature: Option<f64>,
+    ) -> Self {
+        Self {
+            inner: ModelBindingInner::ParentProvider {
+                provider,
+                provider_name,
+                model,
+                temperature,
+            },
+        }
+    }
+
     #[cfg(test)]
     #[must_use]
     pub(crate) fn from_stub(stub: Arc<tests::StubResolver>) -> Self {
@@ -167,13 +205,23 @@ impl OpaqueModelBinding {
         }
     }
 
-    /// Non-secret identity of the resolved reference (`family.alias`).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn from_loop_provider(provider: Arc<dyn reiclaw_providers::ModelProvider>) -> Self {
+        Self {
+            inner: ModelBindingInner::LoopProvider(provider),
+        }
+    }
+
+    /// Non-secret identity of the resolved reference (`family.alias` or parent
+    /// provider name).
     #[must_use]
     pub fn provider_ref(&self) -> &str {
         match &self.inner {
             ModelBindingInner::Config { policy, .. } => &policy.provider_ref,
+            ModelBindingInner::ParentProvider { provider_name, .. } => provider_name,
             #[cfg(test)]
-            ModelBindingInner::Stub(_) => "stub.test",
+            ModelBindingInner::Stub(_) | ModelBindingInner::LoopProvider(_) => "stub.test",
         }
     }
 
@@ -182,18 +230,24 @@ impl OpaqueModelBinding {
             ModelBindingInner::Config { config, policy } => {
                 Self::complete_via_config(config, policy, request).await
             }
+            ModelBindingInner::ParentProvider { .. } => Err(anyhow::Error::msg(
+                "the parent-provider binding answers only the child tool loop",
+            )),
             #[cfg(test)]
             ModelBindingInner::Stub(stub) => stub.complete(request).await,
+            #[cfg(test)]
+            ModelBindingInner::LoopProvider(_) => Err(anyhow::Error::msg(
+                "the loop provider stub answers only the child tool loop",
+            )),
         }
     }
 
-    async fn complete_via_config(
+    /// Resolve the provider and model behind a `family.alias` policy. Fails
+    /// closed on an unknown alias and on an empty model identifier.
+    fn resolve_route(
         config: &Config,
         policy: &ModelPolicyV1,
-        request: BoundedModelRequest,
-    ) -> anyhow::Result<BoundedModelResponse> {
-        use reiclaw_api::model_provider::{ChatMessage, ChatRequest};
-
+    ) -> anyhow::Result<(Box<dyn reiclaw_providers::ModelProvider>, String)> {
         let (family, alias) = policy.provider_ref.split_once('.').ok_or_else(|| {
             anyhow::Error::msg(format!(
                 "model_policy.provider_ref {:?} is not family.alias",
@@ -243,6 +297,17 @@ impl OpaqueModelBinding {
                 policy.provider_ref
             )));
         }
+        Ok((provider, model))
+    }
+
+    async fn complete_via_config(
+        config: &Config,
+        policy: &ModelPolicyV1,
+        request: BoundedModelRequest,
+    ) -> anyhow::Result<BoundedModelResponse> {
+        use reiclaw_api::model_provider::{ChatMessage, ChatRequest};
+
+        let (provider, model) = Self::resolve_route(config, policy)?;
         let messages = vec![
             ChatMessage::system(request.system),
             ChatMessage::user(request.user),
@@ -365,6 +430,14 @@ impl SubAgentBudgetMeter {
     pub fn time_exhausted(&self) -> bool {
         let state = self.state.lock();
         state.started_at.elapsed().as_secs() >= self.budget.time_limit_secs
+    }
+
+    /// Token exhaustion: once reported tokens reach `max_tokens`, no further
+    /// tool calls or model requests may start.
+    #[must_use]
+    pub fn tokens_exhausted(&self) -> bool {
+        let state = self.state.lock();
+        state.tokens_in.saturating_add(state.tokens_out) >= self.budget.max_tokens
     }
 
     #[must_use]
@@ -869,10 +942,19 @@ pub struct ReasoningSubagentTool {
     /// When set, the child runs on this model instead of the parent's
     /// own, and calls count against the per-turn advisor budget.
     advisor: Option<AdvisorBinding>,
+    /// Whether the operator admitted the read-only Scout child for this
+    /// agent (`agents.<alias>.scout`).
+    scout: bool,
+    /// The description shown while Scout is admitted.
+    scout_description: Option<String>,
     #[cfg(test)]
     model_binding_override: Option<OpaqueModelBinding>,
     #[cfg(test)]
     profile_override: Option<SubAgentProfileV1>,
+    #[cfg(test)]
+    scout_binding_override: Option<OpaqueModelBinding>,
+    #[cfg(test)]
+    scout_budget_override: Option<SubAgentBudgetV1>,
 }
 
 /// An advisor model the tool consults instead of the parent's provider.
@@ -900,6 +982,121 @@ const ADVISOR_DESCRIPTION: &str = "Consult this agent's configured advisor model
      (summary, findings, uncertainty, recommendations). Calls per turn are \
      limited.";
 
+/// Appended to the tool description while the read-only Scout child is
+/// admitted for the agent.
+const SCOUT_DESCRIPTION: &str = "With `mode = \"scout\"` it instead runs a read-only Scout child \
+     that reads ONLY the `sources` files you list (at most 8, regular files in this agent's \
+     workspace; memory and persona files are refused) and returns the same structured report. \
+     Use it to pull facts out of files without loading them here.";
+
+/// The child mode of one `reasoning_subagent` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpawnMode {
+    /// The zero-tool reasoning child (the default).
+    Reasoning,
+    /// The read-only Scout child.
+    Scout,
+}
+
+/// The structured report as the parent sees it: the full `SubAgentReportV1`
+/// travels as `ToolOutput.data`, the display text carries the report JSON
+/// verbatim, and on a non-Completed terminal fact the error string carries
+/// it too — the common dispatcher discards `output` on a failed call and
+/// shows the parent model only the error (SA-21).
+fn render_report(report: &SubAgentReportV1, note: &str) -> ToolResult {
+    let mut summary = format!(
+        "reasoning_subagent {} [{}]{note}\nsummary: {}",
+        report.run_ref.as_str(),
+        serde_json::to_value(report.status)
+            .unwrap_or_default()
+            .as_str()
+            .unwrap_or("unknown"),
+        report.summary,
+    );
+    for finding in &report.findings {
+        summary.push_str(&format!(
+            "\nfinding {}: {}",
+            finding.finding_id, finding.statement
+        ));
+    }
+    if !report.uncertainty.is_empty() {
+        summary.push_str(&format!(
+            "\nuncertainty items: {}",
+            report
+                .uncertainty
+                .iter()
+                .map(|u| u.uncertainty_id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if !report.proposed_candidates.is_empty() {
+        summary.push_str(&format!(
+            "\nproposed candidates for parent disposition: {}",
+            report
+                .proposed_candidates
+                .iter()
+                .map(|c| c.candidate_id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let success = report.status == SubAgentTerminalFact::Completed;
+    let report_json = serde_json::to_value(report).unwrap_or(serde_json::Value::Null);
+    let json_text =
+        serde_json::to_string_pretty(&report_json).unwrap_or_else(|_| report_json.to_string());
+    let rendered = format!("{summary}\n\n[SubAgentReportV1]\n{json_text}");
+    let error = (!success).then(|| {
+        format!(
+            "child ended {:?}{note}\n[SubAgentReportV1]\n{json_text}",
+            report.status
+        )
+    });
+    ToolResult {
+        success,
+        output: ToolOutput::json_with_text(report_json, rendered),
+        error,
+    }
+}
+
+/// Shared by Scout's size check and the tool result renderer.
+pub(crate) fn render_scout_report_strings(
+    report: &SubAgentReportV1,
+) -> (String, Option<String>, serde_json::Value) {
+    let status_str = serde_json::to_value(report.status)
+        .unwrap_or_default()
+        .as_str()
+        .unwrap_or("unknown")
+        .to_string();
+    let header = format!(
+        "reasoning_subagent {} [{}] scout\nsummary: {}",
+        report.run_ref.as_str(),
+        status_str,
+        report.summary,
+    );
+    let success = report.status == SubAgentTerminalFact::Completed;
+    let report_json = serde_json::to_value(report).unwrap_or(serde_json::Value::Null);
+    let json_text = serde_json::to_string(&report_json).unwrap_or_else(|_| report_json.to_string());
+    let rendered = format!("{header}\n\n[SubAgentReportV1]\n{json_text}");
+    let error = (!success).then(|| {
+        format!(
+            "child ended {:?} scout\n[SubAgentReportV1]\n{json_text}",
+            report.status
+        )
+    });
+    (rendered, error, report_json)
+}
+
+fn render_scout_report(report: &SubAgentReportV1) -> ToolResult {
+    let (rendered, error, report_json) = render_scout_report_strings(report);
+    let success = report.status == SubAgentTerminalFact::Completed;
+    ToolResult {
+        success,
+        output: ToolOutput::json_with_text(report_json, rendered),
+        error,
+    }
+}
+
 impl ReasoningSubagentTool {
     pub const NAME: &'static str = "reasoning_subagent";
 
@@ -914,11 +1111,58 @@ impl ReasoningSubagentTool {
             security,
             lineage: None,
             advisor: None,
+            scout: false,
+            scout_description: None,
             #[cfg(test)]
             model_binding_override: None,
             #[cfg(test)]
             profile_override: None,
+            #[cfg(test)]
+            scout_binding_override: None,
+            #[cfg(test)]
+            scout_budget_override: None,
         }
+    }
+
+    /// Tighten the ceilings of this agent's Scout runs (tests; production
+    /// always runs [`scout::SCOUT_BUDGET`]).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_scout_budget(mut self, budget: SubAgentBudgetV1) -> Self {
+        self.scout_budget_override = Some(budget);
+        self
+    }
+
+    /// Admit (`true`) or keep closed the read-only Scout child. Closed, the
+    /// tool's description and schema are exactly those without it.
+    #[must_use]
+    pub fn with_scout(mut self, admitted: bool) -> Self {
+        self.scout = admitted;
+        self.refresh_description();
+        self
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_scout_model_provider(
+        mut self,
+        provider: Arc<dyn reiclaw_providers::ModelProvider>,
+    ) -> Self {
+        self.scout_binding_override = Some(OpaqueModelBinding::from_loop_provider(provider));
+        self
+    }
+
+    /// The description is the reasoning or advisor text, plus the Scout
+    /// sentence only while Scout is admitted.
+    fn refresh_description(&mut self) {
+        self.scout_description = self.scout.then(|| {
+            let base = if self.advisor.is_some() {
+                ADVISOR_DESCRIPTION
+            } else {
+                REASONING_DESCRIPTION
+            };
+            format!("{base} {SCOUT_DESCRIPTION}")
+        });
     }
 
     /// Bind the agent's advisor model (`type.alias` into
@@ -932,6 +1176,7 @@ impl ReasoningSubagentTool {
             provider_ref: provider_ref.into(),
             max_calls_per_turn: reiclaw_config::advisor::DEFAULT_ADVISOR_MAX_CALLS_PER_TURN,
         });
+        self.refresh_description();
         self
     }
 
@@ -1120,6 +1365,121 @@ impl ReasoningSubagentTool {
 
         Ok(run.execute(ctx).await)
     }
+
+    async fn execute_scout(
+        &self,
+        objective: String,
+        args: &serde_json::Value,
+    ) -> anyhow::Result<ToolResult> {
+        let refused = |error: String| {
+            Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(format!("reasoning_subagent: {error}")),
+            })
+        };
+        if !self.scout {
+            return refused(
+                "scout mode is not admitted for this agent (set `scout = true` on the agent)"
+                    .to_string(),
+            );
+        }
+        let Some(grant) = parent_turn_grant() else {
+            return refused("the Scout can only start from within an agent turn".to_string());
+        };
+        if !matches!(
+            grant.origin(),
+            reiclaw_api::ingress::TurnOrigin::Interactive
+                | reiclaw_api::ingress::TurnOrigin::Channel
+                | reiclaw_api::ingress::TurnOrigin::AgentDirect
+        ) {
+            return refused("the Scout is admitted for foreground turns only".to_string());
+        }
+        if self.effective_lineage().depth() > 0 {
+            return refused("only a parent at depth 0 may start a Scout".to_string());
+        }
+        if grant.hooks_configured() {
+            return refused(
+                "the Scout cannot inherit this turn's tool hooks, so it is refused while hooks \
+                 are configured"
+                    .to_string(),
+            );
+        }
+        let sources = args
+            .get("sources")
+            .and_then(serde_json::Value::as_array)
+            .filter(|list| !list.is_empty() && list.len() <= MAX_SOURCES)
+            .and_then(|list| {
+                list.iter()
+                    .map(|value| value.as_str().map(str::to_string))
+                    .collect::<Option<Vec<String>>>()
+            })
+            .filter(|list| list.iter().all(|source| !source.trim().is_empty()));
+        let Some(sources) = sources else {
+            return refused(format!(
+                "scout mode needs `sources`: 1 to {MAX_SOURCES} file paths"
+            ));
+        };
+        let objective =
+            ObjectiveV1::new(objective).map_err(|error| anyhow::Error::msg(error.to_string()))?;
+        #[cfg(test)]
+        let binding = match self.scout_binding_override.clone() {
+            Some(binding) => binding,
+            None => match self.scout_binding(&grant) {
+                Ok(binding) => binding,
+                Err(reason) => return refused(format!("scout refused: {reason}")),
+            },
+        };
+        #[cfg(not(test))]
+        let binding = match self.scout_binding(&grant) {
+            Ok(binding) => binding,
+            Err(reason) => return refused(format!("scout refused: {reason}")),
+        };
+        if !scout::try_reserve_scout_spawn() {
+            return refused(format!(
+                "scout budget used — this turn already started {} scout(s), the per-turn \
+                 limit; read the files yourself or continue with what you have",
+                SPAWNS_PER_TURN
+            ));
+        }
+        let lineage = self.effective_lineage();
+        #[cfg(test)]
+        let budget = self.scout_budget_override.unwrap_or(scout::SCOUT_BUDGET);
+        #[cfg(not(test))]
+        let budget = scout::SCOUT_BUDGET;
+        match scout::run_scout(ScoutSpawn {
+            objective,
+            sources,
+            budget,
+            grant,
+            config: Arc::clone(&self.config),
+            security: Arc::clone(&self.security),
+            binding,
+            parent_alias: &self.parent_alias,
+            lineage: &lineage,
+        })
+        .await
+        {
+            Ok(report) => Ok(render_scout_report(&report)),
+            Err(error) => refused(format!("scout refused: {error}")),
+        }
+    }
+
+    /// Require the live provider handle selected for the active parent turn
+    /// iteration. Never synthesize a separate adapter from `family.alias`, which
+    /// could dispatch designated files to a different endpoint than the parent.
+    fn scout_binding(&self, grant: &ParentTurnGrant) -> Result<OpaqueModelBinding, String> {
+        let route = grant.model_route();
+        let provider = route.provider.ok_or_else(|| {
+            "the parent turn did not attach its active model provider for Scout".to_string()
+        })?;
+        Ok(OpaqueModelBinding::from_parent_provider(
+            provider,
+            route.provider_name,
+            route.model,
+            route.temperature,
+        ))
+    }
 }
 
 #[async_trait]
@@ -1129,6 +1489,9 @@ impl Tool for ReasoningSubagentTool {
     }
 
     fn description(&self) -> &str {
+        if let Some(description) = self.scout_description.as_deref() {
+            return description;
+        }
         if self.advisor.is_some() {
             ADVISOR_DESCRIPTION
         } else {
@@ -1137,7 +1500,7 @@ impl Tool for ReasoningSubagentTool {
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut schema = serde_json::json!({
             "type": "object",
             "properties": {
                 "objective": {
@@ -1146,7 +1509,23 @@ impl Tool for ReasoningSubagentTool {
                 }
             },
             "required": ["objective"]
-        })
+        });
+        if self.scout {
+            schema["properties"]["mode"] = serde_json::json!({
+                "type": "string",
+                "enum": ["reasoning", "scout"],
+                "default": "reasoning",
+                "description": "`reasoning` (the default) runs the zero-tool child. `scout` runs a read-only child that can read only the files in `sources`."
+            });
+            schema["properties"]["sources"] = serde_json::json!({
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 1,
+                "maxItems": MAX_SOURCES,
+                "description": "Scout mode only: the files the child may read. Regular files inside this agent's workspace; memory and persona files are refused."
+            });
+        }
+        schema
     }
 
     /// The structured output IS the child's `SubAgentReportV1` (SA-21):
@@ -1259,6 +1638,26 @@ impl Tool for ReasoningSubagentTool {
             });
         }
 
+        let mode = match args.get("mode") {
+            None => SpawnMode::Reasoning,
+            Some(value) => match value.as_str() {
+                Some("reasoning") => SpawnMode::Reasoning,
+                Some("scout") => SpawnMode::Scout,
+                _ => {
+                    return Ok(ToolResult {
+                        success: false,
+                        output: ToolOutput::default(),
+                        error: Some(
+                            "reasoning_subagent: 'mode' must be \"reasoning\" or \"scout\"".into(),
+                        ),
+                    });
+                }
+            },
+        };
+        if mode == SpawnMode::Scout {
+            return self.execute_scout(objective, &args).await;
+        }
+
         if let Some(advisor) = &self.advisor {
             let error = match try_reserve_advisor_call(advisor.max_calls_per_turn) {
                 AdvisorReservation::Reserved => None,
@@ -1303,67 +1702,7 @@ impl Tool for ReasoningSubagentTool {
                     .advisor_ref()
                     .map(|provider_ref| format!(" advisor {provider_ref}"))
                     .unwrap_or_default();
-                let mut summary = format!(
-                    "reasoning_subagent {} [{}]{advisor_note}\nsummary: {}",
-                    report.run_ref.as_str(),
-                    serde_json::to_value(report.status)
-                        .unwrap_or_default()
-                        .as_str()
-                        .unwrap_or("unknown"),
-                    report.summary,
-                );
-                for finding in &report.findings {
-                    summary.push_str(&format!(
-                        "\nfinding {}: {}",
-                        finding.finding_id, finding.statement
-                    ));
-                }
-                if !report.uncertainty.is_empty() {
-                    summary.push_str(&format!(
-                        "\nuncertainty items: {}",
-                        report
-                            .uncertainty
-                            .iter()
-                            .map(|u| u.uncertainty_id.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
-                }
-                if !report.proposed_candidates.is_empty() {
-                    summary.push_str(&format!(
-                        "\nproposed candidates for parent disposition: {}",
-                        report
-                            .proposed_candidates
-                            .iter()
-                            .map(|c| c.candidate_id.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
-                }
-                let success = report.status == SubAgentTerminalFact::Completed;
-                // SA-21: the structured report IS the result — the full
-                // SubAgentReportV1 travels as `ToolOutput.data`, AND the
-                // rendered text carries the report JSON verbatim, so the
-                // structured result survives end to end.
-                let report_json = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
-                let json_text = serde_json::to_string_pretty(&report_json)
-                    .unwrap_or_else(|_| report_json.to_string());
-                let rendered = format!("{summary}\n\n[SubAgentReportV1]\n{json_text}");
-                // SA-21 end to end: on a non-Completed terminal fact the
-                // common dispatcher discards `output`/`data` and shows
-                // the parent model only the error string — so the error
-                // string carries the structured report too.
-                let error = (!success).then(|| {
-                    format!(
-                        "child ended {:?}{advisor_note}\n[SubAgentReportV1]\n{json_text}",
-                        report.status
-                    )
-                });
-                Ok(ToolResult {
-                    success,
-                    output: ToolOutput::json_with_text(report_json, rendered),
-                    error,
-                })
+                Ok(render_report(&report, &advisor_note))
             }
             Err(error) => Ok(ToolResult {
                 success: false,
