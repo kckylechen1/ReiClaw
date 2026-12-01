@@ -454,6 +454,8 @@ pub enum RunAdmissionError {
          only a parent at depth 0 may spawn a v1 child"
     )]
     DepthDenied { depth: u32 },
+    #[error("v1 reasoning runs require a Reasoning profile without supervisor authority")]
+    SupervisorProfileDenied,
     #[error(
         "v1 profile {profile_id:?} declares tool {first:?}; V1 reasoning runs execute no tools"
     )]
@@ -482,7 +484,8 @@ impl std::fmt::Debug for SubAgentRunV1 {
 impl SubAgentRunV1 {
     /// Admit a bounded V1 reasoning run from a digest-verified profile.
     /// Refuses any spawning lineage deeper than the parent (D1: children of
-    /// V1 cannot spawn children) and any profile declaring child tools.
+    /// V1 cannot spawn children), supervisor profiles or authority, and any
+    /// profile declaring child tools.
     pub fn from_profile(
         profile: SubAgentProfileV1,
         spawning_lineage: &LineageRef,
@@ -495,6 +498,10 @@ impl SubAgentRunV1 {
             return Err(RunAdmissionError::DepthDenied {
                 depth: spawning_lineage.depth(),
             });
+        }
+        if profile.role != SubAgentRoleV1::Reasoning || !profile.supervisor_authority_set.is_empty()
+        {
+            return Err(RunAdmissionError::SupervisorProfileDenied);
         }
         if let Some(first) = profile.tool_policy.tools.first() {
             return Err(RunAdmissionError::NonEmptyToolPolicy {

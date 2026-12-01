@@ -47,6 +47,10 @@ impl FileReadTool {
 
 #[async_trait]
 impl Tool for FileReadTool {
+    fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
+        Some(reiclaw_api::policy::ToolOperation::Read)
+    }
+
     fn name(&self) -> &str {
         "file_read"
     }

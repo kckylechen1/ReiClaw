@@ -33,6 +33,10 @@ impl<T: Tool> Attributable for RateLimitedTool<T> {
 
 #[async_trait]
 impl<T: Tool> Tool for RateLimitedTool<T> {
+    fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
+        self.inner.operation()
+    }
+
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -128,6 +132,10 @@ impl<T: Tool> Attributable for PathGuardedTool<T> {
 
 #[async_trait]
 impl<T: Tool> Tool for PathGuardedTool<T> {
+    fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
+        self.inner.operation()
+    }
+
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -238,6 +246,41 @@ mod tests {
                 error: None,
             })
         }
+    }
+
+    #[test]
+    fn unclassified_tool_stays_unknown_through_security_wrappers() {
+        let (inner, _) = CountingTool::new();
+        let security = policy(AutonomyLevel::Full);
+        assert_eq!(inner.operation(), None);
+        let guarded = PathGuardedTool::new(inner, security.clone());
+        assert_eq!(guarded.operation(), None);
+        let limited = RateLimitedTool::new(guarded, security);
+        assert_eq!(limited.operation(), None);
+    }
+
+    #[test]
+    fn security_wrappers_preserve_classified_read_and_write_tools() {
+        use reiclaw_api::policy::ToolOperation;
+
+        fn check(tool: impl Tool, expected: ToolOperation, security: &Arc<SecurityPolicy>) {
+            let guarded = PathGuardedTool::new(tool, Arc::clone(security));
+            assert_eq!(guarded.operation(), Some(expected));
+            let limited = RateLimitedTool::new(guarded, Arc::clone(security));
+            assert_eq!(limited.operation(), Some(expected));
+        }
+
+        let security = policy(AutonomyLevel::Full);
+        check(
+            crate::glob_search::GlobSearchTool::new(Arc::clone(&security)),
+            ToolOperation::Read,
+            &security,
+        );
+        check(
+            crate::file_write::FileWriteTool::new(Arc::clone(&security)),
+            ToolOperation::Act,
+            &security,
+        );
     }
 
     // ── RateLimitedTool tests ─────────────────────────────────────────────────

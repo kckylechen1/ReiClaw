@@ -315,6 +315,14 @@ pub trait Tool: Send + Sync + crate::attribution::Attributable {
     /// Tool name (used in LLM function calling)
     fn name(&self) -> &str;
 
+    /// Host-defined effect classification. A missing classification excludes a tool
+    /// from confined reads. Names, schemas and MCP read-only hints cannot supply it.
+    /// A known read still requires parent admission, privacy scope and approval policy.
+    /// Wrappers may forward this metadata only when they preserve the inner operation.
+    fn operation(&self) -> Option<crate::policy::ToolOperation> {
+        None
+    }
+
     /// Human-readable description
     fn description(&self) -> &str;
 

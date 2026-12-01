@@ -109,6 +109,10 @@ pub struct ArcToolRef(pub Arc<dyn Tool>);
 
 #[async_trait]
 impl Tool for ArcToolRef {
+    fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
+        self.0.operation()
+    }
+
     fn name(&self) -> &str {
         self.0.name()
     }
@@ -163,6 +167,10 @@ impl ::reiclaw_api::attribution::Attributable for ArcDelegatingTool {
 
 #[async_trait]
 impl Tool for ArcDelegatingTool {
+    fn operation(&self) -> Option<reiclaw_api::policy::ToolOperation> {
+        self.inner.operation()
+    }
+
     fn name(&self) -> &str {
         self.inner.name()
     }
