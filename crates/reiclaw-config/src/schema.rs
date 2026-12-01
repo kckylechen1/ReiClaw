@@ -935,6 +935,18 @@ pub struct AliasedAgentConfig {
     #[serde(default)]
     #[nested]
     pub identity: IdentityConfig,
+
+    /// Per-agent session affect mode (`"disabled"`, `"companion"`, `"intimate"`).
+    /// Defaults to `"disabled"` (zero prompt or runtime overhead). See ADR-028.
+    #[tab(Tuning)]
+    #[serde(default)]
+    pub affect_mode: crate::affect::AffectModeConfig,
+
+    /// Opt-in explicit desire phrasing when `affect_mode = "intimate"`.
+    /// Validation rejects `true` under `"disabled"` or `"companion"`.
+    #[tab(Tuning)]
+    #[serde(default)]
+    pub affect_explicit_desire: bool,
 }
 
 impl Default for AliasedAgentConfig {
@@ -962,6 +974,8 @@ impl Default for AliasedAgentConfig {
             workspace: crate::multi_agent::AgentWorkspaceConfig::default(),
             memory: crate::multi_agent::AgentMemoryConfig::default(),
             identity: IdentityConfig::default(),
+            affect_mode: crate::affect::AffectModeConfig::default(),
+            affect_explicit_desire: false,
         }
     }
 }

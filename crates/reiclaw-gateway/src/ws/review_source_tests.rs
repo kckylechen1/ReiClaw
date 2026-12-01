@@ -352,3 +352,101 @@ async fn voice_device_and_unknown_speakers_never_enter_owner_candidates() {
     }
     assert_eq!(store.list_pending_candidates().unwrap().len(), 1, "positive control must exercise actual admission");
 }
+
+#[tokio::test]
+async fn intimate_agent_ws_turns_withhold_owner_ingress_correction_and_reflection() {
+    use reiclaw_config::affect::AffectModeConfig;
+    use reiclaw_config::schema::AliasedAgentConfig;
+    use reiclaw_infra::session_backend::SessionBackend;
+    use reiclaw_memory::companion::UserModelStore;
+
+    let mut chat = SharedChat::new();
+    chat.state.pairing = Arc::new(reiclaw_runtime::security::pairing::PairingGuard::new(
+        false,
+        &["synthetic-owner".into()],
+    ));
+    let owner = reiclaw_config::tokens::hash_token("synthetic-owner");
+    chat.scope.surface = Some(ChatSurface::Cli);
+    chat.scope.auth_subject = Some(owner);
+
+    let path = chat._tmp.path().to_path_buf();
+    let backend =
+        Arc::new(reiclaw_infra::session_sqlite::SqliteSessionBackend::new(&path).unwrap());
+    chat.state.session_backend = Some(backend.clone());
+    backend.set_session_agent_alias("gw_shared", "web").unwrap();
+    let tool_path = path.clone();
+    chat.correction_tool = Some(Arc::new(
+        reiclaw_tools::note_owner_correction::NoteOwnerCorrectionTool::new("web", move || {
+            Some((Default::default(), tool_path.clone()))
+        }),
+    ));
+    let mut socket = chat.attach().await;
+    let store = UserModelStore::shared(&path).unwrap();
+
+    // Positive control in Companion mode: authenticated owner turn is admitted.
+    chat.state.config.write().agents.insert(
+        "web".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Companion,
+            ..AliasedAgentConfig::default()
+        },
+    );
+    chat.gate.add_permits(1);
+    let ack1 = chat
+        .send(
+            &socket,
+            serde_json::json!({"type":"message","id":"comp-1","content":"remember preference alpha"}),
+        )
+        .unwrap();
+    assert_eq!(ack1["status"], "accepted");
+    frames_until_end(&mut socket).await;
+    assert_eq!(chat.correction_results.lock().last().copied(), Some(true));
+    assert_eq!(store.list_pending_candidates().unwrap().len(), 1);
+
+    // Live reload the retained WS conversation's agent into Intimate mode:
+    // even with paired CLI owner auth, the turn must carry no owner ingress,
+    // deny correction recording, and stay invisible to companion reflection.
+    chat.state.config.write().agents.insert(
+        "web".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Intimate,
+            ..AliasedAgentConfig::default()
+        },
+    );
+    chat.gate.add_permits(1);
+    let ack2 = chat
+        .send(
+            &socket,
+            serde_json::json!({"type":"message","id":"int-2","content":"intimate roleplay secret"}),
+        )
+        .unwrap();
+    assert_eq!(ack2["status"], "accepted");
+    frames_until_end(&mut socket).await;
+    assert_eq!(
+        chat.correction_results.lock().last().copied(),
+        Some(false),
+        "intimate turn must deny owner correction context"
+    );
+    assert_eq!(
+        store.list_pending_candidates().unwrap().len(),
+        1,
+        "intimate turn must not add UserModel candidates"
+    );
+    let rows = backend.load_with_timestamps("gw_shared");
+    assert_eq!(
+        rows.iter().filter_map(|row| row.ingress.as_ref()).count(),
+        1,
+        "intimate turn user row must be persisted without owner ingress"
+    );
+    let weekly = reiclaw_memory::companion::reflection::collect_owner_messages(
+        backend.as_ref(),
+        "web",
+        true,
+        &Default::default(),
+        0,
+        u64::MAX,
+    );
+    assert_eq!(weekly.messages.len(), 1);
+}

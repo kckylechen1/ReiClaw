@@ -24,6 +24,7 @@ pub(crate) struct StreamedChatOutcome {
     pub(crate) forwarded_visible_text: String,
     pub(crate) suppressed_protocol: bool,
     pub(crate) usage: Option<reiclaw_providers::traits::TokenUsage>,
+    pub(crate) affect_event: Option<reiclaw_api::affect::AffectEvent>,
 }
 
 /// Streaming sinks and the caller-owned record of successfully delivered text.
@@ -34,6 +35,8 @@ pub(crate) struct StreamOutput<'a> {
     pub(crate) delivered_event_text: &'a mut String,
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn consume_provider_streaming_response(
     model_provider: &dyn ModelProvider,
     messages: &[ChatMessage],
@@ -44,6 +47,34 @@ pub(crate) async fn consume_provider_streaming_response(
     cancellation_token: Option<&CancellationToken>,
     output: StreamOutput<'_>,
     strict_tool_parsing: bool,
+) -> Result<StreamedChatOutcome> {
+    consume_provider_streaming_response_with_affect(
+        model_provider,
+        messages,
+        request_tools,
+        known_tool_names,
+        model,
+        temperature,
+        cancellation_token,
+        output,
+        strict_tool_parsing,
+        reiclaw_api::affect::AffectMode::Disabled,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn consume_provider_streaming_response_with_affect(
+    model_provider: &dyn ModelProvider,
+    messages: &[ChatMessage],
+    request_tools: Option<&[crate::tools::ToolSpec]>,
+    known_tool_names: &HashSet<String>,
+    model: &str,
+    temperature: Option<f64>,
+    cancellation_token: Option<&CancellationToken>,
+    output: StreamOutput<'_>,
+    strict_tool_parsing: bool,
+    affect_mode: reiclaw_api::affect::AffectMode,
 ) -> Result<StreamedChatOutcome> {
     let StreamOutput {
         on_delta,
@@ -72,6 +103,7 @@ pub(crate) async fn consume_provider_streaming_response(
     // including deferred MCP tools whose schemas are not in request_tools yet.
     let mut text_guard = StreamTextGuard::new(known_tool_names);
     let mut think_stripper = StreamThinkTagStripper::default();
+    let mut affect_stripper = crate::agent::affect::InlineAffectStripper::new(affect_mode);
     // Correlates PreExecutedToolCall events with their later results so both
     // TurnEvents share a stable id (FIFO per tool name).
     let mut pre_executed_ids: std::collections::HashMap<
@@ -84,29 +116,31 @@ pub(crate) async fn consume_provider_streaming_response(
     // rather than duplicates.
     let mut visible_event_output = false;
 
-    macro_rules! forward_visible {
-        ($text:expr, $count_visible:tt) => {{
-            let visible = $text;
-            if event_tx.is_some() || delta_sender.is_some() {
-                outcome.forwarded_visible_text.push_str(&visible);
-            }
-            if let Some(tx) = event_tx {
-                outcome.forwarded_live_deltas = true;
-                if tx
-                    .send(TurnEvent::Chunk {
-                        delta: visible.clone(),
-                    })
-                    .await
-                    .is_ok()
-                {
-                    forward_visible!(@count $count_visible);
-                    delivered_event_text.push_str(&visible);
+    macro_rules! emit_visible {
+        ($visible:expr, $count_visible:tt) => {{
+            let visible = $visible;
+            if !visible.is_empty() {
+                if event_tx.is_some() || delta_sender.is_some() {
+                    outcome.forwarded_visible_text.push_str(&visible);
                 }
-            }
-            if let Some(tx) = delta_sender {
-                outcome.forwarded_live_deltas = true;
-                if tx.send(StreamDelta::Text(visible)).await.is_err() {
-                    delta_sender = None;
+                if let Some(tx) = event_tx {
+                    outcome.forwarded_live_deltas = true;
+                    if tx
+                        .send(TurnEvent::Chunk {
+                            delta: visible.clone(),
+                        })
+                        .await
+                        .is_ok()
+                    {
+                        emit_visible!(@count $count_visible);
+                        delivered_event_text.push_str(&visible);
+                    }
+                }
+                if let Some(tx) = delta_sender {
+                    outcome.forwarded_live_deltas = true;
+                    if tx.send(StreamDelta::Text(visible)).await.is_err() {
+                        delta_sender = None;
+                    }
                 }
             }
         }};
@@ -114,6 +148,14 @@ pub(crate) async fn consume_provider_streaming_response(
             visible_event_output = true;
         }};
         (@count false) => {{}};
+    }
+
+    macro_rules! forward_visible {
+        ($text:expr, $count_visible:tt) => {{
+            let raw = $text;
+            let stripped = affect_stripper.push(&raw);
+            emit_visible!(stripped, $count_visible);
+        }};
     }
 
     loop {
@@ -273,6 +315,16 @@ pub(crate) async fn consume_provider_streaming_response(
     if let Some(forward_text) = text_guard.finish() {
         forward_visible!(forward_text, false);
     }
+    let (affect_tail, streamed_affect) = affect_stripper.finish();
+    if !affect_tail.is_empty() {
+        emit_visible!(affect_tail, false);
+    }
+    if affect_mode.is_enabled() {
+        let (clean_response, response_affect) =
+            crate::agent::affect::strip_trailing_affect_tag(&outcome.response_text, affect_mode);
+        outcome.response_text = clean_response;
+        outcome.affect_event = streamed_affect.or(response_affect);
+    }
     // Final forward may null delta_sender on send failure; mark it read.
     let _ = delta_sender;
     outcome.suppressed_protocol = text_guard.suppressed_protocol;
@@ -403,6 +455,122 @@ mod tests {
         assert!(
             forwarded.contains("check the count."),
             "narration emitted after the native tool call must be forwarded live; forwarded={forwarded:?}"
+        );
+    }
+
+    struct SplitAffectStreamProvider;
+
+    impl ::reiclaw_api::attribution::Attributable for SplitAffectStreamProvider {
+        fn role(&self) -> ::reiclaw_api::attribution::Role {
+            ::reiclaw_api::attribution::Role::Provider(
+                ::reiclaw_api::attribution::ProviderKind::Model(
+                    ::reiclaw_api::attribution::ModelProviderKind::Custom,
+                ),
+            )
+        }
+        fn alias(&self) -> &str {
+            "SplitAffectStreamProvider"
+        }
+    }
+
+    #[async_trait]
+    impl ModelProvider for SplitAffectStreamProvider {
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities {
+                native_tool_calling: true,
+                vision: false,
+                prompt_caching: false,
+                extended_thinking: false,
+            }
+        }
+
+        async fn chat_with_system(
+            &self,
+            _system_prompt: Option<&str>,
+            _message: &str,
+            _model: &str,
+            _temperature: Option<f64>,
+        ) -> Result<String> {
+            anyhow::bail!("unused")
+        }
+
+        async fn chat(
+            &self,
+            _request: ChatRequest<'_>,
+            _model: &str,
+            _temperature: Option<f64>,
+        ) -> Result<ChatResponse> {
+            anyhow::bail!("unused")
+        }
+
+        fn supports_streaming(&self) -> bool {
+            true
+        }
+
+        fn stream_chat(
+            &self,
+            _request: ChatRequest<'_>,
+            _model: &str,
+            _temperature: Option<f64>,
+            _options: StreamOptions,
+        ) -> BoxStream<'static, StreamResult<StreamEvent>> {
+            Box::pin(futures_util::stream::iter(vec![
+                Ok(StreamEvent::TextDelta(StreamChunk::delta("Welcome back."))),
+                Ok(StreamEvent::TextDelta(StreamChunk::delta(" \u{27e6}AD"))),
+                Ok(StreamEvent::TextDelta(StreamChunk::delta(
+                    ":m=warm\u{27e7}\n",
+                ))),
+                Ok(StreamEvent::Final),
+            ]))
+        }
+    }
+
+    #[tokio::test]
+    async fn strips_split_trailing_affect_marker_from_live_chunks_and_response() {
+        let provider = SplitAffectStreamProvider;
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TurnEvent>(16);
+
+        let outcome = consume_provider_streaming_response_with_affect(
+            &provider,
+            &[ChatMessage::user("hi")],
+            None,
+            &HashSet::new(),
+            "mock-model",
+            Some(0.7),
+            None,
+            StreamOutput {
+                on_delta: None,
+                event_tx: Some(&event_tx),
+                delivered_event_text: &mut String::new(),
+            },
+            false,
+            reiclaw_api::affect::AffectMode::Companion,
+        )
+        .await
+        .expect("stream consume should succeed");
+        drop(event_tx);
+
+        let mut forwarded = String::new();
+        while let Some(event) = event_rx.recv().await {
+            if let TurnEvent::Chunk { delta } = event {
+                forwarded.push_str(&delta);
+            }
+        }
+
+        assert!(
+            !forwarded.contains('\u{27e6}') && !forwarded.contains("AD:"),
+            "live stream chunks must never leak trailing affect marker: {forwarded:?}"
+        );
+        assert_eq!(outcome.response_text, "Welcome back.");
+        assert_eq!(
+            outcome.affect_event,
+            Some(reiclaw_api::affect::AffectEvent {
+                mood: Some(reiclaw_api::affect::AffectEventMood::Mood(
+                    reiclaw_api::affect::AffectMood::Warm
+                )),
+                focus: None,
+                afterglow: None,
+            })
         );
     }
 }

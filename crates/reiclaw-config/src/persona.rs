@@ -136,9 +136,31 @@ impl PersonaKnobs {
     /// never permissions, evidence standards or the honesty floor.
     #[must_use]
     pub fn to_prompt_section(&self) -> Option<String> {
+        self.render_prompt_section(warmth_line(self.warmth))
+    }
+
+    /// Render the five Tone dials under `mode`. `Disabled` and `Companion`
+    /// delegate to [`Self::to_prompt_section`] byte-for-byte; `Intimate` swaps
+    /// only the anti-intimacy `warmth` clauses for owner-consented intimate
+    /// companion guidance while keeping `challenge` and honesty floors intact.
+    #[must_use]
+    pub fn to_prompt_section_for_affect(
+        &self,
+        mode: reiclaw_api::affect::AffectMode,
+    ) -> Option<String> {
+        match mode {
+            reiclaw_api::affect::AffectMode::Disabled
+            | reiclaw_api::affect::AffectMode::Companion => self.to_prompt_section(),
+            reiclaw_api::affect::AffectMode::Intimate => {
+                self.render_prompt_section(warmth_line_intimate(self.warmth))
+            }
+        }
+    }
+
+    fn render_prompt_section(&self, warmth_guidance: &'static str) -> Option<String> {
         let mut out = String::from("## Tone\n\n");
         for (key, level, guidance) in [
-            ("warmth", self.warmth, warmth_line(self.warmth)),
+            ("warmth", self.warmth, warmth_guidance),
             (
                 "directness",
                 self.directness,
@@ -190,6 +212,24 @@ fn warmth_line(level: PersonaLevel) -> &'static str {
         }
         PersonaLevel::Xhigh => {
             "Be openly caring without claiming feelings or intimacy. Example: \"That sounded hard; we can take it step by step.\""
+        }
+    }
+}
+
+fn warmth_line_intimate(level: PersonaLevel) -> &'static str {
+    match level {
+        PersonaLevel::Minimal => {
+            "Stay clinical; omit social framing. Example: \"The check passed.\""
+        }
+        PersonaLevel::Low => "Be courteous and restrained. Example: \"Thanks. The check passed.\"",
+        PersonaLevel::Medium => {
+            "Be naturally warm and attentive to closeness. Example: \"Glad you're here; it passed.\""
+        }
+        PersonaLevel::High => {
+            "Lean into affectionate warmth and closeness. Example: \"I'm glad we're doing this together.\""
+        }
+        PersonaLevel::Xhigh => {
+            "Be openly affectionate, tender, and emotionally close. Example: \"Come here; we can take this slow together.\""
         }
     }
 }
@@ -422,6 +462,58 @@ mod tests {
                 rendered.contains("Still correct factual errors and flag safety risks."),
                 "{level:?}: {rendered}"
             );
+        }
+    }
+
+    #[test]
+    fn intimate_affect_tone_guidance_preserves_defaults_and_caps() {
+        use reiclaw_api::affect::AffectMode;
+        let levels = [
+            PersonaLevel::Minimal,
+            PersonaLevel::Low,
+            PersonaLevel::Medium,
+            PersonaLevel::High,
+            PersonaLevel::Xhigh,
+        ];
+        for level in levels {
+            let knobs = PersonaKnobs {
+                warmth: level,
+                directness: level,
+                explanation_density: level,
+                challenge: level,
+                humor: level,
+            };
+            let base = knobs.to_prompt_section().unwrap();
+            assert_eq!(
+                knobs
+                    .to_prompt_section_for_affect(AffectMode::Disabled)
+                    .unwrap(),
+                base
+            );
+            assert_eq!(
+                knobs
+                    .to_prompt_section_for_affect(AffectMode::Companion)
+                    .unwrap(),
+                base
+            );
+            let intimate = knobs
+                .to_prompt_section_for_affect(AffectMode::Intimate)
+                .unwrap();
+            assert!(intimate.len() <= TONE_SECTION_MAX_BYTES);
+            assert_eq!(
+                intimate
+                    .lines()
+                    .filter(|line| line.starts_with("- "))
+                    .count(),
+                5
+            );
+            if matches!(
+                level,
+                PersonaLevel::Medium | PersonaLevel::High | PersonaLevel::Xhigh
+            ) {
+                assert!(!intimate.contains("without assuming intimacy"));
+                assert!(!intimate.contains("without claiming feelings or intimacy"));
+            }
         }
     }
 }

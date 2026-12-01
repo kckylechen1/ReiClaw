@@ -5,7 +5,7 @@ use super::context::TurnCtx;
 use super::events::StreamDelta;
 use super::outcome::{StreamInterruptedAfterOutput, ToolLoopCancelled, is_tool_loop_cancelled};
 use super::redact::scrub_credentials;
-use super::stream_consume::{StreamOutput, consume_provider_streaming_response};
+use super::stream_consume::{StreamOutput, consume_provider_streaming_response_with_affect};
 use crate::agent::cost::check_tool_loop_budget;
 use crate::cost::types::BudgetCheck;
 use crate::observability::ObserverEvent;
@@ -20,6 +20,7 @@ pub(crate) struct ProviderCallOutcome {
     pub(crate) streamed_live_deltas: bool,
     pub(crate) streamed_protocol_suppressed: bool,
     pub(crate) streamed_visible_text: String,
+    pub(crate) streamed_affect_event: Option<reiclaw_api::affect::AffectEvent>,
 }
 
 #[derive(Debug)]
@@ -289,6 +290,8 @@ fn is_stream_auth_error(error: &anyhow::Error) -> bool {
 /// with non-streaming fallback, or plain non-streaming chat with optional
 /// per-step timeout and cancel select. See [`ProviderCallOutcome`] for the
 /// cancel asymmetry this function must preserve.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn call_provider(
     ctx: &TurnCtx<'_>,
     active_model_provider: &dyn ModelProvider,
@@ -299,9 +302,37 @@ pub(crate) async fn call_provider(
     should_consume_provider_stream: bool,
     iteration: usize,
 ) -> Result<ProviderCallOutcome> {
+    call_provider_with_affect(
+        ctx,
+        active_model_provider,
+        active_model,
+        prepared_messages,
+        request_tools,
+        known_tool_names,
+        should_consume_provider_stream,
+        iteration,
+        reiclaw_api::affect::AffectMode::Disabled,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn call_provider_with_affect(
+    ctx: &TurnCtx<'_>,
+    active_model_provider: &dyn ModelProvider,
+    active_model: &str,
+    prepared_messages: &[ChatMessage],
+    request_tools: Option<&[ToolSpec]>,
+    known_tool_names: &HashSet<String>,
+    should_consume_provider_stream: bool,
+    iteration: usize,
+    affect_mode: reiclaw_api::affect::AffectMode,
+) -> Result<ProviderCallOutcome> {
     let mut streamed_live_deltas = false;
     let mut streamed_protocol_suppressed = false;
     let mut streamed_visible_text = String::new();
+    let mut streamed_affect_event = None;
+    let mut stripped_in_stream = false;
 
     enforce_ctx_provider_estop(ctx, active_model_provider, active_model)?;
 
@@ -313,12 +344,12 @@ pub(crate) async fn call_provider(
 
     reiclaw_api::TOOL_LOOP_ESTOP_HOST_GUARD
         .scope(estop_guard, async {
-            let chat_result = if should_consume_provider_stream {
+            let mut chat_result = if should_consume_provider_stream {
                 // Attribution is opened by ProviderDispatch::from_ref(...).stream_chat
                 // inside `consume_provider_streaming_response`; the caller does not
                 // wrap a second attribution_span! here.
                 let mut delivered_event_text = String::new();
-                let stream_future = consume_provider_streaming_response(
+                let stream_future = consume_provider_streaming_response_with_affect(
                     active_model_provider,
                     prepared_messages,
                     request_tools,
@@ -332,6 +363,7 @@ pub(crate) async fn call_provider(
                         delivered_event_text: &mut delivered_event_text,
                     },
                     ctx.exec.strict_tool_parsing,
+                    affect_mode,
                 );
                 // Let `consume_provider_streaming_response` handle `ctx.cancellation_token`
                 // directly so cancel after streamed deltas returns `StreamCancelledAfterOutput`
@@ -350,6 +382,8 @@ pub(crate) async fn call_provider(
                         streamed_live_deltas = streamed.forwarded_live_deltas;
                         streamed_protocol_suppressed = streamed.suppressed_protocol;
                         streamed_visible_text = streamed.forwarded_visible_text;
+                        streamed_affect_event = streamed.affect_event;
+                        stripped_in_stream = true;
                         let reasoning_content = if streamed.reasoning_content.is_empty() {
                             None
                         } else {
@@ -477,11 +511,23 @@ pub(crate) async fn call_provider(
                 }
             };
 
+            if affect_mode.is_enabled()
+                && !stripped_in_stream
+                && let Ok(ref mut resp) = chat_result
+                && let Some(raw_text) = resp.text.as_deref()
+            {
+                let (clean_text, parsed_event) =
+                    crate::agent::affect::strip_trailing_affect_tag(raw_text, affect_mode);
+                resp.text = Some(clean_text);
+                streamed_affect_event = parsed_event;
+            }
+
             Ok(ProviderCallOutcome {
                 chat_result,
                 streamed_live_deltas,
                 streamed_protocol_suppressed,
                 streamed_visible_text,
+                streamed_affect_event,
             })
         })
         .await

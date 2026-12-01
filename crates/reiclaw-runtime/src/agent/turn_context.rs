@@ -47,7 +47,14 @@ pub fn soul_revision_stamp(config: &Config, agent_alias: &str) -> Option<u64> {
         .and_then(|store| store.revision_stamp(agent_alias))
         .ok()?;
     let user_md_retired = user_model_retires_user_md(config, agent_alias);
-    Some(revisions.saturating_mul(2) + u64::from(user_md_retired))
+    let affect_bits: u64 = match config.affect_mode_for_agent(agent_alias) {
+        reiclaw_api::affect::AffectMode::Disabled => 0,
+        reiclaw_api::affect::AffectMode::Companion => 1,
+        reiclaw_api::affect::AffectMode::Intimate => {
+            2 + u64::from(config.affect_explicit_desire_for_agent(agent_alias))
+        }
+    };
+    Some(revisions.saturating_mul(8) + u64::from(user_md_retired) * 4 + affect_bits)
 }
 
 /// Render the owner-profile section that applies in `applicability`.
@@ -561,5 +568,56 @@ mod tests {
         assert!(!system.contains("Owner profile"), "{system}");
         assert!(!system.contains("## Identity"), "{system}");
         assert!(!data_dir.join("soul.db").exists());
+    }
+
+    #[tokio::test]
+    async fn affect_mode_reload_moves_soul_stamp_and_reprojects_live_session() {
+        use reiclaw_config::affect::AffectModeConfig;
+        use reiclaw_config::schema::AliasedAgentConfig;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut raw_cfg = (*config_in(dir.path())).clone();
+        raw_cfg.agents.insert(
+            "nova".into(),
+            AliasedAgentConfig {
+                enabled: true,
+                affect_mode: AffectModeConfig::Disabled,
+                ..AliasedAgentConfig::default()
+            },
+        );
+        let cfg0 = Arc::new(raw_cfg.clone());
+        let _ = persona_projection(&cfg0, "nova");
+        let s0 = soul_revision_stamp(&cfg0, "nova");
+        let settled = assemble_turn_context(cfg0, "nova".into(), s0, ctx()).await;
+        assert!(settled.persona.is_none());
+
+        // Reloading into Companion mode moves the stamp and injects Companion Affect Protocol.
+        raw_cfg.agents.get_mut("nova").unwrap().affect_mode = AffectModeConfig::Companion;
+        let cfg_comp = Arc::new(raw_cfg.clone());
+        let comp = assemble_turn_context(cfg_comp, "nova".into(), settled.soul_stamp, ctx()).await;
+        let comp_sec = comp
+            .persona
+            .expect("companion flip re-projects")
+            .section
+            .unwrap();
+        assert!(comp_sec.contains("## Affect Protocol"), "{comp_sec}");
+        assert!(!comp_sec.contains("yearning"), "{comp_sec}");
+
+        // Reloading into Intimate mode with explicit_desire=true moves the stamp again.
+        let entry = raw_cfg.agents.get_mut("nova").unwrap();
+        entry.affect_mode = AffectModeConfig::Intimate;
+        entry.affect_explicit_desire = true;
+        let cfg_int = Arc::new(raw_cfg);
+        let int_ctx = assemble_turn_context(cfg_int, "nova".into(), comp.soul_stamp, ctx()).await;
+        let int_sec = int_ctx
+            .persona
+            .expect("intimate flip re-projects")
+            .section
+            .unwrap();
+        assert!(
+            int_sec.contains("Candid adult desire and intimacy phrasing"),
+            "{int_sec}"
+        );
+        assert!(!int_sec.contains("without intimacy"), "{int_sec}");
     }
 }

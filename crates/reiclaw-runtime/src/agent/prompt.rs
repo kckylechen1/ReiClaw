@@ -147,6 +147,10 @@ impl SystemPromptBuilder {
         self
     }
 
+    pub fn remove_section(&mut self, name: &str) {
+        self.sections.retain(|section| section.name() != name);
+    }
+
     pub fn build(&self, ctx: &PromptContext<'_>) -> Result<String> {
         self.build_with_budget(ctx, 0)
     }

@@ -115,6 +115,10 @@ impl Agent {
             .validated_profile(config)
             .map_err(anyhow::Error::msg)?;
         anyhow::ensure!(device.agent == agent_alias, "device agent mismatch");
+        anyhow::ensure!(
+            config.affect_mode_for_agent(agent_alias) != reiclaw_api::affect::AffectMode::Intimate,
+            "intimate affect_mode agents cannot bind to device bridges"
+        );
         let mut confined = config.clone();
         let mut alias = config
             .resolved_agent_config(agent_alias)
@@ -336,6 +340,7 @@ impl Agent {
             ask_user_handle,
             escalate_handle,
             activated_handle,
+            intimate_safe_tool_names,
             // from_config performs no per-turn tool_filter_groups filtering
             // itself, so mcp_tool_names is dropped here along with `registry`'s
             // already-consumed sibling fields via `..`.
@@ -391,18 +396,20 @@ impl Agent {
             .collect();
         let available_hints: Vec<String> = route_model_by_hint.keys().cloned().collect();
 
-        let response_cache = if !device_bound && config.memory.response_cache_enabled {
-            reiclaw_memory::response_cache::ResponseCache::with_hot_cache(
-                &config.data_dir,
-                config.memory.response_cache_ttl_minutes,
-                config.memory.response_cache_max_entries,
-                config.memory.response_cache_hot_entries,
-            )
-            .ok()
-            .map(Arc::new)
-        } else {
-            None
-        };
+        let affect_mode = config.affect_mode_for_agent(agent_alias);
+        let response_cache =
+            if !device_bound && !affect_mode.is_enabled() && config.memory.response_cache_enabled {
+                reiclaw_memory::response_cache::ResponseCache::with_hot_cache(
+                    &config.data_dir,
+                    config.memory.response_cache_ttl_minutes,
+                    config.memory.response_cache_max_entries,
+                    config.memory.response_cache_hot_entries,
+                )
+                .ok()
+                .map(Arc::new)
+            } else {
+                None
+            };
 
         let approval_manager = if approval_backchannel {
             ApprovalManager::for_non_interactive_backchannel(risk_profile)
@@ -479,8 +486,11 @@ impl Agent {
             .identity_config(agent_cfg.identity.clone())
             .skills(skills)
             .skills_prompt_mode(config.effective_skills_prompt_mode(agent_alias))
-            .auto_save(config.memory.auto_save)
+            .auto_save(
+                config.memory.auto_save && affect_mode != reiclaw_api::affect::AffectMode::Intimate,
+            )
             .exclude_memory(exclude_memory)
+            .intimate_safe_tool_names(intimate_safe_tool_names)
             .security_summary(Some(security.prompt_summary()))
             .security_policy(Some(security.clone()))
             .autonomy_level(risk_profile.level)

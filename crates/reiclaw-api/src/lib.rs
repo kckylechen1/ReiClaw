@@ -1,5 +1,6 @@
 //! ZeroClaw API layer — trait definitions and shared types.
 
+pub mod affect;
 pub mod agent;
 pub mod attribution;
 pub mod bridge_intake;

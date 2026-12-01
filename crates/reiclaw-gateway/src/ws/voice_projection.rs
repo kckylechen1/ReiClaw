@@ -71,6 +71,11 @@ pub(super) fn validate_alias(config: &Config, alias: &str) -> Result<(), Error> 
     match config.agent(alias) {
         None => Err(Error::UnknownAlias),
         Some(agent) if !agent.enabled => Err(Error::DisabledAlias),
+        Some(_)
+            if config.affect_mode_for_agent(alias) == reiclaw_api::affect::AffectMode::Intimate =>
+        {
+            Err(Error::DisabledAlias)
+        }
         Some(_) => Ok(()),
     }
 }

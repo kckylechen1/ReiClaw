@@ -215,10 +215,11 @@ pub fn persona_projection(config: &Config, agent_alias: &str) -> PersonaProjecti
     }
     let legacy_files = LegacyPersonaFiles::from_retired(identity_retired, user_retired);
 
+    let affect_mode = config.affect_mode_for_agent(agent_alias);
     let tone =
         reiclaw_memory::companion::resolve_effective_tone(config, agent_alias, profile.as_ref())
             .0
-            .to_prompt_section();
+            .to_prompt_section_for_affect(affect_mode);
 
     let mut parts: Vec<String> = Vec::new();
     if let Some(profile) = &profile {
@@ -230,6 +231,12 @@ pub fn persona_projection(config: &Config, agent_alias: &str) -> PersonaProjecti
         // Inside the Tone range: after the dial lines, before the Story.
         parts.extend(render_tone_exemplars(profile));
         parts.extend(render_story(profile));
+    }
+    if let Some(protocol) = crate::agent::affect::render_affect_protocol(
+        affect_mode,
+        config.affect_explicit_desire_for_agent(agent_alias),
+    ) {
+        parts.push(protocol.to_string());
     }
     let section = (!parts.is_empty()).then(|| {
         parts

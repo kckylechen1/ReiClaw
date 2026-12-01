@@ -1,7 +1,7 @@
 ---
 type: architecture
 status: accepted
-last-reviewed: 2026-11-20
+last-reviewed: 2026-12-01
 relates-to:
   - docs/book/src/foundations/fnd-002-documentation-standards.md
 ---
@@ -35,6 +35,7 @@ Accepted ADRs are immutable. If the architecture changes, write a new ADR and ma
 | [ADR-015](./ADR-015-one-governed-soul.md) | accepted (§1 and §3 amended by [ADR-016](./ADR-016-growth-proposed-by-agent-approved-by-owner.md); layers renamed by [ADR-018](./ADR-018-soul-character-model.md)) | Soul has owner-governed layers; the model can only propose changes, and legacy personality files become seeds. |
 | [ADR-016](./ADR-016-growth-proposed-by-agent-approved-by-owner.md) | accepted (layers renamed and `challenge` floor tightened by [ADR-018](./ADR-018-soul-character-model.md)) | The agent grows through bounded Story and Tone changes that it proposes and the owner approves; it reflects weekly from the owner's own messages only. |
 | [ADR-018](./ADR-018-soul-character-model.md) | accepted | Each Soul layer answers one question (`Identity`, `Principles`, `Tone`, `Story`); Tone gains owner-made exemplars; proposals cannot lower `challenge` and each dial cools down for 28 days; drift is reported against an owner-set anchor. |
+| [ADR-028](./ADR-028-session-affect-engine-and-intimate-mode-isolation.md) | accepted | Transient session affect (`disabled`, `companion`, `intimate`) stays in `sessions.db` outside `soul.db`, uses closed-enum trailing `⟦AD:...⟧` markers and ephemeral tail injection, and enforces surface, tool, sleep-memory, and reflection isolation in `intimate` mode. |
 
 ## Edge Devices, Voice, and Durability
 

@@ -1324,6 +1324,16 @@ impl Config {
                 );
             }
             if let Some(device) = &bridge.device {
+                if self.affect_mode_for_agent(&device.agent)
+                    == reiclaw_api::affect::AffectMode::Intimate
+                {
+                    validation_bail!(
+                        InvalidFormat,
+                        format!("gateway.bridges.{name}.device.agent"),
+                        "gateway.bridges.{name}.device.agent = {:?} cannot target an agent with affect_mode = \"intimate\"",
+                        device.agent
+                    );
+                }
                 if (device.risk_profile.is_some()
                     || device.operations.iter().any(|op| op == "chat"))
                     && let Err(reason) = device.validated_profile(self)
@@ -1780,6 +1790,16 @@ impl Config {
         agent_aliases.sort();
         for alias in agent_aliases {
             let agent = &self.agents[alias];
+
+            if agent.affect_explicit_desire
+                && agent.affect_mode.to_api() != reiclaw_api::affect::AffectMode::Intimate
+            {
+                validation_bail!(
+                    InvalidFormat,
+                    format!("agents.{alias}.affect_explicit_desire"),
+                    "agents.{alias}.affect_explicit_desire = true requires agents.{alias}.affect_mode = \"intimate\""
+                );
+            }
 
             // model_provider: mandatory, dotted `<type>.<inner>` ref into
             // model_providers.<type>.<inner>.

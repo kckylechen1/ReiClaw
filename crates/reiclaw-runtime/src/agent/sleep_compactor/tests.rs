@@ -2578,3 +2578,114 @@ async fn sleep_compactor_respects_kill_all_and_frozen_tools() {
     let old = mem.get("old_fact").await.unwrap().unwrap();
     assert!(old.superseded_by.is_none());
 }
+
+#[tokio::test]
+async fn intimate_mode_denies_sleep_session_and_episode_admission() {
+    use reiclaw_config::affect::AffectModeConfig;
+
+    let (_dir, store, sessions) = sleep_fixture();
+    let memory: Arc<dyn Memory> = store;
+    append_owner_input(sessions.as_ref(), "gw_intimate", "Private evening chat.");
+    sessions
+        .append("gw_intimate", &ChatMessage::assistant("Private reply."))
+        .unwrap();
+
+    let mut cfg = Config::default();
+    cfg.agents.insert(
+        "nova".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Intimate,
+            ..AliasedAgentConfig::default()
+        },
+    );
+
+    let admission = SleepMemoryAdmission::new(&cfg, Arc::clone(&sessions), "nova");
+    assert!(!admission.permits_session("gw_intimate"));
+    assert!(!admission.permits_episode(&EpisodeRecord {
+        episode_id: "ep_priv".into(),
+        agent_id: "nova".into(),
+        session_key: "gw_intimate".into(),
+        started_at: "2026-11-17T10:00:00Z".into(),
+        ended_at: "2026-11-17T11:00:00Z".into(),
+        up_to_message_id: Some(2),
+        summary: "summary".into(),
+        why_and_tradeoffs: vec![],
+        settled_decisions: vec![],
+        rejected_options: vec![],
+        entities: vec![],
+        source_kind: EpisodeSourceKind::DelegationDigest,
+    }));
+    assert!(
+        !flush_session_to_episode(
+            &cfg,
+            &sessions,
+            &memory,
+            "nova",
+            "gw_intimate",
+            EpisodeSourceKind::IdleFlush,
+            None,
+        )
+        .await
+        .unwrap()
+    );
+
+    // Shared `gw_<session_id>` reuse: if an intimate agent participated on the
+    // same session key before a controller agent (`butler`) re-attributed
+    // `session_metadata.agent_alias`, both unattributed intimate user rows AND
+    // `session_affect` taint block compaction under `butler`.
+    cfg.agents.insert(
+        "butler".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Disabled,
+            ..AliasedAgentConfig::default()
+        },
+    );
+    sessions
+        .save_session_affect(
+            "gw_shared",
+            "nova",
+            &reiclaw_api::affect::AffectState::initial(
+                reiclaw_api::affect::AffectMode::Intimate,
+                1_700_000_000_000,
+            ),
+        )
+        .unwrap();
+    sessions
+        .append("gw_shared", &ChatMessage::user("Intimate roleplay turn."))
+        .unwrap();
+    sessions
+        .append("gw_shared", &ChatMessage::assistant("Intimate reply."))
+        .unwrap();
+    sessions
+        .set_session_agent_alias("gw_shared", "butler")
+        .unwrap();
+    append_owner_input(sessions.as_ref(), "gw_shared", "Later controller turn.");
+    sessions
+        .append("gw_shared", &ChatMessage::assistant("Controller reply."))
+        .unwrap();
+
+    let butler_admission = SleepMemoryAdmission::new(&cfg, Arc::clone(&sessions), "butler");
+    assert!(
+        !butler_admission.permits_session("gw_shared"),
+        "shared session tainted by intimate turns must not be compacted by a controller agent"
+    );
+    // Even if all user rows had owner ingress, `session_affect` taint for an
+    // Intimate agent still blocks admission on the shared session.
+    append_owner_input(sessions.as_ref(), "gw_shared_attributed", "Turn 1");
+    sessions
+        .save_session_affect(
+            "gw_shared_attributed",
+            "nova",
+            &reiclaw_api::affect::AffectState::initial(
+                reiclaw_api::affect::AffectMode::Intimate,
+                1_700_000_000_000,
+            ),
+        )
+        .unwrap();
+    sessions
+        .set_session_agent_alias("gw_shared_attributed", "butler")
+        .unwrap();
+    assert!(!butler_admission.permits_session("gw_shared_attributed"));
+}

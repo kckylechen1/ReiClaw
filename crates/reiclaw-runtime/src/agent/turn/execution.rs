@@ -16,10 +16,15 @@ use crate::tools::{ActivatedToolSet, Tool};
 
 tokio::task_local! {
     pub(crate) static CURRENT_TURN_ESTOP: Option<Arc<EstopHandle>>;
+    pub(crate) static CURRENT_TURN_DEVICE_BOUND: bool;
 }
 
 pub(crate) fn current_turn_estop() -> Option<Arc<EstopHandle>> {
     CURRENT_TURN_ESTOP.try_with(Clone::clone).ok().flatten()
+}
+
+pub(crate) fn current_turn_device_bound() -> bool {
+    CURRENT_TURN_DEVICE_BOUND.try_with(|v| *v).unwrap_or(false)
 }
 
 /// The resolved model binding: which provider, model, and temperature a turn

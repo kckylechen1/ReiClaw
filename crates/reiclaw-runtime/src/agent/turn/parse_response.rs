@@ -98,7 +98,7 @@ pub(crate) fn unforwarded_narration<'a>(
     {
         return rest;
     }
-    if streamed_visible_text.trim() == display_text {
+    if streamed_visible_text.trim() == display_text.trim() {
         return "";
     }
     display_text
