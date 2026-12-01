@@ -3771,3 +3771,55 @@ async fn retry_after_estop_engagement_aborts_before_second_attempt() {
         "retry attempt after estop must not dispatch"
     );
 }
+
+#[tokio::test]
+async fn chat_attempt_budget_denial_stops_actual_retry_and_fallback() {
+    for max_retries in [0, 1] {
+        let primary = Arc::new(AtomicUsize::new(0));
+        let fallback = Arc::new(AtomicUsize::new(0));
+        let provider = ReliableModelProvider::new(
+            "test",
+            vec![
+                (
+                    "primary".into(),
+                    Box::new(HostAwareFailMock {
+                        host: "primary.example",
+                        calls: primary.clone(),
+                        fail_error: Some("503 unavailable"),
+                        response: "unused",
+                    }),
+                ),
+                (
+                    "fallback".into(),
+                    Box::new(HostAwareFailMock {
+                        host: "fallback.example",
+                        calls: fallback.clone(),
+                        fail_error: None,
+                        response: "must not run",
+                    }),
+                ),
+            ],
+            max_retries,
+            1,
+        );
+        let result = scope_chat_attempts(
+            |event| {
+                assert!(matches!(event, ChatAttemptEvent::Retry));
+                Err(ChatBudgetExhausted)
+            },
+            provider.chat(
+                ChatRequest {
+                    messages: &[ChatMessage::user("test")],
+                    tools: None,
+                    thinking: None,
+                },
+                "test",
+                None,
+            ),
+        )
+        .await;
+        assert!(result.unwrap_err().is::<ChatBudgetExhausted>());
+        assert_eq!(primary.load(Ordering::SeqCst), 1);
+        assert_eq!(fallback.load(Ordering::SeqCst), 0);
+    }
+}

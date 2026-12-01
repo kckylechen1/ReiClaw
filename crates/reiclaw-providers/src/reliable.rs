@@ -12,6 +12,35 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+/// A confined caller reserves its first send before dispatch. Retry and
+/// fallback share that caller's budget, including empty replies discarded
+/// before the caller sees them.
+pub enum ChatAttemptEvent<'a> {
+    Retry,
+    Discarded(Option<&'a crate::traits::TokenUsage>),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("child budget exhausted or provider usage could not be settled")]
+pub struct ChatBudgetExhausted;
+
+type RetryAdmission =
+    Box<dyn Fn(ChatAttemptEvent<'_>) -> Result<(), ChatBudgetExhausted> + Send + Sync>;
+tokio::task_local! { static RETRY_ADMISSION: RetryAdmission; }
+
+pub async fn scope_chat_attempts<F: std::future::Future>(
+    admission: impl Fn(ChatAttemptEvent<'_>) -> Result<(), ChatBudgetExhausted> + Send + Sync + 'static,
+    future: F,
+) -> F::Output {
+    RETRY_ADMISSION.scope(Box::new(admission), future).await
+}
+
+fn account_chat_attempt(event: ChatAttemptEvent<'_>) -> Result<(), ChatBudgetExhausted> {
+    RETRY_ADMISSION
+        .try_with(|admit| admit(event))
+        .unwrap_or(Ok(()))
+}
+
 /// Info about a model_provider fallback that occurred during a request.
 #[derive(Debug, Clone)]
 pub struct ProviderFallbackInfo {
@@ -1810,6 +1839,7 @@ impl ModelProvider for ReliableModelProvider {
         let mut failures = Vec::new();
         let mut effective_messages = request.messages.to_vec();
         let mut context_truncated = false;
+        let mut attempted = false;
 
         for entry in &self.model_providers {
             let provider_name = entry.display_name.as_str();
@@ -1825,6 +1855,10 @@ impl ModelProvider for ReliableModelProvider {
 
             for attempt in 0..=self.max_retries {
                 self.enforce_entry_estop(entry.provider(), model)?;
+                if attempted {
+                    account_chat_attempt(ChatAttemptEvent::Retry)?;
+                }
+                attempted = true;
                 let req = ChatRequest {
                     messages: &effective_messages,
                     tools: request.tools,
@@ -1839,6 +1873,7 @@ impl ModelProvider for ReliableModelProvider {
                         // returning a blank turn (bounded by `max_retries`;
                         // see `is_empty_completion`).
                         if attempt < self.max_retries && is_empty_completion(&resp) {
+                            account_chat_attempt(ChatAttemptEvent::Discarded(resp.usage.as_ref()))?;
                             self.backoff_after_empty_completion(
                                 &mut failures,
                                 provider_name,
@@ -1870,7 +1905,9 @@ impl ModelProvider for ReliableModelProvider {
                         return Ok(resp);
                     }
                     Err(e) => {
-                        if e.downcast_ref::<reiclaw_api::EstopBlockedError>().is_some() {
+                        if e.downcast_ref::<reiclaw_api::EstopBlockedError>().is_some()
+                            || e.is::<ChatBudgetExhausted>()
+                        {
                             return Err(e);
                         }
                         // Context window exceeded: truncate history and retry

@@ -38,8 +38,7 @@ use crate::hooks::HookRunner;
 use crate::observability::NoopObserver;
 use crate::security::estop::EstopState;
 use crate::subagent_v1::{
-    LineageRef, ParentRunRef, REASONING_DESCRIPTION, ReasoningSubagentTool, SubAgentBudgetMeter,
-    render_report,
+    LineageRef, ParentRunRef, REASONING_DESCRIPTION, ReasoningSubagentTool, render_report,
 };
 use crate::tools::{ArcToolRef, FileReadTool, PathGuardedTool, RateLimitedTool};
 
@@ -416,7 +415,7 @@ impl Fixture {
             sources: AdmittedSources::Files(Arc::from([target])),
             security: Arc::clone(&self.security),
             extra_estop: None,
-            meter: Arc::new(SubAgentBudgetMeter::new(SCOUT_BUDGET)),
+            meter: Arc::new(ChildMeter::in_pool(Arc::default(), SCOUT_BUDGET).unwrap()),
         }
     }
 }
@@ -1007,22 +1006,32 @@ async fn hooks_the_child_cannot_inherit_refuse_the_scout() {
 }
 
 #[tokio::test]
-async fn a_turn_may_start_at_most_two_scouts() {
+async fn a_turn_may_start_at_most_four_scouts() {
     let (fixture, notes) = Fixture::with_notes();
     let child = ScriptedProvider::new(vec![
         read_call(&notes),
         completed("first"),
         read_call(&notes),
         completed("second"),
+        read_call(&notes),
+        completed("third"),
+        read_call(&notes),
+        completed("fourth"),
     ]);
     let (read, reads) = guarded_read(&fixture.security);
     let registry = parent_registry(read, fixture.scout(&child));
     let parent = ScriptedProvider::new(
-        ["first look", "second look", "third look"]
-            .into_iter()
-            .map(|objective| spawn_call(objective, &[&notes]))
-            .chain([final_text("done")])
-            .collect(),
+        [
+            "first look",
+            "second look",
+            "third look",
+            "fourth look",
+            "fifth look",
+        ]
+        .into_iter()
+        .map(|objective| spawn_call(objective, &[&notes]))
+        .chain([final_text("done")])
+        .collect(),
     );
     let outcome = run_parent(
         &parent,
@@ -1034,15 +1043,15 @@ async fn a_turn_may_start_at_most_two_scouts() {
     outcome.finished();
 
     let outputs: Vec<_> = spawn_outputs(&outcome.events).collect();
-    assert_eq!(outputs.len(), SPAWNS_PER_TURN as usize + 1);
+    assert_eq!(outputs.len(), SPAWNS_PER_TURN + 1);
     assert!(
-        outputs[..2]
+        outputs[..4]
             .iter()
             .all(|output| output.contains("[completed]"))
     );
-    assert!(outputs[2].contains("scout budget used"), "{}", outputs[2]);
-    assert_eq!(child.calls(), 4, "two Scouts of two model calls each");
-    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    assert!(outputs[4].contains("scout budget used"), "{}", outputs[4]);
+    assert_eq!(child.calls(), 8, "four Scouts of two model calls each");
+    assert_eq!(reads.load(Ordering::SeqCst), 4);
     assert!(no_approval_card(&outcome.events));
 }
 
@@ -1212,6 +1221,35 @@ async fn the_token_ceiling_is_enforced_over_reported_usage() {
         report["usage"]["actions"], 9,
         "the fifth read must not consume an action"
     );
+}
+
+#[tokio::test]
+async fn a_reply_without_complete_usage_cannot_pass_into_the_child() {
+    for usage in [
+        None,
+        Some(TokenUsage {
+            input_tokens: Some(13),
+            ..TokenUsage::default()
+        }),
+    ] {
+        let (fixture, notes) = Fixture::with_notes();
+        let mut reply = read_call(&notes);
+        reply.usage = usage.clone();
+        let child = ScriptedProvider::new(vec![reply]);
+        let (read, reads) = guarded_read(&fixture.security);
+        let outcome = fixture
+            .run(&parent_registry(read, fixture.scout(&child)), &notes)
+            .await;
+        outcome.finished();
+        let report = outcome.report();
+        assert_summary(&report, "timed_out", "budget exhausted");
+        assert_eq!(
+            report["usage"]["tokens_in"],
+            usage.and_then(|u| u.input_tokens).unwrap_or(0)
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        assert_eq!(child.calls(), 1);
+    }
 }
 
 struct HangingRead {
@@ -1712,11 +1750,15 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
         completed("scout 1 ok"),
         spawn_call("scout two", &[&notes]),
         completed("scout 2 ok"),
-        spawn_call("scout three after steering", &[&notes]),
+        spawn_call("three", &[&notes]),
+        completed("scout 3 ok"),
+        spawn_call("four", &[&notes]),
+        completed("scout 4 ok"),
+        spawn_call("scout five after steering", &[&notes]),
         final_text("finished after steering"),
     ]);
-    // Steering arrives on Scout #2's closing response.
-    *provider.steering.lock() = Some((5, steering_tx));
+    // Steering arrives on Scout #4's closing response.
+    *provider.steering.lock() = Some((9, steering_tx));
     let approval = Arc::new(ApprovalManager::for_non_interactive_backchannel(&profile()));
     let mut agent = crate::agent::Agent::builder()
         .model_provider(Box::new(Arc::clone(&provider)))
@@ -1744,12 +1786,14 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
 
     let events = collector.await.expect("events");
     let outputs: Vec<_> = spawn_outputs(&events).collect();
-    assert_eq!(outputs.len(), 3, "expected 3 spawn attempts: {outputs:?}");
-    for (output, expected) in
-        outputs
-            .into_iter()
-            .zip(["scout 1 ok", "scout 2 ok", "scout budget used"])
-    {
+    assert_eq!(outputs.len(), 5, "expected 5 spawn attempts: {outputs:?}");
+    for (output, expected) in outputs.into_iter().zip([
+        "scout 1 ok",
+        "scout 2 ok",
+        "scout 3 ok",
+        "scout 4 ok",
+        "scout budget used",
+    ]) {
         assert!(output.contains(expected), "{output}");
     }
     assert!(
@@ -1998,7 +2042,7 @@ async fn admit_respects_pre_cancelled_parent_and_expired_deadline() {
             ..ParentOptions::default()
         },
     );
-    let report = run_scout(ScoutSpawn {
+    let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("check cancellation".to_string()).unwrap(),
         sources: ConfinedSources::Files(vec![
             fixture.path("unreadable").to_string_lossy().into_owned(),
@@ -2010,7 +2054,7 @@ async fn admit_respects_pre_cancelled_parent_and_expired_deadline() {
         binding: OpaqueModelBinding::from_loop_provider(child.clone()),
         parent_alias: "parent",
         lineage: &LineageRef::new_root(ParentRunRef::from_opaque("root")),
-    })
+    }))
     .await
     .expect("a cancellation report");
     assert_eq!(report.status, SubAgentTerminalFact::Aborted);
@@ -2504,7 +2548,7 @@ async fn scout_read_offloads_path_check_and_cancels_promptly_on_single_thread_ru
         },
     );
     let start = std::time::Instant::now();
-    let report = run_scout(ScoutSpawn {
+    let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("cancel in-flight blocking read".to_string()).unwrap(),
         sources: ConfinedSources::Files(vec![notes.to_string_lossy().into_owned()]),
         budget: SCOUT_BUDGET,
@@ -2514,7 +2558,7 @@ async fn scout_read_offloads_path_check_and_cancels_promptly_on_single_thread_ru
         binding: OpaqueModelBinding::from_loop_provider(slow_child.clone()),
         parent_alias: "parent",
         lineage: &LineageRef::new_root(ParentRunRef::from_opaque("root")),
-    })
+    }))
     .await
     .expect("cancelled run returns an aborted report");
     canceller.await.unwrap();
@@ -2561,7 +2605,7 @@ async fn scout_end_to_end_suppresses_llm_request_and_raw_response_log_bodies() {
         ParentOptions::default(),
     );
 
-    let report = run_scout(ScoutSpawn {
+    let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("read and summarize".to_string()).unwrap(),
         sources: ConfinedSources::Files(vec![notes.to_string_lossy().into_owned()]),
         budget: SCOUT_BUDGET,
@@ -2571,7 +2615,7 @@ async fn scout_end_to_end_suppresses_llm_request_and_raw_response_log_bodies() {
         binding: OpaqueModelBinding::from_loop_provider(child.clone()),
         parent_alias: "parent",
         lineage: &LineageRef::new_root(ParentRunRef::from_opaque("root")),
-    })
+    }))
     .await
     .expect("scout completes");
 

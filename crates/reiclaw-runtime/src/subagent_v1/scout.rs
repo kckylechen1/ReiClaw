@@ -2,7 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
@@ -20,9 +20,10 @@ use reiclaw_config::autonomy::AutonomyLevel;
 use reiclaw_config::schema::{Config, RiskProfileConfig};
 use reiclaw_policy::SecurityPolicy;
 use reiclaw_providers::ProviderDispatch;
+use reiclaw_providers::reliable::{ChatAttemptEvent, ChatBudgetExhausted, scope_chat_attempts};
 
 use super::{
-    LineageRef, ObjectiveV1, OpaqueModelBinding, ParentTurnGrant, ReportCore, SubAgentBudgetMeter,
+    LineageRef, ObjectiveV1, OpaqueModelBinding, ParentTurnGrant, ReportCore,
     default_reasoning_profile, parse_report_core,
 };
 use crate::agent::confined_loop::{ConfinedLoopOutput, ConfinedLoopSpec, run_confined_loop};
@@ -51,7 +52,7 @@ const MAX_TOOL_ROUNDS: usize = 7;
 
 pub(crate) const MAX_SOURCES: usize = 8;
 
-pub(crate) const SPAWNS_PER_TURN: u32 = 2;
+use super::pool_budget::{ChildMeter, SPAWNS_PER_TURN};
 
 const REFUSAL_PREFIX: &str = "scout confinement refused: ";
 
@@ -102,40 +103,6 @@ pub(super) struct ScoutSpawn<'a> {
     pub binding: OpaqueModelBinding,
     pub parent_alias: &'a str,
     pub lineage: &'a LineageRef,
-}
-
-tokio::task_local! {
-    static SCOUT_TURN_CALLS: Arc<AtomicU32>;
-}
-
-/// Nested loops share the turn counter.
-pub(crate) async fn scope_scout_turn<F: std::future::Future>(future: F) -> F::Output {
-    let counter = SCOUT_TURN_CALLS
-        .try_with(Arc::clone)
-        .unwrap_or_else(|_| Arc::new(AtomicU32::new(0)));
-    SCOUT_TURN_CALLS.scope(counter, future).await
-}
-
-/// Carry the turn counter across steering rounds.
-pub(crate) async fn scope_scout_turn_with<F: std::future::Future>(
-    counter: Arc<AtomicU32>,
-    future: F,
-) -> F::Output {
-    SCOUT_TURN_CALLS.scope(counter, future).await
-}
-
-/// Fail closed outside a turn scope.
-pub(crate) fn try_reserve_scout_spawn() -> bool {
-    use std::sync::atomic::Ordering;
-    SCOUT_TURN_CALLS
-        .try_with(|calls| {
-            calls
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                    (used < SPAWNS_PER_TURN).then_some(used + 1)
-                })
-                .is_ok()
-        })
-        .unwrap_or(false)
 }
 
 /// Admission requires an explicit auto-approval, even for ordinary reads.
@@ -391,7 +358,7 @@ struct ScoutReadTool {
     sources: AdmittedSources,
     security: Arc<SecurityPolicy>,
     extra_estop: Option<Arc<EstopHandle>>,
-    meter: Arc<SubAgentBudgetMeter>,
+    meter: Arc<ChildMeter>,
 }
 
 fn refusal(reason: impl std::fmt::Display) -> ToolResult {
@@ -648,12 +615,8 @@ pub(super) struct ScoutModelProvider {
     inner: Arc<dyn ModelProvider>,
     provider_name: String,
     extra_estop: Option<Arc<EstopHandle>>,
-    meter: Arc<SubAgentBudgetMeter>,
+    meter: Arc<ChildMeter>,
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("scout budget exhausted before the model request")]
-pub(crate) struct ScoutBudgetExhausted;
 
 impl ScoutModelProvider {
     /// A reliable provider can select its actual endpoint only at dispatch.
@@ -661,6 +624,7 @@ impl ScoutModelProvider {
     async fn chat_with_guard(
         &self,
         guard: Option<reiclaw_api::EstopHostGuard>,
+        held: &AtomicU64,
         request: ChatRequest<'_>,
         model: &str,
         temperature: Option<f64>,
@@ -707,10 +671,7 @@ impl ScoutModelProvider {
                         if let Ok(response) = &result
                             && let Some(usage) = &response.usage
                         {
-                            self.meter.record_tokens(
-                                usage.input_tokens.unwrap_or(0),
-                                usage.output_tokens.unwrap_or(0),
-                            );
+                            self.meter.settle(held.load(Ordering::Relaxed), Some(usage));
                             crate::agent::cost::record_tool_loop_cost_usage(
                                 &self.provider_name, model, usage,
                             );
@@ -838,12 +799,6 @@ impl ScoutModelProvider {
         if let Some(ref handle) = self.extra_estop {
             enforce_handle_provider_estop(handle, self.inner.as_ref(), model)?;
         }
-        if self.meter.time_exhausted()
-            || self.meter.tokens_exhausted()
-            || !self.meter.try_record_action()
-        {
-            return Err(ScoutBudgetExhausted.into());
-        }
         // The closing call can bypass the loop's normal message preparation.
         let sanitized_messages: Vec<ChatMessage> = request
             .messages
@@ -890,20 +845,44 @@ impl ScoutModelProvider {
                 (None, Some(extra)) => Some(estop_host_guard(Arc::clone(extra))),
                 (None, None) => None,
             };
-        let response = self
-            .chat_with_guard(combined_guard, sanitized_request, model, temperature)
-            .await?;
-        if let Some(usage) = &response.usage {
-            let within = self.meter.record_tokens(
-                usage.input_tokens.unwrap_or(0),
-                usage.output_tokens.unwrap_or(0),
-            );
-            if !within {
-                // The loop records spend only for a response it receives; this
-                // one ended the run, so attribute it here first.
-                crate::agent::cost::record_tool_loop_cost_usage(&self.provider_name, model, usage);
-                return Err(ScoutBudgetExhausted.into());
+        let held = Arc::new(AtomicU64::new(self.meter.reserve_attempt()?));
+        let meter = Arc::clone(&self.meter);
+        let active = Arc::clone(&held);
+        let provider_name = self.provider_name.clone();
+        let model_name = model.to_owned();
+        let account = move |event: ChatAttemptEvent<'_>| {
+            match event {
+                ChatAttemptEvent::Retry => {
+                    active.store(meter.reserve_attempt()?, Ordering::Relaxed);
+                }
+                ChatAttemptEvent::Discarded(usage) => {
+                    if let Some(usage) = usage {
+                        crate::agent::cost::record_tool_loop_cost_usage(
+                            &provider_name,
+                            &model_name,
+                            usage,
+                        );
+                    }
+                    if !meter.settle(active.load(Ordering::Relaxed), usage) {
+                        return Err(ChatBudgetExhausted);
+                    }
+                }
             }
+            Ok(())
+        };
+        let response = scope_chat_attempts(
+            account,
+            self.chat_with_guard(combined_guard, &held, sanitized_request, model, temperature),
+        )
+        .await?;
+        if !self
+            .meter
+            .settle(held.load(Ordering::Relaxed), response.usage.as_ref())
+        {
+            if let Some(usage) = &response.usage {
+                crate::agent::cost::record_tool_loop_cost_usage(&self.provider_name, model, usage);
+            }
+            return Err(ChatBudgetExhausted.into());
         }
         Ok(response)
     }
@@ -1181,7 +1160,9 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
     use SubAgentTerminalFact::{Aborted, Failed, TimedOut};
 
     // The deadline includes source admission, which can block on filesystem I/O.
-    let meter = Arc::new(SubAgentBudgetMeter::new(spawn.budget));
+    let meter = Arc::new(ChildMeter::admit(spawn.budget).ok_or_else(|| {
+        format!("{} budget used — this turn already started {SPAWNS_PER_TURN} read-only children or has no turn scope", spawn.sources.mode())
+    })?);
     let mode = spawn.sources.mode();
     let name = spawn.sources.tool();
     let tool = admit_read(&spawn)?;
@@ -1344,7 +1325,7 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
         Ok(Err(error)) if is_tool_loop_cancelled(&error) => {
             (Aborted, "the parent turn was cancelled".into(), None)
         }
-        Ok(Err(error)) if meter.exhausted() => {
+        Ok(Err(error)) if meter.exhausted() || error.is::<ChatBudgetExhausted>() => {
             (TimedOut, format!("budget exhausted: {error}"), None)
         }
         Ok(Err(error))
