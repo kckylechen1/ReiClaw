@@ -72,13 +72,16 @@ fn configured_tone(
 }
 
 /// One cadence check for one agent: start the clock, skip, or reflect.
-async fn tick_agent(
+pub(crate) async fn tick_agent(
     config: &Config,
     store: &SoulProfileStore,
     backend: &dyn SessionBackend,
     agent_alias: &str,
     now_unix: u64,
 ) -> anyhow::Result<()> {
+    if config.affect_mode_for_agent(agent_alias) == reiclaw_api::affect::AffectMode::Intimate {
+        return Ok(());
+    }
     let since_unix = match reflection_due(store.last_reflection(agent_alias)?.as_ref(), now_unix) {
         ReflectionDue::NotYet => return Ok(()),
         ReflectionDue::StartClock => {
@@ -190,5 +193,43 @@ pub async fn run_worker(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reiclaw_config::affect::AffectModeConfig;
+    use reiclaw_config::schema::AliasedAgentConfig;
+
+    #[tokio::test]
+    async fn intimate_mode_skips_soul_reflection_without_starting_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SoulProfileStore::shared(dir.path()).unwrap();
+        let backend = reiclaw_infra::session_sqlite::SqliteSessionBackend::new(dir.path()).unwrap();
+
+        let mut cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            ..Config::default()
+        };
+        cfg.agents.insert(
+            "intimate_companion".into(),
+            AliasedAgentConfig {
+                enabled: true,
+                affect_mode: AffectModeConfig::Intimate,
+                ..AliasedAgentConfig::default()
+            },
+        );
+
+        tick_agent(&cfg, &store, &backend, "intimate_companion", 1_700_000_000)
+            .await
+            .unwrap();
+        assert!(
+            store
+                .last_reflection("intimate_companion")
+                .unwrap()
+                .is_none(),
+            "intimate mode must not start reflection clock or record reflection receipts"
+        );
     }
 }

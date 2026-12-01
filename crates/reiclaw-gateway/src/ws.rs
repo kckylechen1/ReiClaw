@@ -1067,6 +1067,8 @@ fn delegation_origin_resolver(
                 .agents
                 .get(&agent_alias)
                 .is_some_and(|agent| agent.enabled)
+            || config.affect_mode_for_agent(&agent_alias)
+                == reiclaw_api::affect::AffectMode::Intimate
             || !device::namespace_allowed(&config, scope.bridge.as_ref(), &scope.session_id)
         {
             return None;
@@ -2570,11 +2572,6 @@ async fn process_chat_message(
 ) -> (Vec<String>, &'static str) {
     use reiclaw_runtime::agent::TurnEvent;
 
-    // A paired transport authenticates the client, not the person speaking.
-    // Voice has no verified-speaker contract and therefore no owner learning.
-    let initial_operator_input = initial_operator_input
-        && scope.surface != Some(ChatSurface::Voice)
-        && scope.bridge.is_none();
     let checkpoint_trim_event = checkpoint_history::refresh(state, session, scope).await;
     let WsSession {
         agent,
@@ -2583,9 +2580,20 @@ async fn process_chat_message(
         history_persisted,
         ..
     } = session;
+    agent.sync_live_config_for_turn();
     let session_key = scope.session_key.as_str();
+    let (turn_alias, turn_provider, turn_model) = agent.attribution_fields();
+    let turn_is_intimate = state.config.read().affect_mode_for_agent(&turn_alias)
+        == reiclaw_api::affect::AffectMode::Intimate;
+    // A paired transport authenticates the client, not the person speaking.
+    // Voice has no verified-speaker contract, and Intimate roleplay personas
+    // must never taint shared session rows, owner learning, or delegation.
+    let initial_operator_input = initial_operator_input
+        && !turn_is_intimate
+        && scope.surface != Some(ChatSurface::Voice)
+        && scope.bridge.is_none();
     // Resolve canonical paired-device membership when storing this input.
-    // Bridge/anonymous sockets and unbound steering receive no owner source.
+    // Bridge/anonymous sockets, intimate turns, and unbound steering receive no owner source.
     let owner_ingress = || {
         (initial_operator_input
             && scope
@@ -2599,8 +2607,6 @@ async fn process_chat_message(
             text: text.to_string(),
         })
     };
-
-    let (turn_alias, turn_provider, turn_model) = agent.attribution_fields();
     let provider_label = turn_provider.clone();
     let cost_tracking_context = state.cost_tracker.as_ref().map(|tracker| {
         let config = state.config.read();
@@ -2941,6 +2947,7 @@ async fn process_chat_message(
             // Non-blocking sleep-time watermark compaction & checkpoint promotion (ADR-025).
             // Companion capture is a separate seam and already ran above.
             if state.auto_save
+                && !turn_is_intimate
                 && !scope
                     .bridge
                     .as_ref()

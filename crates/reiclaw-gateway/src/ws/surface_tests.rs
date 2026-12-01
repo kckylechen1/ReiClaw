@@ -235,3 +235,53 @@ fn voice_wire_rescans_decoded_and_reassembled_text_with_current_policy() {
         chat.state.config.write().security.leak_detection.enabled = true;
     }
 }
+
+#[test]
+fn intimate_affect_mode_rejects_device_bridges_and_voice_projection() {
+    use reiclaw_config::affect::AffectModeConfig;
+    use reiclaw_config::schema::{
+        AliasedAgentConfig, Config, GatewayBridgeConfig, GatewayDeviceBridgeConfig,
+        RiskProfileConfig,
+    };
+
+    let mut config = Config::default();
+    config.risk_profiles.insert(
+        "public".into(),
+        RiskProfileConfig {
+            allowed_tools: Some(vec![]),
+            ..Default::default()
+        },
+    );
+    config.agents.insert(
+        "private_companion".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Intimate,
+            ..Default::default()
+        },
+    );
+    let bridge = GatewayBridgeConfig {
+        token_hash: reiclaw_config::tokens::hash_token("device-secret-token"),
+        sessions: vec!["shared".into()],
+        session_prefix: None,
+        owner: None,
+        device: Some(GatewayDeviceBridgeConfig {
+            risk_profile: Some("public".into()),
+            agent: "private_companion".into(),
+            operations: vec!["chat".into()],
+        }),
+    };
+    config.gateway.bridges.insert("speaker".into(), bridge.clone());
+
+    let binding = device::Binding::new("speaker".into(), bridge, &config);
+    assert!(
+        !binding.allows(&config, "private_companion", "shared", "chat"),
+        "device-bound bridge must refuse intimate affect_mode alias"
+    );
+    #[cfg(feature = "voice-surface")]
+    assert_eq!(
+        voice_projection::validate_alias(&config, "private_companion"),
+        Err(voice_projection::Error::DisabledAlias),
+        "voice projection must refuse intimate affect_mode alias with DisabledAlias (403)"
+    );
+}

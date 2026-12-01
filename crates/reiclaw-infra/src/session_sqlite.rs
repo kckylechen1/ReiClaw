@@ -10,6 +10,7 @@ use reiclaw_api::model_provider::ChatMessage;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 
+mod affect;
 pub mod agent_tasks;
 mod bridge_intake;
 mod checkpoints;
@@ -175,6 +176,7 @@ impl SqliteSessionBackend {
         )
         .context("Failed to initialize session schema")?;
 
+        affect::initialize(&tx)?;
         bridge_intake::initialize(&tx)?;
         checkpoints::initialize(&tx)?;
 
@@ -651,6 +653,7 @@ impl SessionBackend for SqliteSessionBackend {
                 params![key],
             )
             .map_err(std::io::Error::other)?;
+            affect::delete_for_session_tx(&tx, key)?;
             checkpoints::delete_for_session_tx(&tx, key)?;
             bridge_intake::redact_session_inputs(&tx, key)?;
         }
@@ -667,6 +670,7 @@ impl SessionBackend for SqliteSessionBackend {
             params![cutoff],
         )
         .map_err(std::io::Error::other)?;
+        affect::sweep_orphans_tx(&tx, &cutoff)?;
         tx.commit().map_err(std::io::Error::other)?;
         Ok(count)
     }
@@ -694,6 +698,7 @@ impl SessionBackend for SqliteSessionBackend {
             )
             .map_err(std::io::Error::other)?;
         }
+        affect::delete_for_session_tx(&tx, session_key)?;
         checkpoints::delete_for_session_tx(&tx, session_key)?;
         bridge_intake::redact_session_inputs(&tx, session_key)?;
         tx.commit().map_err(std::io::Error::other)?;
@@ -734,6 +739,7 @@ impl SessionBackend for SqliteSessionBackend {
             params![session_key],
         )
         .map_err(std::io::Error::other)?;
+        affect::delete_for_session_tx(&tx, session_key)?;
         checkpoints::delete_for_session_tx(&tx, session_key)?;
         bridge_intake::redact_session_inputs(&tx, session_key)?;
         tx.commit().map_err(std::io::Error::other)?;
@@ -741,39 +747,51 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn clear_agent_attribution(&self, agent_alias: &str) -> std::io::Result<usize> {
-        let conn = self.conn.lock();
-        let rows = conn
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(std::io::Error::other)?;
+        affect::delete_for_agent_tx(&tx, agent_alias)?;
+        let rows = tx
             .execute(
                 "UPDATE session_metadata SET agent_alias = NULL WHERE agent_alias = ?1",
                 params![agent_alias],
             )
             .map_err(std::io::Error::other)?;
+        tx.commit().map_err(std::io::Error::other)?;
         Ok(rows)
     }
 
     fn rename_agent_attribution(&self, from: &str, to: &str) -> std::io::Result<usize> {
-        let conn = self.conn.lock();
-        let rows = conn
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(std::io::Error::other)?;
+        affect::rename_agent_tx(&tx, from, to)?;
+        let rows = tx
             .execute(
                 "UPDATE session_metadata SET agent_alias = ?2 WHERE agent_alias = ?1",
                 params![from, to],
             )
             .map_err(std::io::Error::other)?;
+        tx.commit().map_err(std::io::Error::other)?;
         Ok(rows)
     }
 
     fn count_agent_attribution(&self, agent_alias: &str) -> std::io::Result<usize> {
         // Mirror the `WHERE agent_alias = ?1` predicate `rename_agent_attribution`
-        // re-points, so the residue probe matches exactly what a resume moves.
+        // re-points across both `session_metadata` and `session_affect`, so the
+        // residue probe matches everything a resume moves.
         let conn = self.conn.lock();
-        let count: i64 = conn
+        let meta_count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM session_metadata WHERE agent_alias = ?1",
                 params![agent_alias],
                 |row| row.get(0),
             )
             .map_err(std::io::Error::other)?;
-        Ok(count.max(0) as usize)
+        let affect_count = affect::count_for_agent_conn(&conn, agent_alias)?;
+        Ok((meta_count.max(0) as usize).saturating_add(affect_count))
     }
 
     fn session_exists(&self, session_key: &str) -> bool {
@@ -951,6 +969,31 @@ impl SessionBackend for SqliteSessionBackend {
         limit: usize,
     ) -> std::io::Result<Vec<SessionFtsHit>> {
         self.search_session_fts_impl(allowed_session_keys, query, limit)
+    }
+
+    fn load_session_affect(
+        &self,
+        session_key: &str,
+        agent_alias: &str,
+    ) -> std::io::Result<Option<reiclaw_api::affect::AffectState>> {
+        self.load_session_affect_impl(session_key, agent_alias)
+    }
+
+    fn save_session_affect(
+        &self,
+        session_key: &str,
+        agent_alias: &str,
+        state: &reiclaw_api::affect::AffectState,
+    ) -> std::io::Result<()> {
+        self.save_session_affect_impl(session_key, agent_alias, state)
+    }
+
+    fn delete_session_affect(&self, session_key: &str, agent_alias: &str) -> std::io::Result<()> {
+        self.delete_session_affect_impl(session_key, agent_alias)
+    }
+
+    fn session_affect_aliases(&self, session_key: &str) -> Vec<String> {
+        self.session_affect_aliases_impl(session_key)
     }
 
     fn record_request(

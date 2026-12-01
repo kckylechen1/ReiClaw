@@ -322,6 +322,32 @@ impl SessionBackend for CountingSessionBackend {
     ) -> std::io::Result<()> {
         self.inner.bridge_finish(source, update_id, state)
     }
+
+    fn load_session_affect(
+        &self,
+        session_key: &str,
+        agent_alias: &str,
+    ) -> std::io::Result<Option<reiclaw_api::affect::AffectState>> {
+        self.inner.load_session_affect(session_key, agent_alias)
+    }
+
+    fn save_session_affect(
+        &self,
+        session_key: &str,
+        agent_alias: &str,
+        state: &reiclaw_api::affect::AffectState,
+    ) -> std::io::Result<()> {
+        self.inner
+            .save_session_affect(session_key, agent_alias, state)
+    }
+
+    fn delete_session_affect(&self, session_key: &str, agent_alias: &str) -> std::io::Result<()> {
+        self.inner.delete_session_affect(session_key, agent_alias)
+    }
+
+    fn session_affect_aliases(&self, session_key: &str) -> Vec<String> {
+        self.inner.session_affect_aliases(session_key)
+    }
 }
 
 const LAZY_OWNER_TOKEN: &str = "lazy-history-owner-token";

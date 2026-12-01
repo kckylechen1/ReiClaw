@@ -2358,7 +2358,38 @@ async fn handle_webhook(
     let message = &webhook_body.message;
     let session_id = webhook_session_id(&headers);
 
-    if state.auto_save && !reiclaw_memory::should_skip_autosave_content(message) {
+    let (allow_agent_autosave, model_label) = {
+        let cfg = state.config.read();
+        let resolved_agent_alias = resolve_gateway_chat_agent_alias(&cfg, agent_override);
+        let allow_agent_autosave = match resolved_agent_alias.as_deref() {
+            Some(alias) => {
+                cfg.memory.auto_save
+                    && cfg.affect_mode_for_agent(alias) != reiclaw_api::affect::AffectMode::Intimate
+            }
+            None if cfg.agents.is_empty() => cfg.memory.auto_save,
+            None => false,
+        };
+        let resolved_provider = resolved_agent_alias
+            .as_deref()
+            .and_then(|alias| cfg.resolved_model_provider_for_agent(alias));
+        let model_label = resolved_provider
+            .and_then(|(_, _, entry)| {
+                entry
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|model| !model.is_empty())
+                    .map(ToString::to_string)
+            })
+            .or_else(|| cfg.resolve_default_model())
+            .unwrap_or_else(|| "<unresolved>".to_string());
+        (allow_agent_autosave, model_label)
+    };
+
+    if state.auto_save
+        && allow_agent_autosave
+        && !reiclaw_memory::should_skip_autosave_content(message)
+    {
         let key = webhook_memory_key();
         let _ = state
             .mem
@@ -2370,25 +2401,6 @@ async fn handle_webhook(
             )
             .await;
     }
-
-    let model_label = {
-        let cfg = state.config.read();
-        let resolved_agent_alias = resolve_gateway_chat_agent_alias(&cfg, agent_override);
-        let resolved_provider = resolved_agent_alias
-            .as_deref()
-            .and_then(|alias| cfg.resolved_model_provider_for_agent(alias));
-        resolved_provider
-            .and_then(|(_, _, entry)| {
-                entry
-                    .model
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|model| !model.is_empty())
-                    .map(ToString::to_string)
-            })
-            .or_else(|| cfg.resolve_default_model())
-            .unwrap_or_else(|| "<unresolved>".to_string())
-    };
     // HTTP transport owns request latency and response mapping. The production
     // dispatch below enters `process_message`, whose runtime turn guard is the
     // sole owner of lifecycle and LLM events. Emitting another bracket here

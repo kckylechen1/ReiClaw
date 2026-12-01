@@ -453,6 +453,8 @@ pub async fn run(
 
             // Auto-save user message to memory (skip short/trivial messages)
             if config.memory.auto_save
+                && config.affect_mode_for_agent(agent_alias)
+                    != reiclaw_api::affect::AffectMode::Intimate
                 && effective_msg.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS
                 && !reiclaw_memory::should_skip_autosave_content(&effective_msg)
             {

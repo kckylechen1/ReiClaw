@@ -1,3 +1,4 @@
+pub mod affect;
 #[allow(clippy::module_inception)]
 pub mod agent;
 pub mod announce_claim;

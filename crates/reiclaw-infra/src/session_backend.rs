@@ -467,6 +467,35 @@ pub trait SessionBackend: Send + Sync {
     ) -> std::io::Result<Vec<SessionFtsHit>> {
         Ok(Vec::new())
     }
+
+    /// Load the persisted affect snapshot for `(session_key, agent_alias)`.
+    fn load_session_affect(
+        &self,
+        _session_key: &str,
+        _agent_alias: &str,
+    ) -> std::io::Result<Option<reiclaw_api::affect::AffectState>> {
+        Ok(None)
+    }
+
+    /// Persist the settled affect snapshot for `(session_key, agent_alias)`.
+    fn save_session_affect(
+        &self,
+        _session_key: &str,
+        _agent_alias: &str,
+        _state: &reiclaw_api::affect::AffectState,
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    /// Delete the persisted affect snapshot for `(session_key, agent_alias)`.
+    fn delete_session_affect(&self, _session_key: &str, _agent_alias: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    /// Return agent aliases that have persisted `session_affect` rows for `session_key`.
+    fn session_affect_aliases(&self, _session_key: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The result of [`SessionBackend::record_request`].

@@ -40,6 +40,9 @@ impl Binding {
             return false;
         }
         if self.device_bound() {
+            if config.affect_mode_for_agent(agent) == reiclaw_api::affect::AffectMode::Intimate {
+                return false;
+            }
             let current_profile = current
                 .device
                 .as_ref()
@@ -86,10 +89,10 @@ impl Binding {
             !session.is_empty()
                 && reiclaw_api::session_keys::sanitize_session_key(session) == session
                 && config.agents.get(agent).is_some_and(|entry| entry.enabled)
-                && bridge
-                    .device
-                    .as_ref()
-                    .is_none_or(|device| device.allows(agent, operation))
+                && bridge.device.as_ref().is_none_or(|device| {
+                    config.affect_mode_for_agent(agent) != reiclaw_api::affect::AffectMode::Intimate
+                        && device.allows(agent, operation)
+                })
                 && bridge
                     .owner
                     .as_ref()

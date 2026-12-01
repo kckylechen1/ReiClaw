@@ -49,7 +49,7 @@ pub(crate) use parse_response::{
 };
 pub(crate) use post_exec::record_executed_outcomes;
 pub(crate) use provider_call::{
-    ProviderCallOutcome, announce_llm_request, call_provider, enforce_tool_loop_budget,
+    ProviderCallOutcome, announce_llm_request, call_provider_with_affect, enforce_tool_loop_budget,
 };
 pub use redact::scrub_credentials;
 pub(crate) use results_collect::{CollectedResults, collect_tool_results};
@@ -368,6 +368,8 @@ pub(crate) async fn run_tool_call_loop_with_guard(
                 }
             },
         );
+    let affect_session_key = crate::agent::announce_claim::current_session_key()
+        .or_else(|| memory_sessions.first().cloned());
     let estop_handle = security.and_then(|s| s.estop_handle().cloned());
     let turn = execution::CURRENT_TURN_ESTOP.scope(
         estop_handle,
@@ -382,6 +384,7 @@ pub(crate) async fn run_tool_call_loop_with_guard(
                     side_query,
                     dispatched_route,
                     security,
+                    affect_session_key,
                 )),
             ),
         ),
@@ -406,6 +409,7 @@ async fn run_tool_call_loop_turn(
     )>,
     dispatched_route: Option<&DispatchedModelRouteSink>,
     security: Option<&crate::security::SecurityPolicy>,
+    affect_session_key: Option<String>,
 ) -> Result<String> {
     let ToolLoop {
         exec,
@@ -521,6 +525,45 @@ async fn run_tool_call_loop_turn(
         }
     }
 
+    let device_bound = execution::current_turn_device_bound();
+    let (turn_affect_mode, turn_affect_explicit) = match (config, agent_alias) {
+        (Some(cfg), Some(alias)) => {
+            let mode = cfg.affect_mode_for_agent(alias);
+            if crate::agent::affect::turn_allows_affect(mode, ingress.origin, device_bound) {
+                (mode, cfg.affect_explicit_desire_for_agent(alias))
+            } else {
+                (reiclaw_api::affect::AffectMode::Disabled, false)
+            }
+        }
+        _ => (reiclaw_api::affect::AffectMode::Disabled, false),
+    };
+    let (loaded_affect_state, affect_context_block) = if turn_affect_mode.is_enabled() {
+        if let (Some(cfg), Some(alias), Some(sess_key)) =
+            (config, agent_alias, affect_session_key.as_deref())
+        {
+            let now_ms = crate::agent::affect::now_epoch_ms();
+            let state = crate::agent::affect::load_ticked_affect_state(
+                &cfg.data_dir,
+                sess_key,
+                alias,
+                turn_affect_mode,
+                now_ms,
+            )
+            .await;
+            let block = crate::agent::affect::render_affect_context(
+                &state,
+                turn_affect_mode,
+                turn_affect_explicit,
+                now_ms,
+            );
+            (Some(state), block)
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+
     let max_iterations = if max_tool_iterations == 0 {
         DEFAULT_MAX_TOOL_ITERATIONS
     } else {
@@ -535,6 +578,7 @@ async fn run_tool_call_loop_turn(
 
     // Accumulated display text across all tool-loop calls.
     let mut accumulated_display_text = String::new();
+    let mut latest_affect_event: Option<reiclaw_api::affect::AffectEvent> = None;
     let mut malformed_tool_protocol_retries: usize = 0;
     let mut prompt_approval_tool_signatures: HashSet<(String, String)> = HashSet::new();
 
@@ -749,7 +793,7 @@ async fn run_tool_call_loop_turn(
 
         let dehydrated_history =
             dehydrate::dehydrate_cold_window(turn_state.history, keep_tool_context_turns);
-        let prepared_messages = prepare_messages_for_iteration(
+        let mut prepared_messages = prepare_messages_for_iteration(
             &dehydrated_history,
             multimodal_config,
             degrade_strip_images,
@@ -757,6 +801,16 @@ async fn run_tool_call_loop_turn(
             image_cache.as_deref_mut(),
         )
         .await?;
+        if let Some(ref block) = affect_context_block
+            && let Some(last_user) = prepared_messages.messages.iter_mut().rev().find(|m| {
+                m.role == "user"
+                    && !m.content.trim_start().starts_with("[Tool results]")
+                    && !m.content.trim_start().starts_with("<tool_result")
+            })
+        {
+            last_user.content.push_str("\n\n");
+            last_user.content.push_str(block);
+        }
 
         let llm_started_at = announce_llm_request(
             &ctx,
@@ -812,7 +866,8 @@ async fn run_tool_call_loop_turn(
             streamed_live_deltas,
             streamed_protocol_suppressed,
             streamed_visible_text,
-        } = call_provider(
+            streamed_affect_event,
+        } = call_provider_with_affect(
             &ctx,
             active_model_provider,
             active_model,
@@ -821,8 +876,12 @@ async fn run_tool_call_loop_turn(
             &iteration_tool_specs.known_tool_names,
             should_consume_provider_stream,
             iteration,
+            turn_affect_mode,
         )
         .await?;
+        if let Some(ev) = streamed_affect_event {
+            latest_affect_event = Some(ev);
+        }
 
         let (
             response_text,
@@ -997,6 +1056,30 @@ async fn run_tool_call_loop_turn(
         }
 
         if tool_calls.is_empty() {
+            if turn_affect_mode.is_enabled()
+                && let (Some(cfg), Some(alias), Some(sess_key), Some(prev_state)) = (
+                    config,
+                    agent_alias,
+                    affect_session_key.as_deref(),
+                    loaded_affect_state.as_ref(),
+                )
+            {
+                let end_ms = crate::agent::affect::now_epoch_ms();
+                let next_state = crate::agent::affect::transition(
+                    prev_state,
+                    latest_affect_event.as_ref(),
+                    turn_affect_mode,
+                    true,
+                    end_ms,
+                );
+                crate::agent::affect::save_turn_affect_state(
+                    &cfg.data_dir,
+                    sess_key,
+                    alias,
+                    &next_state,
+                )
+                .await;
+            }
             ::reiclaw_log::record!(
                 INFO,
                 ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Complete)

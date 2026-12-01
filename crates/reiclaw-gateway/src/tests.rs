@@ -2058,6 +2058,135 @@ async fn webhook_autosave_stores_distinct_keys_per_request() {
     assert_eq!(provider_impl.calls.load(Ordering::SeqCst), 2);
 }
 
+#[tokio::test]
+async fn webhook_autosave_skips_intimate_agent() {
+    use reiclaw_config::affect::AffectModeConfig;
+    use reiclaw_config::schema::AliasedAgentConfig;
+
+    let provider_impl = Arc::new(MockModelProvider::default());
+    let model_provider: Arc<dyn ModelProvider> = provider_impl.clone();
+
+    let tracking_impl = Arc::new(TrackingMemory::default());
+    let memory: Arc<dyn Memory> = tracking_impl.clone();
+
+    let mut cfg = Config::default();
+    cfg.agents.insert(
+        "intimate_a".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Intimate,
+            ..AliasedAgentConfig::default()
+        },
+    );
+
+    let state = AppState {
+        config: Arc::new(RwLock::new(cfg)),
+        config_write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        model_provider,
+        model: "test-model".into(),
+        temperature: None,
+        mem: memory,
+        memory_strategy: Arc::new(DefaultMemoryStrategy::with_config(
+            Arc::new(MockMemory),
+            reiclaw_config::schema::MemoryConfig::default(),
+            std::path::PathBuf::new(),
+        )),
+        companion_store: None,
+        auto_save: true,
+        webhook_secret_hash: None,
+        pairing: Arc::new(PairingGuard::new(false, &[])),
+        trust_forwarded_headers: false,
+        rate_limiter: Arc::new(GatewayRateLimiter::new(100, 100, 100)),
+        auth_limiter: Arc::new(auth_rate_limit::AuthRateLimiter::new()),
+        idempotency_store: Arc::new(IdempotencyStore::new(Duration::from_secs(300), 1000)),
+        observer: Arc::new(reiclaw_runtime::observability::NoopObserver),
+        tools_registry: Arc::new(Vec::new()),
+        tools_registry_by_agent: Arc::new(std::collections::HashMap::new()),
+        cost_tracker: None,
+        event_tx: tokio::sync::broadcast::channel(16).0,
+        event_buffer: Arc::new(sse::EventBuffer::new(16)),
+        shutdown_tx: tokio::sync::watch::channel(false).0,
+        reload_tx: None,
+        #[cfg(feature = "nodes")]
+        node_registry: Arc::new(nodes::NodeRegistry::new(16)),
+        #[cfg(feature = "nodes")]
+        mdns_peer_registry: nodes::mdns::MdnsPeerRegistry::default(),
+        path_prefix: String::new(),
+        web_dist_dir: None,
+        session_backend: None,
+        session_queue: std::sync::Arc::new(crate::session_queue::SessionActorQueue::new(
+            8, 30, 600,
+        )),
+        device_registry: None,
+        pending_pairings: None,
+        cancel_tokens: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        pending_reload: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ws_conversations: Default::default(),
+        bridge_sockets: Default::default(),
+        hooks: None,
+    };
+
+    // 1. Default sole-agent dispatch to `intimate_a` must not autosave.
+    let resp1 = handle_webhook(
+        State(state.clone()),
+        test_connect_info(),
+        Query(WebhookQuery::default()),
+        HeaderMap::new(),
+        Ok(Json(WebhookBody {
+            message: "private intimate message".into(),
+        })),
+    )
+    .await
+    .into_response();
+    assert_eq!(resp1.status(), StatusCode::OK);
+    assert!(
+        tracking_impl.keys.lock().is_empty(),
+        "sole intimate agent webhook turn must never autosave into durable memory"
+    );
+
+    // 2. Multi-agent config: explicit `?agent=intimate_a` skips autosave while `?agent=companion_b` stores.
+    state.config.write().agents.insert(
+        "companion_b".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Companion,
+            ..AliasedAgentConfig::default()
+        },
+    );
+    let resp2 = handle_webhook(
+        State(state.clone()),
+        test_connect_info(),
+        Query(WebhookQuery {
+            agent: Some("intimate_a".into()),
+        }),
+        HeaderMap::new(),
+        Ok(Json(WebhookBody {
+            message: "explicit intimate message".into(),
+        })),
+    )
+    .await
+    .into_response();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    assert!(tracking_impl.keys.lock().is_empty());
+
+    let resp3 = handle_webhook(
+        State(state),
+        test_connect_info(),
+        Query(WebhookQuery {
+            agent: Some("companion_b".into()),
+        }),
+        HeaderMap::new(),
+        Ok(Json(WebhookBody {
+            message: "companion message".into(),
+        })),
+    )
+    .await
+    .into_response();
+    assert_eq!(resp3.status(), StatusCode::OK);
+    assert_eq!(tracking_impl.keys.lock().len(), 1);
+    assert_eq!(provider_impl.calls.load(Ordering::SeqCst), 3);
+}
+
 #[test]
 fn webhook_secret_hash_is_deterministic_and_nonempty() {
     let secret_a = generate_test_secret();

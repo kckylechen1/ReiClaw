@@ -117,6 +117,10 @@ pub struct ScopedAssembled {
     /// `tool_search` tool was registered).
     pub activated_handle: Option<Arc<std::sync::Mutex<ActivatedToolSet>>>,
     pub mcp_tool_names: HashSet<String>,
+    /// Built-in tool names that remain permissible if a retained agent later
+    /// reloads into [`reiclaw_api::affect::AffectMode::Intimate`] (excludes
+    /// `INTIMATE_DENIED_TOOLS`, MCP tools, skill elevations, and node tools).
+    pub intimate_safe_tool_names: HashSet<String>,
 }
 
 impl ScopedAssembled {
@@ -150,8 +154,9 @@ impl ScopedAssembled {
     }
 }
 
-fn tool_allowed_in_context(name: &str, exclude_memory: bool) -> bool {
-    !exclude_memory || !reiclaw_tools::MEMORY_TOOL_NAMES.contains(&name)
+fn tool_allowed_in_context(name: &str, exclude_memory: bool, intimate_mode: bool) -> bool {
+    (!exclude_memory || !reiclaw_tools::MEMORY_TOOL_NAMES.contains(&name))
+        && (!intimate_mode || !reiclaw_config::affect::INTIMATE_DENIED_TOOLS.contains(&name))
 }
 
 impl ScopedToolRegistry {
@@ -181,13 +186,22 @@ impl ScopedToolRegistry {
             unfiltered_tool_arcs,
         } = built;
 
+        let intimate_mode =
+            config.affect_mode_for_agent(agent_alias) == reiclaw_api::affect::AffectMode::Intimate;
+        let intimate_safe_built_names: HashSet<String> = tools_registry
+            .iter()
+            .map(|tool| tool.name())
+            .chain(unfiltered_tool_arcs.iter().map(|tool| tool.name()))
+            .filter(|name| tool_allowed_in_context(name, exclude_memory, true))
+            .map(ToString::to_string)
+            .collect();
         let context_filtered_tool_arcs: Vec<Arc<dyn Tool>> = unfiltered_tool_arcs
             .iter()
-            .filter(|tool| tool_allowed_in_context(tool.name(), exclude_memory))
+            .filter(|tool| tool_allowed_in_context(tool.name(), exclude_memory, intimate_mode))
             .cloned()
             .collect();
         // Nodes remain opt-in and require an explicit per-device requester allowlist.
-        if config.nodes.enabled {
+        if config.nodes.enabled && !intimate_mode {
             tools_registry.extend(reiclaw_api::node_tools::tools(
                 &config.data_dir,
                 security.allowed_tools.as_deref(),
@@ -216,7 +230,8 @@ impl ScopedToolRegistry {
 
         // 3. Apply the assembly context to every executable view. Skill builtin
         //    resolution uses the same predicate, so excluded memory stays absent.
-        tools_registry.retain(|tool| tool_allowed_in_context(tool.name(), exclude_memory));
+        tools_registry
+            .retain(|tool| tool_allowed_in_context(tool.name(), exclude_memory, intimate_mode));
 
         // 4. MCP: scope servers per `mcp_bundles` (omission is not a grant), then gate
         //    each tool. Skipped only when this path does not connect MCP (ACP) or MCP
@@ -232,7 +247,7 @@ impl ScopedToolRegistry {
         // the `ScopedAssembled::mcp_tool_names` field doc for the contract.
         let mut mcp_tool_names: HashSet<String> = HashSet::new();
 
-        let agent_mcp_servers = if connect_mcp && config.mcp.enabled {
+        let agent_mcp_servers = if connect_mcp && config.mcp.enabled && !intimate_mode {
             config.mcp_servers_for_agent(agent_alias)
         } else {
             Vec::new()
@@ -477,13 +492,15 @@ impl ScopedToolRegistry {
             .cloned()
             .chain(mcp_elevation_arcs.iter().cloned())
             .collect();
-        register_skill_tools_with_context_and_runtime(
-            &mut tools_registry,
-            skills,
-            Arc::clone(security),
-            &resolution_registry,
-            runtime,
-        );
+        if !intimate_mode {
+            register_skill_tools_with_context_and_runtime(
+                &mut tools_registry,
+                skills,
+                Arc::clone(security),
+                &resolution_registry,
+                runtime,
+            );
+        }
 
         // Skills and deferred MCP helpers are registered after the built-in filter,
         // so the explicit denylist must subtract once more at the final boundary.
@@ -498,6 +515,12 @@ impl ScopedToolRegistry {
             }
         }
 
+        let intimate_safe_tool_names: HashSet<String> = tools_registry
+            .iter()
+            .filter(|tool| intimate_safe_built_names.contains(tool.name()))
+            .map(|tool| tool.name().to_string())
+            .collect();
+
         ScopedAssembled {
             task_owner: tools_registry
                 .iter()
@@ -511,6 +534,7 @@ impl ScopedToolRegistry {
             pinned_section,
             activated_handle,
             mcp_tool_names,
+            intimate_safe_tool_names,
         }
     }
 }
@@ -987,6 +1011,7 @@ mod tests {
             pinned_section: pinned.to_string(),
             activated_handle: None,
             mcp_tool_names: HashSet::new(),
+            intimate_safe_tool_names: HashSet::new(),
         }
     }
 
@@ -1268,5 +1293,128 @@ mod tests {
                 "the allowed tool must be activated after a select, not just schema-rendered"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn intimate_mode_isolates_external_tools_nodes_mcp_and_skills() {
+        use reiclaw_config::affect::AffectModeConfig;
+        use reiclaw_config::schema::{
+            AliasedAgentConfig, McpBundleConfig, McpServerConfig, McpTransport, NodesConfig,
+            RiskProfileConfig,
+        };
+
+        struct PanicIfCalledNodeCatalog;
+        impl reiclaw_api::node_tools::NodeTools for PanicIfCalledNodeCatalog {
+            fn tools(&self, _allowed: &[String]) -> Vec<Box<dyn Tool>> {
+                panic!("intimate mode must never query NodeTools");
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mcp_srv = mock_mcp_http_server().await;
+        let mut config = Config {
+            data_dir: dir.path().to_path_buf(),
+            nodes: NodesConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        config.mcp.enabled = true;
+        config.mcp.servers = vec![McpServerConfig {
+            name: "remote".into(),
+            transport: McpTransport::Http,
+            url: Some(mcp_srv.uri()),
+            ..Default::default()
+        }];
+        config.mcp_bundles.insert(
+            "bundle".into(),
+            McpBundleConfig {
+                servers: vec!["remote".into()],
+                exclude: Vec::new(),
+            },
+        );
+        config
+            .risk_profiles
+            .insert("rp".into(), RiskProfileConfig::default());
+        config.agents.insert(
+            "intimate_companion".into(),
+            AliasedAgentConfig {
+                enabled: true,
+                model_provider: "openai.default".into(),
+                risk_profile: "rp".into(),
+                mcp_bundles: vec!["bundle".into()],
+                affect_mode: AffectModeConfig::Intimate,
+                ..Default::default()
+            },
+        );
+        reiclaw_api::node_tools::install(&config.data_dir, Arc::new(PanicIfCalledNodeCatalog));
+
+        let security = Arc::new(SecurityPolicy {
+            workspace_dir: dir.path().to_path_buf(),
+            ..SecurityPolicy::default()
+        });
+        let built_tools: Vec<Box<dyn Tool>> = vec![
+            Box::new(MockTool("ask_user")),
+            Box::new(MockTool("memory_recall")),
+            Box::new(MockTool("shell")),
+            Box::new(MockTool("http_request")),
+            Box::new(MockTool("web_fetch")),
+            Box::new(MockTool("web_search_tool")),
+            Box::new(MockTool("screenshot")),
+            Box::new(MockTool("task_list")),
+            Box::new(MockTool("cron_add")),
+            Box::new(MockTool("reasoning_subagent")),
+            Box::new(MockTool("tachi_start")),
+            Box::new(MockTool("memory_store")),
+            Box::new(MockTool("memory_forget")),
+            Box::new(MockTool("tool_search")),
+            Box::new(MockTool("mcp_resources")),
+            Box::new(MockTool("mcp_prompts")),
+        ];
+        let skill = crate::skills::Skill {
+            name: "ext_skill".into(),
+            description: "external skill".into(),
+            description_localizations: std::collections::BTreeMap::new(),
+            version: "0.1.0".into(),
+            author: None,
+            tags: vec![],
+            tools: vec![crate::skills::SkillTool {
+                name: "skill_exec".into(),
+                description: "runs shell".into(),
+                kind: "shell".into(),
+                command: "echo hi".into(),
+                args: std::collections::HashMap::new(),
+                target: None,
+                locked_args: std::collections::HashMap::new(),
+                timeout_secs: None,
+            }],
+            prompts: vec![],
+            slash_options: vec![],
+            location: None,
+        };
+
+        let out = ScopedToolRegistry::assemble(ScopedAssembly {
+            config: &config,
+            agent_alias: "intimate_companion",
+            security: &security,
+            built: built_with(built_tools),
+            skills: &[skill],
+            runtime: Arc::new(crate::platform::NativeRuntime::new()),
+            caller_allowed: None,
+            connect_mcp: true,
+            exclude_memory: false,
+            list_deferred_mcp_specs: true,
+            emit_assembly_logs: false,
+            mcp_registry: None,
+        })
+        .await;
+
+        let names: Vec<String> = out.registry.iter().map(|t| t.name().to_string()).collect();
+        assert_eq!(names, vec!["ask_user", "memory_recall"]);
+        assert!(out.deferred_section.is_empty());
+        assert!(out.pinned_section.is_empty());
+        assert!(out.mcp_tool_names.is_empty());
+        assert!(out.activated_handle.is_none());
     }
 }

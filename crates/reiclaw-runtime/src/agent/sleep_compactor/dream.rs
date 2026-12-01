@@ -579,7 +579,10 @@ pub(super) async fn tick_agent(
     startup_pass: bool,
     now: jiff::Timestamp,
 ) -> Result<bool> {
-    if !config.memory.auto_save || !agent_uses_memorycore(config, agent_alias) {
+    if !config.memory.auto_save
+        || config.affect_mode_for_agent(agent_alias) == reiclaw_api::affect::AffectMode::Intimate
+        || !agent_uses_memorycore(config, agent_alias)
+    {
         return Ok(false);
     }
 

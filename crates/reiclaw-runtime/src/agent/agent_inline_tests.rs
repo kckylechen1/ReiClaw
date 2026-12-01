@@ -1457,6 +1457,570 @@ impl crate::agent::prompt::PromptSection for FailingPromptSection {
     }
 }
 
+#[tokio::test]
+async fn affect_turn_strips_marker_persists_session_state_and_injects_ephemeral_l2_tail() {
+    use reiclaw_api::affect::{AffectMode, AffectMood};
+    use reiclaw_config::affect::AffectModeConfig;
+    use reiclaw_config::schema::AliasedAgentConfig;
+    use reiclaw_infra::session_backend::SessionBackend;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let mut cfg = Config {
+        data_dir: data_dir.clone(),
+        ..Config::default()
+    };
+    cfg.agents.insert(
+        "companion".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Companion,
+            ..AliasedAgentConfig::default()
+        },
+    );
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let provider = Box::new(TranscriptCaptureModelProvider {
+        responses: Mutex::new(vec![
+            reiclaw_providers::ChatResponse {
+                text: Some("Good to see you again. \u{27e6}AD:m=warm\u{27e7}".into()),
+                tool_calls: vec![],
+                usage: None,
+                reasoning_content: None,
+            },
+            reiclaw_providers::ChatResponse {
+                text: Some("Tell me about your day.".into()),
+                tool_calls: vec![],
+                usage: None,
+                reasoning_content: None,
+            },
+        ]),
+        seen_messages: Arc::clone(&seen),
+    });
+
+    let mut agent = Agent::builder()
+        .model_provider(provider)
+        .tools(vec![])
+        .memory(Arc::new(reiclaw_memory::NoneMemory::new("none")))
+        .observer(Arc::new(crate::observability::NoopObserver))
+        .tool_dispatcher(Box::new(NativeToolDispatcher))
+        .workspace_dir(tmp.path().to_path_buf())
+        .model_name("fixture-model".into())
+        .agent_alias("companion".into())
+        .memory_session_id(Some("gw_affect_turn_test".into()))
+        .config(cfg.resolved_agent_config("companion").unwrap())
+        .provider_switch_config(ProviderSwitchConfig {
+            config: Some(Arc::new(cfg.clone())),
+        })
+        .build()
+        .unwrap();
+
+    let reply_1 = agent.turn("Hey there").await.unwrap();
+    assert_eq!(reply_1, "Good to see you again.");
+
+    // Stored AffectState in sessions.db transitioned to Warm.
+    let backend = reiclaw_infra::session_sqlite::SqliteSessionBackend::new(&data_dir).unwrap();
+    let stored = backend
+        .load_session_affect("gw_affect_turn_test", "companion")
+        .unwrap()
+        .expect("turn 1 should persist session_affect snapshot");
+    assert_eq!(stored.mood, AffectMood::Warm);
+
+    let reply_2 = agent.turn("How are things?").await.unwrap();
+    assert_eq!(reply_2, "Tell me about your day.");
+
+    // Provider saw [Affect context] on turn 2's last user message, NOT on turn 1's user message.
+    {
+        let requests = seen.lock();
+        assert_eq!(requests.len(), 2);
+        let req2 = &requests[1];
+        let user_msgs: Vec<&ChatMessage> = req2.iter().filter(|m| m.role == "user").collect();
+        assert_eq!(user_msgs.len(), 2);
+        assert!(
+            !user_msgs[0].content.contains("[Affect context]"),
+            "prior user turn must remain clean: {:?}",
+            user_msgs[0].content
+        );
+        assert!(
+            user_msgs[1].content.contains("[Affect context]")
+                && user_msgs[1].content.contains("mood: warm")
+                && user_msgs[1].content.ends_with("[/Affect context]"),
+            "latest user turn must carry ephemeral L2 tail: {:?}",
+            user_msgs[1].content
+        );
+    }
+
+    // Stored canonical history contains neither ⟦AD:...⟧ nor [Affect context].
+    for entry in agent.history() {
+        if let ConversationMessage::Chat(msg) = entry
+            && msg.role != "system"
+        {
+            assert!(
+                !msg.content.contains('\u{27e6}')
+                    && !msg.content.contains("AD:")
+                    && !msg.content.contains("[Affect context]"),
+                "canonical history leaked affect protocol: {:?}",
+                msg.content
+            );
+        }
+    }
+
+    // Device-bound sessions suppress L2 tail injection even when session_affect exists.
+    let seen_device = Arc::new(Mutex::new(Vec::new()));
+    let mut device_agent = Agent::builder()
+        .model_provider(Box::new(TranscriptCaptureModelProvider {
+            responses: Mutex::new(vec![]),
+            seen_messages: Arc::clone(&seen_device),
+        }))
+        .tools(vec![])
+        .memory(Arc::new(reiclaw_memory::NoneMemory::new("none")))
+        .observer(Arc::new(crate::observability::NoopObserver))
+        .tool_dispatcher(Box::new(NativeToolDispatcher))
+        .workspace_dir(tmp.path().to_path_buf())
+        .model_name("fixture-model".into())
+        .agent_alias("companion".into())
+        .memory_session_id(Some("gw_affect_turn_test".into()))
+        .config(cfg.resolved_agent_config("companion").unwrap())
+        .provider_switch_config(ProviderSwitchConfig {
+            config: Some(Arc::new(cfg)),
+        })
+        .build()
+        .unwrap();
+    device_agent.device_bound = true;
+    assert!(!crate::agent::affect::turn_allows_affect(
+        AffectMode::Companion,
+        reiclaw_api::ingress::TurnOrigin::Interactive,
+        device_agent.device_bound
+    ));
+    device_agent.turn("Device check").await.unwrap();
+    let dev_reqs = seen_device.lock();
+    let dev_last_user = dev_reqs[0].iter().rev().find(|m| m.role == "user").unwrap();
+    assert!(
+        !dev_last_user.content.contains("[Affect context]"),
+        "device-bound turn must suppress affect context: {:?}",
+        dev_last_user.content
+    );
+}
+
+struct StreamAffectMockProvider {
+    chunks: Vec<String>,
+}
+
+#[async_trait]
+impl ModelProvider for StreamAffectMockProvider {
+    async fn chat_with_system(
+        &self,
+        _system_prompt: Option<&str>,
+        _message: &str,
+        _model: &str,
+        _temperature: Option<f64>,
+    ) -> Result<String> {
+        Ok(self.chunks.concat())
+    }
+
+    async fn chat(
+        &self,
+        _request: ChatRequest<'_>,
+        _model: &str,
+        _temperature: Option<f64>,
+    ) -> Result<reiclaw_providers::ChatResponse> {
+        Ok(reiclaw_providers::ChatResponse {
+            text: Some(self.chunks.concat()),
+            tool_calls: vec![],
+            usage: None,
+            reasoning_content: None,
+        })
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn stream_chat(
+        &self,
+        _request: ChatRequest<'_>,
+        _model: &str,
+        _temperature: Option<f64>,
+        _options: reiclaw_providers::traits::StreamOptions,
+    ) -> futures_util::stream::BoxStream<
+        'static,
+        reiclaw_providers::traits::StreamResult<reiclaw_providers::traits::StreamEvent>,
+    > {
+        use futures_util::stream::{self, StreamExt};
+        let mut events: Vec<
+            reiclaw_providers::traits::StreamResult<reiclaw_providers::traits::StreamEvent>,
+        > = self
+            .chunks
+            .iter()
+            .cloned()
+            .map(|c| {
+                Ok(reiclaw_providers::traits::StreamEvent::TextDelta(
+                    reiclaw_providers::traits::StreamChunk::delta(c),
+                ))
+            })
+            .collect();
+        events.push(Ok(reiclaw_providers::traits::StreamEvent::Final));
+        stream::iter(events).boxed()
+    }
+}
+
+impl ::reiclaw_api::attribution::Attributable for StreamAffectMockProvider {
+    fn role(&self) -> ::reiclaw_api::attribution::Role {
+        ::reiclaw_api::attribution::Role::Provider(::reiclaw_api::attribution::ProviderKind::Model(
+            ::reiclaw_api::attribution::ModelProviderKind::Custom,
+        ))
+    }
+    fn alias(&self) -> &str {
+        "StreamAffectMockProvider"
+    }
+}
+
+#[tokio::test]
+async fn single_pass_affect_stripping_covers_tool_loops_and_preserves_quoted_tags() {
+    use reiclaw_api::affect::AffectMood;
+    use reiclaw_config::affect::AffectModeConfig;
+    use reiclaw_config::schema::AliasedAgentConfig;
+    use reiclaw_infra::session_backend::SessionBackend;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let mut cfg = Config {
+        data_dir: data_dir.clone(),
+        ..Config::default()
+    };
+    cfg.agents.insert(
+        "companion".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Companion,
+            ..AliasedAgentConfig::default()
+        },
+    );
+
+    // 1. Non-streaming tool loop: iteration 0 emits a tool call + trailing tag,
+    // iteration 1 quotes an earlier tag and ends with a real trailing tag.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let provider = Box::new(TranscriptCaptureModelProvider {
+        responses: Mutex::new(vec![
+            reiclaw_providers::ChatResponse {
+                text: Some("Let me check that. \u{27e6}AD:m=focused\u{27e7}".into()),
+                tool_calls: vec![reiclaw_providers::ToolCall {
+                    id: "call_1".into(),
+                    name: "safe_echo".into(),
+                    arguments: "{}".into(),
+                    extra_content: None,
+                }],
+                usage: None,
+                reasoning_content: None,
+            },
+            reiclaw_providers::ChatResponse {
+                text: Some(
+                    "Earlier tag was \u{27e6}AD:m=hurt\u{27e7}\n\u{27e6}AD:m=warm\u{27e7}".into(),
+                ),
+                tool_calls: vec![],
+                usage: None,
+                reasoning_content: None,
+            },
+        ]),
+        seen_messages: Arc::clone(&seen),
+    });
+
+    let mut agent = Agent::builder()
+        .model_provider(provider)
+        .tools(vec![Box::new(NamedMockTool::new("safe_echo"))])
+        .memory(Arc::new(reiclaw_memory::NoneMemory::new("none")))
+        .observer(Arc::new(crate::observability::NoopObserver))
+        .tool_dispatcher(Box::new(NativeToolDispatcher))
+        .autonomy_level(crate::security::AutonomyLevel::Full)
+        .workspace_dir(tmp.path().to_path_buf())
+        .model_name("fixture-model".into())
+        .agent_alias("companion".into())
+        .memory_session_id(Some("gw_single_pass_strip".into()))
+        .config(cfg.resolved_agent_config("companion").unwrap())
+        .provider_switch_config(ProviderSwitchConfig {
+            config: Some(Arc::new(cfg.clone())),
+        })
+        .build()
+        .unwrap();
+
+    let reply = agent.turn("Check and quote").await.unwrap();
+    assert_eq!(
+        reply, "Earlier tag was \u{27e6}AD:m=hurt\u{27e7}",
+        "quoted tag must survive single-pass stripping without double-stripping"
+    );
+    for entry in agent.history() {
+        match entry {
+            ConversationMessage::AssistantToolCalls { text, .. } => {
+                let t = text.as_deref().unwrap_or_default();
+                assert!(
+                    !t.contains("AD:m=focused"),
+                    "tool-call iteration text must strip trailing affect tag: {t:?}"
+                );
+            }
+            ConversationMessage::Chat(msg) if msg.role == "assistant" => {
+                assert!(!msg.content.contains("AD:m=warm"));
+                assert!(msg.content.contains("\u{27e6}AD:m=hurt\u{27e7}"));
+            }
+            _ => {}
+        }
+    }
+    let backend = reiclaw_infra::session_sqlite::SqliteSessionBackend::new(&data_dir).unwrap();
+    let stored = backend
+        .load_session_affect("gw_single_pass_strip", "companion")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.mood, AffectMood::Warm);
+
+    // 2. Streaming turn: quoted tag right before trailing tag must not be double-stripped.
+    let mut stream_agent = Agent::builder()
+        .model_provider(Box::new(StreamAffectMockProvider {
+            chunks: vec![
+                "Quoted \u{27e6}AD:m=hurt\u{27e7}".into(),
+                "\n\u{27e6}AD:m=tender\u{27e7}\n".into(),
+            ],
+        }))
+        .tools(vec![])
+        .memory(Arc::new(reiclaw_memory::NoneMemory::new("none")))
+        .observer(Arc::new(crate::observability::NoopObserver))
+        .tool_dispatcher(Box::new(NativeToolDispatcher))
+        .workspace_dir(tmp.path().to_path_buf())
+        .model_name("fixture-model".into())
+        .agent_alias("companion".into())
+        .memory_session_id(Some("gw_single_pass_strip".into()))
+        .config(cfg.resolved_agent_config("companion").unwrap())
+        .provider_switch_config(ProviderSwitchConfig {
+            config: Some(Arc::new(cfg)),
+        })
+        .build()
+        .unwrap();
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let outcome = stream_agent
+        .turn_streamed("Stream quote", tx, None)
+        .await
+        .unwrap();
+    let mut streamed_chunks = String::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let crate::agent::TurnEvent::Chunk { delta } = ev {
+            streamed_chunks.push_str(&delta);
+        }
+    }
+    assert_eq!(outcome.0.trim_end(), "Quoted \u{27e6}AD:m=hurt\u{27e7}");
+    assert_eq!(
+        streamed_chunks.trim_end(),
+        "Quoted \u{27e6}AD:m=hurt\u{27e7}"
+    );
+    let updated = backend
+        .load_session_affect("gw_single_pass_strip", "companion")
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.mood, AffectMood::Tender);
+}
+
+struct StaticSection(&'static str, &'static str);
+
+impl crate::agent::prompt::PromptSection for StaticSection {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn build(&self, _ctx: &PromptContext<'_>) -> Result<String> {
+        Ok(self.1.to_string())
+    }
+}
+
+struct CountingAutoSaveMemory {
+    stores: AtomicUsize,
+}
+
+#[async_trait]
+impl Memory for CountingAutoSaveMemory {
+    fn name(&self) -> &str {
+        "counting"
+    }
+    async fn store(
+        &self,
+        _key: &str,
+        _content: &str,
+        _category: MemoryCategory,
+        _session_id: Option<&str>,
+    ) -> Result<()> {
+        self.stores.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    async fn recall(
+        &self,
+        _query: &str,
+        _limit: usize,
+        _session_id: Option<&str>,
+        _since: Option<&str>,
+        _until: Option<&str>,
+    ) -> Result<Vec<reiclaw_memory::MemoryEntry>> {
+        Ok(vec![])
+    }
+    async fn get(&self, _key: &str) -> Result<Option<reiclaw_memory::MemoryEntry>> {
+        Ok(None)
+    }
+    async fn list(
+        &self,
+        _category: Option<&MemoryCategory>,
+        _session_id: Option<&str>,
+    ) -> Result<Vec<reiclaw_memory::MemoryEntry>> {
+        Ok(vec![])
+    }
+    async fn forget(&self, _key: &str) -> Result<bool> {
+        Ok(false)
+    }
+    async fn forget_for_agent(&self, _key: &str, _agent_id: &str) -> Result<bool> {
+        Ok(false)
+    }
+    async fn count(&self) -> Result<usize> {
+        Ok(self.stores.load(Ordering::SeqCst))
+    }
+    async fn health_check(&self) -> bool {
+        true
+    }
+    async fn store_with_agent(
+        &self,
+        _key: &str,
+        _content: &str,
+        _category: MemoryCategory,
+        _session_id: Option<&str>,
+        _namespace: Option<&str>,
+        _importance: Option<f64>,
+        _agent_id: Option<&str>,
+    ) -> Result<()> {
+        self.stores.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    async fn recall_for_agents(
+        &self,
+        _agent_ids: &[&str],
+        _query: &str,
+        _limit: usize,
+        _session_id: Option<&str>,
+        _since: Option<&str>,
+        _until: Option<&str>,
+    ) -> Result<Vec<reiclaw_memory::MemoryEntry>> {
+        Ok(vec![])
+    }
+}
+
+impl ::reiclaw_api::attribution::Attributable for CountingAutoSaveMemory {
+    fn role(&self) -> ::reiclaw_api::attribution::Role {
+        ::reiclaw_api::attribution::Role::Memory(::reiclaw_api::attribution::MemoryKind::InMemory)
+    }
+    fn alias(&self) -> &str {
+        "CountingAutoSaveMemory"
+    }
+}
+
+#[tokio::test]
+async fn live_config_reload_to_intimate_contains_retained_agent_in_place() {
+    use reiclaw_config::affect::AffectModeConfig;
+    use reiclaw_config::schema::AliasedAgentConfig;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let mut initial = Config {
+        data_dir: data_dir.clone(),
+        ..Config::default()
+    };
+    initial.memory.auto_save = true;
+    initial.agents.insert(
+        "nova".into(),
+        AliasedAgentConfig {
+            enabled: true,
+            affect_mode: AffectModeConfig::Companion,
+            ..AliasedAgentConfig::default()
+        },
+    );
+    let live_cfg = Arc::new(parking_lot::RwLock::new(initial.clone()));
+    let initial_arc = Arc::new(initial.clone());
+    let soul_stamp = crate::agent::turn_context::soul_revision_stamp(&initial_arc, "nova");
+    let persona = crate::agent::persona_projection::persona_projection(&initial_arc, "nova");
+    let prompt_builder = crate::agent::prompt::SystemPromptBuilder::with_persona(persona)
+        .add_section(Box::new(StaticSection("tasks", "## Tasks\nactive task")));
+
+    let counting_mem = Arc::new(CountingAutoSaveMemory {
+        stores: AtomicUsize::new(0),
+    });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut safe_set = std::collections::HashSet::new();
+    safe_set.insert("safe_note".to_string());
+
+    let mut agent = Agent::builder()
+        .model_provider(Box::new(TranscriptCaptureModelProvider {
+            responses: Mutex::new(vec![]),
+            seen_messages: Arc::clone(&seen),
+        }))
+        .tools(vec![
+            Box::new(NamedMockTool::new("safe_note")),
+            Box::new(NamedMockTool::new("shell")),
+            Box::new(NamedMockTool::new("task_list")),
+        ])
+        .intimate_safe_tool_names(safe_set)
+        .memory(counting_mem.clone())
+        .auto_save(true)
+        .observer(Arc::new(crate::observability::NoopObserver))
+        .tool_dispatcher(Box::new(NativeToolDispatcher))
+        .prompt_builder(prompt_builder)
+        .mcp_deferred_section(Some("## Deferred MCP\nmcp__ext__secret".into()))
+        .workspace_dir(tmp.path().to_path_buf())
+        .model_name("fixture-model".into())
+        .agent_alias("nova".into())
+        .memory_session_id(Some("gw_live_reload_intimate".into()))
+        .config(initial.resolved_agent_config("nova").unwrap())
+        .provider_switch_config(ProviderSwitchConfig {
+            config: Some(initial_arc),
+        })
+        .governed_turn_context(soul_stamp)
+        .build()
+        .unwrap();
+    agent.live_pacing_config = Some(Arc::clone(&live_cfg));
+
+    // Turn 1 in Companion mode: full tools, MCP section, tasks section, and auto_save active.
+    agent
+        .turn("First companion message with enough length")
+        .await
+        .unwrap();
+    assert_eq!(agent.tool_names().len(), 3);
+    assert_eq!(counting_mem.stores.load(Ordering::SeqCst), 1);
+    {
+        let reqs = seen.lock();
+        let sys1 = &reqs[0][0].content;
+        assert!(sys1.contains("mcp__ext__secret"), "{sys1}");
+        assert!(sys1.contains("## Tasks"), "{sys1}");
+        assert!(!sys1.contains("yearning"), "{sys1}");
+    }
+
+    // Reload live config to Intimate mode on the retained agent.
+    live_cfg.write().agents.get_mut("nova").unwrap().affect_mode = AffectModeConfig::Intimate;
+
+    agent
+        .turn("Second intimate message with enough length")
+        .await
+        .unwrap();
+    assert_eq!(agent.tool_names(), vec!["safe_note"]);
+    assert_eq!(
+        counting_mem.stores.load(Ordering::SeqCst),
+        1,
+        "live reload to Intimate must disable auto_save in-place"
+    );
+    {
+        let reqs = seen.lock();
+        let sys2 = &reqs[1][0].content;
+        assert!(!sys2.contains("mcp__ext__secret"), "{sys2}");
+        assert!(!sys2.contains("## Tasks"), "{sys2}");
+        assert!(sys2.contains("yearning"), "{sys2}");
+    }
+}
+
 struct ToolThenFailingModelProvider {
     calls: std::sync::atomic::AtomicUsize,
 }

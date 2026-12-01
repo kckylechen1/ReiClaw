@@ -91,6 +91,8 @@ pub struct Agent {
     skills: Vec<crate::skills::Skill>,
     skills_prompt_mode: reiclaw_config::schema::SkillsPromptInjectionMode,
     auto_save: bool,
+    exclude_memory: bool,
+    intimate_safe_tool_names: std::collections::HashSet<String>,
     memory_session_id: Option<String>,
     history: Vec<ConversationMessage>,
     /// True only when `history` starts with a synthetic trim breadcrumb or a
@@ -284,6 +286,7 @@ pub struct AgentBuilder {
     agent_alias: Option<String>,
     channel_name: Option<String>,
     exclude_memory: bool,
+    intimate_safe_tool_names: Option<std::collections::HashSet<String>>,
     provider_switch_config: Option<ProviderSwitchConfig>,
     turn_context: Option<TurnContextState>,
     #[cfg(test)]
@@ -337,6 +340,7 @@ impl AgentBuilder {
             agent_alias: None,
             channel_name: None,
             exclude_memory: false,
+            intimate_safe_tool_names: None,
             provider_switch_config: None,
             turn_context: None,
             #[cfg(test)]
@@ -579,6 +583,14 @@ impl AgentBuilder {
         self
     }
 
+    pub(crate) fn intimate_safe_tool_names(
+        mut self,
+        names: std::collections::HashSet<String>,
+    ) -> Self {
+        self.intimate_safe_tool_names = Some(names);
+        self
+    }
+
     pub fn provider_switch_config(mut self, cfg: ProviderSwitchConfig) -> Self {
         self.provider_switch_config = Some(cfg);
         self
@@ -655,6 +667,13 @@ impl AgentBuilder {
                 );
                 anyhow::Error::msg("model_provider is required")
             })?);
+        let intimate_safe_tool_names = self.intimate_safe_tool_names.unwrap_or_else(|| {
+            tools
+                .iter()
+                .filter(|t| !reiclaw_config::affect::INTIMATE_DENIED_TOOLS.contains(&t.name()))
+                .map(|t| t.name().to_string())
+                .collect()
+        });
         let known_tool_names_set = Arc::new(crate::security::outbound::known_tool_names(
             tools.iter().map(|t| t.name()),
         ));
@@ -742,6 +761,8 @@ impl AgentBuilder {
             } else {
                 self.auto_save.unwrap_or(false)
             },
+            exclude_memory,
+            intimate_safe_tool_names,
             memory_session_id: self.memory_session_id,
             history: Vec::new(),
             history_has_trim_breadcrumb: false,
@@ -950,6 +971,7 @@ impl Agent {
         // will be injected downstream (see `memory_injection_active`).
         if self.temperature != Some(0.0)
             || self.response_cache.is_none()
+            || self.config.affect_mode.to_api().is_enabled()
             || self.memory_injection_active()
         {
             return None;
@@ -1335,6 +1357,48 @@ impl Agent {
     /// (re)built: re-project the Soul when its revision moved and render the
     /// owner profile that applies to this turn. No-op for agents without a
     /// governed turn context or without a full config.
+    /// Refresh live config fields and enforce `Intimate` mode containment in-place
+    /// on retained daemon/WS agents before turn context and prompt assembly.
+    pub fn sync_live_config_for_turn(&mut self) {
+        let Some(live_cfg) = self
+            .live_pacing_config
+            .as_ref()
+            .filter(|_| !self.device_bound)
+        else {
+            return;
+        };
+        let snapshot = Arc::new(live_cfg.read().clone());
+        let live_mode = snapshot.affect_mode_for_agent(&self.agent_alias);
+        let live_explicit = snapshot.affect_explicit_desire_for_agent(&self.agent_alias);
+        self.provider_switch_config = Some(ProviderSwitchConfig {
+            config: Some(Arc::clone(&snapshot)),
+        });
+        self.config.affect_mode = live_mode.into();
+        self.config.affect_explicit_desire = live_explicit;
+        if !self.exclude_memory {
+            self.auto_save =
+                snapshot.memory.auto_save && live_mode != reiclaw_api::affect::AffectMode::Intimate;
+        }
+        if live_mode == reiclaw_api::affect::AffectMode::Intimate {
+            let safe = &self.intimate_safe_tool_names;
+            self.tools.retain(|tool| safe.contains(tool.name()));
+            self.known_tool_names_set = Arc::new(crate::security::outbound::known_tool_names(
+                self.tools.iter().map(|t| t.name()),
+            ));
+            self.task_owner = None;
+            self.prompt_builder.remove_section("tasks");
+            self.skills.clear();
+            self.mcp_deferred_section.clear();
+            self.mcp_pinned_section.clear();
+            if let Some(ref activated) = self.activated_tools
+                && let Ok(mut guard) = activated.lock()
+            {
+                *guard = crate::tools::ActivatedToolSet::new();
+            }
+            self.activated_tools = None;
+        }
+    }
+
     async fn assemble_turn_context(&mut self) {
         let Some(state) = self.turn_context else {
             return;

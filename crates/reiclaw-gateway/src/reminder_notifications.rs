@@ -122,7 +122,12 @@ pub(crate) fn permits_delivery(
     let agent_enabled =
         reiclaw_memory::companion::aliases_for_identity(&store_dir, owning_agent(&row.source_id))
             .iter()
-            .any(|alias| config.agents.get(alias).is_some_and(|agent| agent.enabled));
+            .any(|alias| {
+                config.agents.get(alias).is_some_and(|agent| {
+                    agent.enabled
+                        && agent.affect_mode.to_api() != reiclaw_api::affect::AffectMode::Intimate
+                })
+            });
     agent_enabled
         && config.tasks.reminder_target.as_ref().is_some_and(|target| {
             target.validate().is_ok()
@@ -363,6 +368,26 @@ mod tests {
             recipient: "owner".into(),
             thread_id: None,
         });
+        assert!(permits_delivery(&config, &outbox, &row));
+        // Switching the agent into Intimate mode withholds outbound bridge reminders;
+        // switching to Companion restores delivery.
+        config.agents.insert(
+            "butler".into(),
+            reiclaw_config::schema::AliasedAgentConfig {
+                enabled: true,
+                affect_mode: reiclaw_config::affect::AffectModeConfig::Intimate,
+                ..Default::default()
+            },
+        );
+        assert!(!permits_delivery(&config, &outbox, &row));
+        config.agents.insert(
+            "butler".into(),
+            reiclaw_config::schema::AliasedAgentConfig {
+                enabled: true,
+                affect_mode: reiclaw_config::affect::AffectModeConfig::Companion,
+                ..Default::default()
+            },
+        );
         assert!(permits_delivery(&config, &outbox, &row));
         // Disabling the agent withholds.
         config.agents.insert(
