@@ -886,6 +886,16 @@ enum ModelCommands {
 
 #[derive(Subcommand, Debug)]
 enum DoctorCommands {
+    /// Read the local Tachi inference broker's advertised capabilities (Unix)
+    #[cfg(unix)]
+    TachiInference {
+        /// Absolute socket path (defaults to $TACHI_HOME/inference/v1.sock or ~/.tachi/inference/v1.sock)
+        #[arg(long)]
+        socket: Option<std::path::PathBuf>,
+        /// Print the discovery report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     #[command(about = "Probe model catalogs across providers and report availability")]
     Models {
         /// Probe a specific model_provider only (default: all known model_providers)
@@ -1013,6 +1023,10 @@ fn invocation_needs_config() -> bool {
         matches.subcommand_matches("markdown-schema").is_some(),
         matches.subcommand_matches("help").is_some(),
         matches.subcommand_matches("estop").is_some(),
+        #[cfg(unix)]
+        matches
+            .subcommand_matches("doctor")
+            .is_some_and(|m| m.subcommand_name() == Some("tachi-inference")),
     ];
     !config_free.into_iter().any(|excluded| excluded)
 }
@@ -1050,8 +1064,14 @@ async fn async_main(command: clap::Command) -> Result<()> {
         return Ok(());
     }
 
-    // Docs-pipeline subcommands: stdout-only, no config load, no logging init.
+    // These commands need neither ReiClaw configuration nor its logging subscriber.
     match &cli.command {
+        #[cfg(unix)]
+        Commands::Doctor {
+            doctor_command: Some(DoctorCommands::TachiInference { socket, json }),
+        } => {
+            return commands::tachi_inference::run(socket.as_deref(), *json).await;
+        }
         Commands::MarkdownHelp => {
             clap_markdown::print_help_markdown::<Cli>();
             return Ok(());
@@ -1863,6 +1883,10 @@ async fn async_main(command: clap::Command) -> Result<()> {
         }
 
         Commands::Doctor { doctor_command } => match doctor_command {
+            #[cfg(unix)]
+            Some(DoctorCommands::TachiInference { .. }) => {
+                unreachable!("dispatched before config loading")
+            }
             Some(DoctorCommands::Models {
                 model_provider,
                 use_cache: _,

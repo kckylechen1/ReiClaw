@@ -9,3 +9,5 @@ pub mod quickstart;
 pub mod soul;
 #[cfg(feature = "agent-runtime")]
 pub mod status;
+#[cfg(unix)]
+pub mod tachi_inference;
