@@ -855,14 +855,14 @@ mod tests {
             estop: None,
             allow_loopback_for_test: true,
         };
-        let result = ToolResult {
-            success: true,
-            output: "ok".into(),
-            error: None,
-        };
-        hook.on_after_tool_call("shell", &result, Duration::from_millis(5))
-            .await;
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // Wait for the delivery worker itself; a fixed sleep races DNS and connect.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            hook.spawn_delivery("shell", serde_json::json!({"event": "redirect"})),
+        )
+        .await
+        .expect("redirected delivery completes")
+        .expect("redirected delivery worker succeeds");
     }
 
     #[tokio::test]
