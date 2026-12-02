@@ -76,13 +76,14 @@ async fn probe(path: &Path) -> Result<Capabilities> {
     // Use the kernel's peer credentials for both UIDs without an unsafe getuid call.
     let (local, _peer) = UnixStream::pair()?;
     let uid = local.peer_cred()?.uid();
+    // The low six mode bits grant access to the group and other users.
+    let private_modes = (parent.mode() | node.mode()).trailing_zeros() >= 6;
     ensure!(
         parent.is_dir()
             && node.file_type().is_socket()
             && parent.uid() == uid
             && node.uid() == uid
-            && parent.mode() & 0o077 == 0
-            && node.mode() & 0o077 == 0,
+            && private_modes,
         "Tachi socket and its directory must be private and owned by the current user"
     );
     let mut socket = UnixStream::connect(path).await?;

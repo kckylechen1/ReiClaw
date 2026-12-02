@@ -19,7 +19,7 @@ fn hello() -> Value {
         "v":1, "epoch":"unused-by-discovery", "tick":10,
         "paused":true, "active":1, "alias":"openai.default","wire":"responses",
         "capabilities":["text","function_tools","stream","cancel"],
-        "limits":{"frame_bytes":262144,"output_tokens":8192,"deadline_ms":60000,"inflight":4,"ttl_seconds":300}
+        "limits":{"frame_bytes":262_144,"output_tokens":8192,"deadline_ms":60_000,"inflight":4,"ttl_seconds":300}
     })
 }
 
