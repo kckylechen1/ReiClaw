@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Maximum response body size (1 MB).
+/// Maximum retained response body size (1 MiB); known oversized bodies fail early.
 const MAX_RESPONSE_BYTES: usize = 1_048_576;
 /// HTTP request timeout (seconds).
 const HTTP_TIMEOUT_SECS: u64 = 30;
@@ -165,15 +165,25 @@ impl Tool for SkillHttpTool {
         };
 
         let status = response.status();
-        let body = match response.bytes().await {
-            Ok(bytes) => {
+        let body = match reiclaw_http::read_bounded_body(response, Some(MAX_RESPONSE_BYTES)).await {
+            Ok((mut bytes, mut truncated)) => {
+                if truncated
+                    && let Err(error) = std::str::from_utf8(&bytes)
+                    && error.error_len().is_none()
+                {
+                    bytes.truncate(error.valid_up_to());
+                }
                 let mut text = String::from_utf8_lossy(&bytes).to_string();
+                // Lossy decoding can expand invalid bytes, so retain the text budget too.
                 if text.len() > MAX_RESPONSE_BYTES {
                     let mut b = MAX_RESPONSE_BYTES.min(text.len());
                     while b > 0 && !text.is_char_boundary(b) {
                         b -= 1;
                     }
                     text.truncate(b);
+                    truncated = true;
+                }
+                if truncated {
                     text.push_str("\n... [response truncated at 1MB]");
                 }
                 text
@@ -355,6 +365,75 @@ mod tests {
             timeout_secs: None,
         };
         SkillHttpTool::new("test_skill", &st)
+    }
+
+    async fn execute_unfinished_response(headers: &str, body: Vec<u8>) -> ToolResult {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/body", listener.local_addr().unwrap());
+        let headers = format!("HTTP/1.1 200 OK\r\n{headers}\r\n\r\n");
+        let server = reiclaw_log::spawn!(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 1024];
+            assert!(socket.read(&mut request).await.unwrap() > 0);
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            // The reader may close as soon as it reaches its byte budget.
+            let _ = socket.write_all(&body).await;
+            std::future::pending::<()>().await;
+        });
+        let tool = http_tool_with_command(&url);
+        let outcome = tokio::time::timeout(Duration::from_secs(10), tool.execute(json!({}))).await;
+        server.abort();
+        outcome
+            .expect("bounded response reading must not wait for the server to close")
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn skill_http_rejects_known_oversize_before_reading_body() {
+        let result = execute_unfinished_response(
+            &format!("Content-Length: {}", MAX_RESPONSE_BYTES + 1),
+            Vec::new(),
+        )
+        .await;
+        assert!(!result.success);
+        assert!(result.output.is_empty());
+        assert!(
+            result
+                .error
+                .unwrap()
+                .contains("Content-Length exceeds size limit")
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn skill_http_caps_chunked_body_without_eof_at_utf8_boundary() {
+        let mut body = format!("{:x}\r\n", MAX_RESPONSE_BYTES + 2).into_bytes();
+        body.extend(vec![b'x'; MAX_RESPONSE_BYTES - 1]);
+        body.extend_from_slice("界".as_bytes());
+        body.extend_from_slice(b"\r\n");
+        // No terminating chunk: an unbounded body reader would wait for EOF.
+        let result = execute_unfinished_response("Transfer-Encoding: chunked", body).await;
+        assert!(result.success, "{:?}", result.error);
+        assert_eq!(
+            result.output,
+            format!(
+                "{}\n... [response truncated at 1MB]",
+                "x".repeat(MAX_RESPONSE_BYTES - 1)
+            )
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn skill_http_accepts_exact_budget_without_truncation_marker() {
+        let result = execute_unfinished_response(
+            &format!("Content-Length: {MAX_RESPONSE_BYTES}"),
+            vec![b'x'; MAX_RESPONSE_BYTES],
+        )
+        .await;
+        assert!(result.success, "{:?}", result.error);
+        assert_eq!(result.output, "x".repeat(MAX_RESPONSE_BYTES));
     }
 
     #[tokio::test(flavor = "current_thread")]
