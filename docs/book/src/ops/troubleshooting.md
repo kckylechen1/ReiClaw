@@ -279,6 +279,28 @@ rm -rf ~/.zeroclaw/workspace/matrix-crypto
 
 ## Providers
 
+### Inspect the local Tachi inference broker
+
+On Unix, run the probe while the Tachi daemon is running with
+`--inference-broker`. Use `--json` for scripts.
+
+```sh
+rei doctor tachi-inference
+rei doctor tachi-inference --json
+```
+
+The command sends a single `hello` to `$TACHI_HOME/inference/v1.sock`, defaulting
+to `~/.tachi/inference/v1.sock`. For a daemon using another home, pass
+`--socket /absolute/path/to/inference/v1.sock`. The socket and its directory must
+be private and owned by the current user.
+
+A successful report shows the advertised alias, wire protocol, capabilities,
+limits, pause state and active call count. A paused broker can answer discovery.
+An unreachable broker or invalid reply gives a nonzero exit status. Discovery
+requires no ReiClaw provider configuration, sends no model request and spends
+no inference budget. Model enrollment and credential availability are checked
+separately by Tachi when admitting a call.
+
 ### "Connection timed out" to Ollama
 
 - Ollama daemon not running: `systemctl status ollama` (Linux), `brew services list` (macOS)
