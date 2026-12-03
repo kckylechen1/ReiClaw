@@ -536,7 +536,7 @@ pub struct ModelProviderConfig {
     #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
-    /// Model provider implementation. Only openai is supported.
+    /// OpenAI Responses implementation. Use `tachi` to route foreground chat through the local Tachi broker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// OpenAI Responses base URL or full /responses endpoint. Also accepted as base_url or api_url in TOML.

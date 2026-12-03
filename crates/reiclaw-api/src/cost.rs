@@ -85,6 +85,9 @@ pub struct CostRecord {
 
 #[derive(Debug, Clone)]
 pub enum BudgetCheck {
+    /// Known spend is within the limits, but a broker attempt in the current
+    /// month has no authoritative usage yet. The configured block policy decides admission.
+    Unsettled { block: bool },
     /// Within budget; request can proceed.
     Allowed,
     /// Warning threshold exceeded, but request can proceed.
@@ -133,6 +136,10 @@ pub struct CostSummary {
     /// incomplete so under-reported totals are visible.
     #[serde(default)]
     pub rejected_records: usize,
+    /// Broker admissions in this report whose cost remains unknown. Monetary
+    /// totals include settled costs only.
+    #[serde(default)]
+    pub unsettled_broker_calls: usize,
 }
 
 /// Statistics for a specific agent alias.
@@ -192,6 +199,7 @@ impl Default for CostSummary {
             by_model: std::collections::HashMap::new(),
             by_agent: std::collections::HashMap::new(),
             rejected_records: 0,
+            unsettled_broker_calls: 0,
         }
     }
 }

@@ -1241,3 +1241,48 @@ fn retired_model_providers_fail_before_alias_or_kind_override_can_reroute() {
     }
     assert!(create_model_provider("openai", Some("test-key")).is_ok());
 }
+
+#[test]
+#[cfg(unix)]
+fn tachi_alias_can_be_selected_but_cannot_take_a_caller_key_or_routed_fallback() {
+    use reiclaw_config::schema::{
+        Config, ModelProviderConfig, ModelRouteConfig, OpenAIModelProviderConfig,
+    };
+    let mut config = Config::default();
+    config.providers.models.openai.insert(
+        "pilot".into(),
+        OpenAIModelProviderConfig {
+            base: ModelProviderConfig {
+                kind: Some("tachi".into()),
+                model: Some("enrolled-model".into()),
+                ..Default::default()
+            },
+        },
+    );
+    let opts = provider_runtime_options_for_alias(&config, "openai", "pilot");
+    let build = |key: Option<&str>, routes: &[ModelRouteConfig]| {
+        create_routed_model_provider_with_options(
+            &config,
+            "openai.pilot",
+            key,
+            None,
+            &config.reliability,
+            routes,
+            "enrolled-model",
+            &opts,
+        )
+    };
+    assert!(build(None, &[]).is_ok());
+    let error = build(Some("direct-fixture"), &[])
+        .err()
+        .expect("caller key rejected");
+    assert!(error.to_string().contains("credentials"));
+    let route = ModelRouteConfig {
+        hint: "quick".into(),
+        model_provider: "openai.direct".into(),
+        model: "other".into(),
+        ..Default::default()
+    };
+    let error = build(None, &[route]).err().expect("route mixing rejected");
+    assert!(error.to_string().contains("without model routes"));
+}

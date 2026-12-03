@@ -281,7 +281,9 @@ fn check_model_provider_env<'a>(tail: &'a str, value: &str) -> Result<std::borro
             tail.split(SEP).collect::<Vec<_>>().as_slice()
         {
             match *field {
-                "kind" if !value.trim().is_empty() => require_openai_model_provider(value.trim())?,
+                "kind" if !value.trim().is_empty() => {
+                    crate::providers::validate_responses_kind(value.trim())?
+                }
                 "wire_api" if !value.is_empty() => reject_responses_wire_api(value)?,
                 "requires_openai_auth" => return Err(reject_retired_openai_auth()),
                 "base_url" | "api_url" => {

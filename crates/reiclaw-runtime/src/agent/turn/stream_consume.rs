@@ -199,11 +199,12 @@ pub(crate) async fn consume_provider_streaming_response_with_affect(
                     // (`delivered_event_text`), never the raw accumulated text —
                     // that includes guard-withheld protocol fragments and
                     // suppression-buffered output nobody received.
-                    return Err(StreamInterruptedAfterOutput {
-                        partial_text: std::mem::take(delivered_event_text),
-                        message,
-                    }
-                    .into());
+                    return Err(
+                        anyhow::Error::new(err).context(StreamInterruptedAfterOutput {
+                            partial_text: std::mem::take(delivered_event_text),
+                            message,
+                        }),
+                    );
                 }
                 return Err(anyhow::Error::new(err).context(message));
             }

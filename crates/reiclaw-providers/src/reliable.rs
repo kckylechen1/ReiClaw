@@ -199,12 +199,14 @@ pub fn transient_error_hint(err: &anyhow::Error) -> Option<&'static str> {
     None
 }
 
+fn must_stop_attempts(err: &anyhow::Error) -> bool {
+    err.is::<reiclaw_api::EstopBlockedError>()
+        || reiclaw_api::model_provider::ProviderNoReplay::in_chain(err)
+}
+
 /// Check if an error is non-retryable (client errors that won't resolve with retries).
 pub fn is_non_retryable(err: &anyhow::Error) -> bool {
-    if err
-        .downcast_ref::<reiclaw_api::EstopBlockedError>()
-        .is_some()
-    {
+    if must_stop_attempts(err) {
         return true;
     }
 
@@ -312,6 +314,9 @@ pub fn is_tool_schema_error(err: &anyhow::Error) -> bool {
 }
 
 pub fn is_context_window_exceeded(err: &anyhow::Error) -> bool {
+    if must_stop_attempts(err) {
+        return false;
+    }
     let hints = [
         "exceeds the context window",
         "exceeds the available context size",
@@ -1179,6 +1184,12 @@ impl ModelProvider for ReliableModelProvider {
             .and_then(|entry| entry.provider().endpoint_host_for_model(model))
     }
 
+    fn uses_broker_receipts(&self, model: &str) -> bool {
+        self.model_providers
+            .first()
+            .is_some_and(|entry| entry.provider().uses_broker_receipts(model))
+    }
+
     async fn warmup(&self) -> anyhow::Result<()> {
         for entry in &self.model_providers {
             let provider_name = entry.display_name.as_str();
@@ -1268,7 +1279,7 @@ impl ModelProvider for ReliableModelProvider {
                         return Ok(resp);
                     }
                     Err(e) => {
-                        if e.downcast_ref::<reiclaw_api::EstopBlockedError>().is_some() {
+                        if must_stop_attempts(&e) {
                             return Err(e);
                         }
                         // Context window exceeded: no history to truncate
@@ -1456,7 +1467,7 @@ impl ModelProvider for ReliableModelProvider {
                         return Ok(resp);
                     }
                     Err(e) => {
-                        if e.downcast_ref::<reiclaw_api::EstopBlockedError>().is_some() {
+                        if must_stop_attempts(&e) {
                             return Err(e);
                         }
                         // Context window exceeded: truncate history and retry
@@ -1697,7 +1708,7 @@ impl ModelProvider for ReliableModelProvider {
                         return Ok(resp);
                     }
                     Err(e) => {
-                        if e.downcast_ref::<reiclaw_api::EstopBlockedError>().is_some() {
+                        if must_stop_attempts(&e) {
                             return Err(e);
                         }
                         // Context window exceeded: truncate history and retry
@@ -1905,9 +1916,7 @@ impl ModelProvider for ReliableModelProvider {
                         return Ok(resp);
                     }
                     Err(e) => {
-                        if e.downcast_ref::<reiclaw_api::EstopBlockedError>().is_some()
-                            || e.is::<ChatBudgetExhausted>()
-                        {
+                        if must_stop_attempts(&e) || e.is::<ChatBudgetExhausted>() {
                             return Err(e);
                         }
                         // Context window exceeded: truncate history and retry

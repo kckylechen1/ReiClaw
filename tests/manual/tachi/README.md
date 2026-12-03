@@ -50,3 +50,21 @@ must resolve inside `--tachi-home`; canonical
 It reads only these artifacts and status-directory names under that dedicated
 home. Review both directories when reporting the result. No user credential,
 persona, or existing workspace content belongs in the synthetic task.
+
+## Foreground inference client
+
+Run the following command with the candidate `rei` binary on macOS or Linux.
+
+```sh
+python3 tests/manual/tachi/test_inference_client.py --rei /path/to/rei
+```
+
+The fixture creates a private Unix socket, synthetic agent configuration and
+workspace for each CLI turn. It checks text output, a real `file_read` call
+and its correlated result, refusal of a locked Vault, and receipt recovery
+after the connection breaks. Losing the final output must end the turn without
+a second invocation. If the broker also loses the receipt, the session keeps
+the invocation correlation and leaves its outcome unknown. The fixture checks
+the session database before every invocation and verifies the final accounting
+projection, counts simulated upstream sends, and watches a loopback proxy for accidental direct
+HTTP calls. On macOS the CLI also runs under a loopback-only network policy.
