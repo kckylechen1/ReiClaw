@@ -216,6 +216,11 @@ pub struct OpenAiResponsesModelProvider {
     timeout_secs: u64,
     tls_ca: Option<reqwest::Certificate>,
     extra_headers: std::collections::HashMap<String, String>,
+    /// Clients are fixed by the fields above, so each is built once and reused
+    /// until a proxy reload. A new client costs about 70 ms of root-certificate
+    /// loading and drops pooled connections.
+    http_client: reiclaw_http::RuntimeProxyClientSlot,
+    streaming_client: reiclaw_http::RuntimeProxyClientSlot,
 }
 
 /// Typed builder for [`OpenAiResponsesModelProvider`].
@@ -324,6 +329,8 @@ impl OpenAiResponsesBuilder {
             timeout_secs: self.timeout_secs.unwrap_or(120),
             tls_ca: self.tls_ca,
             extra_headers: self.extra_headers,
+            http_client: reiclaw_http::RuntimeProxyClientSlot::default(),
+            streaming_client: reiclaw_http::RuntimeProxyClientSlot::default(),
         }
     }
 }
@@ -468,39 +475,37 @@ impl OpenAiResponsesModelProvider {
     }
 
     fn http_client(&self) -> anyhow::Result<Client> {
-        let default_headers = self.build_default_headers();
-        let mut builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(self.timeout_secs))
-            .connect_timeout(std::time::Duration::from_secs(10));
-        if !default_headers.is_empty() {
-            builder = builder.default_headers(default_headers);
-        }
-        if let Some(ca) = &self.tls_ca {
-            builder = builder.add_root_certificate(ca.clone());
-        }
-        Ok(
-            reiclaw_http::apply_runtime_proxy_to_builder(builder, "model_provider.openai")
-                .build()?,
-        )
+        Ok(self.http_client.get_or_build(|| {
+            let default_headers = self.build_default_headers();
+            let mut builder = Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(self.timeout_secs))
+                .connect_timeout(std::time::Duration::from_secs(10));
+            if !default_headers.is_empty() {
+                builder = builder.default_headers(default_headers);
+            }
+            if let Some(ca) = &self.tls_ca {
+                builder = builder.add_root_certificate(ca.clone());
+            }
+            reiclaw_http::apply_runtime_proxy_to_builder(builder, "model_provider.openai").build()
+        })?)
     }
 
     fn streaming_client(&self) -> anyhow::Result<Client> {
-        let default_headers = self.build_default_headers();
-        let mut builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .read_timeout(STREAM_IDLE_TIMEOUT);
-        if !default_headers.is_empty() {
-            builder = builder.default_headers(default_headers);
-        }
-        if let Some(ca) = &self.tls_ca {
-            builder = builder.add_root_certificate(ca.clone());
-        }
-        Ok(
-            reiclaw_http::apply_runtime_proxy_to_builder(builder, "model_provider.openai")
-                .build()?,
-        )
+        Ok(self.streaming_client.get_or_build(|| {
+            let default_headers = self.build_default_headers();
+            let mut builder = Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .read_timeout(STREAM_IDLE_TIMEOUT);
+            if !default_headers.is_empty() {
+                builder = builder.default_headers(default_headers);
+            }
+            if let Some(ca) = &self.tls_ca {
+                builder = builder.add_root_certificate(ca.clone());
+            }
+            reiclaw_http::apply_runtime_proxy_to_builder(builder, "model_provider.openai").build()
+        })?)
     }
 }
 
@@ -725,6 +730,105 @@ impl ::reiclaw_api::attribution::Attributable for OpenAiResponsesModelProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serve plain keep-alive HTTP/1.1; count accepted TCP connections and record
+    /// each request head.
+    async fn keep_alive_server() -> (
+        std::net::SocketAddr,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepts = std::sync::Arc::new(AtomicUsize::new(0));
+        let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (counter, recorded) = (accepts.clone(), heads.clone());
+        ::reiclaw_log::spawn!(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let recorded = recorded.clone();
+                ::reiclaw_log::spawn!(async move {
+                    let mut buf = [0_u8; 4096];
+                    while let Ok(n) = socket.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        recorded
+                            .lock()
+                            .unwrap()
+                            .push(String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase());
+                        let reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+                        if socket.write_all(reply.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (addr, accepts, heads)
+    }
+
+    #[tokio::test]
+    async fn provider_clients_reuse_one_connection_per_client_kind() {
+        use std::sync::atomic::Ordering;
+        let (addr, accepts, _) = keep_alive_server().await;
+        let provider = OpenAiResponsesModelProvider::builder("test")
+            .api_url(&format!("http://{addr}"))
+            .build();
+        for kind in ["ordinary", "streaming"] {
+            let before = accepts.load(Ordering::SeqCst);
+            for _ in 0..3 {
+                let client = if kind == "ordinary" {
+                    provider.http_client().unwrap()
+                } else {
+                    provider.streaming_client().unwrap()
+                };
+                let response = client
+                    .post(&provider.responses_url)
+                    .body("{}")
+                    .send()
+                    .await
+                    .unwrap();
+                response.bytes().await.unwrap();
+            }
+            assert_eq!(
+                accepts.load(Ordering::SeqCst) - before,
+                1,
+                "{kind} requests must share one pooled connection"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_clients_keep_extra_headers_across_reuse() {
+        let (addr, _, heads) = keep_alive_server().await;
+        let mut headers = std::collections::HashMap::new();
+        headers.insert("x-reuse-check".to_string(), "kept".to_string());
+        let provider = OpenAiResponsesModelProvider::builder("test")
+            .api_url(&format!("http://{addr}"))
+            .extra_headers(headers)
+            .build();
+        for _ in 0..2 {
+            let response = provider
+                .http_client()
+                .unwrap()
+                .post(&provider.responses_url)
+                .body("{}")
+                .send()
+                .await
+                .unwrap();
+            response.bytes().await.unwrap();
+        }
+        let heads = heads.lock().unwrap();
+        assert_eq!(heads.len(), 2);
+        assert!(
+            heads
+                .iter()
+                .all(|head| head.contains("x-reuse-check: kept"))
+        );
+    }
 
     #[tokio::test]
     async fn responses_send_failure_preserves_transport_kind_for_auth_looking_urls() {

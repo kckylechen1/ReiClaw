@@ -470,3 +470,44 @@ async fn channel_override_keeps_its_own_proxy_across_runtime_reload() {
     }
     set_runtime_proxy_config(ProxyConfig::default());
 }
+
+#[tokio::test]
+async fn client_slot_builds_once_and_rebuilds_after_proxy_reload() {
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+    let slot = RuntimeProxyClientSlot::default();
+    let builds = std::cell::Cell::new(0_u32);
+    let build = || {
+        builds.set(builds.get() + 1);
+        reqwest::Client::builder().build()
+    };
+
+    slot.get_or_build(build).unwrap();
+    slot.get_or_build(build).unwrap();
+    assert_eq!(builds.get(), 1, "an unchanged proxy must reuse the client");
+
+    set_runtime_proxy_config(ProxyConfig::default());
+    slot.get_or_build(build).unwrap();
+    assert_eq!(builds.get(), 2, "a proxy reload must rebuild the client");
+}
+
+#[tokio::test]
+async fn client_slot_does_not_cache_a_failed_build() {
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+    let slot = RuntimeProxyClientSlot::default();
+    // An unknown preconfigured TLS backend makes `build()` fail.
+    assert!(
+        slot.get_or_build(|| reqwest::Client::builder()
+            .use_preconfigured_tls(0_u8)
+            .build())
+            .is_err()
+    );
+    let builds = std::cell::Cell::new(0_u32);
+    slot.get_or_build(|| {
+        builds.set(builds.get() + 1);
+        reqwest::Client::builder().build()
+    })
+    .unwrap();
+    assert_eq!(builds.get(), 1, "a failed build must not be cached");
+}
