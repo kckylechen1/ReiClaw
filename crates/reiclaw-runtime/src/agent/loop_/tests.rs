@@ -837,6 +837,65 @@ impl ::reiclaw_api::attribution::Attributable for StreamingScriptedModelProvider
     }
 }
 
+/// Replays the same event sequence on each call without allowing chat fallbacks.
+struct FixedStreamProvider {
+    alias: &'static str,
+    events: Vec<StreamEvent>,
+}
+
+#[async_trait]
+impl ModelProvider for FixedStreamProvider {
+    async fn chat_with_system(
+        &self,
+        _system_prompt: Option<&str>,
+        _message: &str,
+        _model: &str,
+        _temperature: Option<f64>,
+    ) -> anyhow::Result<String> {
+        anyhow::bail!("not used in this test")
+    }
+
+    async fn chat(
+        &self,
+        _request: ChatRequest<'_>,
+        _model: &str,
+        _temperature: Option<f64>,
+    ) -> anyhow::Result<ChatResponse> {
+        anyhow::bail!("not used in this test")
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn stream_chat(
+        &self,
+        _request: ChatRequest<'_>,
+        _model: &str,
+        _temperature: Option<f64>,
+        _options: StreamOptions,
+    ) -> futures_util::stream::BoxStream<
+        'static,
+        reiclaw_providers::traits::StreamResult<StreamEvent>,
+    > {
+        Box::pin(futures_util::stream::iter(
+            self.events.clone().into_iter().map(Ok),
+        ))
+    }
+}
+
+impl ::reiclaw_api::attribution::Attributable for FixedStreamProvider {
+    fn role(&self) -> ::reiclaw_api::attribution::Role {
+        ::reiclaw_api::attribution::Role::Provider(::reiclaw_api::attribution::ProviderKind::Model(
+            ::reiclaw_api::attribution::ModelProviderKind::Custom,
+        ))
+    }
+
+    fn alias(&self) -> &str {
+        self.alias
+    }
+}
+
 enum NativeStreamTurn {
     ToolCall(ToolCall),
     Text(String),
@@ -6500,55 +6559,16 @@ async fn parsed_tool_call_iteration_text_is_suppressed() {
 
 #[tokio::test]
 async fn consume_provider_streaming_response_buffers_split_tool_protocol_markers() {
-    struct SplitToolProtocolProvider;
-    impl_test_model_provider_attribution!(SplitToolProtocolProvider);
-
-    #[async_trait]
-    impl ModelProvider for SplitToolProtocolProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(r#"{"tool"#))),
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"calls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
-                ))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = SplitToolProtocolProvider;
+    let provider = FixedStreamProvider {
+        alias: "SplitToolProtocolProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta(r#"{"tool"#)),
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"calls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
+            )),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
@@ -6591,54 +6611,15 @@ async fn consume_provider_streaming_response_buffers_split_tool_protocol_markers
 
 #[tokio::test]
 async fn consume_provider_streaming_response_buffers_top_level_tool_call_array() {
-    struct TopLevelToolArrayProvider;
-    impl_test_model_provider_attribution!(TopLevelToolArrayProvider);
-
-    #[async_trait]
-    impl ModelProvider for TopLevelToolArrayProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"[{"name":"count_tool","arguments":{"value":"X"}}]"#,
-                ))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = TopLevelToolArrayProvider;
+    let provider = FixedStreamProvider {
+        alias: "TopLevelToolArrayProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"[{"name":"count_tool","arguments":{"value":"X"}}]"#,
+            )),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
@@ -6811,55 +6792,16 @@ async fn consume_provider_streaming_response_preserves_malformed_unknown_tool_ca
 
 #[tokio::test]
 async fn consume_provider_streaming_response_buffers_malformed_tool_protocol_json() {
-    struct MalformedToolProtocolProvider;
-    impl_test_model_provider_attribution!(MalformedToolProtocolProvider);
-
-    #[async_trait]
-    impl ModelProvider for MalformedToolProtocolProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(r#"{"tool_"#))),
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"calls":[{"call_id":"call_1","arguments":{"value":"X"}}]}"#,
-                ))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = MalformedToolProtocolProvider;
+    let provider = FixedStreamProvider {
+        alias: "MalformedToolProtocolProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta(r#"{"tool_"#)),
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"calls":[{"call_id":"call_1","arguments":{"value":"X"}}]}"#,
+            )),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
@@ -6898,54 +6840,15 @@ async fn consume_provider_streaming_response_buffers_malformed_tool_protocol_jso
 
 #[tokio::test]
 async fn consume_provider_streaming_response_drops_truncated_protocol_at_finish() {
-    struct TruncatedProtocolProvider;
-    impl_test_model_provider_attribution!(TruncatedProtocolProvider);
-
-    #[async_trait]
-    impl ModelProvider for TruncatedProtocolProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"{"tool_call_id":"call_1","content":"raw"#,
-                ))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = TruncatedProtocolProvider;
+    let provider = FixedStreamProvider {
+        alias: "TruncatedProtocolProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"{"tool_call_id":"call_1","content":"raw"#,
+            )),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
@@ -6984,56 +6887,17 @@ async fn consume_provider_streaming_response_drops_truncated_protocol_at_finish(
 
 #[tokio::test]
 async fn consume_provider_streaming_response_preserves_json_fenced_tool_protocol_without_tools() {
-    struct JsonFencedToolProtocolProvider;
-    impl_test_model_provider_attribution!(JsonFencedToolProtocolProvider);
-
-    #[async_trait]
-    impl ModelProvider for JsonFencedToolProtocolProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta("```json\n"))),
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"{"tool_calls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
-                ))),
-                Ok(StreamEvent::TextDelta(StreamChunk::delta("\n```"))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = JsonFencedToolProtocolProvider;
+    let provider = FixedStreamProvider {
+        alias: "JsonFencedToolProtocolProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta("```json\n")),
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"{"tool_calls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
+            )),
+            StreamEvent::TextDelta(StreamChunk::delta("\n```")),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
@@ -7072,56 +6936,17 @@ async fn consume_provider_streaming_response_preserves_json_fenced_tool_protocol
 
 #[tokio::test]
 async fn consume_provider_streaming_response_buffers_tool_call_fence_with_tools() {
-    struct ToolCallFenceProvider;
-    impl_test_model_provider_attribution!(ToolCallFenceProvider);
-
-    #[async_trait]
-    impl ModelProvider for ToolCallFenceProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta("```tool_call\n"))),
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"{"name":"count_tool","arguments":{"value":"X"}}"#,
-                ))),
-                Ok(StreamEvent::TextDelta(StreamChunk::delta("\n```"))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = ToolCallFenceProvider;
+    let provider = FixedStreamProvider {
+        alias: "ToolCallFenceProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta("```tool_call\n")),
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"{"name":"count_tool","arguments":{"value":"X"}}"#,
+            )),
+            StreamEvent::TextDelta(StreamChunk::delta("\n```")),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
@@ -7165,54 +6990,15 @@ async fn consume_provider_streaming_response_buffers_tool_call_fence_with_tools(
 #[tokio::test]
 async fn consume_provider_streaming_response_preserves_plain_prefix_before_protocol_without_tools()
 {
-    struct PrefixedToolProtocolProvider;
-    impl_test_model_provider_attribution!(PrefixedToolProtocolProvider);
-
-    #[async_trait]
-    impl ModelProvider for PrefixedToolProtocolProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"Visible prefix {"toolcalls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
-                ))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = PrefixedToolProtocolProvider;
+    let provider = FixedStreamProvider {
+        alias: "PrefixedToolProtocolProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"Visible prefix {"toolcalls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
+            )),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
@@ -7252,57 +7038,16 @@ async fn consume_provider_streaming_response_preserves_plain_prefix_before_proto
 #[tokio::test]
 async fn consume_provider_streaming_response_preserves_split_protocol_after_plain_prefix_without_tools()
  {
-    struct SplitPrefixedToolProtocolProvider;
-    impl_test_model_provider_attribution!(SplitPrefixedToolProtocolProvider);
-
-    #[async_trait]
-    impl ModelProvider for SplitPrefixedToolProtocolProvider {
-        async fn chat_with_system(
-            &self,
-            _system_prompt: Option<&str>,
-            _message: &str,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<String> {
-            anyhow::bail!("not used in this test")
-        }
-
-        async fn chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-        ) -> anyhow::Result<ChatResponse> {
-            anyhow::bail!("not used in this test")
-        }
-
-        fn supports_streaming(&self) -> bool {
-            true
-        }
-
-        fn stream_chat(
-            &self,
-            _request: ChatRequest<'_>,
-            _model: &str,
-            _temperature: Option<f64>,
-            _options: StreamOptions,
-        ) -> futures_util::stream::BoxStream<
-            'static,
-            reiclaw_providers::traits::StreamResult<StreamEvent>,
-        > {
-            Box::pin(futures_util::stream::iter(vec![
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"Visible prefix {"tool"#,
-                ))),
-                Ok(StreamEvent::TextDelta(StreamChunk::delta(
-                    r#"calls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
-                ))),
-                Ok(StreamEvent::Final),
-            ]))
-        }
-    }
-
-    let provider = SplitPrefixedToolProtocolProvider;
+    let provider = FixedStreamProvider {
+        alias: "SplitPrefixedToolProtocolProvider",
+        events: vec![
+            StreamEvent::TextDelta(StreamChunk::delta(r#"Visible prefix {"tool"#)),
+            StreamEvent::TextDelta(StreamChunk::delta(
+                r#"calls":[{"name":"count_tool","arguments":{"value":"X"}}]}"#,
+            )),
+            StreamEvent::Final,
+        ],
+    };
     let messages = vec![ChatMessage::user("hi")];
     let (tx, mut rx) = tokio::sync::mpsc::channel::<DraftEvent>(8);
 
