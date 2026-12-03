@@ -41,6 +41,19 @@ pub struct WebSearchTool {
     secrets_encrypt: bool,
     /// Optional security policy for live estop enforcement on outbound requests.
     security: Option<Arc<reiclaw_policy::SecurityPolicy>>,
+    clients: SearchClients,
+}
+
+/// Reusable HTTP clients, one per distinct builder recipe (they differ only in
+/// User-Agent). A new client costs about 70 ms of root-certificate loading and
+/// drops pooled connections; each is rebuilt only after a proxy reload.
+#[derive(Default)]
+struct SearchClients {
+    /// No User-Agent: Brave, Tavily and Bocha.
+    plain: reiclaw_http::RuntimeProxyClientSlot,
+    duckduckgo: reiclaw_http::RuntimeProxyClientSlot,
+    jina: reiclaw_http::RuntimeProxyClientSlot,
+    searxng: reiclaw_http::RuntimeProxyClientSlot,
 }
 
 impl WebSearchTool {
@@ -62,6 +75,7 @@ impl WebSearchTool {
             config_path: PathBuf::new(),
             secrets_encrypt: false,
             security: None,
+            clients: SearchClients::default(),
         }
     }
 
@@ -88,12 +102,28 @@ impl WebSearchTool {
             config_path,
             secrets_encrypt,
             security: None,
+            clients: SearchClients::default(),
         }
     }
 
     pub fn with_security(mut self, security: Arc<reiclaw_policy::SecurityPolicy>) -> Self {
         self.security = Some(security);
         self
+    }
+
+    fn client(
+        &self,
+        slot: &reiclaw_http::RuntimeProxyClientSlot,
+        user_agent: Option<&str>,
+    ) -> anyhow::Result<reqwest::Client> {
+        Ok(slot.get_or_build(|| {
+            let mut builder =
+                reqwest::Client::builder().timeout(Duration::from_secs(self.timeout_secs));
+            if let Some(user_agent) = user_agent {
+                builder = builder.user_agent(user_agent);
+            }
+            reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search").build()
+        })?)
     }
 
     fn enforce_estop_endpoint(&self, url: Option<&str>) -> anyhow::Result<()> {
@@ -211,11 +241,7 @@ impl WebSearchTool {
         let encoded_query = urlencoding::encode(query);
         let search_url = format!("{}?q={}", endpoint_url, encoded_query);
 
-        let builder = reqwest::Client::builder()
-            .timeout(Duration::from_secs(self.timeout_secs))
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-        let builder = reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search");
-        let client = builder.build()?;
+        let client = self.client(&self.clients.duckduckgo, Some("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"))?;
 
         let response = client.get(&search_url).send().await?;
         let status = response.status();
@@ -298,9 +324,7 @@ impl WebSearchTool {
             encoded_query, self.max_results
         );
 
-        let builder = reqwest::Client::builder().timeout(Duration::from_secs(self.timeout_secs));
-        let builder = reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search");
-        let client = builder.build()?;
+        let client = self.client(&self.clients.plain, None)?;
 
         let response = client
             .get(&search_url)
@@ -397,15 +421,9 @@ impl WebSearchTool {
     }
 
     async fn search_tavily(&self, query: &str) -> anyhow::Result<String> {
-        let client = self.build_tavily_client()?;
+        let client = self.client(&self.clients.plain, None)?;
         self.search_tavily_with_client(&client, "https://api.tavily.com/search", query)
             .await
-    }
-
-    fn build_tavily_client(&self) -> anyhow::Result<reqwest::Client> {
-        let builder = reqwest::Client::builder().timeout(Duration::from_secs(self.timeout_secs));
-        let builder = reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search");
-        Ok(builder.build()?)
     }
 
     /// Inner Tavily request implementation, parameterized on the HTTP
@@ -576,11 +594,10 @@ impl WebSearchTool {
         self.enforce_estop_endpoint(Some("https://s.jina.ai/"))?;
         let api_key = self.resolve_jina_api_key()?;
 
-        let builder = reqwest::Client::builder()
-            .timeout(Duration::from_secs(self.timeout_secs))
-            .user_agent("ReiClaw/1.0 (https://github.com/kckylechen1/ReiClaw)");
-        let builder = reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search");
-        let client = builder.build()?;
+        let client = self.client(
+            &self.clients.jina,
+            Some("ReiClaw/1.0 (https://github.com/kckylechen1/ReiClaw)"),
+        )?;
 
         // Jina Search API requires POST with JSON body
         let body = serde_json::json!({"q": query});
@@ -715,9 +732,7 @@ impl WebSearchTool {
     }
 
     async fn search_bocha(&self, query: &str) -> anyhow::Result<String> {
-        let builder = reqwest::Client::builder().timeout(Duration::from_secs(self.timeout_secs));
-        let builder = reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search");
-        let client = builder.build()?;
+        let client = self.client(&self.clients.plain, None)?;
         self.search_bocha_with_client(&client, "https://api.bochaai.com/v1/web-search", query)
             .await
     }
@@ -953,11 +968,7 @@ impl WebSearchTool {
             base_url, encoded_query
         );
 
-        let builder = reqwest::Client::builder()
-            .timeout(Duration::from_secs(self.timeout_secs))
-            .user_agent("ReiClaw/1.0");
-        let builder = reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search");
-        let client = builder.build()?;
+        let client = self.client(&self.clients.searxng, Some("ReiClaw/1.0"))?;
 
         let response = client
             .get(&search_url)
@@ -1185,6 +1196,106 @@ impl Tool for WebSearchTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serve plain keep-alive HTTP/1.1 with an empty HTML page; count accepted
+    /// TCP connections and record each lowercased request head.
+    async fn keep_alive_server() -> (
+        std::net::SocketAddr,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let heads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (counter, recorded) = (accepts.clone(), heads.clone());
+        ::reiclaw_log::spawn!(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let recorded = recorded.clone();
+                ::reiclaw_log::spawn!(async move {
+                    let mut buf = [0_u8; 4096];
+                    while let Ok(n) = socket.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        recorded
+                            .lock()
+                            .unwrap()
+                            .push(String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase());
+                        let reply = "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n<html></html>";
+                        if socket.write_all(reply.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (addr, accepts, heads)
+    }
+
+    #[tokio::test]
+    async fn test_duckduckgo_searches_reuse_one_connection_and_user_agent() {
+        use std::sync::atomic::Ordering;
+        let (addr, accepts, heads) = keep_alive_server().await;
+        let tool = WebSearchTool::new("duckduckgo".to_string(), None, None, 5, 15);
+        for _ in 0..3 {
+            let _ = tool
+                .search_duckduckgo_at(&format!("http://{addr}/html/"), "test")
+                .await;
+        }
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
+        let heads = heads.lock().unwrap();
+        assert_eq!(heads.len(), 3);
+        assert!(
+            heads
+                .iter()
+                .all(|head| head.contains("user-agent: mozilla/5.0"))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_search_client_slots_keep_their_own_user_agent() {
+        use std::sync::atomic::Ordering;
+        let (addr, accepts, heads) = keep_alive_server().await;
+        let tool = WebSearchTool::new("duckduckgo".to_string(), None, None, 5, 15);
+        let url = format!("http://{addr}/");
+        for _ in 0..2 {
+            for (slot, agent) in [
+                (&tool.clients.plain, None),
+                (&tool.clients.searxng, Some("ReiClaw/1.0")),
+            ] {
+                let client = tool.client(slot, agent).unwrap();
+                client
+                    .get(&url)
+                    .send()
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap();
+            }
+        }
+        // One pooled connection per client; the slots do not share a pool or headers.
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+        let heads = heads.lock().unwrap();
+        assert_eq!(
+            heads
+                .iter()
+                .filter(|h| h.contains("user-agent: reiclaw/1.0"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            heads
+                .iter()
+                .filter(|h| !h.contains("user-agent: reiclaw"))
+                .count(),
+            2
+        );
+    }
 
     #[test]
     fn test_tool_name() {
@@ -1936,6 +2047,7 @@ mod tests {
             config_path: PathBuf::new(),
             secrets_encrypt: false,
             security: None,
+            clients: SearchClients::default(),
         };
         let url = tool.resolve_searxng_instance_url().unwrap();
         assert_eq!(url, "https://searx.example.com");
