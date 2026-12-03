@@ -1,6 +1,7 @@
 //! Append-only admission and authoritative settlement in the ordinary cost ledger.
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Seek, SeekFrom};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Admission {
@@ -171,6 +172,7 @@ impl CostStorage {
     pub(super) fn writer(&self) -> Result<File> {
         let file = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)?;
         file.lock().context("Lock cost ledger for writing")?;
@@ -178,7 +180,18 @@ impl CostStorage {
     }
 
     pub(super) fn append(file: &mut File, row: &impl Serialize) -> Result<()> {
-        let mut line = serde_json::to_vec(row)?;
+        // A previous writer may have died between bytes. Preserve that tail
+        // for the existing corruption report and keep the new row readable.
+        let mut line = Vec::new();
+        if file.metadata()?.len() > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            let mut last = [0];
+            file.read_exact(&mut last)?;
+            if last != [b'\n'] {
+                line.push(b'\n');
+            }
+        }
+        serde_json::to_writer(&mut line, row)?;
         line.push(b'\n');
         file.write_all(&line)?;
         file.sync_all().context("Sync cost ledger")
@@ -197,6 +210,11 @@ mod tests {
         cfg.enabled = true;
         cfg.enforcement.mode = "block".into();
         let first = CostTracker::new(cfg.clone(), dir.path()).unwrap();
+        fs::write(
+            resolve_storage_path(dir.path()).unwrap(),
+            b"truncated ledger tail",
+        )
+        .unwrap();
         first
             .reserve_broker_call("fixture", "enrolled", Some("default"), None)
             .unwrap();
@@ -229,6 +247,7 @@ mod tests {
         });
         let report = tracker.get_summary_in_bounds(None, None).unwrap();
         assert_eq!(report.request_count, 1);
+        assert_eq!(report.rejected_records, 1);
         assert_eq!(report.unsettled_broker_calls, 0);
         assert_eq!(report.daily_cost_usd, 0.25);
         assert_eq!(report.total_tokens, 17);
