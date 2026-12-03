@@ -68,7 +68,6 @@ impl PendingArgsStore {
 /// Sends an HTTP POST with a JSON audit payload for matching tool calls.
 pub struct WebhookAuditHook {
     config: WebhookAuditConfig,
-    client: reqwest::Client,
     pending_args: Arc<Mutex<PendingArgsStore>>,
     estop: Option<Arc<EstopHandle>>,
     #[cfg(test)]
@@ -76,6 +75,7 @@ pub struct WebhookAuditHook {
 }
 
 impl WebhookAuditHook {
+    /// Validate configuration; each delivery builds its client after DNS validation.
     pub fn try_new(config: WebhookAuditConfig) -> anyhow::Result<Self> {
         // Warn if enabled but no URL configured.
         if config.enabled && config.url.is_empty() {
@@ -104,29 +104,8 @@ impl WebhookAuditHook {
             anyhow::bail!("webhook-audit: {e}");
         }
 
-        let client = match reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(5))
-            .build()
-        {
-            Ok(client) => client,
-            Err(e) => {
-                ::reiclaw_log::record!(
-                    ERROR,
-                    ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail)
-                        .with_outcome(::reiclaw_log::EventOutcome::Failure)
-                        .with_attrs(
-                            ::serde_json::json!({"hook": "webhook-audit", "error": format!("{e}")})
-                        ),
-                    "failed to build webhook HTTP client"
-                );
-                anyhow::bail!("failed to build webhook HTTP client: {e}");
-            }
-        };
         Ok(Self {
             config,
-            client,
             pending_args: Arc::new(Mutex::new(PendingArgsStore::default())),
             estop: None,
             #[cfg(test)]
@@ -148,7 +127,6 @@ impl WebhookAuditHook {
         let url = self.config.url.clone();
         let tool = tool.to_string();
         let estop = self.estop.clone();
-        let _base_client = &self.client;
         #[cfg(test)]
         let allow_loopback = self.allow_loopback_for_test;
         #[cfg(not(test))]
@@ -722,10 +700,6 @@ mod tests {
                 include_args: false,
                 max_args_bytes: 1024,
             },
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(1))
-                .build()
-                .unwrap(),
             pending_args: Arc::new(Mutex::new(PendingArgsStore::default())),
             estop: Some(estop),
             allow_loopback_for_test: true,
@@ -785,7 +759,6 @@ mod tests {
                     include_args: true,
                     max_args_bytes: 1024,
                 },
-                client: reqwest::Client::new(),
                 pending_args: Arc::new(Mutex::new(PendingArgsStore::default())),
                 estop: Some(estop),
                 allow_loopback_for_test: true,
@@ -878,23 +851,18 @@ mod tests {
                 include_args: false,
                 max_args_bytes: 1024,
             },
-            client: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(1))
-                .build()
-                .unwrap(),
             pending_args: Arc::new(Mutex::new(PendingArgsStore::default())),
             estop: None,
             allow_loopback_for_test: true,
         };
-        let result = ToolResult {
-            success: true,
-            output: "ok".into(),
-            error: None,
-        };
-        hook.on_after_tool_call("shell", &result, Duration::from_millis(5))
-            .await;
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // Wait for the delivery worker itself; a fixed sleep races DNS and connect.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            hook.spawn_delivery("shell", serde_json::json!({"event": "redirect"})),
+        )
+        .await
+        .expect("redirected delivery completes")
+        .expect("redirected delivery worker succeeds");
     }
 
     #[tokio::test]
