@@ -142,6 +142,83 @@ async fn retries_then_recovers() {
 }
 
 #[tokio::test]
+async fn uncertain_attempt_skips_history_recovery_retries_and_fallback_provider() {
+    struct Uncertain(Arc<AtomicUsize>);
+
+    impl reiclaw_api::attribution::Attributable for Uncertain {
+        fn role(&self) -> reiclaw_api::attribution::Role {
+            use reiclaw_api::attribution::{ModelProviderKind, ProviderKind, Role};
+            Role::Provider(ProviderKind::Model(ModelProviderKind::Custom))
+        }
+
+        fn alias(&self) -> &str {
+            "uncertain"
+        }
+    }
+
+    #[async_trait]
+    impl ModelProvider for Uncertain {
+        async fn chat_with_system(
+            &self,
+            _system_prompt: Option<&str>,
+            _message: &str,
+            _model: &str,
+            _temperature: Option<f64>,
+        ) -> anyhow::Result<String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(reiclaw_api::model_provider::ProviderNoReplay(
+                "context length exceeded; billing outcome unknown".into(),
+            )
+            .into())
+        }
+    }
+
+    let primary_calls = Arc::new(AtomicUsize::new(0));
+    let fallback_calls = Arc::new(AtomicUsize::new(0));
+    let provider = ReliableModelProvider::new(
+        "test",
+        vec![
+            ("primary".into(), Box::new(Uncertain(primary_calls.clone()))),
+            (
+                "fallback".into(),
+                Box::new(MockModelProvider {
+                    calls: fallback_calls.clone(),
+                    fail_until_attempt: 0,
+                    response: "replayed",
+                    error: "",
+                }),
+            ),
+        ],
+        2,
+        1,
+    );
+
+    let messages = [
+        ChatMessage::user("older question"),
+        ChatMessage::assistant("older response"),
+        ChatMessage::user("current question"),
+    ];
+    let error = provider
+        .chat(
+            ChatRequest {
+                messages: &messages,
+                tools: None,
+                thinking: None,
+            },
+            "test",
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(reiclaw_api::model_provider::ProviderNoReplay::in_chain(
+        &error
+    ));
+    assert!(!is_context_window_exceeded(&error));
+    assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fallback_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn falls_back_after_retries_exhausted() {
     let primary_calls = Arc::new(AtomicUsize::new(0));
     let fallback_calls = Arc::new(AtomicUsize::new(0));

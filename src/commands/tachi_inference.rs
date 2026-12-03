@@ -1,11 +1,9 @@
 //! Owner-invoked discovery of the local Tachi inference broker.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 
 const HELLO: &[u8] = b"{\"v\":1,\"request\":{\"op\":\"hello\"}}\n";
 const MAX_HELLO_BYTES: usize = 8192;
@@ -33,13 +31,7 @@ struct Limits {
 pub(crate) async fn run(socket: Option<&Path>, json: bool) -> Result<()> {
     let path = match socket {
         Some(path) => path.to_owned(),
-        None => {
-            let home = std::env::var_os("TACHI_HOME")
-                .map(PathBuf::from)
-                .or_else(|| std::env::home_dir().map(|p| p.join(".tachi")))
-                .context("Set TACHI_HOME or pass --socket to locate the broker")?;
-            home.join("inference/v1.sock")
-        }
+        None => reiclaw_providers::tachi::default_socket()?,
     };
     ensure!(path.is_absolute(), "Tachi socket path must be absolute");
     let report = tokio::time::timeout(Duration::from_secs(3), probe(&path))
@@ -70,27 +62,7 @@ pub(crate) async fn run(socket: Option<&Path>, json: bool) -> Result<()> {
 }
 
 async fn probe(path: &Path) -> Result<Capabilities> {
-    let dir = path.parent().context("Socket needs a parent directory")?;
-    let parent = tokio::fs::symlink_metadata(dir).await?;
-    let node = tokio::fs::symlink_metadata(path).await?;
-    // Use the kernel's peer credentials for both UIDs without an unsafe getuid call.
-    let (local, _peer) = UnixStream::pair()?;
-    let uid = local.peer_cred()?.uid();
-    // The low six mode bits grant access to the group and other users.
-    let private_modes = (parent.mode() | node.mode()).trailing_zeros() >= 6;
-    ensure!(
-        parent.is_dir()
-            && node.file_type().is_socket()
-            && parent.uid() == uid
-            && node.uid() == uid
-            && private_modes,
-        "Tachi socket and its directory must be private and owned by the current user"
-    );
-    let mut socket = UnixStream::connect(path).await?;
-    ensure!(
-        socket.peer_cred()?.uid() == uid,
-        "Unexpected Tachi socket peer owner"
-    );
+    let mut socket = reiclaw_providers::tachi::connect_tachi_inference(path).await?;
     socket.write_all(HELLO).await?;
     let mut bytes = Vec::new();
     BufReader::new(socket)
