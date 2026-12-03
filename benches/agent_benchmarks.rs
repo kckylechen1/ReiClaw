@@ -1,6 +1,6 @@
 //! Performance benchmarks for ZeroClaw hot paths.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 
@@ -148,6 +148,37 @@ fn make_bench_memory(dir: &std::path::Path) -> Arc<dyn Memory> {
     Arc::from(memory::create_memory(&cfg, dir, None).unwrap())
 }
 
+const MEMORY_ENTRY_COUNT: usize = 100;
+
+struct MemoryFixture {
+    // Close the backend before removing its directory, including on Windows.
+    memory: Arc<dyn Memory>,
+    _directory: tempfile::TempDir,
+}
+
+fn seeded_memory(rt: &tokio::runtime::Runtime) -> MemoryFixture {
+    let directory = tempfile::TempDir::new().unwrap();
+    let memory = make_bench_memory(directory.path());
+    rt.block_on(async {
+        for i in 0..MEMORY_ENTRY_COUNT {
+            memory
+                .store(
+                    &format!("key_{i}"),
+                    &format!("Content entry number {i} about zeroclaw agent runtime"),
+                    MemoryCategory::Core,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(memory.count().await.unwrap(), MEMORY_ENTRY_COUNT);
+    });
+    MemoryFixture {
+        memory,
+        _directory: directory,
+    }
+}
+
 fn make_observer() -> Arc<dyn Observer> {
     Arc::from(NoopObserver {})
 }
@@ -158,63 +189,57 @@ fn make_observer() -> Arc<dyn Observer> {
 
 fn bench_memory_operations(c: &mut Criterion) {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let tmp = tempfile::TempDir::new().unwrap();
-    let mem = make_bench_memory(tmp.path());
 
-    // Seed with entries for recall benchmarks
-    rt.block_on(async {
-        for i in 0..100 {
-            mem.store(
-                &format!("key_{i}"),
-                &format!("Content entry number {i} about zeroclaw agent runtime"),
-                MemoryCategory::Core,
-                None,
-            )
-            .await
-            .unwrap();
-        }
+    c.bench_function("memory_insert_into_100", |b| {
+        // Each iteration inserts once into the same-sized store. Setup and fixture
+        // destruction stay outside the timer; PerIteration bounds open handles.
+        b.iter_batched_ref(
+            || seeded_memory(&rt),
+            |fixture| {
+                rt.block_on(async {
+                    fixture
+                        .memory
+                        .store(
+                            "bench_new_key",
+                            "Benchmark content for store operation",
+                            MemoryCategory::Daily,
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                });
+            },
+            BatchSize::PerIteration,
+        );
     });
 
-    c.bench_function("memory_store_single", |b| {
-        let counter = std::sync::atomic::AtomicUsize::new(1000);
-        b.iter(|| {
-            let idx = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            rt.block_on(async {
-                mem.store(
-                    &format!("bench_key_{idx}"),
-                    "Benchmark content for store operation",
-                    MemoryCategory::Daily,
-                    None,
-                )
-                .await
-                .unwrap();
-            });
-        });
-    });
-
-    c.bench_function("memory_recall_top10", |b| {
+    c.bench_function("memory_recall_top10_from_100", |b| {
+        let fixture = seeded_memory(&rt);
         b.iter(|| {
             rt.block_on(async {
-                mem.recall(black_box("zeroclaw agent"), 10, None, None, None)
+                fixture
+                    .memory
+                    .recall(black_box("zeroclaw agent"), 10, None, None, None)
                     .await
                     .unwrap()
             })
         });
     });
 
-    c.bench_function("memory_count", |b| {
-        b.iter(|| rt.block_on(async { mem.count().await.unwrap() }));
+    c.bench_function("memory_count_100", |b| {
+        let fixture = seeded_memory(&rt);
+        b.iter(|| rt.block_on(async { fixture.memory.count().await.unwrap() }));
     });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Benchmark: Full agent turn cycle
+// Benchmark: Agent construction plus one turn (not a warm, retained session)
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn bench_agent_turn(c: &mut Criterion) {
+fn bench_agent_construct_and_turn(c: &mut Criterion) {
     let rt = tokio::runtime::Runtime::new().unwrap();
 
-    c.bench_function("agent_turn_text_only", |b| {
+    c.bench_function("agent_construct_and_turn_text_only", |b| {
         b.iter(|| {
             rt.block_on(async {
                 let model_provider = Box::new(BenchModelProvider::text_only("benchmark response"));
@@ -232,7 +257,7 @@ fn bench_agent_turn(c: &mut Criterion) {
         });
     });
 
-    c.bench_function("agent_turn_with_tool_call", |b| {
+    c.bench_function("agent_construct_and_turn_with_tool_call", |b| {
         b.iter(|| {
             rt.block_on(async {
                 let model_provider = Box::new(BenchModelProvider::with_tool_then_text());
@@ -251,5 +276,9 @@ fn bench_agent_turn(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_memory_operations, bench_agent_turn);
+criterion_group!(
+    benches,
+    bench_memory_operations,
+    bench_agent_construct_and_turn
+);
 criterion_main!(benches);
