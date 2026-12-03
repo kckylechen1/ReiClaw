@@ -152,6 +152,44 @@ fn build_cached_proxy_client(
     client
 }
 
+/// One reusable client for a caller whose builder recipe (headers, CA, timeouts)
+/// is fixed for the caller's lifetime, so it cannot share the keyed global cache.
+/// The client is rebuilt after a runtime proxy reload.
+#[derive(Default)]
+pub struct RuntimeProxyClientSlot {
+    cached: std::sync::Mutex<Option<(u64, reqwest::Client)>>,
+}
+
+impl RuntimeProxyClientSlot {
+    /// Return the cached client, or build one with `build`, which must apply the
+    /// runtime proxy itself. Concurrent first callers build once. A failed build
+    /// is not cached.
+    pub fn get_or_build(
+        &self,
+        build: impl FnOnce() -> Result<reqwest::Client, reqwest::Error>,
+    ) -> Result<reqwest::Client, reqwest::Error> {
+        let mut cached = self
+            .cached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Read the generation before building: a reload during the build leaves the
+        // entry tagged stale, so the next call rebuilds instead of keeping old proxy
+        // settings under a current tag.
+        let generation = runtime_proxy_state()
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .generation;
+        if let Some((cached_generation, client)) = cached.as_ref()
+            && *cached_generation == generation
+        {
+            return Ok(client.clone());
+        }
+        let client = build()?;
+        *cached = Some((generation, client.clone()));
+        Ok(client)
+    }
+}
+
 pub fn set_runtime_proxy_config(config: ProxyConfig) {
     let mut state = runtime_proxy_state()
         .write()
