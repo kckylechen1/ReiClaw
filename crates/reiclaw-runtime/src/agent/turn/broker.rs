@@ -200,6 +200,12 @@ mod tests {
 
     #[tokio::test]
     async fn later_turn_settles_only_its_prior_receipt_without_replaying_or_charging_this_turn() {
+        for final_state in ["completed", "protocol_error"] {
+            check_later_settlement(final_state).await;
+        }
+    }
+
+    async fn check_later_settlement(final_state: &str) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let store = SqliteSessionBackend::new(dir.path()).unwrap();
@@ -226,7 +232,16 @@ mod tests {
         let peer = tokio::net::UnixListener::bind(&socket).unwrap();
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
         let reply = async {
-            for delivery in ["pending", "written"] {
+            let attempt = Uuid::new_v4().to_string();
+            let states = if final_state == "completed" {
+                [
+                    ("completed", Some("pending")),
+                    ("completed", Some("written")),
+                ]
+            } else {
+                [("running", None), (final_state, None)]
+            };
+            for (state, delivery) in states {
                 let (connection, _) = peer.accept().await.unwrap();
                 let mut connection = BufReader::new(connection);
                 let mut line = String::new();
@@ -237,7 +252,7 @@ mod tests {
                 assert_eq!(request["id"], id);
                 assert_eq!(request["binding"], binding);
                 assert_eq!(request["scope"]["turn"], original);
-                let receipt = json!({"v":1,"id":id,"binding":binding,"alias":"openai.default","recipient":"api.openai.com","state":"completed","model":"fixture","served_model":"fixture","delivery":delivery,"attempt":Uuid::new_v4().to_string(),"usage":{"input_tokens":3,"output_tokens":2,"cost_micros":125_000}});
+                let receipt = json!({"v":1,"id":id,"binding":binding,"alias":"openai.default","recipient":"api.openai.com","state":state,"model":"fixture","served_model":"fixture","delivery":delivery, "attempt":attempt,"usage":{"input_tokens":3,"output_tokens":2,"cost_micros":125_000}});
                 connection
                     .get_mut()
                     .write_all(format!("{receipt}\n").as_bytes())

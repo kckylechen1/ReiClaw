@@ -50,6 +50,7 @@ pub fn is_final_receipt(receipt: &Value) -> bool {
                     | "truncated"
                     | "incomplete"
                     | "provider_failure"
+                    | "protocol_error"
                     | "outcome_unknown"
                     | "client_not_sent"
                     | "cancelled"

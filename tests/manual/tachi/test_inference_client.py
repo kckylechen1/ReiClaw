@@ -100,6 +100,11 @@ class Broker:
             return [receipt]
 
         self.upstream_sends += 1
+        if self.mode == "protocol-error":
+            receipt.update(attempt=str(uuid.uuid4()), served_model=MODEL, state="protocol_error",
+                           provider_state="completed",
+                           usage={"input_tokens": 9, "output_tokens": 2, "cost_micros": 11})
+            return [receipt]
         if self.mode == "rate-limited":
             receipt.update(attempt=str(uuid.uuid4()), state="outcome_unknown",
                            detail="rate_limited", retry_after_secs=6)
@@ -258,6 +263,9 @@ async def scenario(binary, root, mode, *, gateway=False):
     async with server, await asyncio.start_server(direct_probe, "127.0.0.1", 0) as canary:
         proxy = f"http://127.0.0.1:{canary.sockets[0].getsockname()[1]}"
         write_pilot_config(root, workspace)
+        if mode == "protocol-error":
+            with (root / "config.toml").open("a") as config:
+                config.write("\n[cost]\nenabled = true\n")
         prefix = [str(binary), "--config-dir", str(root)]
         if sys.platform == "darwin":
             policy = ('(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
@@ -277,6 +285,14 @@ async def scenario(binary, root, mode, *, gateway=False):
     report = (stdout + stderr).decode(errors="replace")[-3000:]
     if mode == "locked":
         require(status != 0 and "credential_denied" in report, f"{mode}: {report}")
+    elif mode == "protocol-error":
+        require(status != 0 and "protocol_error" in report, f"{mode}: {report}")
+        ledger, = root.rglob("costs.jsonl")
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+        invocation, = broker.bindings
+        settled = [row["usage"] for row in rows if row.get("id") == f"tachi:{invocation}"]
+        require(len(settled) == 1 and settled[0]["total_tokens"] == 11
+                and settled[0]["cost_usd"] == 11 / 1_000_000, "lost or duplicate charged error")
     elif mode == "rate-limited":
         require(status != 0 and "outcome_unknown" in report, f"{mode}: {report}")
     elif mode == "unknown":
@@ -312,7 +328,7 @@ async def main():
     binary = parser.parse_args().rei.resolve(strict=True)
     # A short temporary path fits macOS sockaddr_un.sun_path.
     with tempfile.TemporaryDirectory(prefix="rei-broker-", dir="/tmp") as directory:
-        for mode in ("text", "tool", "locked", "interrupted", "lost-output", "unknown", "rate-limited"):
+        for mode in ("text", "tool", "locked", "interrupted", "lost-output", "unknown", "rate-limited", "protocol-error"):
             root = Path(directory) / mode
             root.mkdir(mode=0o700)
             await scenario(binary, root, mode)
