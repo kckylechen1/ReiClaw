@@ -218,3 +218,127 @@ async fn records_credential_denial_without_releasing_tool_output() {
     );
     assert_eq!(recorded.unwrap()["state"], "credential_denied");
 }
+
+#[tokio::test]
+async fn expired_during_reservation_settles_original_binding_without_a_send() {
+    use futures_util::FutureExt;
+    let (_dir, path, listener) = broker();
+    let (conversation, turn) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut settled = None;
+    let client = invoke(
+        &path,
+        conversation,
+        turn,
+        "fixture",
+        call(),
+        |binding, receipt| {
+            if let Some(frame) = receipt {
+                assert_eq!(frame["binding"], binding.binding.to_string());
+                settled = Some(frame.clone());
+            } else {
+                // Advance the deadline inside the synchronous persistence hook.
+                // Tokio advances the clock before yielding to other tasks.
+                tokio::time::pause();
+                let _ = tokio::time::advance(Duration::from_secs(10)).now_or_never();
+            }
+            Ok(())
+        },
+    );
+    let (reply, admission) = tokio::join!(client, admit(&listener, conversation, turn));
+    assert!(reply.err().unwrap().to_string().contains("before invoke"));
+    let settled = settled.unwrap();
+    assert_eq!(settled["id"], admission["id"]);
+    assert_eq!(settled["state"], "client_not_sent");
+    assert_eq!(settled.get("attempt"), Some(&Value::Null));
+    assert!(
+        timeout(Duration::from_millis(20), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn saturated_invoke_closes_only_its_binding_and_records_the_zero_attempt_receipt() {
+    let (_dir, path, listener) = broker();
+    let (conversation, turn) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut settled = None;
+    let server = async {
+        let mut admission = admit(&listener, conversation, turn).await;
+        let (mut socket, invocation) = request(&listener, "invoke").await;
+        write(&mut socket, json!({"v":1,"error":"saturated"})).await;
+        let (mut socket, cancel) = request(&listener, "cancel").await;
+        for field in ["id", "binding", "scope"] {
+            assert_eq!(cancel[field], invocation[field]);
+        }
+        admission["state"] = json!("cancelled");
+        write(&mut socket, admission).await;
+    };
+    let (reply, ()) = tokio::join!(
+        invoke(&path, conversation, turn, "fixture", call(), |_, r| {
+            settled = r.cloned();
+            Ok(())
+        }),
+        server
+    );
+    assert_eq!(
+        reply
+            .err()
+            .unwrap()
+            .downcast_ref::<TachiRefusal>()
+            .unwrap()
+            .0,
+        "saturated"
+    );
+    let frame = settled.unwrap();
+    assert_eq!(frame["state"], "cancelled");
+    assert_eq!(frame.get("attempt"), Some(&Value::Null));
+}
+
+#[tokio::test]
+async fn upstream_outcome_errors_distinguish_auth_throttle_and_unavailability_without_reinvoking() {
+    for (code, wait, expected) in [
+        ("upstream_auth", None, "upstream authentication refused"),
+        (
+            "rate_limited",
+            Some(12),
+            "upstream rate limited, Retry-After 12s",
+        ),
+        ("upstream_unavailable", None, "upstream service unavailable"),
+        ("private_error_message", None, ""),
+    ] {
+        let (_dir, path, listener) = broker();
+        let (conversation, turn) = (Uuid::new_v4(), Uuid::new_v4());
+        let server = async {
+            let mut terminal = admit(&listener, conversation, turn).await;
+            let (mut socket, _) = request(&listener, "invoke").await;
+            terminal["state"] = json!("outcome_unknown");
+            terminal["attempt"] = json!(Uuid::new_v4().to_string());
+            terminal["usage"] = Value::Null;
+            terminal["detail"] = json!(code);
+            terminal["retry_after_secs"] = json!(wait);
+            write(&mut socket, terminal).await;
+        };
+        let mut settled = None;
+        let (reply, ()) = tokio::join!(
+            invoke(&path, conversation, turn, "fixture", call(), |_, r| {
+                settled = r.cloned();
+                Ok(())
+            }),
+            server
+        );
+        let e = reply.err().unwrap();
+        let message = e.downcast_ref::<TachiRefusal>().unwrap().to_string();
+        assert!(message.contains("outcome_unknown"));
+        if expected.is_empty() {
+            assert!(!message.contains(code));
+        } else {
+            assert!(message.contains(expected), "{message}");
+        }
+        assert!(!settled.unwrap()["attempt"].is_null());
+        assert!(
+            timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}

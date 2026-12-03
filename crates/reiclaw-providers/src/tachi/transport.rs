@@ -48,6 +48,25 @@ pub async fn connect_private(path: &Path) -> Result<UnixStream> {
 #[error("Tachi inference refused: {0}")]
 pub(super) struct TachiRefusal(String);
 
+impl TachiRefusal {
+    fn terminal(frame: &Value) -> Self {
+        let mut message = reason(&frame["state"]).to_owned();
+        let detail = match frame["detail"].as_str() {
+            Some("upstream_auth") => "upstream authentication refused",
+            Some("rate_limited") => "upstream rate limited",
+            Some("upstream_unavailable") => "upstream service unavailable",
+            Some("upstream_rejected") => "upstream request rejected",
+            _ => return Self(message),
+        };
+        message.push_str(&format!(" ({detail}"));
+        if let Some(seconds) = frame["retry_after_secs"].as_u64() {
+            message.push_str(&format!(", Retry-After {seconds}s"));
+        }
+        message.push(')');
+        Self(message)
+    }
+}
+
 pub(super) struct Binding {
     pub id: String,
     pub binding: Uuid,
@@ -83,13 +102,18 @@ pub(super) struct Reply {
     pub receipt: Value,
 }
 
-async fn open_request(path: &Path, request: Value) -> Result<BufReader<UnixStream>> {
+fn encode_request(request: Value) -> Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec(&json!({"v":1,"request":request}))?;
     bytes.push(b'\n');
     ensure!(
         bytes.len() <= REQUEST_BYTES,
         "Tachi inference request exceeds the frame limit"
     );
+    Ok(bytes)
+}
+
+async fn open_request(path: &Path, request: Value) -> Result<BufReader<UnixStream>> {
+    let bytes = encode_request(request)?;
     let mut socket = connect_private(path).await?;
     socket.write_all(&bytes).await?;
     Ok(BufReader::new(socket))
@@ -125,6 +149,10 @@ async fn read_frame(reader: &mut BufReader<UnixStream>, cap: usize) -> Result<Va
     }
     let value: Value = serde_json::from_slice(&bytes).context("Invalid Tachi response frame")?;
     if let Some(error) = value.get("error") {
+        ensure!(
+            value["v"] == 1 && value.as_object().is_some_and(|fields| fields.len() == 2),
+            "Invalid Tachi error envelope"
+        );
         return Err(TachiRefusal(reason(error).to_owned()).into());
     }
     Ok(value)
@@ -145,6 +173,33 @@ pub(super) async fn receipt(path: &Path, binding: &Binding) -> Result<Value> {
     Ok(frame)
 }
 
+// While connecting, the caller may drop the entire turn. The reserved cost
+// is known to be zero until ownership passes to the socket writer.
+struct Unsent<'a, F: FnMut(&Binding, Option<&Value>) -> Result<()>> {
+    binding: &'a Binding,
+    record: &'a mut F,
+    admission: Option<Value>,
+}
+
+impl<F: FnMut(&Binding, Option<&Value>) -> Result<()>> Unsent<'_, F> {
+    fn settle(&mut self) -> Result<()> {
+        if let Some(mut local) = self.admission.take() {
+            local["state"] = json!("client_not_sent");
+            local["detail"] = json!("local_pre_send");
+            (self.record)(self.binding, Some(&local))?;
+        }
+        Ok(())
+    }
+}
+
+impl<F: FnMut(&Binding, Option<&Value>) -> Result<()>> Drop for Unsent<'_, F> {
+    fn drop(&mut self) {
+        // A dropped call cannot report a storage failure. Keep the recorded
+        // admission available for reconciliation if settlement fails.
+        let _ = self.settle();
+    }
+}
+
 fn uuid_field(frame: &Value, field: &str) -> Result<Uuid> {
     Uuid::parse_str(frame[field].as_str().context("Missing Tachi UUID")?)
         .context("Invalid Tachi UUID")
@@ -163,7 +218,7 @@ pub(super) async fn invoke(
         .filter(|d| (1..=60_000).contains(d))
         .context("Invalid Tachi inference deadline")?;
     let deadline = Instant::now() + Duration::from_millis(deadline_ms);
-    let binding = timeout_at(deadline, async {
+    let (binding, admission) = timeout_at(deadline, async {
         let hello = control(path, json!({"op":"hello"})).await?;
         ensure!(
             hello["v"] == 1 && hello["wire"] == "responses" && hello["alias"] == ALIAS,
@@ -203,26 +258,55 @@ pub(super) async fn invoke(
         ensure!(
             admitted["state"] == "admitted"
                 && admitted["model"] == expected_model
-                && admitted["attempt"].is_null(),
+                && admitted.get("attempt").is_some_and(Value::is_null),
             "Tachi did not admit the requested model"
         );
-        Ok::<_, anyhow::Error>(binding)
+        Ok::<_, anyhow::Error>((binding, admitted))
     })
     .await
     .context("Tachi admission timed out")??;
     record(&binding, None)?;
-    ensure!(
-        Instant::now() < deadline,
-        "Tachi inference deadline elapsed before invoke"
-    );
-
     let mut request = binding.request("invoke");
     request["call"] = call;
+    let (mut socket, encoded) = {
+        let mut unsent = Unsent {
+            binding: &binding,
+            record: &mut record,
+            admission: Some(admission),
+        };
+        let prepared = timeout_at(deadline, async {
+            ensure!(
+                Instant::now() < deadline,
+                "Tachi inference deadline elapsed before invoke"
+            );
+            let encoded = encode_request(request)?;
+            let socket = connect_private(path).await?;
+            ensure!(
+                Instant::now() < deadline,
+                "Tachi inference deadline elapsed before invoke"
+            );
+            Ok::<_, anyhow::Error>((socket, encoded))
+        })
+        .await
+        .context("Tachi inference deadline elapsed before invoke")
+        .and_then(|r| r);
+        match prepared {
+            Ok(pair) => {
+                unsent.admission.take();
+                pair
+            }
+            Err(error) => {
+                unsent.settle()?;
+                return Err(error);
+            }
+        }
+    };
     let mut output = None;
     // Losing this future drops the invocation socket. Never detach a task that
     // could continue a paid call after the calling turn has been cancelled.
     let result = timeout_at(deadline, async {
-        let mut reader = open_request(path, request).await?;
+        socket.write_all(&encoded).await?;
+        let mut reader = BufReader::new(socket);
         loop {
             let mut frame = read_frame(&mut reader, OUTPUT_BYTES).await?;
             if frame.get("output").is_some() {
@@ -243,6 +327,20 @@ pub(super) async fn invoke(
     .await;
     let terminal = match result {
         Ok(Ok(frame)) => frame,
+        Ok(Err(error))
+            if error
+                .downcast_ref::<TachiRefusal>()
+                .is_some_and(|refusal| refusal.0 == "saturated") =>
+        {
+            // The broker rejected the invoke before acquiring a slot. Close
+            // the admitted binding and save its authoritative attempt state.
+            let terminal = control(path, binding.request("cancel"))
+                .await
+                .context("Tachi inference saturated; cancellation receipt unavailable")?;
+            binding.check_receipt(&terminal)?;
+            record(&binding, Some(&terminal))?;
+            return Err(error);
+        }
         Ok(Err(error)) if error.downcast_ref::<std::io::Error>().is_none() => return Err(error),
         // The request may already have been sent. Query once with exactly the
         // admitted binding. Tachi never replays output over the receipt socket.
@@ -252,7 +350,7 @@ pub(super) async fn invoke(
     };
     record(&binding, Some(&terminal))?;
     if terminal["state"] != "completed" {
-        return Err(TachiRefusal(reason(&terminal["state"]).to_owned()).into());
+        return Err(TachiRefusal::terminal(&terminal).into());
     }
     ensure!(
         terminal["provider_state"] == "completed"

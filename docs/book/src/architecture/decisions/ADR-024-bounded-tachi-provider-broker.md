@@ -41,8 +41,10 @@ model_provider = "openai.pilot"
 
 The broker must advertise `uncapped_calls` on its owner-local socket. Tachi
 keeps the provider credential. Foreground text and native function results
-are delivered after the terminal receipt. An interrupted turn queries its
-original receipt once. If the output was lost, the turn reports the loss.
+are delivered after the terminal receipt. After a connection loss, the client
+queries the original receipt once and reports any lost output. A later turn
+in the same session can settle outstanding receipts while their bindings are
+still valid. Looking up a receipt never invokes the model or runs a tool.
 The pilot records invocation correlations in the session database and actual
 charges in the existing cost ledger. To roll back, select the previous named
 provider for subsequent turns. The installed default remains a deployment
@@ -138,7 +140,7 @@ Current `ChatResponse` and `StreamEvent` shapes do not carry all of this route/a
 
 Public session/UI receipts contain real provider/model, request ID, usage, and outcome. Vault names, key suffixes, token hashes, and other credential identifiers remain in protected audit.
 
-Unknown usage or cost remains unknown; it is never serialized as a known zero. Strict-budget callers must reject unknown price evidence or apply an explicit conservative policy.
+The pilot tracks unresolved charges separately. A receipt can establish a zero charge when it proves the upstream request never started.
 
 Tachi is authoritative for upstream-attempt usage and cost. ZeroClaw retains body-level budgets and the owner-facing accounting projection. The owner retired the per-call monetary limit on 2026-12-03. Configured daily and monthly budgets use accrued charges. The invocation deadline applies across all attempts. Usage settles idempotently by invocation/attempt identity: duplicate or retransmitted receipts never double-charge, and later authoritative usage reconciles provisional or unknown usage instead of appending another charge. Cancelled, failed, and fallback attempts follow the same accounting contract.
 

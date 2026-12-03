@@ -125,12 +125,6 @@ impl CostTracker {
             });
         }
 
-        if storage.unsettled_month > 0 {
-            return Ok(BudgetCheck::Unsettled {
-                block: config.enforcement.mode == "block",
-            });
-        }
-
         // Check warning thresholds
         let warn_threshold = f64::from(config.warn_at_percent.min(100)) / 100.0;
         let daily_warn_threshold = config.daily_limit_usd * warn_threshold;
@@ -640,7 +634,6 @@ struct CostStorage {
     /// Whether the cached day/month aggregates reflect the current ledger.
     aggregates_current: bool,
     cached_size: u64,
-    unsettled_month: usize,
 }
 
 impl CostStorage {
@@ -660,7 +653,6 @@ impl CostStorage {
             cached_month: u32::from(now.month().unsigned_abs()),
             aggregates_current: false,
             cached_size: 0,
-            unsettled_month: 0,
         })
     }
 
@@ -746,7 +738,6 @@ impl CostStorage {
     fn rebuild_aggregates(&mut self, day: jiff::civil::Date, year: i32, month: u32) -> Result<()> {
         let mut daily_cost = 0.0;
         let mut monthly_cost = 0.0;
-        let mut unsettled_month = 0;
 
         self.for_each_record(|record| {
             let timestamp = jiff::tz::Offset::UTC.to_datetime(record.usage.timestamp);
@@ -759,11 +750,9 @@ impl CostStorage {
                 && u32::from(timestamp.month().unsigned_abs()) == month
             {
                 monthly_cost += record.usage.cost_usd;
-                unsettled_month += usize::from(broker::is_unsettled(&record));
             }
         })?;
 
-        self.unsettled_month = unsettled_month;
         self.daily_cost_usd = daily_cost;
         self.monthly_cost_usd = monthly_cost;
         self.cached_day = day;

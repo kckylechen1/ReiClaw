@@ -2,8 +2,10 @@
 """Exercise the foreground CLI against a temporary Unix-socket Tachi v1 peer."""
 import argparse
 import asyncio
+import hashlib
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 import sys
@@ -98,6 +100,10 @@ class Broker:
             return [receipt]
 
         self.upstream_sends += 1
+        if self.mode == "rate-limited":
+            receipt.update(attempt=str(uuid.uuid4()), state="outcome_unknown",
+                           detail="rate_limited", retry_after_secs=6)
+            return [receipt]
         history = call["input"]
         require(any(item.get("role") == "user" for item in history), "no user message")
         if self.mode == "tool" and self.upstream_sends == 1:
@@ -140,6 +146,8 @@ class Broker:
                 continue
             expected = {k: terminal[k] for k in ("attempt", "state", "model", "served_model",
                                                 "delivery", "provider_state", "usage")}
+            expected.update({k: terminal[k] for k in ("detail", "retry_after_secs")
+                             if terminal[k] is not None})
             # Exact equality also rejects prompt text, file contents, tool names/arguments
             # or other payloads accidentally persisted in this accounting projection.
             require(json.loads(row["receipt"]) == expected, "incorrect or overbroad terminal receipt")
@@ -181,7 +189,55 @@ path = {json.dumps(str(workspace))}
 ''')
 
 
-async def scenario(binary, root, mode):
+async def run_cli(prefix, args, workspace, env):
+    proc = await asyncio.create_subprocess_exec(*prefix, *args, cwd=workspace, env=env,
+                                              stdin=asyncio.subprocess.DEVNULL,
+                                              stdout=asyncio.subprocess.PIPE,
+                                              stderr=asyncio.subprocess.PIPE)
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), 40)
+        return proc.returncode, stdout, stderr
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+
+async def gateway_tool_turn(root, workspace, prefix, env, broker):
+    # Exercise the shipping CLI websocket client and authenticated /ws/chat handler.
+    token = uuid.uuid4().hex
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    with (root / "config.toml").open("a") as config:
+        config.write(f'\n[gateway]\nrequire_pairing = true\npaired_tokens = ["{token_hash}"]\n')
+    gateway = await asyncio.create_subprocess_exec(
+        *prefix, "gateway", "start", "--host", "127.0.0.1", "-p", "0", cwd=workspace,
+        env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT)
+    try:
+        async def ready():
+            while line := await gateway.stdout.readline():
+                address = re.search(rb"Gateway listening on http://(127\.0\.0\.1:\d+)", line)
+                if address:
+                    return "ws://" + address[1].decode()
+            raise AssertionError(f"gateway exited before listening: {await gateway.wait()}")
+        url = await asyncio.wait_for(ready(), 15)
+        chat = ["chat", "-a", "default", "-s", "pilot-ws", "--gateway", url,
+                "-m", "Read marker.txt using file_read."]
+        status, _, stderr = await run_cli(prefix, chat, workspace, {**env, "REI_GATEWAY_TOKEN": "invalid"})
+        require(status != 0 and b"401" in stderr and not broker.requests,
+                f"unauthenticated client was not refused before inference: {stderr[-600:]!r}")
+        return await run_cli(prefix, chat, workspace, {**env, "REI_GATEWAY_TOKEN": token})
+    finally:
+        if gateway.returncode is None:
+            gateway.terminate()
+            try:
+                await asyncio.wait_for(gateway.wait(), 3)
+            except asyncio.TimeoutError:
+                gateway.kill()
+                await gateway.wait()
+
+
+async def scenario(binary, root, mode, *, gateway=False):
     workspace = root / "workspace"
     workspace.mkdir()
     marker = str(uuid.uuid4())
@@ -202,35 +258,33 @@ async def scenario(binary, root, mode):
     async with server, await asyncio.start_server(direct_probe, "127.0.0.1", 0) as canary:
         proxy = f"http://127.0.0.1:{canary.sockets[0].getsockname()[1]}"
         write_pilot_config(root, workspace)
-        args = [str(binary), "--config-dir", str(root), "agent", "-a", "default", "-m",
-                "Read marker.txt using file_read." if mode == "tool" else "Reply to this fixture."]
+        prefix = [str(binary), "--config-dir", str(root)]
         if sys.platform == "darwin":
             policy = ('(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
                       '(allow network-outbound (remote ip "localhost:*"))')
-            args = ["/usr/bin/sandbox-exec", "-p", policy, *args]
+            prefix = ["/usr/bin/sandbox-exec", "-p", policy, *prefix]
         env = {"HOME": str(root), "PATH": os.defpath, "TACHI_HOME": str(tachi_home),
                "XDG_CONFIG_HOME": str(root / "xdg"), "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy,
                "ALL_PROXY": proxy, "ZEROCLAW_DATA_DIR": str(root / "data")}
-        proc = await asyncio.create_subprocess_exec(*args, cwd=workspace, env=env,
-                                                   stdout=asyncio.subprocess.PIPE,
-                                                   stderr=asyncio.subprocess.PIPE)
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), 40)
-        finally:
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
+        if gateway:
+            status, stdout, stderr = await gateway_tool_turn(root, workspace, prefix, env, broker)
+        else:
+            prompt = "Read marker.txt using file_read." if mode == "tool" else "Reply to this fixture."
+            status, stdout, stderr = await run_cli(prefix, ["agent", "-a", "default", "-m", prompt],
+                                                   workspace, env)
     require(not broker.errors, f"{mode} socket errors: {broker.errors}")
     require(not direct_connections, f"{mode} attempted direct HTTP")
     report = (stdout + stderr).decode(errors="replace")[-3000:]
     if mode == "locked":
-        require(proc.returncode != 0 and "credential_denied" in report, f"{mode}: {report}")
+        require(status != 0 and "credential_denied" in report, f"{mode}: {report}")
+    elif mode == "rate-limited":
+        require(status != 0 and "outcome_unknown" in report, f"{mode}: {report}")
     elif mode == "unknown":
-        require(proc.returncode != 0 and "unavailable" in report.lower(), f"{mode}: {report}")
+        require(status != 0 and "unavailable" in report.lower(), f"{mode}: {report}")
     elif mode == "lost-output":
-        require(proc.returncode != 0 and "output" in report.lower(), f"{mode}: {report}")
+        require(status != 0 and "output" in report.lower(), f"{mode}: {report}")
     else:
-        require(proc.returncode == 0 and f"fixture-{mode}-ok" in stdout.decode().splitlines(),
+        require(status == 0 and stdout.decode().splitlines().count(f"fixture-{mode}-ok") == 1,
                 f"{mode}: {report}")
     rounds = 2 if mode == "tool" else 1
     expected = ["hello", "admit", "invoke"] * rounds
@@ -243,7 +297,13 @@ async def scenario(binary, root, mode):
         scopes = [entry[0] for entry in broker.bindings.values()]
         require(scopes[0] == scopes[1], "tool round escaped its foreground turn")
     broker.check_session_receipts()
-    print(f"PASS {mode}: {' '.join(broker.requests)}; {broker.upstream_sends} simulated sends")
+    if gateway:
+        require(stdout.decode().splitlines().count("→ file_read") == 1,
+                "gateway did not report exactly one file_read call")
+        require({row["session_key"] for row in session_calls(root).values()} == {"gw_pilot-ws"},
+                "receipt was not bound to the authenticated gateway session")
+    label = "gateway-" + mode if gateway else mode
+    print(f"PASS {label}: {' '.join(broker.requests)}; {broker.upstream_sends} simulated sends")
 
 
 async def main():
@@ -252,10 +312,13 @@ async def main():
     binary = parser.parse_args().rei.resolve(strict=True)
     # A short temporary path fits macOS sockaddr_un.sun_path.
     with tempfile.TemporaryDirectory(prefix="rei-broker-", dir="/tmp") as directory:
-        for mode in ("text", "tool", "locked", "interrupted", "lost-output", "unknown"):
+        for mode in ("text", "tool", "locked", "interrupted", "lost-output", "unknown", "rate-limited"):
             root = Path(directory) / mode
             root.mkdir(mode=0o700)
             await scenario(binary, root, mode)
+        root = Path(directory) / "gateway"
+        root.mkdir(mode=0o700)
+        await scenario(binary, root, "tool", gateway=True)
 
 
 if __name__ == "__main__":

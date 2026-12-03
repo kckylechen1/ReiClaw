@@ -24,6 +24,23 @@ pub fn default_socket() -> Result<PathBuf> {
     Ok(home.join("inference/v1.sock"))
 }
 
+/// Recover only the receipt on the original binding, never the output or a new invocation.
+pub async fn lookup_receipt(
+    socket: &std::path::Path,
+    conversation: uuid::Uuid,
+    turn: uuid::Uuid,
+    id: String,
+    binding: uuid::Uuid,
+) -> Result<Value> {
+    let binding = transport::Binding {
+        conversation,
+        turn,
+        id,
+        binding,
+    };
+    transport::receipt(socket, &binding).await
+}
+
 pub struct TachiProvider {
     max_output_tokens: u32,
     deadline_ms: u64,

@@ -39,3 +39,24 @@ pub fn current() -> Result<Context> {
         .ok()
         .context("Tachi inference requires a default-agent foreground chat turn")
 }
+
+/// A receipt read can race an in-flight invoke, including its final output write.
+pub fn is_final_receipt(receipt: &Value) -> bool {
+    receipt["delivery"] != "pending"
+        && matches!(
+            receipt["state"].as_str(),
+            Some(
+                "completed"
+                    | "truncated"
+                    | "incomplete"
+                    | "provider_failure"
+                    | "outcome_unknown"
+                    | "client_not_sent"
+                    | "cancelled"
+                    | "credential_denied"
+                    | "admission_paused"
+                    | "deadline"
+                    | "consumer_lost"
+            )
+        )
+}

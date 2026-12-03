@@ -95,10 +95,6 @@ impl CostTracker {
                 day <= config.daily_limit_usd && month <= config.monthly_limit_usd,
                 "Tachi inference would exceed the existing cost tracking limits"
             );
-            anyhow::ensure!(
-                config.enforcement.mode != "block" || storage.unsettled_month == 0,
-                "A current-period Tachi invocation still has unknown cost"
-            );
         }
         let row = LedgerRow::Pending {
             broker_pending: Admission {
@@ -118,14 +114,40 @@ impl CostTracker {
     /// Settle actual input tokens, output tokens and micro-USD. An absent
     /// authoritative cost leaves the admission unresolved and correctable.
     pub fn settle_broker_call(&self, id: &str, actual: Option<(u64, u64, u64)>) -> Result<bool> {
+        self.settle_recorded_call(id, actual, true)
+    }
+
+    /// Historical calls may predate cost tracking. Reconcile only a recorded
+    /// admission, preserving the attribution and period of the original call.
+    pub fn settle_prior_broker_call(
+        &self,
+        id: &str,
+        actual: Option<(u64, u64, u64)>,
+    ) -> Result<()> {
+        self.settle_recorded_call(id, actual, false).map(|_| ())
+    }
+
+    fn settle_recorded_call(
+        &self,
+        id: &str,
+        actual: Option<(u64, u64, u64)>,
+        require_admission: bool,
+    ) -> Result<bool> {
         let Some((input, output, micros)) = actual else {
             return Ok(false);
         };
         let mut storage = self.lock_storage();
+        if !require_admission && !storage.path.try_exists()? {
+            return Ok(false);
+        }
         let mut file = storage.writer()?;
-        let mut record = storage
-            .find_broker_record(&format!("tachi:{id}"))?
-            .context("No cost admission for the Tachi invocation")?;
+        let Some(mut record) = storage.find_broker_record(&format!("tachi:{id}"))? else {
+            anyhow::ensure!(
+                !require_admission,
+                "No cost admission for the Tachi invocation"
+            );
+            return Ok(false);
+        };
         let usd = micros as f64 / 1_000_000.0;
         if record.usage.pricing_available {
             anyhow::ensure!(
@@ -207,8 +229,6 @@ mod tests {
     fn broker_pending_cost_survives_restart_and_reconciles_once() {
         let dir = TempDir::new().unwrap();
         let mut cfg = CostConfig::default();
-        cfg.enabled = true;
-        cfg.enforcement.mode = "block".into();
         let first = CostTracker::new(cfg.clone(), dir.path()).unwrap();
         fs::write(
             resolve_storage_path(dir.path()).unwrap(),
@@ -224,12 +244,12 @@ mod tests {
         assert_eq!(tracker.get_summary().unwrap().unsettled_broker_calls, 1);
         assert!(matches!(
             tracker.check_budget(0.0).unwrap(),
-            BudgetCheck::Unsettled { block: true }
+            BudgetCheck::Allowed
         ));
         assert!(
-            tracker
-                .reserve_broker_call("another", "enrolled", None, None)
-                .is_err()
+            fs::read(resolve_storage_path(dir.path()).unwrap())
+                .unwrap()
+                .starts_with(b"truncated ledger tail\n{")
         );
 
         let peer = CostTracker::new(cfg.clone(), dir.path()).unwrap();
@@ -245,6 +265,22 @@ mod tests {
             });
             assert_ne!(a.join().unwrap(), b.join().unwrap());
         });
+        tracker
+            .settle_prior_broker_call("fixture", Some((12, 5, 250_000)))
+            .unwrap();
+        assert!(
+            tracker
+                .settle_prior_broker_call("fixture", Some((12, 7, 250_000)))
+                .is_err()
+        );
+        tracker
+            .settle_prior_broker_call("untracked", Some((9, 4, 100)))
+            .unwrap();
+        assert!(
+            tracker
+                .settle_broker_call("untracked", Some((9, 4, 100)))
+                .is_err()
+        );
         let report = tracker.get_summary_in_bounds(None, None).unwrap();
         assert_eq!(report.request_count, 1);
         assert_eq!(report.rejected_records, 1);
@@ -266,9 +302,16 @@ mod tests {
     }
 
     #[test]
-    fn broker_uncertain_cost_is_reported_without_blocking_warn_policy() {
+    fn unresolved_call_keeps_existing_accrued_cost_policy() {
         let dir = TempDir::new().unwrap();
-        let tracker = CostTracker::new(CostConfig::default(), dir.path()).unwrap();
+        let mut config = CostConfig {
+            enforcement: reiclaw_config::schema::CostEnforcementConfig {
+                mode: "block".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let tracker = CostTracker::new(config.clone(), dir.path()).unwrap();
         tracker
             .reserve_broker_call("a", "enrolled", None, None)
             .unwrap();
@@ -277,9 +320,25 @@ mod tests {
             .unwrap();
         assert!(matches!(
             tracker.check_budget(0.0).unwrap(),
-            BudgetCheck::Unsettled { block: false }
+            BudgetCheck::Allowed
         ));
-        tracker.settle_broker_call("b", Some((0, 0, 0))).unwrap();
+        tracker
+            .settle_broker_call("b", Some((10, 2, 250_000)))
+            .unwrap();
+        config.daily_limit_usd = 0.2;
+        tracker.update_config(config);
+        assert!(matches!(
+            tracker.check_budget(0.0).unwrap(),
+            BudgetCheck::Exceeded {
+                period: UsagePeriod::Day,
+                ..
+            }
+        ));
+        assert!(
+            tracker
+                .reserve_broker_call("c", "enrolled", None, None)
+                .is_err()
+        );
         let report = tracker.get_summary_in_bounds(None, None).unwrap();
         assert_eq!(report.unsettled_broker_calls, 1);
         assert_eq!(report.request_count, 2);

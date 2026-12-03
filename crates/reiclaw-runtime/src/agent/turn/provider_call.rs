@@ -252,15 +252,11 @@ pub(crate) async fn announce_llm_request(
 
 /// Budget enforcement — block if limit exceeded (no-op when not scoped).
 pub(crate) fn enforce_tool_loop_budget() -> Result<()> {
-    let budget = check_tool_loop_budget();
-    if matches!(budget, Some(BudgetCheck::Unsettled { block: true })) {
-        anyhow::bail!("Current-period cost is unknown while a broker invocation remains unsettled");
-    }
     if let Some(BudgetCheck::Exceeded {
         current_usd,
         limit_usd,
         period,
-    }) = budget
+    }) = check_tool_loop_budget()
     {
         ::reiclaw_log::record!(
             WARN,

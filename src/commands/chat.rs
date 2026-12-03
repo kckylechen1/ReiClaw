@@ -129,6 +129,7 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
     let mut stdin_active = true;
 
     let mut pending_approval: Option<String> = None;
+    let mut saw_reply_chunk = false;
     loop {
         tokio::select! {
             line = stdin.next_line(), if stdin_active => {
@@ -173,7 +174,8 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
                     if stdin_active { pending_approval = Some(request_id.clone()); }
                     else { client.answer_approval(request_id, Decision::Deny).await?; }
                 }
-                render(&frame);
+                render(&frame, &mut saw_reply_chunk);
+                if frame.is_terminal() { saw_reply_chunk = false; }
                 if one_shot && frame.is_terminal() { break; }
             }
             _ = tokio::signal::ctrl_c() => {
@@ -201,7 +203,7 @@ fn usage_line(
 }
 
 /// Print one frame for the terminal.
-fn render(frame: &Frame) {
+fn render(frame: &Frame, saw_reply_chunk: &mut bool) {
     match frame {
         Frame::Question {
             request_id,
@@ -222,6 +224,7 @@ fn render(frame: &Frame) {
             println!("Question {request_id} is closed.");
         }
         Frame::Chunk { content } => {
+            *saw_reply_chunk |= !content.is_empty();
             print!("{content}");
             let _ = std::io::stdout().flush();
         }
@@ -237,11 +240,16 @@ fn render(frame: &Frame) {
             let _ = std::io::stdout().flush();
         }
         Frame::Done {
+            full_response,
             last_input_tokens,
             max_context_tokens,
             cost_usd,
             ..
         } => {
+            // Buffered providers deliver their answer in the terminal snapshot.
+            if !*saw_reply_chunk {
+                print!("{full_response}");
+            }
             println!();
             if let Some(line) = usage_line(*last_input_tokens, *max_context_tokens, *cost_usd) {
                 println!("{line}");
