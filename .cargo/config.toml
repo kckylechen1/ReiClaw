@@ -12,7 +12,8 @@ lint-ci = "clippy --workspace --all-targets --locked --features ci-all -- -D war
 
 [build]
 # Bound local disk use across worktrees and feature combinations.
-# Opt in for a short edit loop with CARGO_INCREMENTAL=1.
+# Opt in for a short edit loop with `--config build.incremental=true`
+# (avoid `CARGO_INCREMENTAL=1`, which causes `sccache` to fail outright).
 incremental = false
 rustdocflags = ["--default-theme=ayu"]
 
