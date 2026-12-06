@@ -367,7 +367,16 @@ async fn check_gateway_health(config: &crate::config::Config) -> CheckResult {
     let (probe_host, _) = resolve_probe_host(&config.gateway.host);
     let probe_url = format!("http://{probe_host}:{port}/health");
     let display_url = format_probe_url("http", &config.gateway.host, port, "/health");
-    match reqwest::Client::new()
+    let client =
+        match reiclaw_http::build_runtime_proxy_client_configured("cli.self_test", |builder| {
+            builder
+        }) {
+            Ok(client) => client,
+            Err(e) => {
+                return CheckResult::fail("gateway", format!("HTTP client build failed: {e}"));
+            }
+        };
+    match client
         .get(&probe_url)
         .timeout(std::time::Duration::from_secs(5))
         .send()

@@ -374,13 +374,9 @@ async fn resolve_and_pin_webhook_client(
         validate_webhook_resolved_ip(ip).map_err(anyhow::Error::msg)
     };
 
-    let mut builder = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(5));
-
-    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+    let pinned_addrs = if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
         validate_ip(ip)?;
+        None
     } else {
         let resolved: Vec<std::net::SocketAddr> = tokio::net::lookup_host((bare, port))
             .await
@@ -392,12 +388,20 @@ async fn resolve_and_pin_webhook_client(
         for addr in &resolved {
             validate_ip(addr.ip())?;
         }
-        builder = builder.resolve_to_addrs(bare, &resolved);
-    }
+        Some(resolved)
+    };
 
-    builder
-        .build()
-        .map_err(|e| anyhow::Error::msg(format!("failed to build pinned webhook client: {e}")))
+    reiclaw_http::build_client_configured(|mut builder| {
+        builder = builder
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5));
+        if let Some(resolved) = pinned_addrs {
+            builder = builder.resolve_to_addrs(bare, &resolved);
+        }
+        builder
+    })
+    .map_err(|e| anyhow::Error::msg(format!("failed to build pinned webhook client: {e}")))
 }
 
 #[cfg(test)]

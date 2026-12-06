@@ -116,13 +116,12 @@ impl WebSearchTool {
         slot: &reiclaw_http::RuntimeProxyClientSlot,
         user_agent: Option<&str>,
     ) -> anyhow::Result<reqwest::Client> {
-        Ok(slot.get_or_build(|| {
-            let mut builder =
-                reqwest::Client::builder().timeout(Duration::from_secs(self.timeout_secs));
+        Ok(slot.get_or_build_proxied("tool.web_search", |mut builder| {
+            builder = builder.timeout(Duration::from_secs(self.timeout_secs));
             if let Some(user_agent) = user_agent {
                 builder = builder.user_agent(user_agent);
             }
-            reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.web_search").build()
+            builder
         })?)
     }
 
@@ -1951,10 +1950,10 @@ mod tests {
             false,
         );
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .expect("client builder should succeed without a proxy");
+        let client = reiclaw_http::build_client_configured(|builder| {
+            builder.timeout(Duration::from_secs(15))
+        })
+        .expect("client builder should succeed without a proxy");
         let result = tool
             .search_tavily_with_client(&client, &format!("{}/search", server.uri()), "what is rust")
             .await
@@ -2470,10 +2469,10 @@ mod tests {
         .unwrap();
         let tool = bocha_tool(config_path, false);
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .expect("client builder should succeed without a proxy");
+        let client = reiclaw_http::build_client_configured(|builder| {
+            builder.timeout(Duration::from_secs(15))
+        })
+        .expect("client builder should succeed without a proxy");
         let result = tool
             .search_bocha_with_client(
                 &client,

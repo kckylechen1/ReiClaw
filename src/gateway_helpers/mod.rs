@@ -40,11 +40,16 @@ pub fn log_gateway_start(host: &str, port: u16) {
     }
 }
 
+/// Local gateway control must not use the outbound proxy or system proxy.
+pub(crate) fn build_gateway_control_client() -> Result<reqwest::Client, reqwest::Error> {
+    reiclaw_http::build_client_configured(|builder| builder.no_proxy())
+}
+
 /// Gracefully shutdown a running gateway via the admin endpoint.
 #[cfg(feature = "agent-runtime")]
 pub async fn shutdown_gateway(host: &str, port: u16, path_prefix: Option<&str>) -> Result<()> {
     let url = gateway_admin_url(host, port, path_prefix, "/admin/shutdown");
-    let client = reqwest::Client::new();
+    let client = build_gateway_control_client()?;
 
     match client
         .post(&url)
@@ -168,10 +173,11 @@ pub async fn fetch_paircode(
             ::reiclaw_log::record!(WARN, ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail), "pairing-code request rejected: owner token unavailable");
             anyhow::Error::msg(format!("No gateway admin token at {path}. Run this on the gateway host, as the user running it, while the gateway is running.", path = reiclaw_runtime::security::pairing::gateway_admin_token_path(data_dir).display()))
         })?;
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    let client = reiclaw_http::build_client_configured(|builder| {
+        builder
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+    })?;
     let request = if action.mints_code() {
         client.post(url)
     } else {

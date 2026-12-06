@@ -2603,6 +2603,7 @@ dependencies = [
  "clap",
  "futures-util",
  "reiclaw-gateway-client",
+ "reiclaw-http",
  "reiclaw-log",
  "reqwest",
  "serde",

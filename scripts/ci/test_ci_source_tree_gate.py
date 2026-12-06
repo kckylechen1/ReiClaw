@@ -170,5 +170,58 @@ class CrateTests(unittest.TestCase):
         self.assertEqual(found, ["crates/gone", "crates/new", "crates/new/Cargo.toml"])
 
 
+
+class HttpClientTests(unittest.TestCase):
+    def test_rejects_client_builder_outside_allowlist_like_past_daemon_probe(self):
+        # Mirrors crates/reiclaw-runtime/src/daemon/mod.rs before the reuse fix:
+        # a gateway health probe built reqwest::Client::builder() on every call.
+        root = workspace({
+            "Cargo.toml": '[workspace]\nmembers = ["crates/app", "crates/reiclaw-http"]\n\n'
+            + PACKAGE.format(name="root"),
+            "crates/app/Cargo.toml": PACKAGE.format(name="app"),
+            "crates/app/src/lib.rs": """
+                async fn probe() {
+                    let _ = reqwest::Client::builder()
+                        .timeout(std::time::Duration::from_millis(500))
+                        .build();
+                }
+            """,
+            "crates/reiclaw-http/Cargo.toml": PACKAGE.format(name="reiclaw-http"),
+            "crates/reiclaw-http/src/lib.rs": """
+                pub fn build() {
+                    let _ = reqwest::Client::builder().build();
+                }
+            """,
+        })
+        allow = {
+            "crates/reiclaw-http/": "owns RuntimeProxyClientSlot and the keyed proxy client cache"
+        }
+        with mock.patch.object(gate, "HTTP_CLIENT_BUILD_ALLOWLIST", allow):
+            with mock.patch.object(
+                gate, "APPROVED_CRATES", frozenset({"crates/app", "crates/reiclaw-http"})
+            ):
+                found = [
+                    (v.path, v.message)
+                    for v in gate.Workspace(root).http_clients()
+                    if v.check == "http_clients"
+                ]
+        self.assertEqual([path for path, _ in found], ["crates/app/src/lib.rs"])
+        self.assertIn("RuntimeProxyClientSlot", found[0][1])
+
+    def test_allowlisted_http_crate_may_build_clients(self):
+        root = workspace({
+            "Cargo.toml": '[workspace]\nmembers = ["crates/reiclaw-http"]\n\n'
+            + PACKAGE.format(name="root"),
+            "crates/reiclaw-http/Cargo.toml": PACKAGE.format(name="reiclaw-http"),
+            "crates/reiclaw-http/src/lib.rs": "fn f() { let _ = reqwest::Client::new(); }\n",
+        })
+        allow = {
+            "crates/reiclaw-http/": "owns RuntimeProxyClientSlot and the keyed proxy client cache"
+        }
+        with mock.patch.object(gate, "HTTP_CLIENT_BUILD_ALLOWLIST", allow):
+            with mock.patch.object(gate, "APPROVED_CRATES", frozenset({"crates/reiclaw-http"})):
+                found = paths(gate.Workspace(root).http_clients(), "http_clients")
+        self.assertEqual(found, [])
+
 if __name__ == "__main__":
     unittest.main()

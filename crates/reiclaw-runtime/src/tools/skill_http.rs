@@ -18,6 +18,7 @@ pub struct SkillHttpTool {
     url_template: String,
     args: HashMap<String, String>,
     security: Option<Arc<crate::security::SecurityPolicy>>,
+    http_client: reiclaw_http::RuntimeProxyClientSlot,
 }
 
 impl SkillHttpTool {
@@ -31,6 +32,7 @@ impl SkillHttpTool {
             url_template: tool.command.clone(),
             args: tool.args.clone(),
             security: None,
+            http_client: reiclaw_http::RuntimeProxyClientSlot::default(),
         }
     }
 
@@ -138,10 +140,13 @@ impl Tool for SkillHttpTool {
             }
         }
 
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
-            .build()
+        let client = self
+            .http_client
+            .get_or_build_proxied("tool.skill_http", |builder| {
+                builder
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
+            })
             .map_err(|e| {
                 ::reiclaw_log::record!(
                     ERROR,

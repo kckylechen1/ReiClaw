@@ -13,10 +13,11 @@ name = "rei-bridge-telegram"
 path = "src/main.rs"
 
 # A bridge is a gateway client: the chat socket client, an HTTP client for
-# the Bot API, and the workspace log/spawn macros. No runtime, provider,
-# memory or channel crates.
+# the Bot API, and the workspace log/spawn macros. reiclaw-http owns the
+# shared outbound client cache; no runtime, provider, memory or channel crates.
 [dependencies]
 reiclaw-gateway-client.workspace = true
+reiclaw-http.workspace = true
 reiclaw-log.workspace = true
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive", "env"] }

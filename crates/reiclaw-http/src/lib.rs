@@ -3,6 +3,15 @@
 //! `zeroclaw-config` owns the persisted proxy schema and validation. This crate
 //! owns its runtime application and disposable connection cache; callers refresh
 //! that projection from the loaded config at startup and reload.
+//!
+//! `reqwest::Client::new` / `Client::builder` are banned workspace-wide. This
+//! crate implements `RuntimeProxyClientSlot` and the keyed proxy client cache
+//! those bans route to, so it alone may call the constructors.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "reiclaw-http owns RuntimeProxyClientSlot and the keyed proxy client cache"
+)]
 
 use reiclaw_config::schema::{ProxyConfig, ProxyScope, normalize_proxy_url_option};
 use std::collections::HashMap;
@@ -154,10 +163,18 @@ fn build_cached_proxy_client(
 
 /// One reusable client for a caller whose builder recipe (headers, CA, timeouts)
 /// is fixed for the caller's lifetime, so it cannot share the keyed global cache.
-/// The client is rebuilt after a runtime proxy reload.
-#[derive(Default)]
+/// The client is rebuilt after a runtime proxy reload. Clones share the cache.
+#[derive(Clone)]
 pub struct RuntimeProxyClientSlot {
-    cached: std::sync::Mutex<Option<(u64, reqwest::Client)>>,
+    cached: std::sync::Arc<std::sync::Mutex<Option<(u64, reqwest::Client)>>>,
+}
+
+impl Default for RuntimeProxyClientSlot {
+    fn default() -> Self {
+        Self {
+            cached: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
 }
 
 impl RuntimeProxyClientSlot {
@@ -187,6 +204,26 @@ impl RuntimeProxyClientSlot {
         let client = build()?;
         *cached = Some((generation, client.clone()));
         Ok(client)
+    }
+
+    /// Build through [`build_runtime_proxy_client_configured`], caching until a
+    /// runtime proxy reload. Prefer this over calling `reqwest::Client::builder`
+    /// in the caller.
+    pub fn get_or_build_proxied(
+        &self,
+        service_key: &str,
+        configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    ) -> Result<reqwest::Client, reqwest::Error> {
+        self.get_or_build(|| build_runtime_proxy_client_configured(service_key, configure))
+    }
+
+    /// Like [`Self::get_or_build_proxied`] but does not apply the runtime proxy
+    /// (for callers that set `.no_proxy()` or otherwise own proxy policy).
+    pub fn get_or_build_configured(
+        &self,
+        configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    ) -> Result<reqwest::Client, reqwest::Error> {
+        self.get_or_build(|| build_client_configured(configure))
     }
 }
 
@@ -250,6 +287,26 @@ pub fn apply_runtime_proxy_to_builder(
     service_key: &str,
 ) -> reqwest::ClientBuilder {
     apply_proxy_to_builder(&runtime_proxy_config(), builder, service_key)
+}
+
+/// Start from `reqwest::Client::builder()`, apply `configure`, then the runtime
+/// proxy for `service_key`. Use for one-shot or DNS-pinned clients that cannot
+/// share the keyed cache recipe. Long-lived callers with a fixed recipe should
+/// prefer [`RuntimeProxyClientSlot::get_or_build_proxied`].
+pub fn build_runtime_proxy_client_configured(
+    service_key: &str,
+    configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+) -> Result<reqwest::Client, reqwest::Error> {
+    let builder = configure(reqwest::Client::builder());
+    apply_runtime_proxy_to_builder(builder, service_key).build()
+}
+
+/// Start from `reqwest::Client::builder()` and apply `configure` without the
+/// runtime proxy. Use when the caller sets `.no_proxy()` or owns proxy policy.
+pub fn build_client_configured(
+    configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+) -> Result<reqwest::Client, reqwest::Error> {
+    configure(reqwest::Client::builder()).build()
 }
 
 pub fn build_runtime_proxy_client(service_key: &str) -> reqwest::Client {

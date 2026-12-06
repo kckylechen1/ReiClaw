@@ -57,23 +57,27 @@ pub async fn upload(api: &Api, options: &ConnectOptions, file: &File) -> Result<
         bail!("this attachment type is not supported");
     }
     let bytes = api.download_file(file).await?;
-    let response = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()?
-        .post(url)
-        .query(&[
-            ("session_id", session),
-            ("agent", options.agent.as_str()),
-            ("file_name", name),
-        ])
-        .bearer_auth(token)
-        .header("content-type", mime)
-        .timeout(std::time::Duration::from_secs(20))
-        .body(bytes)
-        .send()
-        .await
-        .map_err(reqwest::Error::without_url)?;
+    let response = reiclaw_http::build_runtime_proxy_client_configured(
+        "channel.telegram.attachment_upload",
+        |builder| {
+            builder
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(std::time::Duration::from_secs(10))
+        },
+    )?
+    .post(url)
+    .query(&[
+        ("session_id", session),
+        ("agent", options.agent.as_str()),
+        ("file_name", name),
+    ])
+    .bearer_auth(token)
+    .header("content-type", mime)
+    .timeout(std::time::Duration::from_secs(20))
+    .body(bytes)
+    .send()
+    .await
+    .map_err(reqwest::Error::without_url)?;
     if response.status() != reqwest::StatusCode::CREATED {
         bail!(
             "Gateway attachment upload refused ({})",

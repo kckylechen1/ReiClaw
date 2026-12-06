@@ -52,6 +52,13 @@ disallowed-macros = [
 # `#[allow(clippy::disallowed_methods)]`.
 disallowed-methods = [
     { path = "tokio::spawn", reason = "use ::reiclaw_log::spawn!(...) so the spawned task inherits the caller's attribution span" },
+    # Outbound HTTP clients must reuse RuntimeProxyClientSlot or the keyed
+    # proxy client cache in reiclaw-http (#844/#845). Building with
+    # Client::new / Client::builder outside that crate skips proxy reloads
+    # and drops connection pools. reiclaw-http allows the constructors at
+    # its crate root; every other crate uses the helpers there.
+    { path = "reqwest::Client::new", reason = "use reiclaw_http::RuntimeProxyClientSlot / build_runtime_proxy_client* / build_client_configured so clients reuse until a proxy reload" },
+    { path = "reqwest::Client::builder", reason = "use reiclaw_http::RuntimeProxyClientSlot / build_runtime_proxy_client* / build_client_configured so clients reuse until a proxy reload" },
 ]
 # `std::println` / `std::eprintln` — DAEMON-PATH INTENT: these must NOT be
 # used in daemon/supervisor code paths (the reiclaw-runtime daemon).

@@ -475,37 +475,41 @@ impl OpenAiResponsesModelProvider {
     }
 
     fn http_client(&self) -> anyhow::Result<Client> {
-        Ok(self.http_client.get_or_build(|| {
-            let default_headers = self.build_default_headers();
-            let mut builder = Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(std::time::Duration::from_secs(self.timeout_secs))
-                .connect_timeout(std::time::Duration::from_secs(10));
-            if !default_headers.is_empty() {
-                builder = builder.default_headers(default_headers);
-            }
-            if let Some(ca) = &self.tls_ca {
-                builder = builder.add_root_certificate(ca.clone());
-            }
-            reiclaw_http::apply_runtime_proxy_to_builder(builder, "model_provider.openai").build()
-        })?)
+        Ok(self
+            .http_client
+            .get_or_build_proxied("model_provider.openai", |mut builder| {
+                let default_headers = self.build_default_headers();
+                builder = builder
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(std::time::Duration::from_secs(self.timeout_secs))
+                    .connect_timeout(std::time::Duration::from_secs(10));
+                if !default_headers.is_empty() {
+                    builder = builder.default_headers(default_headers);
+                }
+                if let Some(ca) = &self.tls_ca {
+                    builder = builder.add_root_certificate(ca.clone());
+                }
+                builder
+            })?)
     }
 
     fn streaming_client(&self) -> anyhow::Result<Client> {
-        Ok(self.streaming_client.get_or_build(|| {
-            let default_headers = self.build_default_headers();
-            let mut builder = Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .read_timeout(STREAM_IDLE_TIMEOUT);
-            if !default_headers.is_empty() {
-                builder = builder.default_headers(default_headers);
-            }
-            if let Some(ca) = &self.tls_ca {
-                builder = builder.add_root_certificate(ca.clone());
-            }
-            reiclaw_http::apply_runtime_proxy_to_builder(builder, "model_provider.openai").build()
-        })?)
+        Ok(self
+            .streaming_client
+            .get_or_build_proxied("model_provider.openai", |mut builder| {
+                let default_headers = self.build_default_headers();
+                builder = builder
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(std::time::Duration::from_secs(10))
+                    .read_timeout(STREAM_IDLE_TIMEOUT);
+                if !default_headers.is_empty() {
+                    builder = builder.default_headers(default_headers);
+                }
+                if let Some(ca) = &self.tls_ca {
+                    builder = builder.add_root_certificate(ca.clone());
+                }
+                builder
+            })?)
     }
 }
 
@@ -835,9 +839,7 @@ mod tests {
         for path in ["unauthorized", "forbidden"] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            let request = reqwest::Client::builder()
-                .no_proxy()
-                .build()
+            let request = reiclaw_http::build_client_configured(|builder| builder.no_proxy())
                 .unwrap()
                 .post(format!("http://{addr}/{path}"));
             let (tx, mut rx) = tokio::sync::mpsc::channel(1);
@@ -889,7 +891,9 @@ mod tests {
                 .await
                 .expect("serve Responses SSE test");
         });
-        let request = reqwest::Client::new().post(format!("http://{addr}/responses"));
+        let request = reiclaw_http::build_client_configured(|builder| builder)
+            .unwrap()
+            .post(format!("http://{addr}/responses"));
         let (tx, mut rx) = tokio::sync::mpsc::channel::<StreamResult<StreamEvent>>(16);
 
         tokio::time::timeout(

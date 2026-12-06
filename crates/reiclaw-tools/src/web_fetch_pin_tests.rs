@@ -82,7 +82,7 @@ async fn validated_address_is_the_connection_address() {
         calls: connection_calls.clone(),
     });
     let (client, _) = tool()
-        .client_for_target(reqwest::Client::builder().dns_resolver(resolver), &target)
+        .client_for_target(&target, |builder| builder.dns_resolver(resolver))
         .unwrap();
     let result = tool().standard_fetch(&client, &target.url).await;
     assert_eq!(validation_calls.load(Ordering::SeqCst), 1);
@@ -141,7 +141,7 @@ async fn same_host_redirect_uses_pinned_address_and_preserves_host_header() {
         calls: calls.clone(),
     });
     let (client, rejected) = tool()
-        .client_for_target(reqwest::Client::builder().dns_resolver(resolver), &target)
+        .client_for_target(&target, |builder| builder.dns_resolver(resolver))
         .unwrap();
     let result = tool().standard_fetch(&client, &target.url).await;
     assert!(result.success, "{result:?}");
