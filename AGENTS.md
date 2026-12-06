@@ -39,17 +39,10 @@ Project facts (type placement, divergences from upstream, known gaps) are in [`d
    - When a deletion breaks a test, first decide which kind it is. A test of a shared guarantee keeps its assertion and takes its sample from something the campaign retains, or derives it from the live registry or manifest. Never re-pin it to another sample that a later slice removes. Lowering a count or threshold needs its reason in the PR.
 5. **No new durable store without naming its owner** in the PR and the issue.
 6. **One source of truth.** Before adding a field, cache, or table, name where the fact already lives and resolve it from there.
-7. **Safety.**
-   - Never commit secrets or personal data.
-   - New external surfaces default closed.
-   - Production paths propagate errors instead of `unwrap()`/`expect()`.
-   - Remove unused code rather than silencing it.
+7. **Safety.** Never commit secrets or personal data; new external surfaces default closed.
 8. **User-facing text and logs** are plain English literals.
-9. **Git.** Work on a non-`master` branch. Independent PRs target `master`; a dependent PR may temporarily target its parent branch with an explicit `Depends on #N`. Slices of one campaign that edit the same tests, registries or manifests are dependent: stack them, never open them in parallel from `master`. After the parent is squash-merged, replay only the child's increment onto current `master`, retarget, and inspect the final diff before landing.
-   - PR titles are conventional commits with a scope, `type(scope): summary`; CI rejects others.
-   - Use the PR template.
-   - Do not add bot or AI attribution footers.
-10. **Turn repeated review findings into checks.** When review catches the same class of mistake a second time, the fix PR also adds a mechanical check: a level in `[workspace.lints]`, a ban in `clippy.toml` or `deny.toml`, a rule in `scripts/ci/source_tree_gate.py`, or a test in `tests/architecture/`. The failure message names the fix, because agents follow it. Judgment calls stay with review.
+9. **Git.** Work on a non-`master` branch; independent PRs target `master` (dependent campaign slices stack on their parent with `Depends on #N` and replay onto `master` after squash-merge). Use conventional titles `type(scope): summary`, the PR template, and no bot/AI attribution footers.
+10. **Turn repeated review findings into checks.** When review catches the same class of mistake a second time, the fix PR also adds a mechanical check (`[workspace.lints]`, `clippy.toml`, `deny.toml`, `scripts/ci/source_tree_gate.py`, or `tests/architecture/`) whose failure message names the fix. Judgment calls stay with review.
 
 ## GitHub and authorization
 
@@ -76,49 +69,15 @@ Project facts (type placement, divergences from upstream, known gaps) are in [`d
 
 ## Validation
 
-Use `scripts/dev/cargo-local.sh` for host-side Cargo checks across linked worktrees; it shares the main checkout target and defaults to non-incremental compilation. Serialize checks sharing that target. At delivery closeout, measure retained targets and retire unused workspace artifacts only after confirming no live users; see the testing guide.
-
-For docs-only changes, run the relevant Markdown and link gates; do not run Cargo just to validate prose. Workflow, policy, or configuration changes also need their applicable structural checks and risk review. Report the checks actually run and any coverage gap. Hosted CI decides its own required path; do not assume a Markdown extension makes a change eligible for a lightweight route.
-
-Set `PR_BASE_SHA` to the actual PR base commit from the bound repository's PR metadata, including the temporary parent for a stack. Before opening a PR, record the explicitly intended target commit instead. Make that commit available locally and run the docs gates against the committed candidate; refresh the base after a restack or retarget. Pass `BASE_SHA` to each gate explicitly: a missing or invalid base deliberately falls back to a full documentation scan.
-
-For code changes, validate in two tiers and paste the commands and results in the PR. Reuse fresh required CI when it covers the same head, target, and feature set; add local work for a named gap rather than repeating equivalent checks.
-
-**Iterate** on the crates you are changing, with their default features:
-
-```bash
-scripts/dev/cargo-local.sh check -p <crate>  # or: scripts/dev/cargo-local.sh clippy -p <crate> --all-targets
-scripts/dev/cargo-local.sh test -p <crate> [--lib <filter> | --test <name>]
-```
-
-**Before pushing**, run once:
-
-```bash
-scripts/dev/cargo-local.sh fmt --all -- --check
-scripts/dev/leg.sh <leg>                # each leg that owns a crate you touched or tests what you changed — never all legs by default
-bash scripts/ci/provider_dispatch_gate.sh   # model calls go through ProviderDispatch
-python3 scripts/ci/source_tree_gate.py      # orphaned files, dead-code silencing, crate list
-BASE_SHA="${PR_BASE_SHA:?resolve the actual PR base SHA}" bash scripts/ci/docs_quality_gate.sh
-BASE_SHA="${PR_BASE_SHA:?resolve the actual PR base SHA}" bash scripts/ci/docs_links_gate.sh
-(cd web && npm ci && npm run build)     # gateway routes or web/ changed
-```
-
-**Protected-surface slices** (the Protected list above) additionally run before pushing:
-
-```bash
-scripts/dev/cargo-local.sh lint-ci      # workspace clippy with ci-all features
-```
-
-All other slices rely on hosted CI for workspace clippy: a red CI round costs ~20 min and no local attention, while a local lint-ci costs the same 10–20 min serialized on the shared machine. When CI fails on clippy for a non-protected slice, fix and rerun — do not treat it as a process violation.
-
-- A leg also "tests what you changed" when its tests read it: root `Cargo.toml` features, `[package.metadata.reiclaw]`, the channel registry and dist/listing metadata are read by `xtask` tests in the `tail` leg, so changing them runs `tail` even if no `xtask` file changed.
-- In a multi-slice campaign, do not open the next slice while the previous slice's PR is red. Not blocking on CI is fine; stacking more slices on a red one is not.
-- `scripts/dev/leg.sh` runs a leg from `dev/ci/test-partition.json` with the same packages and features as CI (`--list` shows the legs, `--dry-run` prints the commands). Do not run a full-workspace `cargo test`; CI runs every leg in parallel.
-- One cargo process per worktree at a time, and only one agent runs the before-push tier at a time on a shared machine.
-- When a host check needs a cold build or the normal target is unwritable, allocate a fresh Cargo target with `mktemp -d /private/tmp/target-1234.XXXXXX` on macOS (replace `1234` with the task ID). For shared and temporary targets alike, pass the absolute path in Cargo’s argument list so the host can identify active builds, e.g. `scripts/dev/cargo-local.sh check --target-dir "$CARGO_TARGET_DIR"` with `CARGO_TARGET_DIR` set to that path. The creating task removes its temporary target after its final user exits. Keep using `scripts/dev/cargo-local.sh` so the target maintenance lock covers the build.
-- When disk is tight, run `scripts/dev/target_sweep.sh` (it removes only workspace-owned artifacts and refuses while a build is running). Never `cargo clean`, and never delete third-party artifacts from `target/`: they are the expensive part to rebuild.
-
-`scripts/ci/toolchain_gate.sh` checks that the active toolchain matches `rust-toolchain.toml`. Tests that rely on a `chmod`-read-only directory fail when run as root; CI runs unprivileged.
+- **Iterate on touched crates** with `scripts/dev/cargo-local.sh` (`check`/`clippy`/`test -p <crate>`). Serialize builds sharing the main target (one cargo process per worktree; if a cold or isolated target is needed, pass `--target-dir "$CARGO_TARGET_DIR"` under `/private/tmp/target-<id>.XXXXXX` and remove it on exit). When disk is tight, run `scripts/dev/target_sweep.sh`; never `cargo clean`.
+- **Before pushing**, run the single wrapper (setting `--base` to the actual PR base commit SHA, never empty):
+  ```bash
+  scripts/dev/pre-push.sh --base "$PR_BASE_SHA" [--leg <leg>] [--protected] [--web] [--docs-only]
+  ```
+  - Pass `--leg <leg>` for each leg in `scripts/dev/leg.sh --list` that owns or reads your changes (root `Cargo.toml` features, `[package.metadata.reiclaw]`, channel registry, and dist metadata require `--leg tail`); never run a full-workspace `cargo test` locally.
+  - Pass `--protected` on Protected-surface slices (runs `scripts/dev/cargo-local.sh lint-ci`); non-protected slices rely on hosted CI for workspace clippy.
+  - Pass `--docs-only` for pure Markdown edits (hosted CI still decides its own required route).
+- Do not open the next stacked slice while the previous slice's PR is red. Reuse fresh required CI when head/target/features match; report exact checks run and any coverage gap.
 
 After investigating the available evidence, ask the owner about a remaining substantive blocker when:
 
