@@ -149,11 +149,11 @@ fn gateway_health_probe_url(config: &Config, host: &str, port: u16) -> String {
 
 async fn reiclaw_gateway_responds(config: &Config, host: &str, port: u16) -> bool {
     let url = gateway_health_probe_url(config, host, port);
-    let Ok(client) = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_millis(500))
-        .build()
-    else {
+    let Ok(client) = reiclaw_http::build_client_configured(|builder| {
+        builder
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_millis(500))
+    }) else {
         return false;
     };
     let Ok(response) = client.get(&url).send().await else {

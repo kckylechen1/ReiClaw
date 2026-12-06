@@ -643,7 +643,11 @@ fn http_transport_injects_session_id_header_when_available() {
     *transport.session_id.lock() = Some("session-xyz".to_string());
 
     let req = transport
-        .apply_session_header(reqwest::Client::new().post("http://localhost/mcp"))
+        .apply_session_header(
+            reiclaw_http::build_client_configured(|builder| builder)
+                .unwrap()
+                .post("http://localhost/mcp"),
+        )
         .build()
         .expect("build request");
     assert_eq!(
@@ -805,7 +809,7 @@ async fn read_body_bounded_refuses_oversized_body() {
             socket.shutdown().await.unwrap();
         }
     });
-    let client = reqwest::Client::new();
+    let client = reiclaw_http::build_client_configured(|builder| builder).unwrap();
     let url = format!("http://{addr}/");
     let small = client.get(&url).send().await.unwrap();
     assert_eq!(read_body_bounded(small, 50).await.unwrap(), "small");
@@ -957,7 +961,11 @@ fn http_transport_apply_session_header_noop_when_no_session() {
     };
     let transport = HttpTransport::new(&config).expect("build transport");
     let req = transport
-        .apply_session_header(reqwest::Client::new().post("http://localhost/mcp"))
+        .apply_session_header(
+            reiclaw_http::build_client_configured(|builder| builder)
+                .unwrap()
+                .post("http://localhost/mcp"),
+        )
         .build()
         .expect("build request");
     assert!(req.headers().get(MCP_SESSION_ID_HEADER).is_none());
@@ -1365,7 +1373,9 @@ fn apply_modern_post_headers_sets_method_name_and_version() {
         serde_json::json!({"name": "echo", "arguments": {}}),
     );
     let req = apply_modern_post_headers(
-        reqwest::Client::new().post("http://localhost/mcp"),
+        reiclaw_http::build_client_configured(|builder| builder)
+            .unwrap()
+            .post("http://localhost/mcp"),
         &request,
         crate::mcp_era::MCP_MODERN_PROTOCOL_VERSION,
     )
@@ -1396,7 +1406,9 @@ fn apply_modern_post_headers_sets_method_name_and_version() {
 fn apply_modern_post_headers_omits_name_for_list() {
     let request = JsonRpcRequest::new(1, "tools/list", serde_json::json!({}));
     let req = apply_modern_post_headers(
-        reqwest::Client::new().post("http://localhost/mcp"),
+        reiclaw_http::build_client_configured(|builder| builder)
+            .unwrap()
+            .post("http://localhost/mcp"),
         &request,
         crate::mcp_era::MCP_MODERN_PROTOCOL_VERSION,
     )

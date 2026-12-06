@@ -168,22 +168,27 @@ struct BotIdentity {
 /// A Bot API client for one bot token.
 #[derive(Clone)]
 pub struct Api {
-    http: reqwest::Client,
+    http: reiclaw_http::RuntimeProxyClientSlot,
     /// `<api>/bot<token>`; never logged.
     base: String,
 }
 
 impl Api {
     pub fn new(api_url: &str, token: &str) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("building the Telegram HTTP client")?;
         Ok(Self {
-            http,
+            http: reiclaw_http::RuntimeProxyClientSlot::default(),
             base: format!("{}/bot{token}", api_url.trim_end_matches('/')),
         })
+    }
+
+    fn http_client(&self) -> Result<reqwest::Client> {
+        self.http
+            .get_or_build_proxied("channel.telegram", |builder| {
+                builder
+                    .connect_timeout(Duration::from_secs(10))
+                    .redirect(reqwest::redirect::Policy::none())
+            })
+            .context("building the Telegram HTTP client")
     }
 
     async fn call<T: DeserializeOwned>(
@@ -195,7 +200,7 @@ impl Api {
         // `without_url` keeps the token, which is part of the URL, out of
         // error messages.
         let response = self
-            .http
+            .http_client()?
             .post(format!("{}/{method}", self.base))
             .timeout(timeout)
             .json(&body)
@@ -252,7 +257,7 @@ impl Api {
             .text("caption", caption.to_string())
             .part("document", document);
         let response = self
-            .http
+            .http_client()?
             .post(format!("{}/sendDocument", self.base))
             .timeout(SHORT)
             .multipart(form)
@@ -321,7 +326,7 @@ impl Api {
             .rsplit_once("/bot")
             .context("invalid Bot API base")?;
         let response = self
-            .http
+            .http_client()?
             .get(format!("{origin}/file/bot{token}/{path}"))
             .timeout(SHORT)
             .send()

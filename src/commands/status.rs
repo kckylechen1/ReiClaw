@@ -18,7 +18,14 @@ pub async fn handle(config: &Config, format: Option<String>) -> Result<()> {
             &config.gateway.host
         };
         let url = format!("http://{}:{}/health", host, port);
-        match reqwest::Client::new()
+        let client =
+            match reiclaw_http::build_runtime_proxy_client_configured("cli.status", |builder| {
+                builder
+            }) {
+                Ok(client) => client,
+                Err(_) => std::process::exit(1),
+            };
+        match client
             .get(&url)
             .timeout(std::time::Duration::from_secs(5))
             .send()

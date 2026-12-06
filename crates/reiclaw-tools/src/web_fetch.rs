@@ -95,8 +95,8 @@ impl WebFetchTool {
 
     fn client_for_target(
         &self,
-        builder: reqwest::ClientBuilder,
         target: &ResolvedWebFetchTarget,
+        configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
     ) -> anyhow::Result<(reqwest::Client, Arc<AtomicBool>)> {
         // Build client: follow redirects, set timeout, set User-Agent
         let timeout_secs = if self.timeout_secs == 0 {
@@ -156,14 +156,16 @@ impl WebFetchTool {
             attempt.follow()
         });
 
-        let builder = builder
-            .no_proxy()
-            .timeout(Duration::from_secs(timeout_secs))
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(redirect_policy)
-            .user_agent("ReiClaw/0.1 (web_fetch)");
-        let builder = pin_resolved_host(builder, target);
-        Ok((builder.build()?, rejected))
+        let client = reiclaw_http::build_client_configured(|builder| {
+            let builder = configure(builder)
+                .no_proxy()
+                .timeout(Duration::from_secs(timeout_secs))
+                .connect_timeout(Duration::from_secs(10))
+                .redirect(redirect_policy)
+                .user_agent("ReiClaw/0.1 (web_fetch)");
+            pin_resolved_host(builder, target)
+        })?;
+        Ok((client, rejected))
     }
 
     fn truncate_response(&self, text: &str) -> String {
@@ -273,19 +275,20 @@ impl WebFetchTool {
             .enforce_estop_network(endpoint_host.as_deref())
             .map_err(anyhow::Error::msg)?;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|e| {
-                ::reiclaw_log::record!(
-                    ERROR,
-                    ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail)
-                        .with_outcome(::reiclaw_log::EventOutcome::Failure)
-                        .with_attrs(::serde_json::json!({"error": format!("{}", e)})),
-                    "web_fetch: failed to build Firecrawl HTTP client"
-                );
-                anyhow::Error::msg(format!("Failed to build Firecrawl HTTP client: {e}"))
-            })?;
+        let client = reiclaw_http::build_runtime_proxy_client_configured(
+            "tool.web_fetch.firecrawl",
+            |builder| builder.timeout(Duration::from_secs(60)),
+        )
+        .map_err(|e| {
+            ::reiclaw_log::record!(
+                ERROR,
+                ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail)
+                    .with_outcome(::reiclaw_log::EventOutcome::Failure)
+                    .with_attrs(::serde_json::json!({"error": format!("{}", e)})),
+                "web_fetch: failed to build Firecrawl HTTP client"
+            );
+            anyhow::Error::msg(format!("Failed to build Firecrawl HTTP client: {e}"))
+        })?;
 
         let body = json!({
             "url": url,
@@ -582,7 +585,7 @@ impl Tool for WebFetchTool {
 
         let url = target.url.clone();
         let (client, redirect_policy_rejected) =
-            match self.client_for_target(reqwest::Client::builder(), &target) {
+            match self.client_for_target(&target, |builder| builder) {
                 Ok(client) => client,
                 Err(error) => {
                     return Ok(ToolResult {
@@ -1299,10 +1302,10 @@ mod tests {
         // Bypass SSRF-guarded execute() — call standard_fetch directly so
         // wiremock on 127.0.0.1 is reachable.
         let url = format!("http://{}:{}/", addr.ip(), addr.port());
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .expect("reqwest client");
+        let client = reiclaw_http::build_client_configured(|builder| {
+            builder.timeout(std::time::Duration::from_secs(5))
+        })
+        .expect("reqwest client");
         let standard_result = tool.standard_fetch(&client, &url).await;
 
         // (a) standard result IS the full body — proves streamed read did
@@ -1687,10 +1690,10 @@ mod tests {
 
         // Bypass SSRF-guarded execute() — call standard_fetch + fallback
         // logic directly so wiremock on 127.0.0.1 is reachable.
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap();
+        let client = reiclaw_http::build_client_configured(|builder| {
+            builder.timeout(Duration::from_secs(30))
+        })
+        .unwrap();
 
         let url = format!("http://{addr}/page");
         let standard_result = tool.standard_fetch(&client, &url).await;
@@ -1777,10 +1780,10 @@ mod tests {
 
         // Bypass SSRF-guarded execute() — call standard_fetch + fallback
         // logic directly so wiremock on 127.0.0.1 is reachable.
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap();
+        let client = reiclaw_http::build_client_configured(|builder| {
+            builder.timeout(Duration::from_secs(30))
+        })
+        .unwrap();
 
         let url = format!("http://{standard_addr}/page");
         let standard_result = tool.standard_fetch(&client, &url).await;

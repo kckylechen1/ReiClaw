@@ -15,6 +15,10 @@ whose message names the fix (AGENTS.md rule 10):
   code rather than silencing it).
 * crates: the workspace members match ``APPROVED_CRATES`` (ADR-026 §5 rule 1)
   and every package inherits ``[workspace.lints]``.
+* http_clients: no ``reqwest::Client::new`` / ``Client::builder`` outside
+  ``crates/reiclaw-http/`` (and a tight allowlist). Callers use
+  ``RuntimeProxyClientSlot`` or the keyed proxy client helpers there
+  (#844/#845).
 
 Usage: ``python3 scripts/ci/source_tree_gate.py [--root DIR]``.
 """
@@ -62,6 +66,18 @@ SILENCING_EXCEPTIONS = {
     "tests/support/mod.rs": "shared helpers compiled into several test "
     "binaries, each of which uses a subset",
 }
+
+# Paths (prefix or exact) allowed to call reqwest::Client::new / Client::builder.
+# reiclaw-http owns RuntimeProxyClientSlot and the keyed proxy client cache;
+# every other production caller must go through those APIs. An entry whose
+# file no longer constructs a client fails the gate, so the list only shrinks.
+HTTP_CLIENT_BUILD_ALLOWLIST = {
+    "crates/reiclaw-http/": "owns RuntimeProxyClientSlot and the keyed proxy client cache",
+}
+
+CLIENT_CONSTRUCT = re.compile(
+    r"\b(?:reqwest::)?Client\s*::\s*(?:new|builder)\s*\("
+)
 
 SOURCE_DIRS = ("src", "tests", "benches", "examples")
 # Cargo target kinds: manifest table, auto-discovery flag, directory.
@@ -426,10 +442,66 @@ class Workspace:
                 )
         return violations
 
+    # ── http_clients ─────────────────────────────────────────────────────
+
+    def http_clients(self) -> list[Violation]:
+        """Ban Client::new / Client::builder outside the HTTP client owners.
+
+        #844/#845 taught reuse via RuntimeProxyClientSlot and the keyed proxy
+        cache. A fresh Client::builder in a tool or daemon path skips proxy
+        reloads and drops pooled connections. The diagnostic names the APIs
+        to use; clippy.toml repeats the ban for rustc builds.
+        """
+        violations = []
+        allowlist_hits: set[str] = set()
+        for package in self.package_dirs:
+            for path in sorted(self.candidates(package)):
+                rel = self.rel(path)
+                allow_key = next(
+                    (
+                        key
+                        for key in HTTP_CLIENT_BUILD_ALLOWLIST
+                        if rel == key.rstrip("/") or rel.startswith(key)
+                    ),
+                    None,
+                )
+                code, _ = lex(path.read_text())
+                if not CLIENT_CONSTRUCT.search(code):
+                    continue
+                if allow_key is not None:
+                    allowlist_hits.add(allow_key)
+                    continue
+                violations.append(
+                    Violation(
+                        "http_clients",
+                        rel,
+                        "constructs reqwest::Client with Client::new or Client::builder. "
+                        "Use reiclaw_http::RuntimeProxyClientSlot (or "
+                        "build_runtime_proxy_client* / build_client_configured) so the "
+                        "client is reused until a proxy reload. See #844/#845.",
+                    )
+                )
+        for key in sorted(set(HTTP_CLIENT_BUILD_ALLOWLIST) - allowlist_hits):
+            violations.append(
+                Violation(
+                    "http_clients",
+                    key.rstrip("/"),
+                    "no longer constructs reqwest::Client; remove its entry from "
+                    "HTTP_CLIENT_BUILD_ALLOWLIST in scripts/ci/source_tree_gate.py.",
+                )
+            )
+        return violations
+
+
 
 def run(root: Path) -> list[Violation]:
     workspace = Workspace(root)
-    return workspace.orphans() + workspace.silencing() + workspace.crates()
+    return (
+        workspace.orphans()
+        + workspace.silencing()
+        + workspace.crates()
+        + workspace.http_clients()
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

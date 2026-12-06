@@ -382,17 +382,18 @@ impl HttpRequestTool {
         } else {
             self.timeout_secs
         };
-        let builder = reqwest::Client::builder()
-            .timeout(Duration::from_secs(timeout_secs))
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none());
-        let builder = reiclaw_http::apply_runtime_proxy_to_builder(builder, "tool.http_request");
-        let builder = if target.host.parse::<IpAddr>().is_ok() {
-            builder
-        } else {
-            builder.resolve_to_addrs(&target.host, &target.resolved_addrs)
-        };
-        let client = builder.build()?;
+        let client =
+            reiclaw_http::build_runtime_proxy_client_configured("tool.http_request", |builder| {
+                let builder = builder
+                    .timeout(Duration::from_secs(timeout_secs))
+                    .connect_timeout(Duration::from_secs(10))
+                    .redirect(reqwest::redirect::Policy::none());
+                if target.host.parse::<IpAddr>().is_ok() {
+                    builder
+                } else {
+                    builder.resolve_to_addrs(&target.host, &target.resolved_addrs)
+                }
+            })?;
 
         let mut request = client.request(method, &target.url).headers(headers);
 
@@ -1585,9 +1586,7 @@ api_token = "Bearer from-secret"
             let _ = socket.write_all(&body).await;
             let _ = socket.write_all(b"\r\n0\r\n\r\n").await;
         });
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
+        reiclaw_http::build_client_configured(|builder| builder.no_proxy())
             .unwrap()
             .get(format!("http://{addr}"))
             .send()

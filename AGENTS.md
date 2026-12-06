@@ -97,7 +97,7 @@ scripts/dev/cargo-local.sh test -p <crate> [--lib <filter> | --test <name>]
 scripts/dev/cargo-local.sh fmt --all -- --check
 scripts/dev/leg.sh <leg>                # each leg that owns a crate you touched or tests what you changed — never all legs by default
 bash scripts/ci/provider_dispatch_gate.sh   # model calls go through ProviderDispatch
-python3 scripts/ci/source_tree_gate.py      # orphaned files, dead-code silencing, crate list
+python3 scripts/ci/source_tree_gate.py      # orphans, silencing, crates, outbound HTTP client builders
 BASE_SHA="${PR_BASE_SHA:?resolve the actual PR base SHA}" bash scripts/ci/docs_quality_gate.sh
 BASE_SHA="${PR_BASE_SHA:?resolve the actual PR base SHA}" bash scripts/ci/docs_links_gate.sh
 (cd web && npm ci && npm run build)     # gateway routes or web/ changed

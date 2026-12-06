@@ -998,7 +998,7 @@ pub struct HttpTransport {
     /// read timeout. Tool calls use the configured budget when present; when
     /// absent, the client layer's outer tool-call timeout owns the budget.
     tool_timeout_secs: Option<u64>,
-    client: reqwest::Client,
+    client: reiclaw_http::RuntimeProxyClientSlot,
     headers: std::collections::HashMap<String, String>,
     session_id: ParkingMutex<Option<String>>,
     estop: Option<Arc<EstopHandle>>,
@@ -1033,16 +1033,10 @@ impl HttpTransport {
             .clone();
         enforce_url_estop(estop.as_ref(), &url)?;
 
-        let client = reqwest::Client::builder()
-            // A redirect target has not passed the live estop host check.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("failed to build HTTP client")?;
-
         Ok(Self {
             url,
             tool_timeout_secs: config.tool_timeout_secs,
-            client,
+            client: reiclaw_http::RuntimeProxyClientSlot::default(),
             headers: config.headers.clone(),
             session_id: ParkingMutex::new(None),
             estop,
@@ -1056,6 +1050,15 @@ impl HttpTransport {
     ) -> Self {
         self.request_guard = guard;
         self
+    }
+
+    fn http_client(&self) -> Result<reqwest::Client> {
+        self.client
+            .get_or_build_proxied("tool.mcp_http", |builder| {
+                // A redirect target has not passed the live estop host check.
+                builder.redirect(reqwest::redirect::Policy::none())
+            })
+            .context("failed to build HTTP client")
     }
 
     fn check_request_guard(&self) -> Result<()> {
@@ -1075,7 +1078,7 @@ impl HttpTransport {
             "MCP did not issue an event session"
         );
         let request = self.apply_session_header(apply_configured_headers(
-            self.client
+            self.http_client()?
                 .get(&self.url)
                 .header("Accept", "text/event-stream")
                 .header(MCP_PROTOCOL_VERSION_HEADER, &peer.version),
@@ -1114,8 +1117,11 @@ impl HttpTransport {
         if self.session_id.lock().is_none() || self.check_request_guard().is_err() {
             return;
         }
+        let Ok(client) = self.http_client() else {
+            return;
+        };
         let request = self.apply_session_header(apply_configured_headers(
-            self.client.delete(&self.url),
+            client.delete(&self.url),
             &self.headers,
             PeerEra::Legacy,
         ));
@@ -1186,7 +1192,7 @@ impl SharedMcpTransportConn for HttpTransport {
             .any(|k| k.eq_ignore_ascii_case("Content-Type"));
 
         let mut req = apply_request_timeout(
-            self.client.post(&self.url).body(body),
+            self.http_client()?.post(&self.url).body(body),
             http_request_timeout_secs(request, self.tool_timeout_secs),
         );
         if !has_content_type {
@@ -1313,7 +1319,7 @@ pub struct SseTransport {
     sse_url: String,
     server_name: String,
     tool_timeout_secs: Option<u64>,
-    client: reqwest::Client,
+    client: reiclaw_http::RuntimeProxyClientSlot,
     headers: std::collections::HashMap<String, String>,
     conn: Mutex<SseConnState>,
     shared: std::sync::Arc<Mutex<SseSharedState>>,
@@ -1356,17 +1362,11 @@ impl SseTransport {
             .clone();
         enforce_url_estop(estop.as_ref(), &sse_url)?;
 
-        let client = reqwest::Client::builder()
-            // Apply the same host boundary to both the SSE GET and POST.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("failed to build HTTP client")?;
-
         Ok(Self {
             sse_url,
             server_name: config.name.clone(),
             tool_timeout_secs: config.tool_timeout_secs,
-            client,
+            client: reiclaw_http::RuntimeProxyClientSlot::default(),
             headers: config.headers.clone(),
             conn: Mutex::new(SseConnState {
                 stream_state: SseStreamState::Unknown,
@@ -1378,6 +1378,15 @@ impl SseTransport {
             notify: std::sync::Arc::new(Notify::new()),
             estop,
         })
+    }
+
+    fn http_client(&self) -> Result<reqwest::Client> {
+        self.client
+            .get_or_build_proxied("tool.mcp_sse", |builder| {
+                // Apply the same host boundary to both the SSE GET and POST.
+                builder.redirect(reqwest::redirect::Policy::none())
+            })
+            .context("failed to build HTTP client")
     }
 
     async fn ensure_connected(&self) -> Result<SseStreamState> {
@@ -1398,7 +1407,7 @@ impl SseTransport {
             .any(|k| k.eq_ignore_ascii_case("Accept"));
 
         let mut req = self
-            .client
+            .http_client()?
             .get(&self.sse_url)
             .header("Cache-Control", "no-cache");
         for (key, value) in &self.headers {
@@ -1936,7 +1945,7 @@ impl SharedMcpTransportConn for SseTransport {
             .keys()
             .any(|k| k.eq_ignore_ascii_case("Content-Type"));
         let mut req = apply_request_timeout(
-            self.client.post(&message_url).body(body),
+            self.http_client()?.post(&message_url).body(body),
             http_request_timeout_secs(request, self.tool_timeout_secs),
         );
         if !has_content_type {
