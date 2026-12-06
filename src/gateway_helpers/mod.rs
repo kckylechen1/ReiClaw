@@ -40,11 +40,16 @@ pub fn log_gateway_start(host: &str, port: u16) {
     }
 }
 
+/// Local gateway control must not use the outbound proxy or system proxy.
+pub(crate) fn build_gateway_control_client() -> Result<reqwest::Client, reqwest::Error> {
+    reiclaw_http::build_client_configured(|builder| builder.no_proxy())
+}
+
 /// Gracefully shutdown a running gateway via the admin endpoint.
 #[cfg(feature = "agent-runtime")]
 pub async fn shutdown_gateway(host: &str, port: u16, path_prefix: Option<&str>) -> Result<()> {
     let url = gateway_admin_url(host, port, path_prefix, "/admin/shutdown");
-    let client = reiclaw_http::build_runtime_proxy_client_configured("gateway.admin", |b| b)?;
+    let client = build_gateway_control_client()?;
 
     match client
         .post(&url)

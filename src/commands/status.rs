@@ -4,6 +4,7 @@ use anyhow::Result;
 
 use crate::config::Config;
 use crate::cost;
+use crate::gateway_helpers::build_gateway_control_client;
 use crate::print_companion_outbox_line;
 use crate::service;
 
@@ -18,13 +19,9 @@ pub async fn handle(config: &Config, format: Option<String>) -> Result<()> {
             &config.gateway.host
         };
         let url = format!("http://{}:{}/health", host, port);
-        let client =
-            match reiclaw_http::build_runtime_proxy_client_configured("cli.status", |builder| {
-                builder
-            }) {
-                Ok(client) => client,
-                Err(_) => std::process::exit(1),
-            };
+        let Ok(client) = build_gateway_control_client() else {
+            std::process::exit(1);
+        };
         match client
             .get(&url)
             .timeout(std::time::Duration::from_secs(5))
