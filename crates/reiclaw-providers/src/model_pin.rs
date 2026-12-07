@@ -114,6 +114,10 @@ impl ModelProvider for ModelPinnedProvider {
         self.inner.endpoint_host_for_model(&self.pinned_model)
     }
 
+    fn uses_broker_receipts(&self, _model: &str) -> bool {
+        self.inner.uses_broker_receipts(&self.pinned_model)
+    }
+
     fn default_wire_api(&self) -> &str {
         self.inner.default_wire_api()
     }

@@ -26,6 +26,14 @@ pub(crate) fn resolve_vision_provider(
     let vision_model_provider: Option<ResolvedVisionProvider> = if image_marker_count > 0
         && !model_provider.capabilities_for_model(model).vision
     {
+        if model_provider.uses_broker_receipts(model) {
+            return Err(ProviderCapabilityError {
+                model_provider: provider_name.to_string(),
+                capability: "vision".into(),
+                message: "The selected Tachi route accepts text and function tools only.".into(),
+            }
+            .into());
+        }
         if let Some(ref vp) = multimodal_config.vision_model_provider {
             // Resolve the configured vision provider through the alias-aware
             // factory so its per-alias `vision` override and typed config

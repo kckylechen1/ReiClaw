@@ -5,7 +5,7 @@
 use super::{ToolDispatchContext, ToolExecutionOutcome, execute_one_tool};
 use crate::agent::turn::call_prep::prepare_tool_calls;
 use crate::agent::turn::context::TurnCtx;
-use crate::agent::turn::parse_response::interpret_chat_response;
+use crate::agent::turn::parse_response::{ResponseProtocol, interpret_chat_response};
 use crate::agent::turn::tool_specs::build_iteration_tool_specs;
 use crate::approval::ApprovalManager;
 use crate::hooks::{HookHandler, HookResult, HookRunner};
@@ -25,6 +25,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 struct Fixture {
     server: MockServer,
+    protocol: ResponseProtocol,
     tools: Vec<Box<dyn Tool>>,
     activated: Arc<Mutex<ActivatedToolSet>>,
 }
@@ -97,6 +98,9 @@ impl Fixture {
             ToolSearchTool::new(deferred, Arc::clone(&activated)).with_access_policy(policy);
         Self {
             server,
+            protocol: ResponseProtocol::Direct {
+                detect_without_tools: false,
+            },
             tools: vec![Box::new(search)],
             activated,
         }
@@ -178,8 +182,16 @@ impl Fixture {
             turn_id: "mcp-recovery",
             security: None,
         };
-        let parsed =
-            interpret_chat_response(&ctx, response, &specs, false, Instant::now(), 0, false).await;
+        let parsed = interpret_chat_response(
+            &ctx,
+            response,
+            &specs,
+            false,
+            Instant::now(),
+            0,
+            self.protocol,
+        )
+        .await;
         let prepared = prepare_tool_calls(
             &ctx,
             &parsed.tool_calls,
@@ -460,6 +472,28 @@ async fn streamed_deferred_fenced_envelope_requires_repair_without_leaking_text(
         )
         .await;
     }
+}
+
+#[tokio::test]
+async fn broker_display_text_cannot_execute_an_authorized_mcp_tool() {
+    let mut fixture = Fixture::new(ToolAccessPolicy {
+        allowed: Some(vec!["fixture__read".into()]),
+        ..ToolAccessPolicy::default()
+    })
+    .await;
+    fixture.protocol = ResponseProtocol::BrokerReceipt;
+    let outcome = fixture
+        .invoke(
+            false,
+            "fixture__read",
+            json!({"query": "fixture"}),
+            &[],
+            None,
+            None,
+        )
+        .await;
+    assert!(outcome.is_none());
+    assert_eq!(fixture.rpc_calls().await, 0);
 }
 
 #[tokio::test]

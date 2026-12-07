@@ -95,6 +95,13 @@ impl ModelProvider for RouterModelProvider {
             .endpoint_host_for_model(&resolved_model)
     }
 
+    fn uses_broker_receipts(&self, model: &str) -> bool {
+        let (provider_idx, resolved_model) = self.resolve(model);
+        self.model_providers[provider_idx]
+            .1
+            .uses_broker_receipts(&resolved_model)
+    }
+
     async fn chat_with_system(
         &self,
         system_prompt: Option<&str>,

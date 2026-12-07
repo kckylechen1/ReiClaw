@@ -970,6 +970,7 @@ impl Agent {
         // Bypass the cache when a per-turn memory preamble the key cannot see
         // will be injected downstream (see `memory_injection_active`).
         if self.temperature != Some(0.0)
+            || self.model_provider.uses_broker_receipts(effective_model)
             || self.response_cache.is_none()
             || self.config.affect_mode.to_api().is_enabled()
             || self.memory_injection_active()
