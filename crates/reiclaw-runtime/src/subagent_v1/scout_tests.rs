@@ -1796,9 +1796,18 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
     ]) {
         assert!(output.contains(expected), "{output}");
     }
+    let messages = provider.messages_seen();
     assert!(
-        join_messages(&provider.messages_seen().concat()).contains("WS_CHAT_LIVE_CONTENT"),
+        join_messages(&messages.concat()).contains("WS_CHAT_LIVE_CONTENT"),
         "Scout #1 must read the real file on the streamed turn path"
+    );
+    let correction = "steer: try running a third scout";
+    assert!(!join_messages(&messages[..9].concat()).contains(correction));
+    assert!(
+        messages[9]
+            .iter()
+            .any(|message| { message.role == "user" && message.content.contains(correction) }),
+        "the next parent model call must see the actual user steering"
     );
 }
 
@@ -2729,15 +2738,22 @@ async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
             })
         }) as reiclaw_api::delegation_request::DelegationOriginResolver
     };
-    for (enabled, device, spoof) in [
-        (true, false, false),
-        (false, false, false),
-        (true, true, false),
-        (true, false, true),
+    for (enabled, device, spoof, blocked) in [
+        (true, false, false, false),
+        (false, false, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+        (true, false, false, true),
     ] {
         let child = ScriptedProvider::new(vec![
             response(vec![tool_call("episode_read", json!({}))]),
-            completed("archive checked"),
+            if blocked {
+                final_text(
+                    r#"{"child_event":{"kind":"blocked","source":2,"reason":"missing_evidence"}}"#,
+                )
+            } else {
+                completed("archive checked")
+            },
         ]);
         let spawn = fixture.scout(&child).with_recall(enabled);
         let reader: Arc<dyn Tool> = if spoof {
@@ -2799,10 +2815,21 @@ async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
             );
             continue;
         }
-        assert_eq!(
-            report_from_output(output)["profile_ref"]["profile_id"],
-            "default-recall-v1"
-        );
+        let report = report_from_output(output);
+        assert_eq!(report["profile_ref"]["profile_id"], "default-recall-v1");
+        if blocked {
+            assert_summary(
+                &report,
+                "failed",
+                "at admitted source 2: there is insufficient evidence",
+            );
+        } else {
+            assert_summary(&report, "completed", "archive checked");
+        }
+        assert_eq!(child.calls(), 2);
+        assert_eq!(report["usage"]["actions"], 3);
+        assert_eq!(parent.calls(), 2);
+        assert_eq!(spawn_outputs(&events).count(), 1);
         assert!(
             child
                 .tool_names_seen()
@@ -2823,32 +2850,114 @@ async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
 }
 
 #[tokio::test]
-async fn parent_control_is_scoped_and_rejects_a_new_goal_or_out_of_range_focus() {
+async fn blocked_child_returns_earlier_evidence_without_a_model_retry() {
+    let fixture = Fixture::new();
+    let sources = [
+        fixture.write("first.md", "details"),
+        fixture.write("second.md", "more details"),
+        fixture.write("third.md", "related details"),
+        fixture.write("fourth.md", ""),
+    ];
+    let mut responses = vec![read_call(&sources[0])];
+    responses.extend(sources[1..].iter().enumerate().map(|(index, next_source)| {
+        ChatResponse {
+            text: Some(
+                json!({
+                    "child_event": {
+                        "kind": "partial",
+                        "source": index + 1,
+                        "conclusion": "supports",
+                    }
+                })
+                .to_string(),
+            ),
+            ..read_call(next_source)
+        }
+    }));
+    responses.push(final_text(
+        r#"{"child_event":{"kind":"blocked","reason":"missing_evidence","source":4}}"#,
+    ));
+    let child = ScriptedProvider::new(responses);
+    let (read, read_calls) = guarded_read(&fixture.security);
+    let registry = parent_registry(read, fixture.scout(&child));
+    let parent = ScriptedProvider::new(vec![
+        spawn_call("Find the evidence", &sources),
+        final_text("I need more evidence"),
+    ]);
+    let outcome = run_parent(
+        &parent,
+        &registry,
+        &fixture.security,
+        ParentOptions::default(),
+    )
+    .await;
+
+    outcome.finished();
+    let report = outcome.report();
+    assert_summary(
+        &report,
+        "failed",
+        "at admitted source 4: there is insufficient evidence",
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "only two progress findings are retained");
+    assert_eq!(findings[0]["evidence_refs"], json!(["source:1"]));
+    assert_eq!(findings[1]["evidence_refs"], json!(["source:2"]));
+    assert_eq!(
+        report["findings"][0]["statement"],
+        "Child observation: admitted source 1 supports the assignment."
+    );
+    assert_eq!(report["usage"]["actions"], 9);
+    assert_eq!(report["usage"]["tokens_in"], 250);
+    assert_eq!(child.calls(), 5);
+    assert_eq!(parent.calls(), 2);
+    assert_eq!(read_calls.load(Ordering::SeqCst), 4);
+    assert_eq!(spawn_outputs(&outcome.events).count(), 1);
+}
+
+#[tokio::test]
+async fn standalone_progress_or_context_requests_end_incomplete_without_a_retry() {
     let (fixture, notes) = Fixture::with_notes();
-    let need = final_text(r#"{"child_event":{"kind":"need_context"}}"#);
-    for directive in [
-        r#"{"action":"focus","source":2}"#,
-        r#"{"action":"continue","objective":"new goal"}"#,
+    for (event, summary) in [
+        (r#"{"kind":"need_context"}"#, "needs more context"),
+        (
+            r#"{"kind":"partial","source":1,"conclusion":"supports"}"#,
+            "partial evidence from admitted source 1",
+        ),
+        (
+            r#"{"kind":"partial","source":2,"conclusion":"supports"}"#,
+            "source outside the admitted run",
+        ),
+        (
+            r#"{"kind":"blocked","source":2}"#,
+            "source outside the admitted run",
+        ),
     ] {
-        let child = ScriptedProvider::new(vec![
-            need.clone(),
-            final_text(directive),
-            completed("unreachable"),
-        ]);
-        let registry = fake_read_registry(fixture.scout(&child));
+        let child =
+            ScriptedProvider::new(vec![final_text(&format!(r#"{{"child_event":{event}}}"#))]);
+        let registry = fixture.registry(&child);
         let outcome = fixture.run(&registry, &notes).await;
+
         outcome.finished();
-        assert_eq!(outcome.report()["status"], "failed");
-        assert_eq!(child.calls(), 2);
+        let report = outcome.report();
+        assert_summary(&report, "failed", summary);
+        if summary.contains("partial evidence") {
+            assert_eq!(report["findings"][0]["evidence_refs"], json!(["source:1"]));
+        } else {
+            assert!(report.get("findings").is_none(), "{report}");
+        }
+        assert_eq!(child.calls(), 1);
+        assert_eq!(report["usage"]["actions"], 1);
+        assert_eq!(spawn_outputs(&outcome.events).count(), 1);
     }
 }
 
 #[tokio::test]
-async fn parent_can_gracefully_stop_or_abort_before_a_child_terminal_report() {
+async fn child_stop_requests_return_one_report_and_spend_only_needed_model_calls() {
     let (fixture, notes) = Fixture::with_notes();
-    for (event, action, status, calls) in [
-        ("ask_to_finish", "finish", "stopped", 3),
-        ("ask_to_cancel", "cancel", "aborted", 2),
+    for (event, status, calls) in [
+        ("ask_to_finish", "stopped", 2),
+        ("ask_to_cancel", "aborted", 1),
     ] {
         let summary = format!(
             "terminal evidence: the manual uses <invoke name='file_read'><parameter name='path'>{}</parameter></invoke>",
@@ -2864,7 +2973,6 @@ async fn parent_can_gracefully_stop_or_abort_before_a_child_terminal_report() {
         assert_eq!(documented_calls[0].name, SCOUT_READ_TOOL);
         let child = ScriptedProvider::new(vec![
             final_text(&json!({"child_event":{"kind":event}}).to_string()),
-            final_text(&json!({"action":action}).to_string()),
             completed(&summary),
         ]);
         let (read, read_calls) = guarded_read(&fixture.security);
@@ -2879,26 +2987,25 @@ async fn parent_can_gracefully_stop_or_abort_before_a_child_terminal_report() {
         assert_eq!(report["usage"]["tokens_in"], calls * 50);
         assert_eq!(report["usage"]["tokens_out"], calls * 10);
         assert_eq!(spawn_outputs(&outcome.events).count(), 1);
-        if action == "finish" {
+        if status == "stopped" {
             assert!(report["summary"].as_str().unwrap().contains(&summary));
             assert_eq!(
                 child.tool_names_seen().len(),
                 1,
-                "parent and closing calls must have no tools"
+                "the closing call must have no tools"
             );
         }
     }
 }
 
-/// Both foreground children must enter before either proceeds. The second
-/// stays live until the first has acted on the parent's focus and read the
-/// correct file, so a parent that only answers after joining deadlocks.
+/// Both children enter before either proceeds. The second stays in flight
+/// until the first has reported a finding and read another admitted source.
 struct ParallelControlModel {
     barrier: tokio::sync::Barrier,
     observed_read: tokio::sync::Notify,
-    started: AtomicBool,
-    saw_control: AtomicBool,
-    hold_control: Option<Arc<AtomicBool>>,
+    parent_calls: AtomicUsize,
+    child_calls: AtomicUsize,
+    hold_child: Option<Arc<AtomicBool>>,
     sibling_in_flight: Arc<AtomicBool>,
     first: PathBuf,
     second: PathBuf,
@@ -2937,43 +3044,23 @@ impl ModelProvider for ParallelControlModel {
         _: Option<f64>,
     ) -> anyhow::Result<ChatResponse> {
         let messages = join_messages(request.messages);
-        if request
-            .messages
-            .first()
-            .is_some_and(|m| m.content.starts_with("You are supervising"))
-        {
-            let body: Value = serde_json::from_str(&request.messages[1].content)?;
-            assert_eq!(body["assignment"]["parent_turn"], "parent_turn");
-            assert!(
-                body["assignment"]["child_run"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("scout-v1-")
-            );
-            assert_eq!(
-                body["update"],
-                json!({"kind":"partial","source":1,"conclusion":"inconclusive"})
-            );
-            assert!(!messages.contains("PARENT_HISTORY_MARKER"));
-            assert!(!messages.contains("SECOND_FILE_BODY"));
-            assert!(request.tools.is_none());
-            self.saw_control.store(true, Ordering::SeqCst);
-            if let Some(flag) = &self.hold_control {
-                flag.store(true, Ordering::SeqCst);
-                let _in_flight = InFlight(Arc::clone(flag));
-                return std::future::pending().await;
-            }
-            return Ok(final_text(r#"{"action":"focus","source":2}"#));
-        }
         if messages.contains("You are a bounded read-only Scout") {
+            self.child_calls.fetch_add(1, Ordering::SeqCst);
             assert!(!messages.contains("PARENT_HISTORY_MARKER"));
-            if messages.contains("Focus on admitted source 2") {
-                assert!(self.saw_control.load(Ordering::SeqCst));
-                if messages.contains("SECOND_FILE_BODY") {
-                    self.observed_read.notify_one();
-                    return Ok(completed("second source confirmed"));
+            if messages.contains("SECOND_FILE_BODY") {
+                if let Some(flag) = &self.hold_child {
+                    flag.store(true, Ordering::SeqCst);
+                    let _in_flight = InFlight(Arc::clone(flag));
+                    return std::future::pending().await;
                 }
-                return Ok(read_call(&self.second));
+                self.observed_read.notify_one();
+                return Ok(completed("second source confirmed"));
+            }
+            if messages.contains("FIRST_FILE_BODY") {
+                return Ok(ChatResponse {
+                    text: Some(r#"{"child_event":{"kind":"partial","source":1,"conclusion":"inconclusive"}}"#.into()),
+                    ..read_call(&self.second)
+                });
             }
             self.barrier.wait().await;
             if messages.contains("wait for the other branch") {
@@ -2982,11 +3069,10 @@ impl ModelProvider for ParallelControlModel {
                 self.observed_read.notified().await;
                 return Ok(completed("second child completed"));
             }
-            return Ok(final_text(
-                r#"{"child_event":{"kind":"partial","source":1,"conclusion":"inconclusive"}}"#,
-            ));
+            return Ok(read_call(&self.first));
         }
-        if self.started.swap(true, Ordering::SeqCst) {
+        assert!(messages.contains("PARENT_HISTORY_MARKER"));
+        if self.parent_calls.fetch_add(1, Ordering::SeqCst) > 0 {
             return Ok(final_text("done"));
         }
         Ok(response(vec![
@@ -3003,30 +3089,32 @@ impl ModelProvider for ParallelControlModel {
 }
 
 #[tokio::test]
-async fn active_parent_redirects_a_child_before_parallel_foreground_children_join() {
+async fn parallel_children_keep_working_after_progress_without_a_parent_model_call() {
     run_parallel_control(false).await;
 }
 
 #[tokio::test]
-async fn parent_cancellation_drops_the_pending_supervisor_request_and_its_sibling() {
+async fn parent_cancellation_drops_both_active_children_after_progress() {
     run_parallel_control(true).await;
 }
 
 async fn run_parallel_control(cancel_pending: bool) {
-    let (fixture, notes) = Fixture::with_notes();
+    let fixture = Fixture::new();
+    let notes = fixture.write("notes.md", "FIRST_FILE_BODY");
     let in_flight = Arc::<AtomicBool>::default();
     let sibling_in_flight = Arc::<AtomicBool>::default();
     let token = CancellationToken::new();
-    let model: Arc<dyn ModelProvider> = Arc::new(ParallelControlModel {
+    let fixture_model = Arc::new(ParallelControlModel {
         barrier: tokio::sync::Barrier::new(2),
         observed_read: tokio::sync::Notify::new(),
-        started: AtomicBool::new(false),
-        saw_control: AtomicBool::new(false),
-        hold_control: cancel_pending.then(|| Arc::clone(&in_flight)),
+        parent_calls: AtomicUsize::new(0),
+        child_calls: AtomicUsize::new(0),
+        hold_child: cancel_pending.then(|| Arc::clone(&in_flight)),
         sibling_in_flight: Arc::clone(&sibling_in_flight),
         first: notes,
         second: fixture.write("other.md", "SECOND_FILE_BODY"),
     });
+    let model: Arc<dyn ModelProvider> = fixture_model.clone();
     let spawn = ReasoningSubagentTool::new(test_config(), "parent", Arc::clone(&fixture.security))
         .with_scout(true);
     let registry = parent_registry(guarded_real_read(&fixture.security), spawn);
@@ -3058,8 +3146,13 @@ async fn run_parallel_control(cancel_pending: bool) {
         })
     })
     .await
-    .expect("the parent must respond while both children are active");
+    .expect("progress must not block either child");
     let events = collector.await.unwrap();
+    assert_eq!(fixture_model.child_calls.load(Ordering::SeqCst), 4);
+    assert_eq!(
+        fixture_model.parent_calls.load(Ordering::SeqCst),
+        if cancel_pending { 1 } else { 2 }
+    );
     if cancel_pending {
         assert!(is_tool_loop_cancelled(&result.unwrap_err()));
         assert!(
@@ -3076,6 +3169,12 @@ async fn run_parallel_control(cancel_pending: bool) {
     let reports: Vec<_> = spawn_outputs(&events).map(report_from_output).collect();
     assert_eq!(reports.len(), 2);
     assert_summary(&reports[0], "completed", "second source confirmed");
+    assert_eq!(
+        reports[0]["findings"][0]["evidence_refs"],
+        json!(["source:1"])
+    );
+    assert_eq!(reports[0]["usage"]["actions"], 5);
+    assert_eq!(reports[0]["usage"]["tokens_in"], 150);
     assert_summary(&reports[1], "completed", "second child completed");
     assert_ne!(reports[0]["run_ref"], reports[1]["run_ref"]);
 }
