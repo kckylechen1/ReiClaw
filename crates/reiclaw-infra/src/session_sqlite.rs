@@ -23,7 +23,7 @@ pub use delegation::{
     CandidateDispatchState, DispatchBindingRow, ProxyContinuationAdmission,
     ProxyContinuationReservation, ProxyContinuationState,
 };
-pub use delegation_origin::DelegationSessionFacts;
+pub use delegation_origin::{DelegationSessionFacts, OperatorDelegation};
 pub mod reminder_occurrences;
 #[cfg(test)]
 mod review_source_tests;

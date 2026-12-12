@@ -406,3 +406,6 @@ async fn control(
 #[cfg(test)]
 #[path = "api_delegation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::Fixture as TestStaffPeer;

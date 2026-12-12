@@ -57,6 +57,84 @@ fn bind(
 }
 
 #[test]
+fn recent_operator_handles_require_live_owner_agent_and_route_even_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteSessionBackend::new(dir.path()).unwrap();
+    for key in ["old", "new", "revoked"] {
+        seed_session(&store, key, AGENT, "never return this text");
+    }
+    let current = origin("new");
+    let previous = origin("old");
+    bind(&store, "bound", "dispatch", Some(&previous));
+    bind(&store, "legacy", "legacy-dispatch", None);
+    bind(&store, "revoked", "removed", Some(&origin("revoked")));
+    store.delete_session("revoked").unwrap();
+    seed_session(&store, "revoked", AGENT, "recreated");
+    let mut other_principal = previous.clone();
+    if let DelegationOriginScope::SessionFacts {
+        operator_subject, ..
+    } = &mut other_principal.scope
+    {
+        *operator_subject = "b".repeat(64);
+    }
+    let mut other_identity = previous.clone();
+    if let DelegationOriginScope::SessionFacts { agent_id, .. } = &mut other_identity.scope {
+        *agent_id = "new-agent-with-same-alias".into();
+    }
+    let device = DelegationOrigin {
+        session_key: "old".into(),
+        scope: DelegationOriginScope::SourceOnly,
+    };
+    for (request, source, route) in [
+        ("other-token", &other_principal, ROUTE),
+        ("other-agent", &other_identity, ROUTE),
+        ("device", &device, ROUTE),
+        ("other-route", &previous, "changed"),
+        ("waiting", &current, ROUTE),
+    ] {
+        assert_eq!(
+            store
+                .claim_delegation_request_with_origin(AGENT, request, DIGEST, route, Some(source))
+                .unwrap(),
+            DelegationRequestClaim::Created
+        );
+    }
+    drop(store);
+    let store = SqliteSessionBackend::new(dir.path()).unwrap();
+    let recent = store
+        .recent_operator_delegations(AGENT, &current, ROUTE)
+        .unwrap();
+    assert_eq!(
+        recent
+            .iter()
+            .map(|row| (row.request_id.as_str(), row.bound, row.source_key.as_str()))
+            .collect::<Vec<_>>(),
+        [("waiting", false, "new"), ("bound", true, "old")]
+    );
+    assert!(
+        store
+            .recent_operator_delegations(AGENT, &device, ROUTE)
+            .is_err()
+    );
+    store.set_session_agent_alias("old", "other").unwrap();
+    store.set_session_agent_alias("old", AGENT).unwrap();
+    let remaining = store
+        .recent_operator_delegations(AGENT, &current, ROUTE)
+        .unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].request_id, "waiting");
+    // A request from a stale or reassigned active chat must not see even
+    // the valid references owned by this operator in other sessions.
+    store.set_session_agent_alias("old", "other").unwrap();
+    assert!(
+        store
+            .recent_operator_delegations(AGENT, &previous, ROUTE)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn origin_is_persisted_with_initial_claim_and_never_replaced_by_replay() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteSessionBackend::new(dir.path()).unwrap();
