@@ -126,6 +126,19 @@ without direct fallback. Non-model operations retain their own availability.
 External work includes research, review, and end-to-end/computer-use evaluation
 as well as coding; this Staff adapter is not Tachi's entire product scope.
 
+In a paired operator text chat, use `tachi_status({"recent":5})` to recover
+task references after reconnecting or reopening the agent. Supply either
+`recent` (1 to 20) or `request_id`. Discovery uses a bounded window of local
+claims, newest first. It requires the same paired credential, stable agent,
+live source namespace and Tachi route. Voice, device bridges and turns without
+an operator grant cannot use this chat lookup. The device HTTP list above
+keeps its own authorization.
+
+Each item contains only `request_id`, `same_session` and `submission`.
+Ask which task the user means when there are several candidates. Read a
+`bound` task by ID for canonical status. An `unresolved` request may already
+have started. Never issue another start to recover it.
+
 A start requires task-specific text, a harness alias, a truthful staffing
 reason, and a stable `request_id`. For example:
 

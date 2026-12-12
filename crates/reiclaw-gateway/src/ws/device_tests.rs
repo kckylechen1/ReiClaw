@@ -172,7 +172,14 @@ async fn device_provider(
         && !input.iter().any(|item| item["type"] == "function_call_output");
     let confinement_probe = input.last().is_some_and(|item| user_contains(item, "device-tool-probe"));
     let cap_probe = input.iter().any(|item| user_contains(item, "device-cap-probe"));
-    let response = if cap_probe {
+    let response = if input.last().is_some_and(|item| user_contains(item, "delegate-recovery-probe")) {
+        json!({"output":[{"type":"function_call","call_id":"delegate-task","name":"tachi_start",
+            "arguments":json!({"request_id":"desktop-review","harness":"reviewer",
+                "task":"Review the synthetic implementation","staffing_reason":"explicit_user_request"}).to_string()}]})
+    } else if input.last().is_some_and(|item| user_contains(item, "find-task-probe")) {
+        json!({"output":[{"type":"function_call","call_id":"find-task","name":"tachi_status",
+            "arguments":json!({"recent":5}).to_string()}]})
+    } else if cap_probe {
         json!({"output":[{"type":"function_call","call_id":format!("cap-{}", input.len()),
             "name":format!("absent_{}", input.len()),"arguments":"{}"}]})
     } else if confinement_probe {
@@ -364,6 +371,51 @@ impl DeviceFixture {
         assert_eq!(client.until("ack").await["status"], "accepted");
         client.until("done").await;
     }
+}
+
+#[tokio::test]
+async fn paired_chat_finds_the_original_task_on_a_second_socket_without_a_second_start() {
+    let fixture = DeviceFixture::new(&["chat"]).await;
+    let staff = crate::api_delegation::TestStaffPeer::new().await;
+    {
+        let mut config = fixture.state.config.write();
+        // Match the existing session backend's root, as the normal gateway does.
+        config.data_dir = fixture._tmp.path().to_path_buf();
+        config.gateway.session_persistence = true;
+        config.tachi = staff.chat_config();
+        let profile = config.risk_profiles.get_mut("test").unwrap();
+        profile.level = reiclaw_config::autonomy::AutonomyLevel::Full;
+        profile.allowed_tools = Some(vec!["tachi_start".into(), "tachi_status".into()]);
+        profile.auto_approve = vec!["tachi_start".into(), "tachi_status".into()];
+        reiclaw_memory::companion::resolve_or_mint_agent_identity(
+            &config.companion_memory.resolved_store_dir(&config.data_dir),
+            "device-agent",
+        ).unwrap();
+    }
+    let mut desktop = fixture.socket(OWNER_TOKEN).await;
+    fixture.send_turn(&mut desktop, "desktop-1", "delegate-recovery-probe").await;
+    drop(desktop);
+    assert_eq!(staff.count("start"), 1);
+    fixture.seen.lock().clear();
+
+    let (status, mut phone) = DeviceWire::upgrade(
+        fixture.address, "agent=device-agent&session_id=phone-session", OWNER_TOKEN,
+    ).await;
+    assert_eq!(status, 101);
+    phone.until("session_start").await;
+    phone.send(json!({"type":"connect"})).await;
+    phone.until("connected").await;
+    fixture.send_turn(&mut phone, "phone-1", "find-task-probe").await;
+
+    let seen = fixture.seen.lock();
+    let outputs = seen.iter().flat_map(|request| request["input"].as_array().unwrap())
+        .filter(|item| item["type"] == "function_call_output")
+        .map(|item| item["output"].to_string()).collect::<Vec<_>>();
+    assert_eq!(outputs.len(), 1, "{outputs:?}");
+    assert!(outputs[0].contains("desktop-review") && outputs[0].contains("bound"), "{outputs:?}");
+    assert!(!outputs[0].contains("owner-session") && !outputs[0].contains("synthetic implementation"));
+    assert_eq!(staff.count("start"), 1);
+    assert_eq!(staff.count("status"), 0, "discovery uses only the local claim");
 }
 
 #[tokio::test]
