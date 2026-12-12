@@ -20,6 +20,9 @@
 //!   gates on, so retargeting a queued notice to another thread of the same
 //!   recipient enqueues a fresh notice instead of being suppressed (#566
 //!   review).
+//! - Input and authorization notices use canonical status revisions. A
+//!   completed negative proxy judgment suppresses resolution only and never
+//!   serves as evidence of notification or permission to continue.
 //! - Pagination rotates a rowid cursor across passes: bounded pages, no
 //!   starvation of later rows.
 
@@ -96,7 +99,6 @@ struct WakeHint {
 }
 const MAX_EPISODE_DIGEST_BYTES: usize = 4_096;
 const MAX_PROMPT_EXTRACT_BYTES: usize = 2_048;
-const MAX_REASON_EXCERPT_BYTES: usize = 160;
 const INSUFFICIENT_FACTS_SENTINEL: &str = "INSUFFICIENT_FACTS";
 const PROXY_SYSTEM_PROMPT: &str = "\
 You are the owner's personal controller answering an external delegated worker's \
@@ -272,14 +274,24 @@ fn marker_contains(list: &str, entry: &str) -> bool {
     list.split('\u{1e}').any(|item| item == entry)
 }
 
-/// Append `entry` to the list, dropping the oldest beyond the cap.
+/// Keep one negative judgment separate from the bounded destination history.
+/// Retargeting must neither evict the judgment nor spend a destination slot on it.
 fn marker_push(list: &str, entry: &str) -> String {
-    let mut items: Vec<&str> = list
+    let mut items = Vec::new();
+    let mut declined = None;
+    for item in list
         .split('\u{1e}')
         .filter(|item| !item.is_empty() && *item != entry)
-        .collect();
-    items.push(entry);
+        .chain([entry])
+    {
+        if item.starts_with("proxy_declined:") {
+            declined = Some(item);
+        } else {
+            items.push(item);
+        }
+    }
     let start = items.len().saturating_sub(MARKER_LIST_CAP);
+    items.extend(declined);
     items[start..].join("\u{1e}")
 }
 
@@ -297,19 +309,25 @@ pub(crate) struct ContinuationContext<'a> {
     pub source_is_current: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
-/// Grounded proxy-continuation responder for live `INPUT_REQUIRED` pauses.
-/// Implementations must return `Ok(None)` whenever facts are absent or
-/// insufficient so the owner receives an `input_required` attention notice.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Resolution {
+    Answer(String),
+    /// A completed judgment. Reconsider only on a new canonical revision.
+    Declined,
+    /// No judgment (e.g. missing facts, model route or live source grant).
+    Deferred,
+}
+
 #[async_trait::async_trait]
 pub(crate) trait ContinuationResolver: Send + Sync {
-    async fn resolve(&self, ctx: &ContinuationContext<'_>) -> anyhow::Result<Option<String>>;
+    async fn resolve(&self, ctx: &ContinuationContext<'_>) -> anyhow::Result<Resolution>;
 }
 
 /// [`ContinuationResolver`] backed by `ProviderDispatch` and grounded technical
 /// facts from `sessions.db` and non-Soul `Memory` records.
 ///
 /// Explicitly excludes `soul.db`, `user_model.db`, and any protected Soul/User
-/// Model markers; strictly returns `Ok(None)` when prompt text or grounded facts
+/// Model markers; returns `Resolution::Deferred` when prompt text or grounded facts
 /// are insufficient.
 struct ContinuationModel {
     provider: Arc<dyn ModelProvider>,
@@ -510,15 +528,15 @@ impl GroundedContinuationResolver {
 
 #[async_trait::async_trait]
 impl ContinuationResolver for GroundedContinuationResolver {
-    async fn resolve(&self, ctx: &ContinuationContext<'_>) -> anyhow::Result<Option<String>> {
+    async fn resolve(&self, ctx: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
         let Some(prompt) = ctx.prompt.map(str::trim).filter(|p| !p.is_empty()) else {
-            return Ok(None);
+            return Ok(Resolution::Deferred);
         };
         if !(ctx.source_is_current)() {
-            return Ok(None);
+            return Ok(Resolution::Deferred);
         }
         let Some(route) = (self.resolve_model)(ctx.agent_alias) else {
-            return Ok(None);
+            return Ok(Resolution::Deferred);
         };
         let guard: Option<reiclaw_api::EstopHostGuard> = self.live_config.as_ref().map(|config| {
             let config = Arc::clone(config);
@@ -540,7 +558,7 @@ impl ContinuationResolver for GroundedContinuationResolver {
         }
         let facts = self.collect_grounded_facts(ctx, prompt).await;
         if facts.is_empty() || !(ctx.source_is_current)() {
-            return Ok(None);
+            return Ok(Resolution::Deferred);
         }
         let user_prompt = serde_json::json!({
             "request_id": ctx.request_id,
@@ -561,19 +579,23 @@ impl ContinuationResolver for GroundedContinuationResolver {
             })
             .await?;
         if !(ctx.source_is_current)() {
-            return Ok(None);
+            return Ok(Resolution::Deferred);
         }
         let trimmed = raw_reply.trim();
-        if trimmed.is_empty()
-            || trimmed.eq_ignore_ascii_case(INSUFFICIENT_FACTS_SENTINEL)
-            || trimmed
-                .to_ascii_uppercase()
-                .starts_with(INSUFFICIENT_FACTS_SENTINEL)
+        if trimmed.is_empty() {
+            return Ok(Resolution::Deferred);
+        }
+        if trimmed
+            .to_ascii_uppercase()
+            .starts_with(INSUFFICIENT_FACTS_SENTINEL)
         {
-            return Ok(None);
+            return Ok(Resolution::Declined);
         }
         // A model can select a grounded fact but cannot introduce answer text.
-        Ok(facts.into_iter().find(|fact| fact == trimmed))
+        Ok(facts
+            .into_iter()
+            .find(|fact| fact == trimmed)
+            .map_or(Resolution::Declined, Resolution::Answer))
     }
 }
 
@@ -715,23 +737,6 @@ fn digest_result_body(body: &str) -> Option<String> {
     }
     let tail = &trimmed[tail_start..];
     Some(format!("{head}{SEPARATOR}{tail}"))
-}
-
-fn sanitize_escalation_reason(fallback: &str, prompt: Option<&str>) -> String {
-    if let Some(prompt) = prompt {
-        let single_line = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
-        let scrubbed = reiclaw_providers::scrub_secret_patterns(&single_line);
-        let trimmed = scrubbed.trim();
-        if !trimmed.is_empty() && find_protected_identity_marker(trimmed).is_none() {
-            let excerpt = truncate_utf8(trimmed, MAX_REASON_EXCERPT_BYTES);
-            return if excerpt.len() < trimmed.len() {
-                format!("{excerpt}...")
-            } else {
-                excerpt.to_string()
-            };
-        }
-    }
-    fallback.to_string()
 }
 
 enum ProxySubmission {
@@ -1149,6 +1154,75 @@ fn enqueue_deduped_notice(
     Ok(())
 }
 
+fn enqueue_input_notice(
+    outbox: &BridgeOutbox,
+    row: &DispatchBindingRow,
+    target: &TargetSnapshot,
+    revision: Option<u64>,
+    reason: &str,
+    marks: &mut Vec<MarkerUpdate>,
+    notified: &mut usize,
+) -> anyhow::Result<()> {
+    let thread = target.thread_id.as_deref();
+    let list = row.notified_outcome.as_deref().unwrap_or_default();
+    let version = revision.map_or_else(|| "unknown".to_string(), |rev| rev.to_string());
+    let outcome = format!("{INPUT_REQUIRED_OUTCOME}:{version}");
+    let destination = marker_entry("", &target.bridge, &target.recipient, thread);
+    // Old receipts never recorded the revision. Quarantine only the first
+    // observation at this destination, without claiming delivery or replaying
+    // an uncertain send. Later revisions have independent outbox identities.
+    let uncertain = format!("legacy_uncertain:{outcome}{destination}");
+    if marker_contains(list, &uncertain)
+        || marker_contains(list, &format!("{outcome}{destination}"))
+    {
+        return Ok(());
+    }
+    let seen_version = list.split('\u{1e}').any(|entry| {
+        entry.strip_suffix(&destination).is_some_and(|key| {
+            key.starts_with("input_required:")
+                || key.starts_with("legacy_uncertain:input_required:")
+        })
+    });
+    if !seen_version {
+        let old = format!("{INPUT_REQUIRED_OUTCOME}{destination}");
+        if marker_contains(list, &old)
+            || outbox
+                .source_event(
+                    &target.bridge,
+                    &target.recipient,
+                    DELEGATION,
+                    &source_identity(&row.agent_alias, &row.request_id),
+                    &destination_event_id(INPUT_REQUIRED_OUTCOME, thread),
+                )?
+                .is_some()
+        {
+            marks.push(MarkerUpdate {
+                rowid: row.rowid,
+                entry: uncertain,
+                replaces: Some(old),
+            });
+            return Ok(());
+        }
+    }
+    let content = format!(
+        "Delegated task {request} (dispatch {dispatch}, revision {version}) requires your input or confirmation ({reason}).",
+        request = short(&row.request_id),
+        dispatch = short(&row.dispatch_id),
+    );
+    enqueue_deduped_notice(
+        outbox,
+        row.rowid,
+        &row.agent_alias,
+        &row.request_id,
+        row.notified_outcome.as_deref(),
+        target,
+        &outcome,
+        &content,
+        marks,
+        notified,
+    )
+}
+
 /// One reconcile pass: walk ONE bounded page of dispatch bindings past the
 /// rotation cursor, and for each binding whose agent is enabled and whose
 /// route provenance matches, ask the dispatch for its status (through the
@@ -1309,6 +1383,9 @@ pub(crate) async fn reconcile_with_deps(
             || (status.state == RunState::InputRequired
                 && status.closure_kind.as_deref() != Some("partial"))
         {
+            if status.dispatch_id != row.dispatch_id {
+                continue;
+            }
             let prompt = extract_input_required_prompt(&status);
             let escalation_reason = match proxy_state {
                 Err(ProxyContinuationError::AuthRequired) => Some("AUTH_REQUIRED".to_string()),
@@ -1337,10 +1414,14 @@ pub(crate) async fn reconcile_with_deps(
                                 && row.proxy_continuation_state != ProxyContinuationState::Unsent)
                     }) =>
                 {
-                    Some(sanitize_escalation_reason(
-                        "awaiting owner confirmation",
-                        prompt.as_deref(),
-                    ))
+                    Some("awaiting owner confirmation".to_string())
+                }
+                Ok(revision)
+                    if row.notified_outcome.as_deref().is_some_and(|list| {
+                        marker_contains(list, &format!("proxy_declined:{revision}"))
+                    }) =>
+                {
+                    Some("awaiting owner input".to_string())
                 }
                 Ok(revision) => {
                     if let (Some(resolver), Some(send_continue)) =
@@ -1372,10 +1453,17 @@ pub(crate) async fn reconcile_with_deps(
                         let answer = if source_is_current() {
                             resolver.resolve(&ctx).await
                         } else {
-                            Ok(None)
+                            Ok(Resolution::Deferred)
+                        };
+                        // A negative judgment is binding-scoped, independent of the
+                        // delivery target. Flush it even if enqueue fails below.
+                        let declined = || MarkerUpdate {
+                            rowid: row.rowid,
+                            entry: format!("proxy_declined:{revision}"),
+                            replaces: None,
                         };
                         match answer {
-                            Ok(Some(answer)) => match gate.admit(&status, &answer) {
+                            Ok(Resolution::Answer(answer)) => match gate.admit(&status, &answer) {
                                 Ok(expected_rev) => {
                                     match reserve_and_send_continuation(
                                         config,
@@ -1433,15 +1521,18 @@ pub(crate) async fn reconcile_with_deps(
                                         ProxySubmission::Skipped => continue,
                                     }
                                 }
-                                Err(_) => Some(sanitize_escalation_reason(
-                                    "proposed continuation rejected by safety gate",
-                                    prompt.as_deref(),
-                                )),
+                                Err(_) => {
+                                    marks.push(declined());
+                                    Some(
+                                        "proposed continuation rejected by safety gate".to_string(),
+                                    )
+                                }
                             },
-                            Ok(None) => Some(sanitize_escalation_reason(
-                                "insufficient grounded context",
-                                prompt.as_deref(),
-                            )),
+                            Ok(Resolution::Declined) => {
+                                marks.push(declined());
+                                Some("insufficient grounded context".to_string())
+                            }
+                            Ok(Resolution::Deferred) => Some("awaiting owner input".to_string()),
                             Err(error) => {
                                 ::reiclaw_log::record!(
                                     WARN,
@@ -1456,17 +1547,11 @@ pub(crate) async fn reconcile_with_deps(
                                     })),
                                     "proxy continuation resolver failed; escalating to owner"
                                 );
-                                Some(sanitize_escalation_reason(
-                                    "awaiting owner input",
-                                    prompt.as_deref(),
-                                ))
+                                Some("awaiting owner input".to_string())
                             }
                         }
                     } else {
-                        Some(sanitize_escalation_reason(
-                            "awaiting owner input",
-                            prompt.as_deref(),
-                        ))
+                        Some("awaiting owner input".to_string())
                     }
                 }
             };
@@ -1478,20 +1563,12 @@ pub(crate) async fn reconcile_with_deps(
                         Ok(None) => continue,
                         Err(_) => break,
                     };
-                let content = format!(
-                    "Delegated task {request} (dispatch {dispatch}) requires your input or confirmation ({reason}).",
-                    dispatch = short(&row.dispatch_id),
-                    request = short(&row.request_id)
-                );
-                if let Err(error) = enqueue_deduped_notice(
+                if let Err(error) = enqueue_input_notice(
                     &outbox,
-                    row.rowid,
-                    &row.agent_alias,
-                    &row.request_id,
-                    row.notified_outcome.as_deref(),
+                    row,
                     &target,
-                    INPUT_REQUIRED_OUTCOME,
-                    &content,
+                    status.revision,
+                    &reason,
                     &mut marks,
                     &mut notified,
                 ) {

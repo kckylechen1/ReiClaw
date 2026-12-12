@@ -1296,8 +1296,11 @@ struct FixedResolver(Option<String>);
 
 #[async_trait::async_trait]
 impl ContinuationResolver for FixedResolver {
-    async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Option<String>> {
-        Ok(self.0.clone())
+    async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
+        Ok(self
+            .0
+            .clone()
+            .map_or(Resolution::Declined, Resolution::Answer))
     }
 }
 
@@ -1358,6 +1361,212 @@ async fn continuation_pass(
     .await
 }
 
+#[test]
+fn proxy_judgment_survives_destination_churn_without_displacing_notices() {
+    let mut list = marker_push("", "proxy_declined:10");
+    for i in 0..=MARKER_LIST_CAP {
+        list = marker_push(
+            &list,
+            &marker_entry("input_required:10", "tg", &i.to_string(), None),
+        );
+    }
+    assert!(marker_contains(&list, "proxy_declined:10"));
+    assert!(already_notified(
+        &list,
+        "input_required:10",
+        "tg",
+        "1",
+        None
+    ));
+    assert!(!already_notified(
+        &list,
+        "input_required:10",
+        "tg",
+        "0",
+        None
+    ));
+    assert!(!marker_contains(
+        &marker_push(&list, "proxy_declined:11"),
+        "proxy_declined:10"
+    ));
+}
+
+fn no_continue(
+    _: &DispatchBindingRow,
+    _: &reiclaw_config::tachi::TachiConfig,
+    _: u64,
+    _: &str,
+) -> BoxFuture<'static, Result<ContinueReceipt, TachiStaffError>> {
+    panic!("owner decision must not send a continuation")
+}
+
+#[tokio::test]
+async fn input_notices_and_negative_judgments_survive_reopen_per_revision() {
+    struct Decisions(AtomicUsize);
+    #[async_trait::async_trait]
+    impl ContinuationResolver for Decisions {
+        async fn resolve(&self, ctx: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(match ctx.revision {
+                10 => Resolution::Declined,
+                11 => Resolution::Answer(" ".into()), // safety gate rejects empty answers
+                _ => panic!("unexpected revision"),
+            })
+        }
+    }
+    let (tmp, config) = fixture_config();
+    let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
+    seed_binding(&backend, &config, "butler", "req", "disp", None);
+    drop(backend);
+    let shared = RwLock::new(config);
+    let resolver = Decisions(AtomicUsize::new(0));
+    let outbox = BridgeOutbox::shared(tmp.path()).unwrap();
+    let conn = rusqlite::Connection::open(tmp.path().join("sessions/bridge_outbox.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fail_enqueue BEFORE INSERT ON bridge_outbox
+        BEGIN SELECT RAISE(ABORT, 'injected enqueue failure'); END;",
+    )
+    .unwrap();
+    assert!(
+        continuation_pass(&shared, tmp.path(), 10, &resolver, &no_continue)
+            .await
+            .is_err()
+    );
+    conn.execute_batch("DROP TRIGGER fail_enqueue").unwrap();
+    for (rev, expected) in [(10, 1), (10, 0), (11, 1), (11, 0)] {
+        assert_eq!(
+            continuation_pass(&shared, tmp.path(), rev, &resolver, &no_continue)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let rows = outbox.pending("tg", 0, 100).unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, rev) in rows.iter().zip([10, 11]) {
+        assert_eq!(
+            row.event_id,
+            destination_event_id(&format!("input_required:{rev}"), None)
+        );
+        assert!(permits_delivery(&shared.read(), &outbox, row));
+        assert!(!row.content.contains("Column naming"));
+    }
+    conn.execute("DELETE FROM bridge_outbox", []).unwrap();
+    for (thread, expected) in [(None, 0), (Some("b"), 1), (None, 0)] {
+        shared
+            .write()
+            .tachi
+            .result_notification
+            .as_mut()
+            .unwrap()
+            .thread_id = thread.map(str::to_string);
+        assert_eq!(
+            continuation_pass(&shared, tmp.path(), 11, &resolver, &no_continue)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let rows = outbox.pending("tg", 0, 100).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].thread_id.as_deref(), Some("b"));
+    assert!(!permits_delivery(&shared.read(), &outbox, &rows[0]));
+    assert_eq!(resolver.0.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        persisted_continuation(tmp.path(), "req"),
+        (0, None, "idle".into())
+    );
+}
+
+#[tokio::test]
+async fn transient_or_deferred_resolution_does_not_freeze_a_revision() {
+    struct Retry(AtomicUsize);
+    #[async_trait::async_trait]
+    impl ContinuationResolver for Retry {
+        async fn resolve(&self, _: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
+            match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => anyhow::bail!("temporary provider failure"),
+                1 => Ok(Resolution::Deferred),
+                2 => Ok(Resolution::Declined),
+                _ => panic!("repeated a completed judgment"),
+            }
+        }
+    }
+    let (tmp, config) = fixture_config();
+    let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
+    seed_binding(&backend, &config, "butler", "req", "disp", None);
+    let shared = RwLock::new(config);
+    let resolver = Retry(AtomicUsize::new(0));
+    for expected in [1, 0, 0, 0] {
+        assert_eq!(
+            continuation_pass(&shared, tmp.path(), 10, &resolver, &no_continue)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(resolver.0.load(Ordering::SeqCst), 3);
+    assert_eq!(delegation_rows(&tmp).len(), 1);
+}
+
+#[tokio::test]
+async fn legacy_input_marker_or_outbox_quarantines_only_one_revision() {
+    for marker_only in [true, false] {
+        let (tmp, config) = fixture_config();
+        let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
+        seed_binding(&backend, &config, "butler", "req", "disp", None);
+        let rowid = backend.list_dispatch_bindings_page(0, 1).unwrap()[0].rowid;
+        if marker_only {
+            backend
+                .mark_binding_notified(rowid, &marker_entry("input_required", "tg", "owner", None))
+                .unwrap();
+        } else {
+            BridgeOutbox::shared(tmp.path())
+                .unwrap()
+                .enqueue_source(
+                    "tg",
+                    "owner",
+                    None,
+                    "old",
+                    DELEGATION,
+                    &source_identity("butler", "req"),
+                    &destination_event_id("input_required", None),
+                )
+                .unwrap();
+        }
+        let shared = RwLock::new(config);
+        for (rev, expected) in [(10, 0), (10, 0), (11, 1), (11, 0)] {
+            assert_eq!(
+                continuation_pass(&shared, tmp.path(), rev, &FixedResolver(None), &no_continue)
+                    .await
+                    .unwrap(),
+                expected
+            );
+        }
+        let list = backend.binding_notified_marker(rowid).unwrap().unwrap();
+        assert!(already_notified(
+            &list,
+            "legacy_uncertain:input_required:10",
+            "tg",
+            "owner",
+            None
+        ));
+        assert!(!already_notified(
+            &list,
+            "input_required:10",
+            "tg",
+            "owner",
+            None
+        ));
+        let rows = delegation_rows(&tmp);
+        assert_eq!(rows.len(), if marker_only { 1 } else { 2 });
+        assert_eq!(
+            rows.last().unwrap()["event_id"],
+            destination_event_id("input_required:11", None)
+        );
+    }
+}
+
 #[tokio::test]
 async fn input_required_auth_required_hard_escalates_once_without_calling_resolver() {
     let (tmp, config) = fixture_config();
@@ -1371,19 +1580,21 @@ async fn input_required_auth_required_hard_escalates_once_without_calling_resolv
     struct PanicIfCalled(Arc<std::sync::atomic::AtomicBool>);
     #[async_trait::async_trait]
     impl ContinuationResolver for PanicIfCalled {
-        async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Option<String>> {
+        async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
             self.0.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(Some("should not run".into()))
+            Ok(Resolution::Answer("should not run".into()))
         }
     }
     let resolver = PanicIfCalled(Arc::clone(&resolver_called));
 
+    let auth_revision = std::sync::atomic::AtomicU64::new(1);
     let fetch_status = |_a: &str, _d: &str, _r: &reiclaw_config::tachi::TachiConfig| {
-        async {
+        let revision = auth_revision.load(Ordering::SeqCst);
+        async move {
             Ok(RunStatus {
                 dispatch_id: "disp-auth".into(),
                 state: RunState::InputRequired,
-                revision: Some(1),
+                revision: Some(revision),
                 closure_kind: None,
                 result_written: None,
                 updated_at: None,
@@ -1419,7 +1630,7 @@ async fn input_required_auth_required_hard_escalates_once_without_calling_resolv
     assert!(!resolver_called.load(std::sync::atomic::Ordering::SeqCst));
     let rows = delegation_rows(&tmp);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["event_id"], "input_required\u{1f}thread\u{1f}-");
+    assert_eq!(rows[0]["event_id"], "input_required:1\u{1f}thread\u{1f}-");
     let pending = BridgeOutbox::shared(tmp.path())
         .unwrap()
         .pending("tg", 0, 100)
@@ -1435,6 +1646,18 @@ async fn input_required_auth_required_hard_escalates_once_without_calling_resolv
         0
     );
     assert_eq!(delegation_rows(&tmp).len(), 1);
+    auth_revision.store(2, Ordering::SeqCst);
+    assert_eq!(
+        reconcile_with_deps(&shared, tmp.path(), &stop, &mut rotation, &deps)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        delegation_rows(&tmp)[1]["event_id"],
+        destination_event_id("input_required:2", None)
+    );
+    assert!(!resolver_called.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
@@ -1534,7 +1757,7 @@ async fn grounded_proxy_continuation_tracks_three_rounds_prevents_same_revision_
     );
     let rows = delegation_rows(&tmp);
     assert_eq!(rows.len(), 4, "3 audit notes + 1 input_required escalation");
-    assert_eq!(rows[3]["event_id"], "input_required\u{1f}thread\u{1f}-");
+    assert_eq!(rows[3]["event_id"], "input_required:13\u{1f}thread\u{1f}-");
 
     // A new local request binding cannot reset the dispatch's spent budget.
     seed_binding(
@@ -1687,9 +1910,9 @@ async fn concurrent_sweeps_with_the_same_page_transmit_one_continuation() {
     struct BarrierResolver(Arc<tokio::sync::Barrier>);
     #[async_trait::async_trait]
     impl ContinuationResolver for BarrierResolver {
-        async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Option<String>> {
+        async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
             self.0.wait().await;
-            Ok(Some("Use snake_case.".into()))
+            Ok(Resolution::Answer("Use snake_case.".into()))
         }
     }
     let (tmp, config) = fixture_config();
@@ -2072,7 +2295,7 @@ async fn revocation_during_resolution_prevents_sending_or_spending_an_attempt() 
     }
     #[async_trait::async_trait]
     impl ContinuationResolver for RevokingResolver {
-        async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Option<String>> {
+        async fn resolve(&self, _ctx: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
             tokio::task::yield_now().await;
             match self.change {
                 Revocation::Route => {
@@ -2098,7 +2321,7 @@ async fn revocation_during_resolution_prevents_sending_or_spending_an_attempt() 
                     std::fs::write(&self.estop_path, serde_json::to_vec(&state)?)?;
                 }
             }
-            Ok(Some("Use snake_case.".into()))
+            Ok(Resolution::Answer("Use snake_case.".into()))
         }
     }
     for change in [
@@ -2395,12 +2618,18 @@ async fn grounded_resolver_uses_only_source_facts_and_excludes_protected_or_unsc
     // Absent prompt -> None without calling provider.
     let mut no_prompt = grounded_context(&row, &current);
     no_prompt.prompt = None;
-    assert_eq!(resolver.resolve(&no_prompt).await.unwrap(), None);
+    assert_eq!(
+        resolver.resolve(&no_prompt).await.unwrap(),
+        Resolution::Deferred
+    );
     assert!(provider.seen_prompts.lock().is_empty());
 
     // Insufficient facts (empty sessions + empty memory) -> None without calling provider.
     let with_prompt = grounded_context(&row, &current);
-    assert_eq!(resolver.resolve(&with_prompt).await.unwrap(), None);
+    assert_eq!(
+        resolver.resolve(&with_prompt).await.unwrap(),
+        Resolution::Deferred
+    );
     assert!(provider.seen_prompts.lock().is_empty());
 
     // Add a Soul-namespaced memory entry (must be excluded) and a valid
@@ -2452,7 +2681,7 @@ async fn grounded_resolver_uses_only_source_facts_and_excludes_protected_or_unsc
     }
 
     let answer = resolver.resolve(&with_prompt).await.unwrap();
-    assert_eq!(answer.as_deref(), Some("Use WAL mode."));
+    assert_eq!(answer, Resolution::Answer("Use WAL mode.".into()));
     {
         let prompts = provider.seen_prompts.lock();
         assert_eq!(prompts.len(), 1);
@@ -2481,7 +2710,7 @@ async fn grounded_resolver_uses_only_source_facts_and_excludes_protected_or_unsc
             "memory-source"
         })));
 
-    // When provider says INSUFFICIENT_FACTS -> returns None.
+    // A model abstention is distinct from missing context.
     let insufficient_provider = Arc::new(ScriptedModelProvider::new("INSUFFICIENT_FACTS"));
     let insufficient_resolver = GroundedContinuationResolver::new(
         insufficient_provider,
@@ -2492,7 +2721,7 @@ async fn grounded_resolver_uses_only_source_facts_and_excludes_protected_or_unsc
     );
     assert_eq!(
         insufficient_resolver.resolve(&with_prompt).await.unwrap(),
-        None
+        Resolution::Declined
     );
 }
 
@@ -2537,7 +2766,7 @@ async fn ungranted_deleted_and_recreated_sources_never_reach_memory_or_provider(
                 .resolve(&grounded_context(&row, &current))
                 .await
                 .unwrap(),
-            None,
+            Resolution::Deferred,
             "{case}"
         );
         assert!(
@@ -2575,9 +2804,8 @@ async fn source_without_proven_memory_namespace_skips_ordinary_recall() {
         resolver
             .resolve(&grounded_context(&row, &current))
             .await
-            .unwrap()
-            .as_deref(),
-        Some("Use WAL mode.")
+            .unwrap(),
+        Resolution::Answer("Use WAL mode.".into())
     );
     assert_eq!(
         *memory.reads.lock(),
@@ -2603,7 +2831,7 @@ async fn source_revoked_during_status_await_stops_before_resolver() {
     struct UnexpectedResolver;
     #[async_trait::async_trait]
     impl ContinuationResolver for UnexpectedResolver {
-        async fn resolve(&self, _: &ContinuationContext<'_>) -> anyhow::Result<Option<String>> {
+        async fn resolve(&self, _: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
             panic!("revoked source reached the resolver");
         }
     }
@@ -3040,7 +3268,7 @@ async fn managed_native_wait_notifies_only_when_controllable_and_never_sends() {
     struct NoNativeResolver;
     #[async_trait::async_trait]
     impl ContinuationResolver for NoNativeResolver {
-        async fn resolve(&self, _: &ContinuationContext<'_>) -> anyhow::Result<Option<String>> {
+        async fn resolve(&self, _: &ContinuationContext<'_>) -> anyhow::Result<Resolution> {
             panic!("a native wait does not authorize resolving a prompt");
         }
     }
@@ -3751,7 +3979,7 @@ async fn production_start_uses_sse_hints_then_canonical_status_and_stops_both_wo
             if outbox.pending("tg", 0, 100).unwrap().iter().any(|item| {
                 item.source_kind == DELEGATION
                     && item.source_id == "butler\u{1f}disp-auth"
-                    && item.event_id == destination_event_id(INPUT_REQUIRED_OUTCOME, None)
+                    && item.event_id == destination_event_id("input_required:7", None)
                     && item.content.contains("AUTH_REQUIRED")
             }) {
                 break;
