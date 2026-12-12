@@ -485,6 +485,9 @@ impl Tool for ScoutReadTool {
                 return Ok(refusal(reason));
             }
         }
+        if super::control::parent_steering_pending().await {
+            return Ok(refusal("the parent turn received user steering"));
+        }
         if self.meter.time_exhausted() {
             return Ok(refusal("time budget exhausted"));
         }
@@ -1319,6 +1322,9 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
         ),
         Ok(Err(error)) if is_tool_loop_cancelled(&error) => {
             (Aborted, "the parent turn was cancelled".into(), None)
+        }
+        Ok(Err(error)) if error.is::<super::control::ChildStoppedForSteering>() => {
+            (SubAgentTerminalFact::Stopped, error.to_string(), None)
         }
         Ok(Err(error)) if meter.exhausted() || error.is::<ChatBudgetExhausted>() => {
             (TimedOut, format!("budget exhausted: {error}"), None)

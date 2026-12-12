@@ -46,6 +46,7 @@ mod parent_turn;
 mod pool_budget;
 mod scout;
 
+pub(crate) use control::scope_child_steering_check;
 pub(crate) use parent_turn::{ParentTurnGrant, parent_turn_grant, scope_parent_turn_grant};
 pub(crate) use pool_budget::{scope_scout_turn, scope_scout_turn_with};
 use scout::{MAX_SOURCES, ScoutSpawn};

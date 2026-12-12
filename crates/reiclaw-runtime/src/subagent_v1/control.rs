@@ -5,14 +5,54 @@ use parking_lot::Mutex;
 use reiclaw_api::model_provider::{ChatMessage, ChatRequest, ChatResponse};
 use reiclaw_api::subagent_v1::{EvidenceRef, Finding, SubAgentTerminalFact};
 use serde::Deserialize;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::parse_report_core;
+use super::pool_budget::SPAWNS_PER_TURN;
 use super::scout::{ScoutEnd, ScoutModelProvider};
 
 pub(super) const CHILD_GUIDE: &str = r#"Use ordinary tool calls while there is more evidence to gather. Include your findings in the terminal report. If you also have a partial finding, you may include {"child_event":{"kind":"partial","source":1,"conclusion":"supports"}} alongside a native read call (conclusions: supports, contradicts, inconclusive). Number files in the order listed. For Recall, 1 means dialogue archives and 2 means delegated result archives. Keep progress alongside a read or in your terminal report. If you cannot finish, send {"child_event":{"kind":"need_context"}} for missing context or {"child_event":{"kind":"blocked","reason":"missing_evidence","source":1}} for a blocker. The reason (missing_evidence, source_unavailable, conflicting_evidence) and admitted source index are optional. A blocker ends this run and is returned to the parent. Use kind "ask_to_finish" to request a final report with the evidence already gathered, or "ask_to_cancel" to end without another model call."#;
 const MAX_PROGRESS_FINDINGS: usize = 2;
 const MAX_PACKET_BYTES: usize = 256;
+
+tokio::task_local! {
+    static STEERING_CHECK: mpsc::Sender<oneshot::Sender<bool>>;
+}
+
+/// The parent retains the input queue and answers only whether input is pending.
+pub(crate) async fn scope_child_steering_check<F: std::future::Future>(
+    input: Option<&mpsc::Receiver<String>>,
+    batch: F,
+) -> F::Output {
+    let Some(input) = input else {
+        return batch.await;
+    };
+    let (checks, mut requests) = mpsc::channel::<oneshot::Sender<bool>>(SPAWNS_PER_TURN);
+    let batch = STEERING_CHECK.scope(checks, batch);
+    tokio::pin!(batch);
+    loop {
+        tokio::select! {
+            biased;
+            Some(reply) = requests.recv() => { let _ = reply.send(!input.is_empty()); }
+            result = &mut batch => return result,
+        }
+    }
+}
+
+pub(super) async fn parent_steering_pending() -> bool {
+    let Ok(checks) = STEERING_CHECK.try_with(Clone::clone) else {
+        return false;
+    };
+    let (reply, decision) = oneshot::channel();
+    if checks.send(reply).await.is_err() {
+        return true;
+    }
+    decision.await.unwrap_or(true)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the child stopped for pending user steering")]
+pub(super) struct ChildStoppedForSteering;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -118,12 +158,25 @@ impl RunControl {
     ) -> Result<ChatResponse> {
         use SubAgentTerminalFact::{Aborted, Failed, Stopped};
 
+        if parent_steering_pending().await {
+            return Err(ChildStoppedForSteering.into());
+        }
         let response = provider.chat_once(request, model, temperature).await?;
         let text = response.text_or_empty().trim();
-        if text.len() > MAX_PACKET_BYTES {
-            return Ok(response);
-        }
-        let Ok(Packet { child_event }) = serde_json::from_str::<Packet>(text) else {
+        let packet = (text.len() <= MAX_PACKET_BYTES)
+            .then(|| serde_json::from_str::<Packet>(text).ok())
+            .flatten();
+        let Some(Packet { child_event }) = packet else {
+            // A mixed response cannot bypass its control validation by adding
+            // an unknown field or making the control packet too large.
+            if response.has_tool_calls()
+                && text.starts_with('{')
+                && serde_json::from_str::<serde_json::Value>(text)
+                    .is_ok_and(|value| value.get("child_event").is_some())
+            {
+                provider.record_intermediate_usage(&response, model);
+                anyhow::bail!("invalid child control packet with a tool call");
+            }
             return Ok(response);
         };
 
@@ -133,6 +186,21 @@ impl RunControl {
             _ => None,
         };
         let admitted = source.is_none_or(|source| (1..=self.source_count).contains(&source));
+        // Only a valid observation can accompany an ordinary native read.
+        // Terminal requests must arrive before, and instead of, a tool call.
+        if response.has_tool_calls()
+            && !(admitted
+                && matches!(&child_event, Update::Partial { .. })
+                && request.tools.is_some_and(|tools| {
+                    response
+                        .tool_calls
+                        .iter()
+                        .all(|call| tools.iter().any(|tool| tool.name == call.name))
+                }))
+        {
+            provider.record_intermediate_usage(&response, model);
+            anyhow::bail!("only admitted partial findings may accompany a child tool call");
+        }
         if let Update::Partial { source, conclusion } = &child_event
             && admitted
         {
@@ -142,9 +210,7 @@ impl RunControl {
                 progress.push((*source, *conclusion));
             }
         }
-        // Progress accompanying a read belongs to the regular tool round.
-        // It neither awaits a decision nor creates another model request.
-        if !response.tool_calls.is_empty() {
+        if response.has_tool_calls() {
             return Ok(response);
         }
 
@@ -180,6 +246,9 @@ impl RunControl {
             ),
             Update::AskToCancel {} => (Aborted, "the child requested cancellation".into(), None),
             Update::AskToFinish {} => {
+                if parent_steering_pending().await {
+                    return Err(ChildStoppedForSteering.into());
+                }
                 let mut messages = request.messages.to_vec();
                 messages.push(ChatMessage::assistant(text));
                 messages.push(ChatMessage::user(
@@ -210,6 +279,10 @@ impl RunControl {
                 )
             }
         };
+        self.finish(end).await
+    }
+
+    async fn finish(&self, end: ScoutEnd) -> Result<ChatResponse> {
         self.terminal
             .try_send(end)
             .map_err(|_| Error::msg("parent ended the child run"))?;

@@ -1357,41 +1357,39 @@ async fn run_tool_call_loop_turn(
             executable_calls = retained_calls;
         }
 
-        let execution_result = if allow_parallel_execution && executable_calls.len() > 1 {
-            let meta = ctx.meta();
-            let dispatch = ToolDispatchContext {
-                tools_registry,
-                activated_tools,
-                excluded_tools,
-            };
-            execute_tools_parallel(
-                &executable_calls,
-                dispatch,
-                &meta,
-                observer,
-                cancellation_token.as_ref(),
-                receipt_generator,
-                ctx.event_tx,
-            )
-            .await
-        } else {
-            let meta = ctx.meta();
-            let dispatch = ToolDispatchContext {
-                tools_registry,
-                activated_tools,
-                excluded_tools,
-            };
-            execute_tools_sequential(
-                &executable_calls,
-                dispatch,
-                &meta,
-                observer,
-                cancellation_token.as_ref(),
-                receipt_generator,
-                ctx.event_tx,
-            )
-            .await
+        let meta = ctx.meta();
+        let dispatch = ToolDispatchContext {
+            tools_registry,
+            activated_tools,
+            excluded_tools,
         };
+        let batch = async {
+            if allow_parallel_execution && executable_calls.len() > 1 {
+                execute_tools_parallel(
+                    &executable_calls,
+                    dispatch,
+                    &meta,
+                    observer,
+                    cancellation_token.as_ref(),
+                    receipt_generator,
+                    ctx.event_tx,
+                )
+                .await
+            } else {
+                execute_tools_sequential(
+                    &executable_calls,
+                    dispatch,
+                    &meta,
+                    observer,
+                    cancellation_token.as_ref(),
+                    receipt_generator,
+                    ctx.event_tx,
+                )
+                .await
+            }
+        };
+        let execution_result =
+            crate::subagent_v1::scope_child_steering_check(steering.as_deref(), batch).await;
         let executed_slots = match execution_result {
             Ok(slots) => slots,
             Err(e) if is_tool_loop_cancelled(&e) => {

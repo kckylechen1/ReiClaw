@@ -1743,6 +1743,10 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
         "agents/assistant/workspace/notes.md",
         "WS_CHAT_LIVE_CONTENT",
     );
+    let unread = install.write(
+        "agents/assistant/workspace/unread.md",
+        "WS_CHAT_UNREAD_CONTENT",
+    );
     let (steering_tx, mut steering_rx) = mpsc::channel(4);
     let provider = ScriptedProvider::new(vec![
         spawn_call("scout one", &[&notes]),
@@ -1752,13 +1756,19 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
         completed("scout 2 ok"),
         spawn_call("three", &[&notes]),
         completed("scout 3 ok"),
-        spawn_call("four", &[&notes]),
-        completed("scout 4 ok"),
+        spawn_call("four", &[&notes, &unread]),
+        read_call(&notes),
+        ChatResponse {
+            text: Some(
+                r#"{"child_event":{"kind":"partial","source":1,"conclusion":"supports"}}"#.into(),
+            ),
+            ..read_call(&unread)
+        },
         spawn_call("scout five after steering", &[&notes]),
         final_text("finished after steering"),
     ]);
-    // Steering arrives on Scout #4's closing response.
-    *provider.steering.lock() = Some((9, steering_tx));
+    // Steering arrives in the same poll in which Scout #4 requests its second read.
+    *provider.steering.lock() = Some((10, steering_tx));
     let approval = Arc::new(ApprovalManager::for_non_interactive_backchannel(&profile()));
     let mut agent = crate::agent::Agent::builder()
         .model_provider(Box::new(Arc::clone(&provider)))
@@ -1787,27 +1797,44 @@ async fn ws_chat_agent_family_only_provider_name_and_steering_turn_cap() {
     let events = collector.await.expect("events");
     let outputs: Vec<_> = spawn_outputs(&events).collect();
     assert_eq!(outputs.len(), 5, "expected 5 spawn attempts: {outputs:?}");
-    for (output, expected) in outputs.into_iter().zip([
+    for (output, expected) in outputs.iter().zip([
         "scout 1 ok",
         "scout 2 ok",
         "scout 3 ok",
-        "scout 4 ok",
+        "the child stopped for pending user steering",
         "scout budget used",
     ]) {
         assert!(output.contains(expected), "{output}");
     }
+    let stopped = report_from_output(outputs[3]);
+    assert_summary(
+        &stopped,
+        "stopped",
+        "the child stopped for pending user steering",
+    );
+    assert_eq!(stopped["findings"][0]["evidence_refs"], json!(["source:1"]));
+    assert_eq!(stopped["usage"]["actions"], 3, "only the first read ran");
+    assert_eq!(stopped["usage"]["tokens_in"], 100);
+    let run_ref = stopped["run_ref"].as_str().unwrap();
+    assert!(outputs[..3].iter().all(|output| !output.contains(run_ref)));
+    assert_eq!(provider.calls(), 12);
     let messages = provider.messages_seen();
     assert!(
         join_messages(&messages.concat()).contains("WS_CHAT_LIVE_CONTENT"),
         "Scout #1 must read the real file on the streamed turn path"
     );
+    assert!(!join_messages(&messages.concat()).contains("WS_CHAT_UNREAD_CONTENT"));
     let correction = "steer: try running a third scout";
-    assert!(!join_messages(&messages[..9].concat()).contains(correction));
+    assert!(!join_messages(&messages[..10].concat()).contains(correction));
     assert!(
-        messages[9]
+        messages[10]
             .iter()
             .any(|message| { message.role == "user" && message.content.contains(correction) }),
         "the next parent model call must see the actual user steering"
+    );
+    assert!(
+        join_messages(&messages[10]).contains(run_ref),
+        "the parent must receive the stopped report from that same run"
     );
 }
 
@@ -2948,6 +2975,35 @@ async fn standalone_progress_or_context_requests_end_incomplete_without_a_retry(
         }
         assert_eq!(child.calls(), 1);
         assert_eq!(report["usage"]["actions"], 1);
+        assert_eq!(spawn_outputs(&outcome.events).count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn mixed_child_control_and_read_is_rejected_without_executing_the_read() {
+    let (fixture, notes) = Fixture::with_notes();
+    for event in [
+        r#"{"kind":"ask_to_cancel"}"#,
+        r#"{"kind":"ask_to_finish"}"#,
+        r#"{"kind":"blocked","source":1}"#,
+        r#"{"kind":"need_context"}"#,
+        r#"{"kind":"partial","source":2,"conclusion":"supports"}"#,
+        r#"{"kind":"partial","source":1,"conclusion":"supports","extra":"injected"}"#,
+    ] {
+        let child = ScriptedProvider::new(vec![ChatResponse {
+            text: Some(format!(r#"{{"child_event":{event}}}"#)),
+            ..read_call(&notes)
+        }]);
+        let (read, read_calls) = guarded_read(&fixture.security);
+        let registry = parent_registry(read, fixture.scout(&child));
+        let outcome = fixture.run(&registry, &notes).await;
+        outcome.finished();
+        let report = outcome.report();
+        assert_summary(&report, "failed", "tool call");
+        assert_eq!(report["usage"]["actions"], 1);
+        assert_eq!(report["usage"]["tokens_in"], 50);
+        assert_eq!(child.calls(), 1);
+        assert_eq!(read_calls.load(Ordering::SeqCst), 0);
         assert_eq!(spawn_outputs(&outcome.events).count(), 1);
     }
 }
