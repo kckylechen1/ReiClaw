@@ -1509,6 +1509,118 @@ async fn transient_or_deferred_resolution_does_not_freeze_a_revision() {
     assert_eq!(delegation_rows(&tmp).len(), 1);
 }
 
+fn seed_legacy_input(
+    tmp: &tempfile::TempDir,
+    backend: &SqliteSessionBackend,
+    rowid: i64,
+    marker_only: bool,
+) {
+    if marker_only {
+        backend
+            .mark_binding_notified(rowid, &marker_entry("input_required", "tg", "owner", None))
+            .unwrap();
+    } else {
+        BridgeOutbox::shared(tmp.path())
+            .unwrap()
+            .enqueue_source(
+                "tg",
+                "owner",
+                None,
+                "old",
+                DELEGATION,
+                &source_identity("butler", "req"),
+                &destination_event_id("input_required", None),
+            )
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn legacy_input_is_attributed_before_auto_continue_and_never_hides_next_auth() {
+    for marker_only in [true, false] {
+        let (tmp, config) = fixture_config();
+        let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
+        seed_binding(&backend, &config, "butler", "req", "disp", None);
+        let rowid = backend.list_dispatch_bindings_page(0, 1).unwrap()[0].rowid;
+        seed_legacy_input(&tmp, &backend, rowid, marker_only);
+        let shared = RwLock::new(config);
+        let calls = AtomicUsize::new(0);
+        let send = |row: &DispatchBindingRow,
+                    _: &reiclaw_config::tachi::TachiConfig,
+                    revision: u64,
+                    _: &str| {
+            assert_eq!(revision, 10);
+            let list = backend.binding_notified_marker(row.rowid).unwrap().unwrap();
+            assert!(already_notified(
+                &list,
+                "legacy_uncertain:input_required:10",
+                "tg",
+                "owner",
+                None
+            ));
+            calls.fetch_add(1, Ordering::SeqCst);
+            async {
+                Ok(ContinueReceipt {
+                    dispatch_id: "disp".into(),
+                    state: RunState::Working,
+                    status_revision: Some(11),
+                })
+            }
+            .boxed()
+        };
+        let resolver = FixedResolver(Some("Use WAL mode.".into()));
+        assert_eq!(
+            continuation_pass(&shared, tmp.path(), 10, &resolver, &send)
+                .await
+                .unwrap(),
+            1
+        );
+        let fetch = |_: &str, _: &str, _: &reiclaw_config::tachi::TachiConfig| {
+            async {
+                let mut status = source_question("disp");
+                status.revision = Some(11);
+                status.read_projection = Some(serde_json::json!({"auth_required":true}));
+                Ok(status)
+            }
+            .boxed()
+        };
+        let deps = SweepDeps {
+            fetch_status: &fetch,
+            fetch_result: None,
+            send_continue: Some(&send),
+            continuation_resolver: Some(&resolver),
+            authorize_source: Some(&|_, _| true),
+            memory: None,
+        };
+        for expected in [1, 0] {
+            assert_eq!(
+                reconcile_with_deps(
+                    &shared,
+                    tmp.path(),
+                    &tokio_util::sync::CancellationToken::new(),
+                    &mut Rotation::default(),
+                    &deps
+                )
+                .await
+                .unwrap(),
+                expected
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let rows = BridgeOutbox::shared(tmp.path())
+            .unwrap()
+            .pending("tg", 0, 100)
+            .unwrap();
+        assert_eq!(rows.len(), if marker_only { 2 } else { 3 });
+        let auth = rows.last().unwrap();
+        assert_eq!(
+            auth.event_id,
+            destination_event_id("input_required:11", None)
+        );
+        assert!(auth.content.contains("AUTH_REQUIRED"));
+    }
+}
+
 #[tokio::test]
 async fn legacy_input_marker_or_outbox_quarantines_only_one_revision() {
     for marker_only in [true, false] {
@@ -1516,24 +1628,21 @@ async fn legacy_input_marker_or_outbox_quarantines_only_one_revision() {
         let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
         seed_binding(&backend, &config, "butler", "req", "disp", None);
         let rowid = backend.list_dispatch_bindings_page(0, 1).unwrap()[0].rowid;
-        if marker_only {
-            backend
-                .mark_binding_notified(rowid, &marker_entry("input_required", "tg", "owner", None))
-                .unwrap();
-        } else {
-            BridgeOutbox::shared(tmp.path())
-                .unwrap()
-                .enqueue_source(
-                    "tg",
-                    "owner",
-                    None,
-                    "old",
-                    DELEGATION,
-                    &source_identity("butler", "req"),
-                    &destination_event_id("input_required", None),
-                )
-                .unwrap();
-        }
+        seed_legacy_input(&tmp, &backend, rowid, marker_only);
+        // Audit markers were already written by older binaries.
+        let old = backend
+            .binding_notified_marker(rowid)
+            .unwrap()
+            .unwrap_or_default();
+        backend
+            .mark_binding_notified(
+                rowid,
+                &marker_push(
+                    &old,
+                    &marker_entry("proxy_continued:9", "tg", "owner", None),
+                ),
+            )
+            .unwrap();
         let shared = RwLock::new(config);
         for (rev, expected) in [(10, 0), (10, 0), (11, 1), (11, 0)] {
             assert_eq!(

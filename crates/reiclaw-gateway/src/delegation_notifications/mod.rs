@@ -278,6 +278,9 @@ fn marker_contains(list: &str, entry: &str) -> bool {
 /// Retargeting must neither evict the judgment nor spend a destination slot on it.
 fn marker_push(list: &str, entry: &str) -> String {
     let mut items = Vec::new();
+    // Ordinary revision churn must not make a retained legacy receipt
+    // ambiguous a second time. Bound migration history by destinations.
+    let mut migrations = Vec::new();
     let mut declined = None;
     for item in list
         .split('\u{1e}')
@@ -286,11 +289,15 @@ fn marker_push(list: &str, entry: &str) -> String {
     {
         if item.starts_with("proxy_declined:") {
             declined = Some(item);
+        } else if item.starts_with("legacy_uncertain:input_required:") {
+            migrations.push(item);
         } else {
             items.push(item);
         }
     }
     let start = items.len().saturating_sub(MARKER_LIST_CAP);
+    let migration_start = migrations.len().saturating_sub(MARKER_LIST_CAP);
+    items.extend_from_slice(&migrations[migration_start..]);
     items.extend(declined);
     items[start..].join("\u{1e}")
 }
@@ -1081,6 +1088,7 @@ async fn digest_terminal_result(
     Ok(())
 }
 
+#[derive(PartialEq, Eq)]
 struct TargetSnapshot {
     bridge: String,
     recipient: String,
@@ -1154,18 +1162,17 @@ fn enqueue_deduped_notice(
     Ok(())
 }
 
-fn enqueue_input_notice(
+/// Return whether the observed revision is already accounted for here.
+/// This suppresses only owner notices, never a continuation audit.
+fn observe_input(
+    data_dir: &Path,
     outbox: &BridgeOutbox,
     row: &DispatchBindingRow,
     target: &TargetSnapshot,
-    revision: Option<u64>,
-    reason: &str,
-    marks: &mut Vec<MarkerUpdate>,
-    notified: &mut usize,
-) -> anyhow::Result<()> {
+    version: &str,
+) -> anyhow::Result<bool> {
     let thread = target.thread_id.as_deref();
     let list = row.notified_outcome.as_deref().unwrap_or_default();
-    let version = revision.map_or_else(|| "unknown".to_string(), |rev| rev.to_string());
     let outcome = format!("{INPUT_REQUIRED_OUTCOME}:{version}");
     let destination = marker_entry("", &target.bridge, &target.recipient, thread);
     // Old receipts never recorded the revision. Quarantine only the first
@@ -1175,15 +1182,17 @@ fn enqueue_input_notice(
     if marker_contains(list, &uncertain)
         || marker_contains(list, &format!("{outcome}{destination}"))
     {
-        return Ok(());
+        return Ok(true);
     }
-    let seen_version = list.split('\u{1e}').any(|entry| {
-        entry.strip_suffix(&destination).is_some_and(|key| {
-            key.starts_with("input_required:")
-                || key.starts_with("legacy_uncertain:input_required:")
+    let seen_version = |history: &str| {
+        history.split('\u{1e}').any(|entry| {
+            entry.strip_suffix(&destination).is_some_and(|key| {
+                key.starts_with("input_required:")
+                    || key.starts_with("legacy_uncertain:input_required:")
+            })
         })
-    });
-    if !seen_version {
+    };
+    if !seen_version(list) {
         let old = format!("{INPUT_REQUIRED_OUTCOME}{destination}");
         if marker_contains(list, &old)
             || outbox
@@ -1196,14 +1205,39 @@ fn enqueue_input_notice(
                 )?
                 .is_some()
         {
-            marks.push(MarkerUpdate {
-                rowid: row.rowid,
-                entry: uncertain,
-                replaces: Some(old),
-            });
-            return Ok(());
+            // Persist before invoking the resolver or sending anything. A
+            // successful continuation can advance the revision immediately,
+            // even if this process never gets to flush its audit notice.
+            let sessions = SqliteSessionBackend::open_existing(data_dir)?;
+            let existing = sessions
+                .binding_notified_marker(row.rowid)?
+                .unwrap_or_default();
+            if seen_version(&existing) {
+                return Ok(marker_contains(&existing, &uncertain)
+                    || marker_contains(&existing, &format!("{outcome}{destination}")));
+            }
+            let retained = existing
+                .split('\u{1e}')
+                .filter(|item| *item != old.as_str())
+                .collect::<Vec<_>>()
+                .join("\u{1e}");
+            sessions.mark_binding_notified(row.rowid, &marker_push(&retained, &uncertain))?;
+            return Ok(true);
         }
     }
+    Ok(false)
+}
+
+fn enqueue_input_notice(
+    outbox: &BridgeOutbox,
+    row: &DispatchBindingRow,
+    target: &TargetSnapshot,
+    version: &str,
+    reason: &str,
+    marks: &mut Vec<MarkerUpdate>,
+    notified: &mut usize,
+) -> anyhow::Result<()> {
+    let outcome = format!("{INPUT_REQUIRED_OUTCOME}:{version}");
     let content = format!(
         "Delegated task {request} (dispatch {dispatch}, revision {version}) requires your input or confirmation ({reason}).",
         request = short(&row.request_id),
@@ -1386,6 +1420,27 @@ pub(crate) async fn reconcile_with_deps(
             if status.dispatch_id != row.dispatch_id {
                 continue;
             }
+            let observed_target = match current_target_snapshot(
+                config,
+                data_dir,
+                stop,
+                &row.agent_alias,
+                row.route_digest.as_deref(),
+            ) {
+                Ok(Some(target)) => target,
+                Ok(None) => continue,
+                Err(_) => break,
+            };
+            let version = status
+                .revision
+                .map_or_else(|| "unknown".to_string(), |rev| rev.to_string());
+            let observed = match observe_input(data_dir, &outbox, row, &observed_target, &version) {
+                Ok(observed) => observed,
+                Err(error) => {
+                    outbox_failure = Some(error);
+                    break;
+                }
+            };
             let prompt = extract_input_required_prompt(&status);
             let escalation_reason = match proxy_state {
                 Err(ProxyContinuationError::AuthRequired) => Some("AUTH_REQUIRED".to_string()),
@@ -1515,6 +1570,16 @@ pub(crate) async fn reconcile_with_deps(
                                                 outbox_failure = Some(error);
                                                 break;
                                             }
+                                            // Retarget migration must not block the audit
+                                            // of an already accepted continuation.
+                                            if target != observed_target
+                                                && let Err(error) = observe_input(
+                                                    data_dir, &outbox, row, &target, &version,
+                                                )
+                                            {
+                                                outbox_failure = Some(error);
+                                                break;
+                                            }
                                             continue;
                                         }
                                         ProxySubmission::Escalate(reason) => Some(reason),
@@ -1563,11 +1628,25 @@ pub(crate) async fn reconcile_with_deps(
                         Ok(None) => continue,
                         Err(_) => break,
                     };
+                // A retarget during resolution has independent legacy evidence.
+                let accounted_for = if target == observed_target {
+                    Ok(observed)
+                } else {
+                    observe_input(data_dir, &outbox, row, &target, &version)
+                };
+                match accounted_for {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => {
+                        outbox_failure = Some(error);
+                        break;
+                    }
+                }
                 if let Err(error) = enqueue_input_notice(
                     &outbox,
                     row,
                     &target,
-                    status.revision,
+                    &version,
                     &reason,
                     &mut marks,
                     &mut notified,
