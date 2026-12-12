@@ -531,7 +531,7 @@ impl Agent {
         // ── Round loop: one tool-call-loop run per steering round ──────────
         // Local to this API turn: trimming or resetting /btw state cannot erase
         // the completed request route, and a later turn cannot inherit it.
-        // Scout and Recall keep their admission and remaining credit across steering rounds.
+        // Scouts and direct archive reads keep their admission and remaining credit across steering rounds.
         let dispatched_route = crate::agent::turn::DispatchedModelRouteSink::default();
         let scout_pool = Arc::default();
         for round in 0..self.config.resolved.max_tool_iterations {
