@@ -1537,27 +1537,57 @@ fn seed_legacy_input(
 
 #[tokio::test]
 async fn legacy_input_is_attributed_before_auto_continue_and_never_hides_next_auth() {
-    for marker_only in [true, false] {
+    for (marker_only, retarget_and_fail) in [(true, false), (false, false), (false, true)] {
         let (tmp, config) = fixture_config();
         let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
         seed_binding(&backend, &config, "butler", "req", "disp", None);
         let rowid = backend.list_dispatch_bindings_page(0, 1).unwrap()[0].rowid;
         seed_legacy_input(&tmp, &backend, rowid, marker_only);
         let shared = RwLock::new(config);
+        // The old destination B has no thread. Start in thread A, then return
+        // to B during submission while its audit enqueue is unavailable.
+        let audit_failure = retarget_and_fail.then(|| {
+            shared
+                .write()
+                .tachi
+                .result_notification
+                .as_mut()
+                .unwrap()
+                .thread_id = Some("a".into());
+            let conn =
+                rusqlite::Connection::open(tmp.path().join("sessions/bridge_outbox.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_audit BEFORE INSERT ON bridge_outbox
+                WHEN NEW.event_id LIKE 'proxy_continued:%'
+                BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;",
+            )
+            .unwrap();
+            conn
+        });
         let calls = AtomicUsize::new(0);
         let send = |row: &DispatchBindingRow,
                     _: &reiclaw_config::tachi::TachiConfig,
                     revision: u64,
                     _: &str| {
             assert_eq!(revision, 10);
-            let list = backend.binding_notified_marker(row.rowid).unwrap().unwrap();
-            assert!(already_notified(
-                &list,
-                "legacy_uncertain:input_required:10",
-                "tg",
-                "owner",
-                None
-            ));
+            if retarget_and_fail {
+                shared
+                    .write()
+                    .tachi
+                    .result_notification
+                    .as_mut()
+                    .unwrap()
+                    .thread_id = None;
+            } else {
+                let list = backend.binding_notified_marker(row.rowid).unwrap().unwrap();
+                assert!(already_notified(
+                    &list,
+                    "legacy_uncertain:input_required:10",
+                    "tg",
+                    "owner",
+                    None
+                ));
+            }
             calls.fetch_add(1, Ordering::SeqCst);
             async {
                 Ok(ContinueReceipt {
@@ -1569,12 +1599,21 @@ async fn legacy_input_is_attributed_before_auto_continue_and_never_hides_next_au
             .boxed()
         };
         let resolver = FixedResolver(Some("Use WAL mode.".into()));
-        assert_eq!(
-            continuation_pass(&shared, tmp.path(), 10, &resolver, &send)
-                .await
-                .unwrap(),
-            1
-        );
+        let result = continuation_pass(&shared, tmp.path(), 10, &resolver, &send).await;
+        if let Some(conn) = audit_failure {
+            assert!(format!("{:#}", result.unwrap_err()).contains("injected audit failure"));
+            conn.execute_batch("DROP TRIGGER fail_audit").unwrap();
+            let list = backend.binding_notified_marker(rowid).unwrap().unwrap();
+            assert!(already_notified(
+                &list,
+                "legacy_uncertain:input_required:10",
+                "tg",
+                "owner",
+                None
+            ));
+        } else {
+            assert_eq!(result.unwrap(), 1);
+        }
         let fetch = |_: &str, _: &str, _: &reiclaw_config::tachi::TachiConfig| {
             async {
                 let mut status = source_question("disp");
@@ -1611,8 +1650,16 @@ async fn legacy_input_is_attributed_before_auto_continue_and_never_hides_next_au
             .unwrap()
             .pending("tg", 0, 100)
             .unwrap();
-        assert_eq!(rows.len(), if marker_only { 2 } else { 3 });
+        assert_eq!(
+            rows.len(),
+            if marker_only || retarget_and_fail {
+                2
+            } else {
+                3
+            }
+        );
         let auth = rows.last().unwrap();
+        assert_eq!(auth.thread_id, None);
         assert_eq!(
             auth.event_id,
             destination_event_id("input_required:11", None)

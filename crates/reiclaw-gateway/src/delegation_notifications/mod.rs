@@ -1555,7 +1555,7 @@ pub(crate) async fn reconcile_with_deps(
                                                 dispatch = short(&row.dispatch_id),
                                                 request = short(&row.request_id)
                                             );
-                                            if let Err(error) = enqueue_deduped_notice(
+                                            let audit = enqueue_deduped_notice(
                                                 &outbox,
                                                 row.rowid,
                                                 &row.agent_alias,
@@ -1566,17 +1566,19 @@ pub(crate) async fn reconcile_with_deps(
                                                 &content,
                                                 &mut marks,
                                                 &mut notified,
-                                            ) {
-                                                outbox_failure = Some(error);
-                                                break;
-                                            }
-                                            // Retarget migration must not block the audit
-                                            // of an already accepted continuation.
-                                            if target != observed_target
-                                                && let Err(error) = observe_input(
+                                            );
+                                            // The continuation already advanced. Attempt both
+                                            // writes even if one fails, so an audit failure
+                                            // cannot hide the next decision at the new target.
+                                            let migration = if target != observed_target {
+                                                observe_input(
                                                     data_dir, &outbox, row, &target, &version,
                                                 )
-                                            {
+                                                .map(|_| ())
+                                            } else {
+                                                Ok(())
+                                            };
+                                            if let Err(error) = audit.and(migration) {
                                                 outbox_failure = Some(error);
                                                 break;
                                             }
