@@ -1,0 +1,322 @@
+use super::*;
+use crate::api_delegation::TestStaffPeer;
+
+const INSTRUCTION: &str = "Please revise the original review to cover the caller and the implementation together. Only report findings and leave all files unchanged.";
+
+fn waiting(revision: u64) -> Value {
+    json!({
+        "dispatch_id":"dispatch-owned-1", "state":"TASK_STATE_WORKING",
+        "status_revision":revision, "execution_classification":"managed_native_acp",
+        "native_session":{"supervised":true,"turn":1,"phase":"awaiting_instruction"},
+        "read_projection":{"execution_state":"running","control_state":"available"},
+    })
+}
+
+// Force even unsupported and malformed calls through the real runtime. An
+// untrusted provider can ask for a write, but cannot assert its own authority.
+pub(super) fn provider(input: &[Value]) -> Option<Value> {
+    let last = input.last()?;
+    let user = input.iter().rev().find(|item| item["role"] == "user")?["content"].to_string();
+    if !user.contains(INSTRUCTION) {
+        return None;
+    }
+    let call = |id: &str, name: &str, args: Value| {
+        json!({"output":[{
+            "type":"function_call","name":name,"call_id":id,"arguments":args.to_string()
+        }]})
+    };
+    if last["role"] == "user" && !user.contains("Guess revision") {
+        return Some(call(
+            "original-status",
+            "tachi_status",
+            json!({"request_id":"desktop-review"}),
+        ));
+    }
+    if last["call_id"] == "repeat-after-denial" {
+        return Some(json!({"output_text":"Instruction not confirmed."}));
+    }
+    if last["call_id"] == "next-instruction" && last["type"] == "function_call_output" {
+        let text = last["output"].as_str()?;
+        if text.contains("Denied by user.") {
+            return Some(call(
+                "repeat-after-denial",
+                "tachi_start",
+                json!({"request_id":"desktop-review","continue_at_revision":7,"task":INSTRUCTION}),
+            ));
+        }
+        let accepted = serde_json::from_str::<Value>(text)
+            .ok()
+            .is_some_and(|value| value["instruction_accepted"] == true);
+        return Some(
+            json!({"output_text":if accepted {"Instruction accepted."} else {"Instruction not confirmed."}}),
+        );
+    }
+    let output = last["output"]
+        .as_str()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let rev = output
+        .as_ref()
+        .and_then(|v| v["next_turn"]["continue_at_revision"].as_u64())
+        .unwrap_or(7);
+    let mut args =
+        json!({"request_id":"desktop-review","continue_at_revision":rev,"task":INSTRUCTION});
+    if user.contains("Mixed arguments") {
+        args["harness"] = json!("reviewer");
+        args["staffing_reason"] = json!("explicit_user_request");
+    }
+    Some(call("next-instruction", "tachi_start", args))
+}
+
+async fn fresh() -> (DeviceFixture, TestStaffPeer) {
+    let fixture = DeviceFixture::new(&[]).await;
+    let staff = TestStaffPeer::new().await;
+    configure_delegation(&fixture, &staff);
+    fixture.state.config.write().gateway.bridges.clear();
+    let mut desktop = fixture.socket(OWNER_TOKEN).await;
+    fixture
+        .send_turn(&mut desktop, "start", "delegate-recovery-probe")
+        .await;
+    assert_eq!(staff.count("start"), 1);
+    staff.set_native_status(waiting(7));
+    (fixture, staff)
+}
+
+async fn socket(fixture: &DeviceFixture, token: &str, session: &str) -> DeviceWire {
+    let (status, mut client) = DeviceWire::upgrade(
+        fixture.address,
+        &format!("agent=device-agent&session_id={session}"),
+        token,
+    )
+    .await;
+    assert_eq!(status, 101);
+    client.until("session_start").await;
+    client.send(json!({"type":"connect"})).await;
+    client.until("connected").await;
+    client
+}
+
+async fn ask(client: &mut DeviceWire, instruction: &str) {
+    client
+        .send(json!({"type":"message","id":"correct-original","content":instruction}))
+        .await;
+    assert_eq!(client.until("ack").await["status"], "accepted");
+}
+
+fn decision(prompt: &Value, answer: &str) -> Value {
+    json!({"type":"approval_response","request_id":prompt["request_id"],"decision":answer})
+}
+
+async fn approval(client: &mut DeviceWire) -> Value {
+    ask(client, INSTRUCTION).await;
+    for _ in 0..32 {
+        let frame = client.next().await.unwrap();
+        match frame["type"].as_str() {
+            Some("approval_request") => {
+                assert_eq!(frame["tool"], "tachi_start");
+                assert_eq!(frame["one_shot"], true);
+                let args: Value =
+                    serde_json::from_str(frame["arguments_summary"].as_str().unwrap()).unwrap();
+                assert_eq!(
+                    args,
+                    json!({"request_id":"desktop-review","continue_at_revision":7,"task":INSTRUCTION})
+                );
+                return frame;
+            }
+            Some("done" | "error") => panic!("turn ended before approval: {frame}"),
+            Some("tool_result") => {
+                assert!(frame["output"].to_string().contains("next_turn"), "{frame}")
+            }
+            _ => {}
+        }
+    }
+    panic!("no approval");
+}
+
+pub(super) async fn correct_before_shutdown(fixture: &DeviceFixture, staff: &TestStaffPeer) {
+    staff.set_native_status(waiting(7));
+    let mut owner = socket(fixture, OWNER_TOKEN, "correction").await;
+    let prompt = approval(&mut owner).await;
+    owner.send(decision(&prompt, "approve")).await;
+    assert_eq!(
+        owner.until("done").await["full_response"],
+        "Instruction accepted."
+    );
+    staff.assert_only_instruction(INSTRUCTION);
+}
+
+#[tokio::test]
+async fn correction_requires_the_original_operator_and_one_shot_even_under_full_autonomy() {
+    let (fixture, staff) = fresh().await;
+    let mut owner = socket(&fixture, OWNER_TOKEN, "phone").await;
+    let mut other = socket(&fixture, DEVICE_TOKEN, "phone").await;
+    let prompt = approval(&mut owner).await;
+    assert_eq!(staff.count("status"), 1);
+    assert_eq!(staff.count("continue"), 0);
+    other.send(decision(&prompt, "approve")).await;
+    owner.send(decision(&prompt, "always")).await;
+    // Connection loss is not a decision. Only the original paired subject
+    // can retrieve the original prompt with its original request ID.
+    drop(owner);
+    let mut reopened = socket(&fixture, OWNER_TOKEN, "phone").await;
+    let replay = reopened.until("approval_request").await;
+    assert_eq!(replay["request_id"], prompt["request_id"]);
+    assert_eq!(replay["arguments_summary"], prompt["arguments_summary"]);
+    reopened.send(decision(&replay, "approve")).await;
+    assert_eq!(
+        reopened.until("done").await["full_response"],
+        "Instruction accepted."
+    );
+    // Consume through the terminal frame so a delayed private prompt would fail.
+    loop {
+        let event = other.next().await.unwrap();
+        assert_ne!(event["type"], "approval_request");
+        assert!(!event.to_string().contains(INSTRUCTION), "{event}");
+        if event["type"] == "done" {
+            break;
+        }
+    }
+    assert_eq!(staff.count("status"), 2);
+    staff.assert_only_instruction(INSTRUCTION);
+}
+
+#[tokio::test]
+async fn correction_refuses_guesses_changed_text_mixed_arguments_and_nonwaiting_runs() {
+    let (fixture, staff) = fresh().await;
+    for (i, prefix) in [
+        "Guess revision",
+        "Changed instruction",
+        "Mixed arguments",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut status = waiting(7);
+        match i {
+            3 => status["native_session"]["phase"] = json!("working"),
+            4 => status["read_projection"]["control_state"] = json!("unavailable"),
+            5 => status["read_projection"]["auth_required"] = json!(true),
+            6 => status["state"] = json!("TASK_STATE_INPUT_REQUIRED"),
+            7 => status["status_revision"] = Value::Null,
+            8 => status["cancellation"] = json!({}),
+            _ => {}
+        }
+        staff.set_native_status(status);
+        let mut socket = socket(&fixture, OWNER_TOKEN, &format!("bad-{i}")).await;
+        ask(&mut socket, format!("{prefix} {INSTRUCTION}").trim()).await;
+        loop {
+            let event = socket.next().await.unwrap();
+            assert_ne!(event["type"], "approval_request", "{i}: {event}");
+            if event["type"] == "done" {
+                assert_eq!(event["full_response"], "Instruction not confirmed.");
+                break;
+            }
+        }
+    }
+    assert_eq!(staff.count("start"), 1);
+    assert_eq!(staff.count("continue"), 0);
+}
+
+#[tokio::test]
+async fn correction_rechecks_status_and_the_original_source_after_approval() {
+    for case in ["stale", "revoked", "denied", "readonly"] {
+        let (fixture, staff) = fresh().await;
+        let mut phone = socket(&fixture, OWNER_TOKEN, "phone").await;
+        let prompt = approval(&mut phone).await;
+        match case {
+            "stale" => staff.set_native_status(waiting(8)),
+            "revoked" => {
+                use reiclaw_infra::session_backend::SessionBackend;
+                let sessions = reiclaw_infra::session_sqlite::SqliteSessionBackend::open_existing(
+                    fixture._tmp.path(),
+                )
+                .unwrap();
+                assert!(sessions.delete_session(&format!("gw_{SESSION}")).unwrap());
+            }
+            "readonly" => {
+                fixture
+                    .state
+                    .config
+                    .write()
+                    .risk_profiles
+                    .get_mut("test")
+                    .unwrap()
+                    .level = reiclaw_config::autonomy::AutonomyLevel::ReadOnly
+            }
+            _ => {}
+        }
+        phone
+            .send(decision(
+                &prompt,
+                if case == "denied" { "deny" } else { "approve" },
+            ))
+            .await;
+        loop {
+            let event = phone.next().await.unwrap();
+            assert_ne!(event["type"], "approval_request", "{case}: {event}");
+            if event["type"] == "done" {
+                assert_eq!(event["full_response"], "Instruction not confirmed.");
+                break;
+            }
+        }
+        if case == "denied" {
+            assert!(fixture.seen.lock().iter().any(|req| {
+                req["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["call_id"] == "repeat-after-denial")
+            }));
+        }
+        assert_eq!(staff.count("start"), 1);
+        assert_eq!(staff.count("continue"), 0);
+    }
+}
+
+#[tokio::test]
+async fn correction_never_replays_a_lost_receipt_even_on_a_later_revision() {
+    let (fixture, staff) = fresh().await;
+    staff.lose_continue_receipt();
+    let mut phone = socket(&fixture, OWNER_TOKEN, "phone").await;
+    let prompt = approval(&mut phone).await;
+    phone.send(decision(&prompt, "approve")).await;
+    assert_eq!(
+        phone.until("done").await["full_response"],
+        "Instruction not confirmed."
+    );
+    staff.assert_only_instruction(INSTRUCTION);
+    drop(phone);
+    let root = fixture._tmp.clone();
+    drop(fixture);
+    staff.set_native_status(waiting(9));
+    let fixture = DeviceFixture::with_root(&[], true, "127.0.0.1:0".parse().unwrap(), root).await;
+    configure_delegation(&fixture, &staff);
+    fixture.state.config.write().gateway.bridges.clear();
+    let mut retry = socket(&fixture, OWNER_TOKEN, "later").await;
+    ask(&mut retry, INSTRUCTION).await;
+    let mut warned = false;
+    loop {
+        let frame = retry.next().await.unwrap();
+        assert_ne!(frame["type"], "approval_request", "{frame}");
+        if frame["type"] == "tool_result"
+            && frame["output"].to_string().contains("instruction_outcome")
+        {
+            let output: Value = serde_json::from_str(frame["output"].as_str().unwrap()).unwrap();
+            assert_eq!(output["instruction_outcome"], "unresolved");
+            assert!(output.get("next_turn").is_none());
+            warned = true;
+        }
+        if frame["type"] == "done" {
+            assert_eq!(frame["full_response"], "Instruction not confirmed.");
+            break;
+        }
+    }
+    assert!(warned, "status must expose the unresolved instruction");
+    assert_eq!(staff.count("status"), 3);
+    staff.assert_only_instruction(INSTRUCTION);
+}

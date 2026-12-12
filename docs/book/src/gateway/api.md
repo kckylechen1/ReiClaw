@@ -117,12 +117,17 @@ series. Config files and the local machine remain trusted owner authorities.
 that open the same session with the same agent share one conversation: one
 agent, one history, one running turn.
 
-- A turn's frames (`chunk`, `thinking`, `tool_call`, `tool_result`, `plan`,
-  `approval_request`, `done`, `aborted`, `error`) go to every socket on the
-  session, not only the one that sent the message.
+- A turn's shared frames (`chunk`, `thinking`, `tool_call`, `tool_result`,
+  `plan`, `done`, `aborted`, `error`) go to every socket on the session.
 - A `message` sent while a turn runs steers that turn. If the turn has
   stopped reading steering by the time it arrives, it runs as the next turn.
-- Any socket may answer an `approval_request`; the first answer counts.
+- Ordinary `approval_request` frames are shared. The first eligible answer counts.
+  A [supervised task correction](../agents/delegation.md#correct-a-supervised-task)
+  carries `one_shot: true`. Only sockets of the original paired operator in
+  that text session receive or answer the prompt, including after reconnect.
+  Offer `approve` and `deny` only. An `always` answer leaves the request
+  pending. Shared tool call frames omit the instruction arguments. The chat
+  history retains its ordinary session visibility.
 - Closing a socket does not stop the turn. It keeps running and its result
   is saved to the session. When no socket is left, a tool approval it asks
   for is denied at once, because nobody can answer it.

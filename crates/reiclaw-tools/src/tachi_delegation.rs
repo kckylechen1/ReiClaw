@@ -24,6 +24,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub mod correction;
+
 /// Runtime refusal code for changing the process-selected request ledger.
 /// Live authorization/routing stays separate from this storage identity.
 pub const STORAGE_ROOT_CHANGED: &str = "delegation_storage_root_changed";
@@ -90,6 +92,12 @@ impl TachiDelegation {
         operation: DelegationOperation,
         args: Value,
     ) -> anyhow::Result<ToolResult> {
+        if args.get("continue_at_revision").is_some() {
+            return Ok(failure(
+                "invalid_arguments",
+                "The device facade does not accept next turns.",
+            ));
+        }
         let action = match operation {
             DelegationOperation::Start => DelegationAction::Start,
             DelegationOperation::Status => DelegationAction::Status,
@@ -286,7 +294,7 @@ impl DelegationAction {
     fn description(self) -> &'static str {
         match self {
             Self::Start => {
-                "Delegate a task to an owner-admitted Tachi harness profile. Returns acceptance, not completion. Use a stable request_id for the logical request. Never retry an unresolved start with a new ID. Only send task-relevant text, never Soul, User Model or conversation history. Keep chat/voice responsive; use status/result later."
+                "Start work with request_id, harness, task and staffing_reason. Acceptance is not completion. Never replace an unresolved request. For an explicit correction, first read status this turn. Only if next_turn is offered, send just request_id, continue_at_revision and the user's exact current instruction as task. Never start over."
             }
             Self::Status => {
                 "Use request_id for canonical Tachi status. If the ID is missing in paired chat, use recent alone for local task references, newest first. Ask which task when ambiguous. Check a bound request by ID for progress. An unresolved submission may have started. Never resubmit it. Status does not prove acceptance."
@@ -435,7 +443,11 @@ impl Tool for TachiDelegationTool {
                     "description": "Optional redacted technical context brief (max 4096 bytes). Never include Soul, User Model, credentials, or raw conversation history.",
                     "maxLength": MAX_TASK_CONTEXT_BRIEF_BYTES,
                 });
-                required.extend(["harness", "task", "staffing_reason"]);
+                properties["continue_at_revision"] = json!({
+                    "type":"integer", "minimum":1,
+                    "description":"Paired chat only. Use next_turn.continue_at_revision for the same task with fresh approval. Omit all start options."
+                });
+                required.push("task");
             }
             DelegationAction::Cancel => {
                 properties["expected_status_revision"] = json!({"type":"integer", "minimum":0, "description":"Exact status_revision from the last canonical status receipt."});
@@ -464,6 +476,9 @@ impl Tool for TachiDelegationTool {
         // live policy and routing are still resolved afresh on every operation.
         let scope = self.service.agent_alias.clone();
         let route_digest = route_fingerprint(&tachi, &self.service.agent_alias);
+        if correction::is_correction(self.name(), &args) {
+            return correction::execute(&scope, &route_digest, args, client).await;
+        }
         if self.action == DelegationAction::Status && args.get("recent").is_some() {
             return self
                 .service
@@ -681,6 +696,7 @@ impl Tool for TachiDelegationTool {
         }
         let binding = {
             let (request_id, scope) = (request_id.clone(), scope.clone());
+            let db = Arc::clone(&db);
             tokio::task::spawn_blocking(move || db.read_delegation_request(&scope, &request_id))
                 .await?
         };
@@ -709,10 +725,15 @@ impl Tool for TachiDelegationTool {
             Err(error) => return Ok(failure("storage_error", &error.to_string())),
         };
         let output = match self.action {
-            DelegationAction::Status => client
-                .status(&dispatch_id)
-                .await
-                .map(|status| json!({"request_id":request_id,"status":status})),
+            DelegationAction::Status => client.status(&dispatch_id).await.map(|status| {
+                let mut output = json!({"request_id":request_id,"status":status});
+                if let Some((key, value)) =
+                    correction::observe(db, &scope, &request_id, &route_digest, &status)
+                {
+                    output[key] = value;
+                }
+                output
+            }),
             DelegationAction::Result => match client.result(&dispatch_id).await {
                 Ok(mut result) => {
                     result.body = result

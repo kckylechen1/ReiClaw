@@ -66,6 +66,22 @@ impl Channel for AskUserApprovalBridge {
         recipient: &str,
         request: &ChannelApprovalRequest,
     ) -> anyhow::Result<Option<AttributedApprovalResponse>> {
+        // Owner-authored next turns are private to the initiating WS subject.
+        // Never fan out their full text or override a configured approver.
+        if request.raw_arguments.as_ref().is_some_and(|args| {
+            reiclaw_api::delegation_request::is_operator_instruction(&request.tool_name, args)
+        }) {
+            if self.route.is_some() {
+                return Ok(None);
+            }
+            let Some(channel) = self.handles.read().get("wss").cloned() else {
+                return Ok(None);
+            };
+            return Ok(channel
+                .request_approval_attributed(recipient, request)
+                .await?
+                .map(|response| response.with_decider("wss".to_string())));
+        }
         if let Some(route) = &self.route {
             match resolve_routed_approval(&self.handles, route, recipient, request).await {
                 // Cross-crate construction: `AttributedApprovalResponse` is
