@@ -1388,8 +1388,15 @@ async fn run_tool_call_loop_turn(
                 .await
             }
         };
+        // Only the built-in child entry point can start a Scout. Ordinary
+        // tool batches need no steering channel or parent polling loop.
+        let child_input = steering.as_deref().filter(|_| {
+            executable_calls
+                .iter()
+                .any(|call| call.name == crate::subagent_v1::ReasoningSubagentTool::NAME)
+        });
         let execution_result =
-            crate::subagent_v1::scope_child_steering_check(steering.as_deref(), batch).await;
+            crate::subagent_v1::scope_child_steering_check(child_input, batch).await;
         let executed_slots = match execution_result {
             Ok(slots) => slots,
             Err(e) if is_tool_loop_cancelled(&e) => {
