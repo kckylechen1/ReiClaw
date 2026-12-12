@@ -1,13 +1,12 @@
 //! WebSocket agent chat handler.
 //!
-//! Approval summaries are operator-facing strings produced by the runtime's
-//! key-name redaction heuristic. Approval decisions bind to `request_id`; this
-//! transport forwards the summary without rebuilding it from raw arguments.
+//! Approval decisions bind to `request_id`. One-shot corrections also bind
+//! to the live operator and require the exact runtime-supplied JSON summary.
 
 use super::AppState;
 use crate::auth::ws_bearer_token as extract_ws_token;
 use crate::ws_approval::{PendingApprovals, WsApprovalChannel};
-use crate::ws_conversation::{Conversation, FrameSink, Seed, Submitted, TurnClaim};
+use crate::ws_conversation::{Conversation, Frame, FrameSink, Seed, Submitted, TurnClaim};
 use axum::{
     extract::{
         Query, State, WebSocketUpgrade,
@@ -26,6 +25,7 @@ use std::time::Duration;
 use surface::ChatSurface;
 
 mod checkpoint_history;
+mod correction;
 mod device;
 pub(crate) mod intake;
 pub(crate) mod surface;
@@ -787,12 +787,22 @@ async fn handle_socket(
         let _ = sender.send(Message::Text(frame.to_string().into())).await;
     }
 
+    let scope = WsTurnScope {
+        session_key,
+        session_id,
+        auth_subject,
+        surface,
+        bridge: bridge_scope,
+    };
+
     let approval_frames = subscription
         .conversation
         .approval_frames(&state.config.read().security.leak_detection);
     for frame in approval_frames {
-        if frame.is_current(subscription.conversation.reset_revision()) {
-            let _ = sender.send(Message::Text(frame.to_string().into())).await;
+        if frame.is_current(subscription.conversation.reset_revision())
+            && let Some(text) = socket_frame(&state, &scope, &subscription.conversation, &frame)
+        {
+            let _ = sender.send(Message::Text(text.into_owned().into())).await;
         }
     }
 
@@ -803,14 +813,6 @@ async fn handle_socket(
     for frame in question_frames {
         let _ = sender.send(Message::Text(frame.to_string().into())).await;
     }
-
-    let scope = WsTurnScope {
-        session_key,
-        session_id,
-        auth_subject,
-        surface,
-        bridge: bridge_scope,
-    };
 
     // Subscribe to the shared broadcast channel so events addressed to this
     // session (e.g. messages appended through the sessions API) reach this
@@ -843,6 +845,7 @@ async fn handle_socket(
                             };
                             if !current { continue; }
                             if !device::permitted(&state, &scope, &agent_alias, "chat") { break; }
+                            let Some(frame) = socket_frame(&state, &scope, &subscription.conversation, &frame) else { continue; };
                             if turn_negotiated && !serde_json::from_str::<serde_json::Value>(&frame).is_ok_and(|frame| {
                                 matches!(frame["type"].as_str(), Some("approval_request" | "question" | "answer_ack" | "btw_response" | "btw_error"))
                             }) { continue; }
@@ -1034,16 +1037,71 @@ fn delegation_source_filter(
         let Some(operator) = operator.as_deref() else {
             return false;
         };
-        let current = config.read();
-        current.gateway.session_persistence
-            && operator_source_namespace_allowed(&current, session_key)
-            && !current.gateway.bridges.values().any(|bridge| {
-                reiclaw_config::tokens::constant_time_eq(
-                    &bridge.token_hash.to_ascii_lowercase(),
-                    operator,
-                )
-            })
+        operator_source_allowed(&config.read(), session_key, operator)
     })
+}
+
+fn operator_source_allowed(
+    config: &reiclaw_config::schema::Config,
+    session_key: &str,
+    operator: &str,
+) -> bool {
+    config.gateway.session_persistence
+        && operator_source_namespace_allowed(config, session_key)
+        && !config.gateway.bridges.values().any(|bridge| {
+            reiclaw_config::tokens::constant_time_eq(
+                &bridge.token_hash.to_ascii_lowercase(),
+                operator,
+            )
+        })
+}
+
+/// Re-evaluate the same policy at live delivery, replay and response. A
+/// bridge can share a session, and pairing and outbound policy can change.
+fn correction_allowed(
+    state: &AppState,
+    scope: &WsTurnScope,
+    config: &reiclaw_config::schema::Config,
+    subject: &str,
+    summary: &str,
+) -> bool {
+    scope.bridge.is_none()
+        && scope.surface != Some(ChatSurface::Voice)
+        && scope.auth_subject.as_deref() == Some(subject)
+        && state.pairing.tokens().iter().any(|token| token == subject)
+        && device::authenticated_mode(state, config)
+        && operator_source_allowed(config, &scope.session_key, subject)
+        && redact_frame_text(summary, &config.security.leak_detection) == summary
+}
+
+/// Shared rings retain just an id for a correction. A reset, cancellation,
+/// expired deadline or an earlier answer makes a queued id inert.
+fn socket_frame<'a>(
+    state: &AppState,
+    scope: &WsTurnScope,
+    conversation: &Conversation<WsSession>,
+    frame: &'a Frame,
+) -> Option<std::borrow::Cow<'a, str>> {
+    let Some(id) = frame.correction_request_id.as_deref() else {
+        return Some(std::borrow::Cow::Borrowed(frame));
+    };
+    let config = state.config.read();
+    let pending = conversation.pending_approvals.lock();
+    let entry = pending.get(id)?;
+    let remaining = entry.remaining_secs()?;
+    let subject = entry.correction_subject.as_deref()?;
+    if !correction_allowed(state, scope, &config, subject, &entry.arguments_summary) {
+        return None;
+    }
+    let mut prompt = approval_request_ws_frame(
+        id,
+        &entry.tool_name,
+        &entry.arguments_summary,
+        remaining,
+        &config.security.leak_detection,
+    );
+    prompt["one_shot"] = true.into();
+    Some(std::borrow::Cow::Owned(prompt.to_string()))
 }
 
 /// Source authority comes from the admitted socket and active turn, never tool
@@ -1309,15 +1367,7 @@ async fn relay_approval_requests(
     leak_detection: reiclaw_config::schema::LeakDetectionConfig,
 ) {
     while let Some(event) = events.recv().await {
-        // Forward the runtime-produced summary without inspecting or
-        // reconstructing it from the raw argument object.
-        let reiclaw_api::agent::TurnEvent::ApprovalRequest {
-            request_id,
-            tool_name,
-            arguments_summary,
-            timeout_secs: _,
-        } = event
-        else {
+        let reiclaw_api::agent::TurnEvent::ApprovalRequest { request_id, .. } = event else {
             ::reiclaw_log::record!(
                 WARN,
                 ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
@@ -1331,19 +1381,9 @@ async fn relay_approval_requests(
         // Hold the map guard through publication so deletion either invalidates
         // its frame revision or removes the request before we publish it.
         let pending = pending_approvals.lock();
-        let Some(timeout_secs) = pending
-            .get(&request_id)
-            .and_then(|entry| entry.remaining_secs())
-        else {
-            continue;
-        };
-        frames.publish(&approval_request_ws_frame(
-            &request_id,
-            &tool_name,
-            &arguments_summary,
-            timeout_secs,
-            &leak_detection,
-        ));
+        if let Some(entry) = pending.get(&request_id) {
+            frames.publish_approval(&request_id, entry, &leak_detection);
+        }
     }
 }
 
@@ -1402,12 +1442,16 @@ fn turn_event_ws_frame(
             "type": "thinking",
             "content": redact_frame_text(&delta, leak_detection),
         }),
-        reiclaw_api::agent::TurnEvent::ToolCall { id, name, args } => serde_json::json!({
-            "type": "tool_call",
-            "id": id,
-            "name": name,
-            "args": redact_frame_value(args, leak_detection),
-        }),
+        reiclaw_api::agent::TurnEvent::ToolCall { id, name, args } => {
+            // This event also feeds negotiated turn replay. The full
+            // correction belongs only in the private approval prompt.
+            let args = if reiclaw_tools::tachi_delegation::correction::is_correction(&name, &args) {
+                serde_json::json!({})
+            } else {
+                redact_frame_value(args, leak_detection)
+            };
+            serde_json::json!({"type": "tool_call", "id": id, "name": name, "args": args})
+        }
         reiclaw_api::agent::TurnEvent::ToolResult { id, name, output } => serde_json::json!({
             "type": "tool_result",
             "id": id,
@@ -1547,7 +1591,10 @@ fn handle_client_text(
                 );
             }
             // Only an operation-authorized subscriber may answer; first answer counts.
-            if !conversation.resolve_approval(request_id, decision) {
+            let config = state.config.read();
+            if !conversation.resolve_approval(request_id, decision, |subject, summary| {
+                correction_allowed(state, scope, &config, subject, summary)
+            }) {
                 ::reiclaw_log::record!(
                     DEBUG,
                     ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
@@ -2775,7 +2822,8 @@ async fn process_chat_message(
             delegation_resolver,
             reiclaw_api::delegation_request::DELEGATION_SOURCE_FILTER.scope(
                 delegation_source_filter(state, scope),
-                reiclaw_api::review::OWNER_CORRECTION_CONTEXT.scope(correction_resolver, turn_fut),
+                reiclaw_api::review::OWNER_CORRECTION_CONTEXT
+                    .scope(correction_resolver, correction::scope(state, turn_fut)),
             ),
         ),
     );
@@ -4087,6 +4135,94 @@ mod tests {
             }
             reply
         }
+    }
+
+    #[tokio::test]
+    async fn correction_replay_and_response_require_the_same_live_operator() {
+        let mut chat = SharedChat::new();
+        let sub = chat.attach().await;
+        let owner = reiclaw_config::tokens::hash_token("owner");
+        chat.state.pairing = Arc::new(reiclaw_runtime::security::pairing::PairingGuard::new(
+            true,
+            &["owner".into(), "other".into()],
+        ));
+        chat.state.config.write().gateway.session_persistence = true;
+        let args = serde_json::json!({"continue_at_revision": 7, "request_id": "task-1", "task": "private text"});
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let mut entry = crate::ws_approval::PendingApproval::new(
+            tx,
+            &reiclaw_api::channel::ChannelApprovalRequest {
+                tool_name: "tachi_start".into(),
+                arguments_summary: args.to_string(),
+                raw_arguments: Some(args.clone()),
+            },
+            Duration::from_secs(30),
+        );
+        entry.correction_subject = Some(owner.clone());
+        sub.conversation
+            .pending_approvals
+            .lock()
+            .insert("one".into(), entry);
+        let frame = sub
+            .conversation
+            .approval_frames(&Default::default())
+            .pop()
+            .unwrap();
+        assert!(!frame.contains("private text"));
+        let project = |chat: &SharedChat| {
+            socket_frame(&chat.state, &chat.scope, &sub.conversation, &frame)
+                .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
+        };
+        let answer = |decision: &str| {
+            serde_json::json!({
+                "type": "approval_response", "request_id": "one", "decision": decision,
+            })
+        };
+
+        chat.scope.auth_subject = Some(reiclaw_config::tokens::hash_token("other"));
+        assert!(project(&chat).is_none());
+        assert!(chat.send(&sub, answer("deny")).is_none());
+        chat.scope.auth_subject = Some(owner.clone());
+        let prompt = project(&chat).unwrap();
+        assert_eq!(prompt["one_shot"], true);
+        assert_eq!(prompt["arguments_summary"], args.to_string());
+        assert!(!prompt.to_string().contains(&owner));
+        assert!(chat.send(&sub, answer("always")).is_none());
+        chat.scope.surface = Some(ChatSurface::Voice);
+        assert!(project(&chat).is_none());
+        assert!(chat.send(&sub, answer("approve")).is_none());
+        chat.scope.surface = None;
+        assert!(chat.state.pairing.revoke_token_hash(&owner));
+        assert!(project(&chat).is_none());
+        assert!(chat.send(&sub, answer("approve")).is_none());
+        assert!(
+            sub.conversation
+                .pending_approvals
+                .lock()
+                .contains_key("one")
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn shared_tool_call_omits_only_correction_arguments() {
+        let call = |args| {
+            turn_event_ws_frame(
+                reiclaw_api::agent::TurnEvent::ToolCall {
+                    id: "t".into(),
+                    name: "tachi_start".into(),
+                    args,
+                },
+                &Default::default(),
+            )
+        };
+        let ordinary = serde_json::json!({"task": "ordinary task"});
+        assert_eq!(call(ordinary.clone())["args"], ordinary);
+        let correction = serde_json::json!({"continue_at_revision": 3, "request_id": "task-1", "task": "private"});
+        assert_eq!(call(correction)["args"], serde_json::json!({}));
     }
 
     #[tokio::test]

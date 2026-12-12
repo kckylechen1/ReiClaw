@@ -155,6 +155,35 @@ Use immediate status reads to keep chat and voice responsive.
 Status and watch preserve Tachi's `read_projection`: a canonical working receipt
 can coexist with orphaned execution, unavailable control, and unknown outcome.
 
+### Correct a supervised task
+
+In a paired text chat, give the instruction you want the existing worker to
+receive. In that same turn the agent reads `tachi_status` by request ID.
+Only a supervised native session waiting for instructions with live control
+can offer `next_turn`. Ordinary work in progress, requests for authentication
+and worker questions do not qualify. This path requires direct approval in
+chat and permission to recheck status without an extra prompt.
+
+If status offers revision 7 and the user's entire message is
+“Include the caller in the review.”, the agent can request one more turn.
+
+```json
+{"request_id":"adapter-review-1","continue_at_revision":7,"task":"Include the caller in the review."}
+```
+
+This form of `tachi_start` can only continue the original dispatch. Omit
+all start options. The instruction must match the operator's current text
+after trimming, fit in 4,096 bytes and pass outbound content checks unchanged.
+The same paired operator must approve the complete instruction once, even
+under full autonomy. Declining or timing out ends the offer for this user
+turn. The gateway rechecks the source, route, permissions and revision.
+A successful receipt confirms submission only. Tachi owns final closure.
+
+Manual instructions share the existing limit of three continuations per
+dispatch with automatic replies. If a receipt is lost, status can report
+`instruction_outcome` as `unresolved`. Reconcile the outcome in Tachi.
+Never repeat the instruction or start a replacement to resolve uncertainty.
+
 ### Unattended delegation notices
 
 Delegated runs that finish while nobody is watching are delivered through the

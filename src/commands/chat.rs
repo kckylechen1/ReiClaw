@@ -57,12 +57,12 @@ fn parse_input(line: &str) -> Input<'_> {
     }
 }
 
-/// An answer to an approval prompt. Anything but yes or always denies.
-fn parse_decision(line: &str) -> Decision {
+/// A disallowed standing grant leaves a one-shot prompt open.
+fn parse_decision(line: &str, single_use: bool) -> Option<Decision> {
     match line.trim().to_ascii_lowercase().as_str() {
-        "y" | "yes" => Decision::Approve,
-        "a" | "always" => Decision::Always,
-        _ => Decision::Deny,
+        "y" | "yes" => Some(Decision::Approve),
+        "a" | "always" => (!single_use).then_some(Decision::Always),
+        _ => Some(Decision::Deny),
     }
 }
 
@@ -128,14 +128,14 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
     let mut stdin = input.lines();
     let mut stdin_active = true;
 
-    let mut pending_approval: Option<String> = None;
+    let mut pending_approval: Option<(String, bool)> = None;
     loop {
         tokio::select! {
             line = stdin.next_line(), if stdin_active => {
                 let Some(line) = line? else {
                     if !one_shot { break; }
                     stdin_active = false;
-                    if let Some(id) = pending_approval.take() {
+                    if let Some((id, _)) = pending_approval.take() {
                         client.answer_approval(&id, Decision::Deny).await?;
                     }
                     continue;
@@ -151,8 +151,13 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
                     }
                     _ => {}
                 }
-                if let Some(request_id) = pending_approval.take() {
-                    client.answer_approval(&request_id, parse_decision(&line)).await?;
+                if let Some((request_id, single_use)) = pending_approval.as_ref() {
+                    if let Some(decision) = parse_decision(&line, *single_use) {
+                        client.answer_approval(request_id, decision).await?;
+                        pending_approval = None;
+                    } else {
+                        println!("Only a one-time decision is allowed. [y]es / [N]o");
+                    }
                     continue;
                 }
                 match parse_input(&line) {
@@ -169,9 +174,11 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
                     println!("The gateway closed the connection.");
                     return Ok(());
                 };
-                if let Frame::ApprovalRequest { request_id, .. } = &frame {
-                    if stdin_active { pending_approval = Some(request_id.clone()); }
+                if let Frame::ApprovalRequest { request_id, one_shot: single_use, .. } = &frame {
+                    if stdin_active { pending_approval = Some((request_id.clone(), *single_use)); }
                     else { client.answer_approval(request_id, Decision::Deny).await?; }
+                } else if frame.is_terminal() {
+                    pending_approval = None;
                 }
                 render(&frame);
                 if one_shot && frame.is_terminal() { break; }
@@ -231,9 +238,14 @@ fn render(frame: &Frame) {
         Frame::ApprovalRequest {
             tool,
             arguments_summary,
+            one_shot,
             ..
         } => {
-            print!("\nAllow {tool}? {arguments_summary} [y]es / [a]lways / [N]o: ");
+            if *one_shot {
+                print!("\nAllow {tool} once? {arguments_summary} [y]es / [N]o: ");
+            } else {
+                print!("\nAllow {tool}? {arguments_summary} [y]es / [a]lways / [N]o: ");
+            }
             let _ = std::io::stdout().flush();
         }
         Frame::Done {
@@ -376,11 +388,18 @@ mod tests {
 
     #[test]
     fn only_yes_or_always_approve() {
-        assert_eq!(parse_decision("y"), Decision::Approve);
-        assert_eq!(parse_decision("YES"), Decision::Approve);
-        assert_eq!(parse_decision("a"), Decision::Always);
-        assert_eq!(parse_decision(""), Decision::Deny);
-        assert_eq!(parse_decision("sure"), Decision::Deny);
+        for single_use in [false, true] {
+            assert_eq!(parse_decision("y", single_use), Some(Decision::Approve));
+            assert_eq!(parse_decision("YES", single_use), Some(Decision::Approve));
+            assert_eq!(parse_decision("", single_use), Some(Decision::Deny));
+            assert_eq!(parse_decision("sure", single_use), Some(Decision::Deny));
+            for answer in ["a", "always"] {
+                assert_eq!(
+                    parse_decision(answer, single_use),
+                    (!single_use).then_some(Decision::Always)
+                );
+            }
+        }
     }
 
     #[test]

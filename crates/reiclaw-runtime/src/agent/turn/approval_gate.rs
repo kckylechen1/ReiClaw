@@ -7,12 +7,24 @@ use super::tool_logging::tool_log_attributes;
 use crate::agent::tool_execution::ToolExecutionOutcome;
 use crate::approval::store::AuditDecision;
 use crate::approval::{ApprovalRequest, ApprovalRequirement, ApprovalResponse};
+use reiclaw_api::delegation_request::{CONFIRM_OPERATOR_INSTRUCTION, is_operator_instruction};
 use std::time::Duration;
 
 pub(crate) enum ApprovalGateOutcome {
     Proceed { approved: bool },
     Deny(ToolExecutionOutcome),
     Replace(ToolExecutionOutcome),
+}
+
+fn correction_denied() -> ApprovalGateOutcome {
+    let reason = "Next turn denied. Obtain a current status and fresh approval in the originating operator's paired chat. Do not start another task.".to_string();
+    ApprovalGateOutcome::Deny(ToolExecutionOutcome {
+        output: reason.clone(),
+        success: false,
+        error_reason: Some(reason),
+        duration: Duration::ZERO,
+        receipt: None,
+    })
 }
 
 /// Run the approval flow for one tool call (upstream loop body, approval
@@ -30,6 +42,32 @@ pub(crate) async fn gate_tool_approval(
         .approval
         .map(|mgr| mgr.approval_requirement(tool_name))
         .unwrap_or(ApprovalRequirement::NotRequired);
+
+    let next_turn = is_operator_instruction(tool_name, tool_args);
+    if next_turn {
+        let Some(mgr) = ctx.exec.approval else {
+            return correction_denied();
+        };
+        if ctx.channel_name != "wss"
+            || !mgr.is_non_interactive()
+            || CONFIRM_OPERATOR_INSTRUCTION.try_with(|_| ()).is_err()
+            || super::redact::scrub_credentials_value(tool_args.clone()) != *tool_args
+        {
+            mgr.record_audit(
+                ctx.turn_id,
+                ctx.agent_alias,
+                tool_name,
+                tool_args,
+                AuditDecision::Blocked,
+                None,
+                Some(ctx.channel_name),
+            );
+            return correction_denied();
+        }
+        // Neither Full nor a previous session-wide grant can stand in for
+        // approval of this dispatch, revision and exact instruction.
+        approval_requirement = ApprovalRequirement::Prompt;
+    }
 
     // Outcomes that never reach a human still belong on the durable trail:
     // "nobody was asked, at 03:00" is the row an investigation needs most.
@@ -69,7 +107,11 @@ pub(crate) async fn gate_tool_approval(
             let attributed = if let Some(ch) = ctx.channel {
                 let ch_request = reiclaw_api::channel::ChannelApprovalRequest {
                     tool_name: request.tool_name.clone(),
-                    arguments_summary: crate::approval::summarize_args(&request.arguments),
+                    arguments_summary: if next_turn {
+                        request.arguments.to_string()
+                    } else {
+                        crate::approval::summarize_args(&request.arguments)
+                    },
                     // Raw structure for approver context, secrets redacted at
                     // the rendering boundary — credential material must not
                     // transit to chat/plugin approval surfaces verbatim.
@@ -139,6 +181,13 @@ pub(crate) async fn gate_tool_approval(
         };
 
         let decision_channel = decided_by.unwrap_or_else(|| ctx.channel_name.to_string());
+        let decision = if next_turn
+            && (decision_channel != "wss" || unanswerable || decision != ApprovalResponse::Yes)
+        {
+            ApprovalResponse::No
+        } else {
+            decision
+        };
         mgr.record_decision(tool_name, tool_args, &decision, &decision_channel);
 
         // The durable counterpart of `record_decision`, which only writes to
@@ -315,6 +364,22 @@ pub(crate) async fn gate_tool_approval(
                 });
             }
 
+            if next_turn
+                && !CONFIRM_OPERATOR_INSTRUCTION
+                    .try_with(|confirm| confirm(tool_args))
+                    .unwrap_or(false)
+            {
+                mgr.record_audit(
+                    ctx.turn_id,
+                    ctx.agent_alias,
+                    tool_name,
+                    tool_args,
+                    AuditDecision::Blocked,
+                    None,
+                    Some(ctx.channel_name),
+                );
+                return correction_denied();
+            }
             approval_requirement = ApprovalRequirement::Approved;
         }
     }

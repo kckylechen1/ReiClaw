@@ -265,6 +265,7 @@ export interface WsMessage {
   request_id?: string;
   tool?: string;
   arguments_summary?: string;
+  one_shot?: boolean;
   timeout_secs?: number;
   dropped_messages?: number;
   kept_turns?: number;
@@ -325,6 +326,7 @@ export interface PendingApproval {
   requestId: string;
   toolName: string;
   argumentsSummary: string;
+  oneShot?: boolean;
   timeoutSecs: number;
   /** Wall-clock millis when the request arrived; used to compute remaining time. */
   receivedAt: number;

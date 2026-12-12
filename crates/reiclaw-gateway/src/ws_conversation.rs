@@ -8,15 +8,15 @@
 //! - two sockets on one session see the same ordered history and events;
 //! - a message sent while a turn is running steers that turn instead of
 //!   starting a second one;
-//! - an approval raised during a turn can be answered from any subscriber,
-//!   and only the first answer counts;
+//! - only the first eligible approval counts. One-shot corrections are
+//!   private to the initiating operator across reconnects;
 //! - closing a socket only unsubscribes. The turn keeps running; it stops
 //!   only on an explicit cancel (a `cancel` frame or the REST abort route).
 //!
 //! The hub is generic over the agent state so its bookkeeping is testable
 //! without building a real agent.
 
-use crate::ws_approval::{PendingApprovals, new_pending_approvals};
+use crate::ws_approval::{PendingApproval, PendingApprovals, new_pending_approvals};
 use reiclaw_api::channel::ChannelApprovalResponse;
 use reiclaw_infra::session_backend::RequestReceipt;
 use std::collections::HashMap;
@@ -46,10 +46,42 @@ pub(crate) fn conversation_identity(key: &str) -> Option<(&str, &str)> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frame {
     text: Arc<str>,
+    // Private prompts are materialized from the live pending map only at
+    // socket delivery. Neither arguments nor subject enter either ring.
+    pub(crate) correction_request_id: Option<Arc<str>>,
     reset_revision: u64,
 }
 
 impl Frame {
+    fn approval(
+        id: &str,
+        entry: &PendingApproval,
+        reset_revision: u64,
+        leak_detection: &reiclaw_config::schema::LeakDetectionConfig,
+    ) -> Option<Self> {
+        let remaining = entry.remaining_secs()?;
+        let private = entry.correction_subject.is_some();
+        let text = if private {
+            Arc::from("")
+        } else {
+            Arc::from(
+                crate::ws::approval_request_ws_frame(
+                    id,
+                    &entry.tool_name,
+                    &entry.arguments_summary,
+                    remaining,
+                    leak_detection,
+                )
+                .to_string(),
+            )
+        };
+        Some(Self {
+            text,
+            correction_request_id: private.then(|| Arc::from(id)),
+            reset_revision,
+        })
+    }
+
     pub(crate) fn is_current(&self, revision: u64) -> bool {
         self.reset_revision == revision
     }
@@ -135,8 +167,25 @@ impl FrameSink {
     fn publish_at_revision(&self, frame: &serde_json::Value, reset_revision: u64) {
         let _ = self.frames.send(Frame {
             text: Arc::from(frame.to_string()),
+            correction_request_id: None,
             reset_revision,
         });
+    }
+
+    pub(crate) fn publish_approval(
+        &self,
+        id: &str,
+        entry: &PendingApproval,
+        leak_detection: &reiclaw_config::schema::LeakDetectionConfig,
+    ) {
+        if let Some(frame) = Frame::approval(
+            id,
+            entry,
+            self.reset_revision.load(Ordering::Acquire),
+            leak_detection,
+        ) {
+            let _ = self.frames.send(frame);
+        }
     }
 
     /// Whether any socket is currently subscribed.
@@ -306,6 +355,7 @@ impl<A> Conversation<A> {
     pub(crate) fn publish_control(&self, frame: &serde_json::Value) {
         let _ = self.control_frames.send(Frame {
             text: Arc::from(frame.to_string()),
+            correction_request_id: None,
             reset_revision: self.reset_revision(),
         });
     }
@@ -480,8 +530,21 @@ impl<A> Conversation<A> {
         &self,
         request_id: &str,
         decision: ChannelApprovalResponse,
+        correction_allowed: impl FnOnce(&str, &str) -> bool,
     ) -> bool {
-        match self.pending_approvals.lock().remove(request_id) {
+        let mut pending = self.pending_approvals.lock();
+        let Some(entry) = pending.get(request_id) else {
+            return false;
+        };
+        if let Some(subject) = &entry.correction_subject
+            && (!matches!(
+                decision,
+                ChannelApprovalResponse::Approve | ChannelApprovalResponse::Deny
+            ) || !correction_allowed(subject, &entry.arguments_summary))
+        {
+            return false;
+        }
+        match pending.remove(request_id) {
             Some(entry) => entry.resolve(decision),
             None => false,
         }
@@ -502,20 +565,7 @@ impl<A> Conversation<A> {
         let revision = self.reset_revision();
         pending
             .iter()
-            .filter_map(|(id, entry)| {
-                let remaining = entry.remaining_secs()?;
-                let frame = crate::ws::approval_request_ws_frame(
-                    id,
-                    &entry.tool_name,
-                    &entry.arguments_summary,
-                    remaining,
-                    leak_detection,
-                );
-                Some(Frame {
-                    text: Arc::from(frame.to_string()),
-                    reset_revision: revision,
-                })
-            })
+            .filter_map(|(id, entry)| Frame::approval(id, entry, revision, leak_detection))
             .collect()
     }
 
@@ -1141,7 +1191,11 @@ mod tests {
         assert_eq!(conversation.cancel_turn(&claim.turn_id), "requested");
         assert!(rx.await.is_err());
         assert!(conversation.approval_frames(&Default::default()).is_empty());
-        assert!(!conversation.resolve_approval("cancel-me", ChannelApprovalResponse::Approve));
+        assert!(!conversation.resolve_approval(
+            "cancel-me",
+            ChannelApprovalResponse::Approve,
+            |_, _| false
+        ));
     }
 
     #[tokio::test]
@@ -1154,18 +1208,21 @@ mod tests {
             .pending_approvals
             .lock()
             .insert("req-1".into(), pending_approval(tx));
-        assert!(
-            b.conversation
-                .resolve_approval("req-1", ChannelApprovalResponse::Approve)
-        );
-        assert!(
-            !a.conversation
-                .resolve_approval("req-1", ChannelApprovalResponse::Deny)
-        );
-        assert!(
-            !a.conversation
-                .resolve_approval("unknown", ChannelApprovalResponse::Deny)
-        );
+        assert!(b.conversation.resolve_approval(
+            "req-1",
+            ChannelApprovalResponse::Approve,
+            |_, _| false
+        ));
+        assert!(!a.conversation.resolve_approval(
+            "req-1",
+            ChannelApprovalResponse::Deny,
+            |_, _| false
+        ));
+        assert!(!a.conversation.resolve_approval(
+            "unknown",
+            ChannelApprovalResponse::Deny,
+            |_, _| false
+        ));
         assert!(matches!(rx.await, Ok(ChannelApprovalResponse::Approve)));
     }
 
@@ -1201,11 +1258,11 @@ mod tests {
                 .len(),
             1
         );
-        assert!(
-            again
-                .conversation
-                .resolve_approval("req-1", ChannelApprovalResponse::Approve)
-        );
+        assert!(again.conversation.resolve_approval(
+            "req-1",
+            ChannelApprovalResponse::Approve,
+            |_, _| false
+        ));
         assert!(matches!(rx.await, Ok(ChannelApprovalResponse::Approve)));
         drop(again);
 

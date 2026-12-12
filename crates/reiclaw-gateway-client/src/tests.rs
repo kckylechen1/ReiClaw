@@ -138,6 +138,24 @@ async fn fake_gateway(listener: TcpListener) -> Vec<serde_json::Value> {
     received
 }
 
+#[test]
+fn approval_scope_defaults_to_ordinary_and_preserves_explicit_one_shot() {
+    let mut wire =
+        serde_json::json!({"type":"approval_request", "request_id":"a", "tool":"tachi_start"});
+    assert!(matches!(
+        serde_json::from_value::<Frame>(wire.clone()).unwrap(),
+        Frame::ApprovalRequest {
+            one_shot: false,
+            ..
+        }
+    ));
+    wire["one_shot"] = true.into();
+    assert!(matches!(
+        serde_json::from_value::<Frame>(wire).unwrap(),
+        Frame::ApprovalRequest { one_shot: true, .. }
+    ));
+}
+
 #[tokio::test]
 async fn a_client_attaches_sends_and_streams_a_turn() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

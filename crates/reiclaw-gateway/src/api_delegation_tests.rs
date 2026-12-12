@@ -30,6 +30,8 @@ struct Fake {
     malformed_start: AtomicBool,
     hold_start: AtomicBool,
     completed: AtomicBool,
+    native_status: Mutex<Option<Value>>,
+    malformed_continue: AtomicBool,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
     cancel_mode: AtomicU8,
@@ -86,15 +88,31 @@ async fn mcp(
                     }
                 }
                 "status" if fake.completed.load(Ordering::SeqCst) => {
+                    let revision = if fake.count("continue") == 0 {8} else {9};
                     json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_COMPLETED",
-                        "status_revision":8,"result_written":true})
+                        "status_revision":revision,"result_written":true})
                 }
                 "status" => {
-                    json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_WORKING","status_revision":7})
+                    fake.native_status.lock().unwrap().clone().unwrap_or_else(||
+                        json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_WORKING","status_revision":7}))
+                }
+                "continue" => {
+                    assert_eq!(args["dispatch_id"], "dispatch-owned-1");
+                    assert_eq!(args["expected_status_revision"], 7);
+                    if fake.malformed_continue.load(Ordering::SeqCst) {
+                        json!({"dispatch_id":"wrong-dispatch","state":"TASK_STATE_WORKING","status_revision":8})
+                    } else {
+                        json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_WORKING","status_revision":8})
+                    }
                 }
                 "result" => {
-                    json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_COMPLETED","status_revision":8,
-                    "result":{"body":"Synthetic untrusted report","truncated":false}})
+                    let (revision, body) = if fake.count("continue") == 0 {
+                        (8, "Synthetic untrusted report")
+                    } else {
+                        (9, "Revised report covering caller and implementation")
+                    };
+                    json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_COMPLETED","status_revision":revision,
+                    "result":{"body":body,"truncated":false}})
                 }
                 "cancel" if args["expected_status_revision"] != 7 => {
                     json!({"receipt":"cancellation_unavailable",
@@ -148,6 +166,25 @@ impl Fixture {
         self.fake.hold_start.store(true, Ordering::SeqCst);
     }
 
+    pub(crate) fn set_native_status(&self, status: Value) {
+        *self.fake.native_status.lock().unwrap() = Some(status);
+    }
+
+    pub(crate) fn lose_continue_receipt(&self) {
+        self.fake.malformed_continue.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn assert_only_instruction(&self, expected: &str) {
+        let calls = self.fake.calls.lock().unwrap();
+        let payloads = calls
+            .iter()
+            .filter(|c| c["action"] == "continue")
+            .map(|c| c["task"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(payloads, [expected]);
+        assert_eq!(calls.iter().filter(|c| c["action"] == "start").count(), 1);
+    }
+
     pub(crate) async fn wait_for_start(&self) {
         self.fake.entered.notified().await;
     }
@@ -157,7 +194,7 @@ impl Fixture {
         self.fake.release.notify_one();
     }
 
-    pub(crate) fn assert_recovery_calls(&self, receipt_lost: bool) {
+    pub(crate) fn assert_recovery_calls(&self, receipt_lost: bool, corrected: bool) {
         let calls = self.fake.calls.lock().unwrap();
         let actions: Vec<_> = calls
             .iter()
@@ -166,7 +203,14 @@ impl Fixture {
         if receipt_lost {
             assert_eq!(actions, ["start"]);
         } else {
-            assert_eq!(actions, ["start", "status", "result"]);
+            if corrected {
+                assert_eq!(
+                    actions,
+                    ["start", "status", "status", "continue", "status", "result"]
+                );
+            } else {
+                assert_eq!(actions, ["start", "status", "result"]);
+            }
             for call in &calls[1..] {
                 assert_eq!(call["dispatch_id"], "dispatch-owned-1");
             }

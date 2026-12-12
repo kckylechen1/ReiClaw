@@ -215,6 +215,8 @@ async fn device_provider(
     } else if input.last().is_some_and(|item| user_contains(item, "find-task-probe")) {
         json!({"output":[{"type":"function_call","call_id":"find-task","name":"tachi_status",
             "arguments":json!({"recent":5}).to_string()}]})
+    } else if let Some(reply) = correction_tests::provider(input) {
+        reply
     } else if let Some(reply) = input.last().and_then(recovery_reply) {
         reply
     } else if cap_probe {
@@ -463,7 +465,7 @@ async fn paired_chat_finds_the_original_task_on_a_second_socket_without_a_second
 
 #[tokio::test]
 async fn paired_chat_recovers_across_gateway_restart_with_and_without_a_start_receipt() {
-    for receipt_lost in [false, true] {
+    for (receipt_lost, corrected) in [(false, false), (true, false), (false, true)] {
         let staff = Arc::new(crate::api_delegation::TestStaffPeer::new().await);
         let root = Arc::new(tempfile::tempdir().unwrap());
         let address = "127.0.0.1:0".parse().unwrap();
@@ -485,6 +487,9 @@ async fn paired_chat_recovers_across_gateway_restart_with_and_without_a_start_re
                     tokio::time::timeout(LIMIT, peer.wait_for_start()).await.unwrap();
                 } else {
                     fixture.send_turn(&mut desktop, "desktop-1", "delegate-recovery-probe").await;
+                    if corrected {
+                        correction_tests::correct_before_shutdown(&fixture, &peer).await;
+                    }
                 }
                 assert_eq!(peer.count("start"), 1);
             });
@@ -501,6 +506,8 @@ async fn paired_chat_recovers_across_gateway_restart_with_and_without_a_start_re
             (DEVICE_TOKEN, "other-session", "No visible task."),
             (OWNER_TOKEN, "phone-session", if receipt_lost {
                 "Submission uncertain. Reconcile in Tachi."
+            } else if corrected {
+                "Unverified report — Revised report covering caller and implementation"
             } else {
                 "Unverified report — Synthetic untrusted report"
             }),
@@ -517,11 +524,16 @@ async fn paired_chat_recovers_across_gateway_restart_with_and_without_a_start_re
             let done = phone.until("done").await;
             assert_eq!(done["full_response"], expected, "session={session}, receipt_lost={receipt_lost}, inputs={:?}", fixture.seen.lock().last().unwrap()["input"]);
             if token == DEVICE_TOKEN {
-                assert_eq!(staff.count("status") + staff.count("result"), 0);
+                assert_eq!(staff.count("status"), if corrected { 2 } else { 0 });
+                assert_eq!(staff.count("result"), 0);
             }
         }
-        staff.assert_recovery_calls(receipt_lost);
+        staff.assert_recovery_calls(receipt_lost, corrected);
     }
+}
+
+mod correction_tests {
+    include!("correction_tests.rs");
 }
 
 #[tokio::test]
