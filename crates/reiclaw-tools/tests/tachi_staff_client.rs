@@ -21,7 +21,7 @@ use reiclaw_tools::tachi_delegation::{
 use reiclaw_tools::tachi_staff::{
     CancelOutcome, ContinueReceipt, FinishReceipt, HEADER_AGENT_IDENTITY, HEADER_CLIENT,
     HEADER_PROFILE, HEADER_PROJECT, RunState, RunStatus, StaffReceipt, StaffRefs, StaffingReason,
-    TACHI_AGENT_EVAL_TOOL, TACHI_STAFF_TOOL, TachiStaffClient, TachiStaffError,
+    TACHI_STAFF_TOOL, TachiStaffClient, TachiStaffError,
 };
 
 /// Tachi's golden external-staffing contract (copied verbatim from
@@ -86,15 +86,6 @@ impl Fake {
             .expect("calls lock")
             .iter()
             .map(|call| (call.tool.clone(), call.args.clone()))
-            .collect()
-    }
-
-    /// Staff-only calls. Seam A mirror traffic uses `tachi_agent_eval` and is
-    /// excluded so existing Staff binding/control assertions stay stable.
-    fn staff_calls(&self) -> Vec<(String, Value)> {
-        self.calls()
-            .into_iter()
-            .filter(|(tool, _)| tool == TACHI_STAFF_TOOL)
             .collect()
     }
 }
@@ -185,45 +176,9 @@ async fn handle(
     }
 }
 
-fn default_mirror_fixture(args: &Value) -> Reply {
-    match args["action"].as_str() {
-        Some("get") => Reply::ToolError(format!(
-            "no mirror eval run found for eval_run_id=None native_child_id=Some({:?})",
-            args.get("native_child_id")
-        )),
-        Some("register") => {
-            let native = args["native_child_id"].as_str().unwrap_or("missing");
-            Reply::Ok(json!({
-                "eval_run_id": "00000000-0000-4000-8000-000000000001",
-                "created_at": "2026-10-29T00:00:00Z",
-                "native_child_id": native,
-                "execution_origin": args.get("execution_origin").cloned().unwrap_or(Value::Null),
-                "lifecycle_owner": args.get("lifecycle_owner").cloned().unwrap_or(Value::Null),
-                "harness": args.get("harness").cloned().unwrap_or(Value::Null),
-                "frozen_contract_ref": args.get("frozen_contract_ref").cloned().unwrap_or(Value::Null),
-                "requested_role": null,
-                "requested_task_type": null
-            }))
-        }
-        Some("observe") => Reply::Ok(json!({
-            "observation_id": "00000000-0000-4000-8000-000000000002",
-            "native_child_id": args.get("native_child_id").cloned().unwrap_or(Value::Null),
-            "terminal_outcome": args.get("terminal_outcome").cloned().unwrap_or(Value::Null),
-            "result_ref": args.get("result_ref").cloned().unwrap_or(Value::Null),
-        })),
-        other => Reply::ToolError(format!("unexpected default mirror action {other:?}")),
-    }
-}
-
 async fn serve(
     script: impl Fn(&str, &Value) -> Reply + Send + Sync + 'static,
 ) -> (Arc<Fake>, String) {
-    let script = move |tool: &str, args: &Value| {
-        if tool == TACHI_AGENT_EVAL_TOOL {
-            return default_mirror_fixture(args);
-        }
-        script(tool, args)
-    };
     let fake = Arc::new(Fake {
         script: Box::new(script),
         calls: Mutex::new(Vec::new()),
@@ -581,16 +536,21 @@ async fn one_session_is_reused_across_calls() {
 #[tokio::test]
 async fn status_reads_the_canonical_receipt_and_ignores_extra_fields() {
     let (fake, endpoint) = serve(|_, args| {
-        let state = match args["dispatch_id"].as_str() {
+        let dispatch_id = args["dispatch_id"].as_str();
+        let state = match dispatch_id {
             Some("done") => "TASK_STATE_COMPLETED",
-            Some("partial") => "TASK_STATE_INPUT_REQUIRED",
+            Some("failed") => "TASK_STATE_FAILED",
+            Some("canceled") => "TASK_STATE_CANCELED",
+            Some("partial" | "awaiting-input") => "TASK_STATE_INPUT_REQUIRED",
             _ => "TASK_STATE_WORKING",
         };
+        let closure_kind =
+            matches!(dispatch_id, Some("d-1" | "done" | "partial")).then_some("partial");
         Reply::Ok(json!({
             "dispatch_id": args["dispatch_id"],
             "state": state,
             "status_revision": 7,
-            "closure_kind": "partial",
+            "closure_kind": closure_kind,
             "result_written": state == "TASK_STATE_COMPLETED",
             "updated_at": "2026-09-26T10:00:00Z",
             "agent": "codex",
@@ -620,6 +580,17 @@ async fn status_reads_the_canonical_receipt_and_ignores_extra_fields() {
 
     let partial = client.status("partial").await.expect("status");
     assert!(partial.is_terminal(), "INPUT_REQUIRED + partial is closed");
+
+    let awaiting_input = client.status("awaiting-input").await.expect("status");
+    assert!(
+        !awaiting_input.is_terminal(),
+        "open INPUT_REQUIRED can resume"
+    );
+
+    for dispatch_id in ["failed", "canceled"] {
+        let status = client.status(dispatch_id).await.expect("status");
+        assert!(status.is_terminal(), "{dispatch_id} is closed");
+    }
 
     let (tool, args) = &fake.calls()[0];
     assert_eq!(tool, TACHI_STAFF_TOOL);
@@ -1416,7 +1387,7 @@ async fn continue_run_sends_tachi_staff_params_and_maps_receipt() {
         }
     );
 
-    let calls = fake.staff_calls();
+    let calls = fake.calls();
     assert_eq!(calls.len(), 1);
     let args = &calls[0].1;
     assert_eq!(
@@ -1516,7 +1487,9 @@ async fn continue_and_finish_map_stale_revision_and_unsupported_refusals() {
         client.finish_run("d-1", 1).await.unwrap_err(),
         TachiStaffError::Refused(msg) if msg.contains("unsupported action 'finish'")
     ));
-    assert_eq!(fake.staff_calls().len(), 5);
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 5);
+    assert!(calls.iter().all(|(tool, _)| tool == TACHI_STAFF_TOOL));
 }
 
 #[tokio::test]
@@ -1586,7 +1559,7 @@ async fn finish_run_sends_tachi_staff_params_and_maps_receipt() {
         }
     );
 
-    let calls = fake.staff_calls();
+    let calls = fake.calls();
     assert_eq!(calls.len(), 1);
     let args = &calls[0].1;
     assert_eq!(
@@ -1627,7 +1600,7 @@ async fn native_success_shaped_reply_without_state_is_unknown_and_not_retried() 
         client.finish_run("another-native", 11).await,
         Err(TachiStaffError::SubmissionUnknown(_))
     ));
-    let calls = fake.staff_calls();
+    let calls = fake.calls();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].1["action"], "continue");
     assert_eq!(calls[1].1["action"], "finish");
@@ -1637,7 +1610,8 @@ async fn native_success_shaped_reply_without_state_is_unknown_and_not_retried() 
 async fn proxy_continuation_gate_enforces_cap_and_refuses_auth_required_and_partial() {
     let round = Arc::new(AtomicUsize::new(0));
     let round_counter = round.clone();
-    let (fake, endpoint) = serve(move |_, args| {
+    let (fake, endpoint) = serve(move |tool, args| {
+        assert_eq!(tool, TACHI_STAFF_TOOL);
         assert_eq!(args["action"], "continue");
         let n = round_counter.fetch_add(1, Ordering::SeqCst) + 1;
         Reply::Ok(json!({
@@ -1731,7 +1705,7 @@ async fn proxy_continuation_gate_enforces_cap_and_refuses_auth_required_and_part
         }
     );
     assert_eq!(
-        fake.staff_calls().len(),
+        fake.calls().len(),
         usize::from(MAX_PROXY_CONTINUATIONS_PER_DISPATCH)
     );
     assert!(
