@@ -918,8 +918,8 @@ pub struct AliasedAgentConfig {
     #[serde(default, skip_serializing_if = "is_false")]
     pub scout: bool,
 
-    /// Admit a session-bound Recall child for a paired operator. The child
-    /// may project archive timestamps through the parent's admitted episode reader.
+    /// Enable direct archive timestamps for a paired operator through
+    /// `episode_read` with `mode = "archive_times"`. Disabled by default.
     #[tab(Providers)]
     #[serde(default, skip_serializing_if = "is_false")]
     pub recall: bool,

@@ -1,4 +1,4 @@
-//! All foreground Scout/Recall children in one parent turn draw from the same
+//! Foreground Scouts and direct archive reads in one parent turn draw from the same
 //! ledger. A dropped future leaves its in-flight allowance charged: losing a
 //! response does not prove the upstream did no work.
 

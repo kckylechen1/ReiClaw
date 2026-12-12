@@ -39,9 +39,9 @@ product integrations.
 
 | Tool(s) | Why they stay |
 |---|---|
-| `memory_store`, `memory_recall`, `memory_forget`, `episode_read` | Long-term memory is a first-party runtime contract and uses shared memory ownership rules. |
+| `memory_store`, `memory_recall`, `memory_forget`, `episode_read` | These tools share memory ownership rules. With `agents.<alias>.recall` enabled, the parent can use `episode_read` in [archive_times mode](../agents/delegation.md#recall) to read verified timestamps for the authorized chat. |
 | `cron_add`, `cron_list`, `cron_remove`, `cron_update`, `cron_run`, `cron_runs`, `schedule` | Scheduling affects autonomous execution, ownership, and run history; keep it policy-visible in core. |
-| `reasoning_subagent` | The default child is the zero-tool Advisor: a bounded run with explicit context, lineage, and budgets. The `scout` mode (ADR-027 §2, off unless `agents.<alias>.scout` is set) hands the child the parent's `file_read` over the call's designated files only, under the parent turn's recorded admission; the separate opt-in `recall` mode projects session archive timestamps through `episode_read`. Bounded findings and blockers return in the child report. The foreground parent handles user steering and can cancel in-flight children. |
+| `reasoning_subagent` | The default Advisor has no tools. The optional `scout` mode restricts the parent's `file_read` to designated files under the parent turn's permissions and budget. The child reports findings and blockers. The parent handles user corrections and can cancel active children. |
 | `send_message_to_peer` | Retain authorized named-peer collaboration and each recipient's identity/policy. ADR-027 replaces implicit detached launching with distinct delivery, continuation, and new-work admission; peer membership is not shared memory or tool authority. Legacy `spawn_subagent` and `delegate` remain retired. |
 | `ask_user`, `escalate_to_human`, `reaction`, `poll`, `channel_room` | These are channel-bridging operator interaction primitives with late-bound channel handles and receipts. |
 | `sessions_current`, `sessions_list`, `sessions_history`, `sessions_send` | Session visibility and message sending must share the daemon/gateway session backend and agent ownership boundaries. |

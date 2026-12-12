@@ -54,6 +54,29 @@ pub(crate) async fn gate_tool_approval(
     if let Some(mgr) = ctx.exec.approval
         && approval_requirement == ApprovalRequirement::Prompt
     {
+        // A one-shot approval cannot authorize the archive projection. Reject
+        // before asking the operator or minting a grant for an unusable call.
+        if tool_name == "episode_read"
+            && tool_args.get("mode").and_then(serde_json::Value::as_str) == Some("archive_times")
+        {
+            mgr.record_audit(
+                ctx.turn_id,
+                ctx.agent_alias,
+                tool_name,
+                tool_args,
+                AuditDecision::Blocked,
+                None,
+                Some(ctx.channel_name),
+            );
+            let reason = "The scoped archive projection is unavailable.".to_string();
+            return ApprovalGateOutcome::Deny(ToolExecutionOutcome {
+                output: reason.clone(),
+                success: false,
+                error_reason: Some(reason),
+                duration: Duration::ZERO,
+                receipt: None,
+            });
+        }
         let request = ApprovalRequest {
             tool_name: tool_name.to_string(),
             arguments: tool_args.clone(),
