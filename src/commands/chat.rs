@@ -4,6 +4,7 @@
 //! session, forwards what the user types and renders what every attached
 //! client receives. Closing it leaves a running turn going.
 
+use std::borrow::Cow;
 use std::io::Write;
 
 use anyhow::Result;
@@ -129,6 +130,7 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
     let mut stdin_active = true;
 
     let mut pending_approval: Option<(String, bool)> = None;
+    let mut preview = Some(String::new());
     loop {
         tokio::select! {
             line = stdin.next_line(), if stdin_active => {
@@ -146,6 +148,7 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
                         continue;
                     }
                     Input::InvalidAnswer => {
+                        interrupt_preview(&mut preview);
                         println!("Usage: /answer <request_id> <text or choice number>");
                         continue;
                     }
@@ -156,6 +159,7 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
                         client.answer_approval(request_id, decision).await?;
                         pending_approval = None;
                     } else {
+                        interrupt_preview(&mut preview);
                         println!("Only a one-time decision is allowed. [y]es / [N]o");
                     }
                     continue;
@@ -180,8 +184,11 @@ async fn chat_loop<R: tokio::io::AsyncBufRead + Unpin>(
                 } else if frame.is_terminal() {
                     pending_approval = None;
                 }
-                render(&frame);
-                if one_shot && frame.is_terminal() { break; }
+                render(&frame, &mut preview);
+                if frame.is_terminal() {
+                    preview = Some(String::new());
+                    if one_shot { break; }
+                }
             }
             _ = tokio::signal::ctrl_c() => {
                 client.cancel().await?;
@@ -207,8 +214,27 @@ fn usage_line(
     Some(format!("[context {context}] {cost}"))
 }
 
+/// Once another line interrupts the preview, a suffix alone would be orphaned.
+fn interrupt_preview(preview: &mut Option<String>) {
+    if preview.as_ref().is_some_and(|text| !text.is_empty()) {
+        *preview = None;
+    }
+}
+
+/// The gateway may withhold a trailing word or send no chunks at all.
+/// A terminal cannot retract an earlier preview when the final text differs.
+fn answer_tail<'a>(preview: Option<&str>, full_response: &'a str) -> Cow<'a, str> {
+    if full_response.is_empty() {
+        return Cow::Borrowed("");
+    }
+    match preview.and_then(|prefix| full_response.strip_prefix(prefix)) {
+        Some(tail) => Cow::Borrowed(tail),
+        None => Cow::Owned(format!("\n[Final answer]\n{full_response}")),
+    }
+}
+
 /// Print one frame for the terminal.
-fn render(frame: &Frame) {
+fn render(frame: &Frame, preview: &mut Option<String>) {
     match frame {
         Frame::Question {
             request_id,
@@ -216,6 +242,7 @@ fn render(frame: &Frame) {
             choices,
             ..
         } => {
+            interrupt_preview(preview);
             println!("\n{prompt}");
             for (n, choice) in choices.iter().enumerate() {
                 println!("{}. {choice}", n + 1);
@@ -223,16 +250,22 @@ fn render(frame: &Frame) {
             println!("Answer using /answer {request_id} <text or choice number>");
         }
         Frame::AnswerAck { request_id, status } => {
+            interrupt_preview(preview);
             println!("Answer {request_id}: {status}");
         }
         Frame::QuestionClosed { request_id } => {
+            interrupt_preview(preview);
             println!("Question {request_id} is closed.");
         }
         Frame::Chunk { content } => {
+            if let Some(text) = preview {
+                text.push_str(content);
+            }
             print!("{content}");
             let _ = std::io::stdout().flush();
         }
         Frame::ToolCall { name, .. } => {
+            interrupt_preview(preview);
             println!("\n→ {name}");
         }
         Frame::ApprovalRequest {
@@ -241,6 +274,7 @@ fn render(frame: &Frame) {
             one_shot,
             ..
         } => {
+            interrupt_preview(preview);
             if *one_shot {
                 print!("\nAllow {tool} once? {arguments_summary} [y]es / [N]o: ");
             } else {
@@ -249,12 +283,13 @@ fn render(frame: &Frame) {
             let _ = std::io::stdout().flush();
         }
         Frame::Done {
+            full_response,
             last_input_tokens,
             max_context_tokens,
             cost_usd,
             ..
         } => {
-            println!();
+            println!("{}", answer_tail(preview.as_deref(), full_response));
             if let Some(line) = usage_line(*last_input_tokens, *max_context_tokens, *cost_usd) {
                 println!("{line}");
             }
@@ -270,9 +305,11 @@ fn render(frame: &Frame) {
             ..
         } => {
             if status == "duplicate" {
+                interrupt_preview(preview);
                 let state = state.as_deref().unwrap_or("unknown");
                 println!("Already handled ({state}).");
             } else if turn.as_deref() == Some("steered") {
+                interrupt_preview(preview);
                 println!("(added to the running turn)");
             }
         }
@@ -286,6 +323,7 @@ fn render(frame: &Frame) {
             if let Some(text) = text
                 && !matches!(kind, "agent_start" | "agent_end" | "history_trimmed")
             {
+                interrupt_preview(preview);
                 println!("\n[{kind}] {text}");
             }
         }
@@ -296,6 +334,51 @@ fn render(frame: &Frame) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_completes_the_sanitized_answer_without_repeating_the_preview() {
+        assert_eq!(
+            answer_tail(Some("On the same "), "On the same task."),
+            "task."
+        );
+        assert_eq!(answer_tail(Some(""), "已完成。"), "已完成。");
+        assert_eq!(answer_tail(Some("还需"), "还需确认。"), "确认。");
+        assert_eq!(answer_tail(Some("Done."), "Done."), "");
+        assert_eq!(answer_tail(Some("Preview"), ""), "");
+        assert_eq!(
+            answer_tail(Some("First and last"), "First, middle and last"),
+            "\n[Final answer]\nFirst, middle and last"
+        );
+    }
+
+    #[test]
+    fn side_reply_interrupts_the_answer_but_hidden_frames_do_not() {
+        let mut preview = Some(String::new());
+        let chunk = Frame::Chunk {
+            content: "On the same ".into(),
+        };
+        render(&chunk, &mut preview);
+        render(
+            &Frame::Thinking {
+                content: "hidden".into(),
+            },
+            &mut preview,
+        );
+        assert_eq!(
+            answer_tail(preview.as_deref(), "On the same task."),
+            "task."
+        );
+        render(
+            &Frame::Other(serde_json::json!({
+                "type": "btw_response", "content": "Side answer"
+            })),
+            &mut preview,
+        );
+        assert_eq!(
+            answer_tail(preview.as_deref(), "On the same task."),
+            "\n[Final answer]\nOn the same task."
+        );
+    }
 
     #[test]
     fn invalid_answer_controls_never_become_messages() {
