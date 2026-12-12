@@ -43,6 +43,12 @@ Registered alongside the built-ins under `full`/`legacy` composition (the minima
 | `memory_forget` | Long-term memory management |
 | `reasoning_subagent` | V1 SubAgent entry point: one bounded, contract-admitted ReasoningSubAgent run returning a structured report. Also the SubAgent entry point of the minimal composition. With `mode = "scout"`, on an agent with `scout = true`, it runs a read-only child over the files the call designates (see [Scout](../agents/delegation.md#scout)). |
 
+Scout and `archive_times` require a turn without tool hooks. The default
+`hooks.enabled = true` with no handlers meets this requirement. A command
+logger, audit webhook or explicitly attached runner blocks both operations.
+Archive queries also require a composition that exposes `episode_read`.
+The minimal composition omits it even when `recall = true`.
+
 Conditionally registered:
 
 | Tool | Enabled by |
