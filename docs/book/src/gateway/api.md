@@ -207,6 +207,13 @@ Negotiation changes transport semantics, not the authenticated agent/session or
 any permission. Restricted bridges still need `chat` and, for cancellation,
 `cancel`; they never acquire approval authority.
 
+While the paired operator has a live controlled turn in this conversation,
+`turn_ready` includes its client `request_id` and `turn_id`. A freshly opened
+chat can use that pair to resume from sequence zero, including when a pending
+approval arrives first. The approval has its own request ID. Never use it to
+resume the turn. A reconnect with a known request keeps its own cursor and
+epoch checks. An absent pair gives no reason to send the input again.
+
 Controlled requests use `type: "turn_control"`, `version: 1`, the negotiated
 `epoch`, a client-generated UUID `request_id`, and one of these operations:
 
