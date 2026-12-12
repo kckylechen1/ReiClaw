@@ -153,6 +153,42 @@ mod voice_projection_tests {
     include!("voice_projection_tests.rs");
 }
 
+// The new conversation has no task ID. Build every follow-up from the actual
+// previous tool output so a broken reference, receipt or report fails the test.
+fn recovery_reply(last: &Value) -> Option<Value> {
+    let call = |id: &str, name: &str, args: Value| json!({"output":[{"type":"function_call",
+        "call_id":id,"name":name,"arguments":args.to_string()}]});
+    if last["role"] == "user" && last["content"].to_string().contains("recover-report-probe") {
+        return Some(call("recover-list", "tachi_status", json!({"recent":5})));
+    }
+    if last["type"] != "function_call_output" {
+        return None;
+    }
+    let id = last["call_id"].as_str()?.strip_prefix("recover-")?;
+    let output: Value = serde_json::from_str(last["output"].as_str()?).ok()?;
+    match id {
+        "list" => {
+            let items = output["items"].as_array()?;
+            match items.as_slice() {
+                [] => Some(json!({"output_text":"No visible task."})),
+                [item] if item["submission"] == "unresolved" =>
+                    Some(json!({"output_text":"Submission uncertain. Reconcile in Tachi."})),
+                [item] if item["submission"] == "bound" =>
+                    Some(call("recover-status", "tachi_status", json!({"request_id":item["request_id"]}))),
+                _ => None,
+            }
+        }
+        "status" if output["status"]["state"] == "TASK_STATE_COMPLETED"
+            && output["status"]["result_written"] == true =>
+                Some(call("recover-result", "tachi_result", json!({"request_id":output["request_id"]}))),
+        "result" if output["accepted_by_body"] == false
+            && output["trust"] == "untrusted_external_report"
+            && output["result"]["status"]["state"] == "TASK_STATE_COMPLETED" =>
+                Some(json!({"output_text":format!("Unverified report — {}", output["result"]["body"].as_str()?)})),
+        _ => None,
+    }
+}
+
 /// A deterministic local OpenAI-compatible provider. The gateway still resolves
 /// config and constructs its real Agent, tool registry, approval channel and
 /// persisted session. No Conversation or provider trait object is injected.
@@ -179,6 +215,8 @@ async fn device_provider(
     } else if input.last().is_some_and(|item| user_contains(item, "find-task-probe")) {
         json!({"output":[{"type":"function_call","call_id":"find-task","name":"tachi_status",
             "arguments":json!({"recent":5}).to_string()}]})
+    } else if let Some(reply) = input.last().and_then(recovery_reply) {
+        reply
     } else if cap_probe {
         json!({"output":[{"type":"function_call","call_id":format!("cap-{}", input.len()),
             "name":format!("absent_{}", input.len()),"arguments":"{}"}]})
@@ -204,7 +242,7 @@ async fn device_provider(
 }
 
 struct DeviceFixture {
-    _tmp: tempfile::TempDir,
+    _tmp: Arc<tempfile::TempDir>,
     state: AppState,
     address: std::net::SocketAddr,
     seen: Arc<parking_lot::Mutex<Vec<Value>>>,
@@ -230,8 +268,11 @@ impl DeviceFixture {
     }
 
     async fn with_address(operations: &[&str], require_pairing: bool, address: std::net::SocketAddr) -> Self {
+        Self::with_root(operations, require_pairing, address, Arc::new(tempfile::tempdir().unwrap())).await
+    }
+
+    async fn with_root(operations: &[&str], require_pairing: bool, address: std::net::SocketAddr, tmp: Arc<tempfile::TempDir>) -> Self {
         assert!(address.ip().is_loopback());
-        let tmp = tempfile::tempdir().unwrap();
         let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let provider_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let provider_uri = format!(
@@ -255,7 +296,7 @@ impl DeviceFixture {
             reiclaw_infra::session_sqlite::SqliteSessionBackend::new(tmp.path()).unwrap(),
         ));
         let workspace = tmp.path().join("agent-workspace");
-        std::fs::create_dir(&workspace).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
         {
             let mut config = state.config.write();
             config.providers.models.openai.insert(
@@ -373,25 +414,27 @@ impl DeviceFixture {
     }
 }
 
+fn configure_delegation(fixture: &DeviceFixture, staff: &crate::api_delegation::TestStaffPeer) {
+    let mut config = fixture.state.config.write();
+    // Match the existing session backend's root, as the normal gateway does.
+    config.data_dir = fixture._tmp.path().to_path_buf();
+    config.gateway.session_persistence = true;
+    config.tachi = staff.chat_config();
+    let profile = config.risk_profiles.get_mut("test").unwrap();
+    profile.level = reiclaw_config::autonomy::AutonomyLevel::Full;
+    profile.auto_approve = vec!["tachi_start".into(), "tachi_status".into(), "tachi_result".into()];
+    profile.allowed_tools = Some(profile.auto_approve.clone());
+    reiclaw_memory::companion::resolve_or_mint_agent_identity(
+        &config.companion_memory.resolved_store_dir(&config.data_dir),
+        "device-agent",
+    ).unwrap();
+}
+
 #[tokio::test]
 async fn paired_chat_finds_the_original_task_on_a_second_socket_without_a_second_start() {
     let fixture = DeviceFixture::new(&["chat"]).await;
     let staff = crate::api_delegation::TestStaffPeer::new().await;
-    {
-        let mut config = fixture.state.config.write();
-        // Match the existing session backend's root, as the normal gateway does.
-        config.data_dir = fixture._tmp.path().to_path_buf();
-        config.gateway.session_persistence = true;
-        config.tachi = staff.chat_config();
-        let profile = config.risk_profiles.get_mut("test").unwrap();
-        profile.level = reiclaw_config::autonomy::AutonomyLevel::Full;
-        profile.allowed_tools = Some(vec!["tachi_start".into(), "tachi_status".into()]);
-        profile.auto_approve = vec!["tachi_start".into(), "tachi_status".into()];
-        reiclaw_memory::companion::resolve_or_mint_agent_identity(
-            &config.companion_memory.resolved_store_dir(&config.data_dir),
-            "device-agent",
-        ).unwrap();
-    }
+    configure_delegation(&fixture, &staff);
     let mut desktop = fixture.socket(OWNER_TOKEN).await;
     fixture.send_turn(&mut desktop, "desktop-1", "delegate-recovery-probe").await;
     drop(desktop);
@@ -416,6 +459,69 @@ async fn paired_chat_finds_the_original_task_on_a_second_socket_without_a_second
     assert!(!outputs[0].contains("owner-session") && !outputs[0].contains("synthetic implementation"));
     assert_eq!(staff.count("start"), 1);
     assert_eq!(staff.count("status"), 0, "discovery uses only the local claim");
+}
+
+#[tokio::test]
+async fn paired_chat_recovers_across_gateway_restart_with_and_without_a_start_receipt() {
+    for receipt_lost in [false, true] {
+        let staff = Arc::new(crate::api_delegation::TestStaffPeer::new().await);
+        let root = Arc::new(tempfile::tempdir().unwrap());
+        let address = "127.0.0.1:0".parse().unwrap();
+        // Kill the first gateway's runtime, including upgraded connections and
+        // detached turns. Keep only the on-disk state and the remote Staff peer.
+        let peer = staff.clone();
+        let disk = root.clone();
+        tokio::task::spawn_blocking(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(async {
+                let fixture = DeviceFixture::with_root(&[], true, address, disk).await;
+                configure_delegation(&fixture, &peer);
+                fixture.state.config.write().gateway.bridges.clear();
+                let mut desktop = fixture.socket(OWNER_TOKEN).await;
+                if receipt_lost {
+                    peer.hold_start_receipt();
+                    desktop.send(json!({"type":"message","id":"desktop-1","content":"delegate-recovery-probe"})).await;
+                    assert_eq!(desktop.until("ack").await["status"], "accepted");
+                    tokio::time::timeout(LIMIT, peer.wait_for_start()).await.unwrap();
+                } else {
+                    fixture.send_turn(&mut desktop, "desktop-1", "delegate-recovery-probe").await;
+                }
+                assert_eq!(peer.count("start"), 1);
+            });
+            runtime.shutdown_timeout(LIMIT);
+        }).await.unwrap();
+        staff.complete_while_offline();
+
+        let fixture = DeviceFixture::with_root(&[], true, address, root).await;
+        configure_delegation(&fixture, &staff);
+        // Both test credentials are independently paired. No bridge receives
+        // results or contributes authority in either gateway instance.
+        fixture.state.config.write().gateway.bridges.clear();
+        for (token, session, expected) in [
+            (DEVICE_TOKEN, "other-session", "No visible task."),
+            (OWNER_TOKEN, "phone-session", if receipt_lost {
+                "Submission uncertain. Reconcile in Tachi."
+            } else {
+                "Unverified report — Synthetic untrusted report"
+            }),
+        ] {
+            let (status, mut phone) = DeviceWire::upgrade(
+                fixture.address, &format!("agent=device-agent&session_id={session}"), token,
+            ).await;
+            assert_eq!(status, 101);
+            phone.until("session_start").await;
+            phone.send(json!({"type":"connect"})).await;
+            phone.until("connected").await;
+            phone.send(json!({"type":"message","id":"phone-1","content":"recover-report-probe"})).await;
+            assert_eq!(phone.until("ack").await["status"], "accepted");
+            let done = phone.until("done").await;
+            assert_eq!(done["full_response"], expected, "session={session}, receipt_lost={receipt_lost}, inputs={:?}", fixture.seen.lock().last().unwrap()["input"]);
+            if token == DEVICE_TOKEN {
+                assert_eq!(staff.count("status") + staff.count("result"), 0);
+            }
+        }
+        staff.assert_recovery_calls(receipt_lost);
+    }
 }
 
 #[tokio::test]
