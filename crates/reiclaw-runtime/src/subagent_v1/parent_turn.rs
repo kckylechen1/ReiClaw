@@ -21,7 +21,6 @@ pub(crate) struct ParentTurnGrant {
     hooks_configured: bool,
     origin: TurnOrigin,
     pub(super) agent_alias: Option<String>,
-    pub(super) turn_id: String,
     model_route: RwLock<ModelRoute>,
     cancellation: Option<CancellationToken>,
     estop: Option<Arc<EstopHandle>>,
@@ -62,7 +61,6 @@ impl ParentTurnGrant {
             hooks_configured: exec.hooks.is_some(),
             origin: p.ingress.origin,
             agent_alias: p.agent_alias.map(str::to_owned),
-            turn_id: p.turn_id.to_owned(),
             model_route: RwLock::new(ModelRoute {
                 provider: base_provider,
                 provider_name: exec.model_access.provider_name.to_string(),
