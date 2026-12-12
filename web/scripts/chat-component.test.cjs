@@ -151,6 +151,46 @@ test('a supervised next turn displays every byte and allows a single decision', 
   assert.equal(banner().querySelectorAll('button').length, 3);
 }, true));
 
+test('a fresh page resumes the approval turn without resending the instruction', async () => withAgent(true, async ctx => {
+  const request = 'a1111111-1111-4111-8111-111111111111';
+  await update(() => ctx.wire.receive({ type: 'approval_request', request_id: 'once', tool: 'tachi_start',
+    arguments_summary: 'Check the caller', timeout_secs: 60, one_shot: true }));
+  await update(() => ctx.wire.receive({ ...ready(), request_id: request, turn_id: turnId }));
+  assert.equal(ctx.value.typing, true);
+  assert.deepEqual(ctx.wire.sent.filter(frame => frame.op === 'resume'), [{
+    type: 'turn_control', version: 1, op: 'resume', epoch: 'epoch-1', request_id: request, after_seq: 0,
+  }]);
+  assert.equal(ctx.value.pendingApproval.requestId, 'once');
+  await update(() => ctx.value.respondToApproval('approve'));
+  assert.deepEqual(ctx.wire.sent.filter(frame => frame.type === 'approval_response'),
+    [{ type: 'approval_response', request_id: 'once', decision: 'approve' }]);
+  const done = event(request, 2, { type: 'done', full_response: 'Instruction accepted.' });
+  await update(() => ctx.wire.receive(event('another', 1, { type: 'done', full_response: 'unrelated' }, otherTurnId)));
+  await update(() => ctx.wire.receive(done));
+  assert.equal(ctx.value.messages.length, 0, 'wait for the replay prefix');
+  await update(() => ctx.wire.receive({ type: 'turn_replay', request_id: request, turn_id: turnId, last_seq: 2,
+    events: [event(request, 1, { type: 'chunk', content: 'Instruction ' }), done] }));
+  await update(() => ctx.wire.receive(event(request, 3, { type: 'turn_terminal', outcome: 'done' })));
+  assert.equal(ctx.value.typing, false);
+  assert.deepEqual(ctx.value.messages.map(m => m.content), ['Instruction accepted.']);
+  assert.deepEqual(sentMessages(), []);
+}));
+
+test('a fresh binding never displaces a queued message or crosses an epoch change', async () => withAgent(true, async ctx => {
+  await update(() => ctx.value.sendMessage('my new request'));
+  await update(() => ctx.wire.receive({ ...ready(), request_id: 'busy', turn_id: turnId }));
+  assert.equal(sentMessages().length, 1);
+  assert.equal(ctx.wire.sent.some(frame => frame.op === 'resume'), false);
+  await update(() => ctx.wire.close());
+  await update(() => tick(1000));
+  const replacement = sockets.at(-1);
+  await update(() => replacement.open());
+  await update(() => replacement.receive({ ...ready('epoch-2'), request_id: 'newer', turn_id: otherTurnId }));
+  assert.equal(ctx.value.typing, false);
+  assert.ok(ctx.value.messages.some(m => m.notice));
+  assert.equal(replacement.sent.some(frame => ['resume', 'message', 'cancel'].includes(frame.op)), false);
+}));
+
 test('idle /btw uses the side-query contract and renders a temporary answer without a main turn', async () => withAgent(true, async ctx => {
   await update(() => ctx.wire.receive(ready()));
   await update(() => ctx.value.sendMessage('/btw summarize the context'));

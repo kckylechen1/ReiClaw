@@ -66,6 +66,13 @@ interface ActiveTurn {
   holeTimerStage: 0 | 1;
 }
 
+function trackTurn(requestId: string, turnId: string | null = null): ActiveTurn {
+  return {
+    requestId, turnId, sequencer: new TurnSequencer<WsMessage>(),
+    terminalSeen: false, cancelRequested: false, holeTimer: null, holeTimerStage: 0,
+  };
+}
+
 /** Grace for a hole to be filled by an in-flight / requested replay. */
 const HOLE_GRACE_MS = 3_000;
 // Match gateway limits; allow its default 60s timeout to arrive first.
@@ -523,6 +530,15 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         const epoch = typeof msg.epoch === 'string' ? msg.epoch : null;
         const previous = lastEpochRef.current;
         lastEpochRef.current = epoch;
+        // A fresh page can receive a pending approval before negotiation.
+        // Only the journal's live request/turn pair can identify its stream.
+        // The approval ID itself never identifies a turn.
+        if (!activeTurnRef.current && previous === null && epoch && wsRef.current?.epoch === epoch
+          && msg.request_id && msg.turn_id) {
+          activeTurnRef.current = trackTurn(msg.request_id, msg.turn_id);
+          setTyping(true);
+          wsRef.current.resumeTurn(msg.request_id, 0);
+        }
         const active = activeTurnRef.current;
         setSteeringAvailable(wsRef.current?.canSteer === true && !!active?.turnId && !active.cancelRequested && !active.terminalSeen);
         // The transport calls us before flushing unsent messages. A request
@@ -1098,15 +1114,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       // S2 (#549): admission carries a client-minted request_id; every later
       // turn frame for this bubble correlates against it.
       const requestId = wsRef.current.sendTurnMessage(content, attachments);
-      activeTurnRef.current = wsRef.current.isLegacy ? null : {
-        requestId,
-        turnId: null,
-        sequencer: new TurnSequencer<WsMessage>(),
-        terminalSeen: false,
-        cancelRequested: false,
-        holeTimer: null,
-        holeTimerStage: 0,
-      };
+      activeTurnRef.current = wsRef.current.isLegacy ? null : trackTurn(requestId);
       setStopRequested(false);
       setTyping(true);
       pendingContentRef.current = '';
