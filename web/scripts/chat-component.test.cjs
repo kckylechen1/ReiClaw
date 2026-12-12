@@ -176,6 +176,43 @@ test('a fresh page resumes the approval turn without resending the instruction',
   assert.deepEqual(sentMessages(), []);
 }));
 
+for (const lateReady of [true, false]) {
+  test(`clear before negotiation retires recovery even if the old socket ${lateReady ? 'negotiates' : 'stays silent'}`, async () => withAgent(true, async ctx => {
+    const binding = { ...ready(), request_id: 'a1111111-1111-4111-8111-111111111111', turn_id: turnId };
+    const stale = event(binding.request_id, 1, { type: 'done', full_response: 'Old reply.' });
+    const originalFetch = globalThis.fetch;
+    let release;
+    const pendingDelete = new Promise(resolve => { release = resolve; });
+    globalThis.fetch = async (raw, options) => {
+      if (options?.method !== 'DELETE') return originalFetch(raw, options);
+      await pendingDelete;
+      return new Response('{}', { status: 404 });
+    };
+    try {
+      await update(() => ctx.value.addLocalMessage('Old transcript.'));
+      await update(() => ctx.value.clearAllMessages());
+      assert.equal(sockets.length, 1);
+      if (lateReady) {
+        await update(() => ctx.wire.receive(binding));
+        await update(() => ctx.wire.receive(stale));
+      }
+      await update(release);
+      const replacement = sockets.at(-1);
+      assert.notEqual(replacement, ctx.wire);
+      await update(() => replacement.open());
+      await update(() => replacement.receive(binding));
+      await update(() => replacement.receive(stale));
+      assert.equal(sockets.some(socket => socket.sent.some(frame => frame.op === 'resume')), false);
+      assert.equal(ctx.value.typing, false);
+      assert.deepEqual(ctx.value.messages, []);
+      assert.deepEqual(persistedMessages(), []);
+    } finally {
+      release();
+      globalThis.fetch = originalFetch;
+    }
+  }));
+}
+
 test('a fresh binding never displaces a queued message or crosses an epoch change', async () => withAgent(true, async ctx => {
   await update(() => ctx.value.sendMessage('my new request'));
   await update(() => ctx.wire.receive({ ...ready(), request_id: 'busy', turn_id: turnId }));

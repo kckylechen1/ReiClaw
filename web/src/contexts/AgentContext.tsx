@@ -201,6 +201,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // parked until the cancelled turn's terminal marker arrives.
   const activeTurnRef = useRef<ActiveTurn | null>(null);
   const lastEpochRef = useRef<string | null>(null);
+  const mayRecoverOnOpenRef = useRef(true);
   const terminalWaitersRef = useRef(new Map<string, () => void>());
 
   // Prime the model-provider catalog once so error formatting can resolve
@@ -530,10 +531,12 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         const epoch = typeof msg.epoch === 'string' ? msg.epoch : null;
         const previous = lastEpochRef.current;
         lastEpochRef.current = epoch;
+        const recoverOnOpen = mayRecoverOnOpenRef.current;
+        mayRecoverOnOpenRef.current = false;
         // A fresh page can receive a pending approval before negotiation.
         // Only the journal's live request/turn pair can identify its stream.
         // The approval ID itself never identifies a turn.
-        if (!activeTurnRef.current && previous === null && epoch && wsRef.current?.epoch === epoch
+        if (recoverOnOpen && !activeTurnRef.current && epoch && wsRef.current?.epoch === epoch
           && msg.request_id && msg.turn_id) {
           activeTurnRef.current = trackTurn(msg.request_id, msg.turn_id);
           setTyping(true);
@@ -1308,6 +1311,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   const clearAllMessages = useCallback(() => {
     // Retire this pane's request/control correlation before rebuilding its
     // attachment. A late receipt or timer cannot bind to the cleared view.
+    mayRecoverOnOpenRef.current = false;
     finalizeActiveTurn();
     clearSideQueries();
     // Optimistically wipe the rendered transcript and any in-flight streaming
