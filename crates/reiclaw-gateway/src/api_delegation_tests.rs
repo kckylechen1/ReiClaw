@@ -29,6 +29,7 @@ struct Fake {
     calls: Mutex<Vec<Value>>,
     malformed_start: AtomicBool,
     hold_start: AtomicBool,
+    completed: AtomicBool,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
     cancel_mode: AtomicU8,
@@ -84,6 +85,10 @@ async fn mcp(
                         json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_WORKING","run_dir":"/synthetic/run"})
                     }
                 }
+                "status" if fake.completed.load(Ordering::SeqCst) => {
+                    json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_COMPLETED",
+                        "status_revision":8,"result_written":true})
+                }
                 "status" => {
                     json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_WORKING","status_revision":7})
                 }
@@ -137,6 +142,35 @@ impl Fixture {
 
     pub(crate) fn count(&self, action: &str) -> usize {
         self.fake.count(action)
+    }
+
+    pub(crate) fn hold_start_receipt(&self) {
+        self.fake.hold_start.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) async fn wait_for_start(&self) {
+        self.fake.entered.notified().await;
+    }
+
+    pub(crate) fn complete_while_offline(&self) {
+        self.fake.completed.store(true, Ordering::SeqCst);
+        self.fake.release.notify_one();
+    }
+
+    pub(crate) fn assert_recovery_calls(&self, receipt_lost: bool) {
+        let calls = self.fake.calls.lock().unwrap();
+        let actions: Vec<_> = calls
+            .iter()
+            .map(|call| call["action"].as_str().unwrap())
+            .collect();
+        if receipt_lost {
+            assert_eq!(actions, ["start"]);
+        } else {
+            assert_eq!(actions, ["start", "status", "result"]);
+            for call in &calls[1..] {
+                assert_eq!(call["dispatch_id"], "dispatch-owned-1");
+            }
+        }
     }
 
     pub(crate) async fn new() -> Self {
