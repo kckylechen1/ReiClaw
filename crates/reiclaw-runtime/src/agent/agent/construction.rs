@@ -498,16 +498,10 @@ impl Agent {
             .activated_tools(activated_handle)
             .mcp_deferred_section(Some(deferred_section))
             .mcp_pinned_section(Some(pinned_section))
-            .hook_runner(if config.hooks.enabled {
-                Some(Arc::new(
-                    crate::hooks::HookRunner::try_from_config_with_estop(
-                        &config.hooks,
-                        security.estop_handle().cloned(),
-                    )?,
-                ))
-            } else {
-                None
-            })
+            .hook_runner(crate::hooks::HookRunner::configured_for_runtime(
+                &config.hooks,
+                security.estop_handle().cloned(),
+            )?)
             .approval_manager(Some(Arc::new(approval_manager)))
             .provider_switch_config(ProviderSwitchConfig {
                 config: Some(std::sync::Arc::new(config.clone())),

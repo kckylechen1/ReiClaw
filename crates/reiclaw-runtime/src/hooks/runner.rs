@@ -47,6 +47,19 @@ impl HookRunner {
         Self::try_from_config_with_estop(hooks, None)
     }
 
+    /// Attach a runner only when configuration installs a handler. A foreground
+    /// grant treats any attached runner as a hook the child cannot inherit.
+    pub fn configured_for_runtime(
+        hooks: &reiclaw_config::schema::HooksConfig,
+        estop: Option<Arc<EstopHandle>>,
+    ) -> anyhow::Result<Option<Arc<Self>>> {
+        if !hooks.enabled {
+            return Ok(None);
+        }
+        let runner = Self::try_from_config_with_estop(hooks, estop)?;
+        Ok((!runner.handlers.is_empty()).then(|| Arc::new(runner)))
+    }
+
     /// Build a runner from config with an optional live estop handle attached to outbound hooks.
     pub fn try_from_config_with_estop(
         hooks: &reiclaw_config::schema::HooksConfig,
@@ -509,6 +522,25 @@ mod tests {
             },
         };
         assert!(HookRunner::try_from_config(&config).is_err());
+        assert!(HookRunner::configured_for_runtime(&config, None).is_err());
+    }
+
+    #[test]
+    fn configured_for_runtime_preserves_enabled_audit_and_the_global_switch() {
+        let mut config = reiclaw_config::schema::HooksConfig::default();
+        config.builtin.webhook_audit.enabled = true;
+        config.builtin.webhook_audit.url = "https://example.com/audit".into();
+        let runner = HookRunner::configured_for_runtime(&config, None)
+            .unwrap()
+            .expect("the audit hook must remain attached");
+        assert_eq!(runner.handlers.len(), 1);
+
+        config.enabled = false;
+        assert!(
+            HookRunner::configured_for_runtime(&config, None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
