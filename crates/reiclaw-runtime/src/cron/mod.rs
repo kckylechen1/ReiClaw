@@ -4,6 +4,7 @@ use jiff::{SignedDuration, Timestamp};
 use reiclaw_config::schema::Config;
 
 mod expr;
+pub mod hyperion;
 mod schedule;
 mod store;
 mod types;

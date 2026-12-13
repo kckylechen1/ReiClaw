@@ -712,6 +712,7 @@ pub async fn handle_api_cron_settings_get(
 
 /// PATCH /api/cron/settings — update cron subsystem settings
 pub async fn handle_api_cron_settings_patch(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<serde_json::Value>,
@@ -726,6 +727,12 @@ pub async fn handle_api_cron_settings_patch(
         .lock_owned()
         .await;
     let mut config = state.config.read().clone();
+
+    if config.gateway.hyperion_wake.is_some()
+        && let Some(error) = crate::operator_auth::gate_operator_identity(&state, peer, &headers)
+    {
+        return error;
+    }
 
     if let Some(v) = body.get("enabled").and_then(|v| v.as_bool()) {
         config.scheduler.enabled = v;

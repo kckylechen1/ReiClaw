@@ -2860,6 +2860,7 @@ async fn checklist_gateway_serde_roundtrip() {
     let g = GatewayConfig {
         operator: GatewayOperatorConfig::default(),
         attention: None,
+        hyperion_wake: None,
         port: 42617,
         host: "127.0.0.1".into(),
         require_pairing: true,
@@ -2913,6 +2914,177 @@ async fn checklist_gateway_serde_roundtrip() {
     assert_eq!(bridge.token_hash, "ab".repeat(32));
     assert_eq!(bridge.session_prefix.as_deref(), Some("tg:"));
     assert_eq!(bridge.sessions, vec!["main"]);
+}
+
+const WAKE_CONFIG: &str = r#"
+schema_version = 3
+[gateway]
+port = 43210
+[gateway.operator]
+token_hashes = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+[gateway.hyperion_wake]
+hmac_secret = "synthetic-wake-key"
+job_id = "job-a"
+mcp_server = "test-server"
+initial_cursor = ""
+"#;
+
+#[test]
+async fn hyperion_wake_is_opt_in_and_malformed_bindings_preserve_gateway_authority() {
+    let disabled = crate::current::parse_current("schema_version = 3").unwrap();
+    assert!(disabled.gateway.hyperion_wake.is_none());
+    assert!(
+        !toml::to_string(&disabled)
+            .unwrap()
+            .contains("hyperion_wake")
+    );
+    let enabled = crate::current::parse_current(WAKE_CONFIG).unwrap();
+    enabled.validate().unwrap();
+    assert!(
+        enabled
+            .gateway
+            .hyperion_wake
+            .as_ref()
+            .unwrap()
+            .initial_cursor
+            .is_empty()
+    );
+
+    for malformed in [
+        WAKE_CONFIG.replace("initial_cursor = \"\"", ""),
+        format!("{WAKE_CONFIG}unexpected = true"),
+    ] {
+        assert!(crate::current::parse_current(&malformed).is_err());
+        let recovered = crate::current::parse_current_resilient(&malformed).unwrap();
+        assert_eq!(recovered.degraded_sections, ["gateway.hyperion_wake"]);
+        assert!(recovered.gateway.hyperion_wake.is_none());
+        assert_eq!(recovered.gateway.port, enabled.gateway.port);
+        assert_eq!(
+            recovered.gateway.operator.token_hashes,
+            enabled.gateway.operator.token_hashes
+        );
+    }
+}
+
+#[test]
+async fn hyperion_wake_rejects_invalid_bindings_without_displaying_credentials() {
+    let mut config = crate::current::parse_current(WAKE_CONFIG).unwrap();
+    for key in [
+        "",
+        "  ",
+        " leading",
+        "trailing ",
+        crate::traits::MASKED_SECRET,
+        crate::traits::UNSET_DISPLAY,
+        "****",
+        "**** (encrypted)",
+        "enc2:example",
+        "enc:example",
+        "vault:example",
+        "op://test/item/key",
+        &"a".repeat(4097),
+    ] {
+        config.gateway.hyperion_wake.as_mut().unwrap().hmac_secret = key.into();
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("gateway.hyperion_wake.hmac_secret"));
+        assert!(!error.contains("example"));
+    }
+    let wake = config.gateway.hyperion_wake.as_mut().unwrap();
+    wake.hmac_secret = "a".repeat(4096);
+    for invalid in ["", " ", " job", "job\nA", &"b".repeat(257)] {
+        wake.job_id = invalid.into();
+        assert!(wake.validate().unwrap_err().to_string().contains("job_id"));
+        wake.job_id = "b".repeat(256);
+        wake.mcp_server = invalid.into();
+        assert!(
+            wake.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("mcp_server")
+        );
+        wake.mcp_server = "c".repeat(256);
+    }
+    wake.initial_cursor = " ".repeat(4096);
+    wake.validate().unwrap();
+    wake.initial_cursor.push('x');
+    assert!(
+        wake.validate()
+            .unwrap_err()
+            .to_string()
+            .contains("initial_cursor")
+    );
+}
+
+#[test]
+async fn hyperion_wake_secret_is_classified_masked_and_encrypted_in_place() {
+    use crate::traits::{CredentialSurfaceClass, MaskSecrets};
+
+    let dir = TempDir::new().unwrap();
+    let mut config = crate::current::parse_current(WAKE_CONFIG).unwrap();
+    config.config_path = dir.path().join("config.toml");
+    config.data_dir = dir.path().join("workspace");
+    config
+        .gateway
+        .hyperion_wake
+        .as_mut()
+        .unwrap()
+        .initial_cursor = " opaque/+= ".into();
+    let path = "gateway.hyperion_wake.hmac_secret";
+    assert!(Config::prop_is_secret(path));
+    assert!(
+        config
+            .secret_fields()
+            .iter()
+            .any(|field| field.name == path && field.is_set)
+    );
+    let field = config
+        .prop_fields()
+        .into_iter()
+        .find(|field| field.name == path)
+        .unwrap();
+    assert!(field.is_secret);
+    assert_eq!(
+        field.credential_class,
+        Some(CredentialSurfaceClass::EncryptedSecret)
+    );
+    for display in [
+        field.display_value,
+        config.get_prop(path).unwrap(),
+        format!("{config:?}"),
+    ] {
+        assert!(!display.contains("synthetic-wake-key"));
+    }
+
+    let mut masked = config.clone();
+    masked.mask_secrets();
+    assert_eq!(
+        masked.gateway.hyperion_wake.as_ref().unwrap().hmac_secret,
+        crate::traits::MASKED_SECRET
+    );
+    masked.restore_secrets_from(&config);
+    assert_eq!(masked.gateway.hyperion_wake, config.gateway.hyperion_wake);
+
+    config.save().await.unwrap();
+    let text = fs::read_to_string(&config.config_path).await.unwrap();
+    assert!(!text.contains("synthetic-wake-key"));
+    let mut stored = crate::current::parse_current(&text).unwrap();
+    assert!(
+        stored
+            .gateway
+            .hyperion_wake
+            .as_ref()
+            .unwrap()
+            .hmac_secret
+            .starts_with("enc2:")
+    );
+    stored
+        .decrypt_secrets(&crate::secrets::SecretStore::new(dir.path(), true))
+        .unwrap();
+    assert_eq!(
+        stored.gateway.operator.token_hashes,
+        config.gateway.operator.token_hashes
+    );
+    assert_eq!(stored.gateway.hyperion_wake, config.gateway.hyperion_wake);
 }
 
 #[test]

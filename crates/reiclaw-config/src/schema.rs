@@ -1131,7 +1131,7 @@ impl Config {
     /// by doing the map lookup on top. A caller that needs "the profile
     /// exists" must use that function, not this one.
     #[must_use]
-    fn resolved_risk_profile_alias(&self, agent_alias: &str) -> Option<&str> {
+    pub fn resolved_risk_profile_alias(&self, agent_alias: &str) -> Option<&str> {
         let agent = self.agents.get(agent_alias)?;
         let profile_alias = agent.risk_profile.trim();
         if !profile_alias.is_empty() {
@@ -3596,6 +3596,10 @@ pub struct GatewayConfig {
     #[serde(default)]
     #[nested]
     pub attention: Option<crate::attention::AttentionConfig>,
+    /// Signed Hyperion wake requests are disabled unless this binding is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[nested]
+    pub hyperion_wake: Option<HyperionWakeConfig>,
     /// Gateway port (default: 42617)
     #[serde(default = "default_gateway_port")]
     pub port: u16,
@@ -3721,6 +3725,34 @@ pub struct GatewayConfig {
     #[serde(default)]
     #[nested]
     pub operator: GatewayOperatorConfig,
+}
+
+/// Operator-configured binding for signed Hyperion wake requests.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, Configurable)]
+#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
+#[prefix = "gateway.hyperion_wake"]
+#[serde(deny_unknown_fields)]
+pub struct HyperionWakeConfig {
+    /// Shared HMAC key for verifying wake requests.
+    #[secret]
+    #[credential_class = "encrypted_secret"]
+    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
+    pub hmac_secret: String,
+    /// Exact ID of the existing cron job to wake.
+    pub job_id: String,
+    /// Configured MCP server name for Hyperion reads.
+    pub mcp_server: String,
+    /// Opaque starting position. Set explicitly to an empty string to begin without a cursor.
+    pub initial_cursor: String,
+}
+
+impl std::fmt::Debug for HyperionWakeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HyperionWakeConfig")
+            .field("job_id", &self.job_id)
+            .field("mcp_server", &self.mcp_server)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One channel bridge (`[gateway.bridges.<name>]`).
@@ -3849,6 +3881,7 @@ impl Default for GatewayConfig {
     fn default() -> Self {
         Self {
             attention: None,
+            hyperion_wake: None,
             port: default_gateway_port(),
             host: default_gateway_host(),
             require_pairing: true,

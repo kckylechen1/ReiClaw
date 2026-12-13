@@ -181,7 +181,7 @@ pub struct CronRun {
     pub status: String,
     pub output: Option<String>,
     pub duration_ms: Option<i64>,
-    /// Component-level execution outcome (`"success"`, `"failed"`, `"legacy"`).
+    /// Component-level execution outcome (`"success"`, `"failed"`, `"unknown"`, `"legacy"`).
     /// Legacy rows written before #64 decompose status carry `None` here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution_status: Option<String>,

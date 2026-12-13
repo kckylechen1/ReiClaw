@@ -263,6 +263,20 @@ fn deserialize_resilient(value: toml::Value) -> ResilientLoad {
     prune_bad_channel_aliases(&mut salvaged, &mut dropped);
     prune_bad_channel_types(&mut salvaged, &mut dropped);
     prune_bad_provider_aliases(&mut salvaged, &mut dropped);
+    // A malformed optional wake binding must not reset sibling gateway
+    // credentials or operator restrictions during top-level recovery.
+    if let Some(gateway) = salvaged
+        .get_mut("gateway")
+        .and_then(toml::Value::as_table_mut)
+        && let Some(wake) = gateway.get("hyperion_wake")
+        && wake
+            .clone()
+            .try_into::<crate::schema::HyperionWakeConfig>()
+            .is_err()
+    {
+        gateway.remove("hyperion_wake");
+        dropped.push("gateway.hyperion_wake".into());
+    }
     prune_bad_top_level_sections(&mut salvaged, &mut dropped);
 
     let mut whole_config_lost = false;

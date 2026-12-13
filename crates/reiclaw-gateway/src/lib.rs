@@ -26,6 +26,7 @@ pub mod auth_rate_limit;
 mod delegation_notifications;
 #[cfg(feature = "nodes")]
 pub mod device_identity;
+mod hyperion_wake;
 #[cfg(feature = "nodes")]
 #[cfg(feature = "nodes")]
 pub mod nodes;
@@ -1404,6 +1405,7 @@ pub async fn run_gateway(
         .route("/pair", post(handle_pair))
         .route("/pair/code", get(handle_pair_code))
         .route("/webhook", post(handle_webhook))
+        .route("/webhooks/tickerboard_signal", post(hyperion_wake::handle))
         // ── Web Dashboard API routes ──
         .route("/api/status", get(api::handle_api_status))
         .route("/api/logs", get(api_logs::handle_api_logs))
