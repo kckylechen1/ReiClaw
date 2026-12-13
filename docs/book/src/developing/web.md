@@ -159,8 +159,10 @@ cargo web install       # npm install in web/
 
 ## CI and release builds
 
-The required web job runs `npm ci`, permission and review regressions, and
-`npm run build` (typecheck plus Vite). Rust lint/build/test jobs use a
+`scripts/dev/pre-push.sh --web` and CI's Policy and Web job run the same web
+checks. They install dependencies with `npm ci`, run the permissions, review,
+chat (including PWA), and monitor regressions, then typecheck and build both
+the gateway dashboard and the standalone client. Rust lint/build/test jobs use a
 `web/dist/.gitkeep` placeholder so the gateway crate compiles without the
 bundle. Producing a release artifact that includes the dashboard is a
 separate step:
