@@ -40,6 +40,22 @@ const ATTENTION_REQUEST_MAX_AGE_SECS: i64 = 86_400;
 const ATTENTION_REQUEST_FUTURE_SKEW_SECS: i64 = 60;
 const MAX_ATTENTION_EVIDENCE_PER_BRIDGE: i64 = 10_000;
 
+// A task can produce both routine updates and decisions. The gateway
+// encodes the latter as input_required, optionally followed by a colon and
+// revision, then a unit separator and thread metadata. This includes
+// authorization and uncertain continuation outcomes. Match the
+// host's event class at a delimiter, never message text or a thread suffix.
+// Apply the same predicate to the atomic claim and the operator's receipt.
+const EFFECTIVE_MUTE: &str = "EXISTS (
+    SELECT 1 FROM bridge_attention_mutes m
+    WHERE m.bridge=bridge_outbox.bridge AND m.recipient=bridge_outbox.recipient
+      AND m.source_kind=bridge_outbox.source_kind AND m.source_id=bridge_outbox.source_id
+      AND NOT (m.source_kind='delegation' AND (
+          bridge_outbox.event_id='input_required'
+          OR bridge_outbox.event_id GLOB 'input_required[:\u{1f}]*'
+      ))
+)";
+
 /// An already authenticated host request. Identity and authority must come
 /// from the gateway, never from the model or request body. A missing request
 /// ID preserves legacy actions but cannot prove independent feedback.
@@ -453,12 +469,12 @@ impl BridgeOutbox {
     /// sockets cannot make a second reservation. An interrupted attempt is unknown.
     pub fn claim(&self, bridge: &str, id: &str, now: i64) -> Result<bool> {
         let changed = self.conn.lock().execute(
-            "UPDATE bridge_outbox SET delivery_state='unknown' WHERE bridge=?1 AND id=?2
-             AND delivery_state='accepted' AND expires_at > ?3
-             AND (snoozed_until IS NULL OR snoozed_until <= ?3)
-             AND NOT EXISTS (SELECT 1 FROM bridge_attention_mutes m WHERE
-               m.bridge=bridge_outbox.bridge AND m.recipient=bridge_outbox.recipient AND
-               m.source_kind=bridge_outbox.source_kind AND m.source_id=bridge_outbox.source_id)",
+            &format!(
+                "UPDATE bridge_outbox SET delivery_state='unknown' WHERE bridge=?1 AND id=?2
+                 AND delivery_state='accepted' AND expires_at > ?3
+                 AND (snoozed_until IS NULL OR snoozed_until <= ?3)
+                 AND NOT {EFFECTIVE_MUTE}"
+            ),
             params![bridge, id, now],
         )?;
         Ok(changed != 0)
@@ -691,9 +707,10 @@ impl BridgeOutbox {
     /// Operator inspection includes terminal receipts and uncertain sends.
     pub fn inspect(&self, bridge: &str, id: &str) -> Result<Option<serde_json::Value>> {
         self.conn.lock().query_row(
-            "SELECT id, recipient, source_kind, source_id, event_id, delivery_state, snoozed_until, expires_at, owner_action_by,
-             EXISTS(SELECT 1 FROM bridge_attention_mutes m WHERE m.bridge=bridge_outbox.bridge AND m.recipient=bridge_outbox.recipient AND m.source_kind=bridge_outbox.source_kind AND m.source_id=bridge_outbox.source_id)
-             FROM bridge_outbox WHERE bridge=?1 AND id=?2", params![bridge,id], |row| {
+            &format!(
+                "SELECT id, recipient, source_kind, source_id, event_id, delivery_state, snoozed_until, expires_at, owner_action_by,
+                 {EFFECTIVE_MUTE} FROM bridge_outbox WHERE bridge=?1 AND id=?2"
+            ), params![bridge,id], |row| {
                 Ok(serde_json::json!({"id": row.get::<_,String>(0)?, "recipient": row.get::<_,String>(1)?, "source_kind": row.get::<_,String>(2)?, "source_id": row.get::<_,String>(3)?, "event_id": row.get::<_,String>(4)?, "delivery_state": row.get::<_,String>(5)?, "snoozed_until": row.get::<_,Option<i64>>(6)?, "expires_at": row.get::<_,i64>(7)?, "owner_action_recorded": row.get::<_,Option<String>>(8)?.is_some(), "muted": row.get::<_,bool>(9)?}))
             },
         ).optional().context("reading attention receipt")
@@ -845,6 +862,55 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outbox = BridgeOutbox::open(dir.path()).unwrap();
         (dir, outbox)
+    }
+
+    #[test]
+    fn source_mute_spares_only_delegation_decisions_and_preserves_owner_actions() {
+        let (dir, store) = outbox();
+        let source = "butler\u{1f}work";
+        let enqueue = |kind: &str, event: &str| {
+            store
+                .enqueue_source("tg", "owner", None, "AUTH_REQUIRED", kind, source, event)
+                .unwrap()
+        };
+        let action = |kind: &str, id: &str, op: &str, until| {
+            assert!(
+                store
+                    .owner_action("tg", "owner", kind, source, id, op, until, "operator")
+                    .unwrap()
+            );
+        };
+        let routine = enqueue("delegation", "completed");
+        let cron = enqueue("cron", "input_required:42");
+        action("delegation", &routine, "mute", None);
+        action("cron", &cron, "mute", None);
+        let unrelated = enqueue("delegation", "input_required_extra:42");
+        let similar = enqueue("delegation", "input_required1");
+        let thread = enqueue("delegation", "failed\u{1f}thread\u{1f}=input_required:42");
+        let legacy = enqueue("delegation", "input_required\u{1f}thread\u{1f}-");
+        let snoozed = enqueue("delegation", "input_required:unknown\u{1f}thread\u{1f}-");
+        let dismissed = enqueue("delegation", "input_required:8\u{1f}thread\u{1f}-");
+        let until = now_secs() + 120;
+        action("delegation", &snoozed, "snooze", Some(until));
+        action("delegation", &dismissed, "dismiss", None);
+        drop(store);
+
+        let store = BridgeOutbox::open(dir.path()).unwrap();
+        for id in [&routine, &cron, &unrelated, &similar, &thread] {
+            assert_eq!(store.inspect("tg", id).unwrap().unwrap()["muted"], true);
+            assert!(!store.claim("tg", id, until).unwrap());
+        }
+        assert_eq!(store.mutes("tg").unwrap().len(), 2);
+        assert_eq!(
+            store.inspect("tg", &legacy).unwrap().unwrap()["muted"],
+            false
+        );
+        assert!(store.claim("tg", &legacy, until).unwrap());
+        assert!(!store.claim("tg", &legacy, until).unwrap());
+        assert!(!store.claim("tg", &dismissed, until).unwrap());
+        assert!(!store.claim("tg", &snoozed, until - 1).unwrap());
+        assert!(store.claim("tg", &snoozed, until).unwrap());
+        assert!(!store.claim("tg", &routine, until).unwrap());
     }
 
     fn attention_request_id() -> String {

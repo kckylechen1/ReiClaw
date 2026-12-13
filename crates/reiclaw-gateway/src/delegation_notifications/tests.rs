@@ -1723,6 +1723,56 @@ async fn legacy_input_marker_or_outbox_quarantines_only_one_revision() {
     }
 }
 
+fn mute_task(outbox: &BridgeOutbox, item: &reiclaw_infra::bridge_outbox::OutboxItem) {
+    let (source, id) = (&item.source_id, &item.id);
+    assert!(
+        outbox
+            .owner_action(
+                "tg", "owner", DELEGATION, source, id, "mute", None, "operator"
+            )
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn only_structured_authorization_can_promote_a_muted_partial_notice() {
+    let (tmp, config) = fixture_config();
+    let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
+    seed_binding(&backend, &config, "butler", "req", "d", None);
+    let shared = RwLock::new(config);
+    let stop = tokio_util::sync::CancellationToken::new();
+    let outbox = BridgeOutbox::shared(tmp.path()).unwrap();
+    for (auth, revision, outcome) in [(false, 2, "partial"), (true, 3, "input_required:3")] {
+        let mut partial = status(RunState::InputRequired);
+        partial.closure_kind = Some("partial".into());
+        partial.revision = Some(revision);
+        partial.read_projection = Some(serde_json::json!({
+            "question": "How should we display AUTH_REQUIRED?", "auth_required": auth
+        }));
+        // The conservative automatic continuation gate still refuses both.
+        assert!(matches!(
+            ProxyContinuationGate::with_prior_count("d", 0).evaluate(&partial),
+            Err(ProxyContinuationError::AuthRequired)
+        ));
+        let fetch = |_: &str, _: &str, _: &reiclaw_config::tachi::TachiConfig| {
+            futures_util::future::ready(Ok(partial.clone())).boxed()
+        };
+        assert_eq!(
+            reconcile(&shared, tmp.path(), &stop, &mut Rotation::default(), &fetch)
+                .await
+                .unwrap(),
+            1
+        );
+        let item = outbox.pending("tg", 0, 4).unwrap().pop().unwrap();
+        assert_eq!(item.event_id, destination_event_id(outcome, None));
+        if !auth {
+            mute_task(&outbox, &item);
+        }
+        let now = reiclaw_api::time::epoch_second(jiff::Timestamp::now());
+        assert_eq!(outbox.claim("tg", &item.id, now).unwrap(), auth);
+    }
+}
+
 #[tokio::test]
 async fn input_required_auth_required_hard_escalates_once_without_calling_resolver() {
     let (tmp, config) = fixture_config();
@@ -1899,6 +1949,16 @@ async fn grounded_proxy_continuation_tracks_three_rounds_prevents_same_revision_
     }
     assert_eq!(continue_calls.lock().len(), 3);
 
+    // A mute on a routine update must not hide a later decision for the
+    // same task. Exercise the producer's real event identities.
+    let outbox = BridgeOutbox::shared(tmp.path()).unwrap();
+    let routine = outbox.pending("tg", 0, 1).unwrap().remove(0);
+    assert_eq!(
+        routine.event_id,
+        destination_event_id("proxy_continued:10", None)
+    );
+    mute_task(&outbox, &routine);
+
     // Round 4 hits the cap -> escalates once via input_required without silencing.
     assert_eq!(
         reconcile_with_deps(&shared, tmp.path(), &stop, &mut rotation, &deps)
@@ -1914,6 +1974,16 @@ async fn grounded_proxy_continuation_tracks_three_rounds_prevents_same_revision_
     let rows = delegation_rows(&tmp);
     assert_eq!(rows.len(), 4, "3 audit notes + 1 input_required escalation");
     assert_eq!(rows[3]["event_id"], "input_required:13\u{1f}thread\u{1f}-");
+    let decision = outbox.pending("tg", 0, 4).unwrap().remove(3);
+    assert_eq!(decision.source_id, routine.source_id);
+    let now = reiclaw_api::time::epoch_second(jiff::Timestamp::now());
+    assert!(!outbox.claim("tg", &routine.id, now).unwrap());
+    assert!(
+        outbox.claim("tg", &decision.id, now).unwrap(),
+        "a routine update mute must not silence the owner's decision"
+    );
+    assert!(!outbox.claim("tg", &decision.id, now).unwrap());
+    assert!(!outbox.claim("tg", &routine.id, now).unwrap());
 
     // A new local request binding cannot reset the dispatch's spent budget.
     seed_binding(
