@@ -34,6 +34,11 @@ discovery is public. A first-run pairing code is printed when the daemon
 starts; subsequent authenticated calls send the derived bearer token in the
 `Authorization` header.
 
+`GET /api/devices` returns `devices`, `count` and `current_device_id`.
+The last field identifies the listed device matching the caller's paired
+credential, or is `null` if none matches. A device ID alone grants no access.
+The host can use these IDs to [share delegated tasks across paired devices](../agents/delegation.md#continue-a-task-on-another-paired-device).
+
 Local-bound by default. Over-the-network access requires TLS termination at
 the gateway or in front of it; the per-property and PATCH endpoints are not
 safe to expose unauthenticated regardless of TLS posture.

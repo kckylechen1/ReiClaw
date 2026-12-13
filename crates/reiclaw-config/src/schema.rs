@@ -3634,6 +3634,12 @@ pub struct GatewayConfig {
     #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
     pub paired_tokens: Vec<String>,
 
+    /// Host-authored registry device UUIDs allowed to resume shared tasks.
+    /// Empty disables sharing. Membership still requires a current pairing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema-export", schemars(skip))]
+    pub shared_task_devices: Vec<String>,
+
     /// Max `/pair` requests per minute per client key.
     #[serde(default = "default_pair_rate_limit")]
     pub pair_rate_limit_per_minute: u32,
@@ -3889,6 +3895,7 @@ impl Default for GatewayConfig {
             dangerously_allow_unauthenticated_public_bind: false,
             allow_remote_admin: false,
             paired_tokens: Vec::new(),
+            shared_task_devices: Vec::new(),
             pair_rate_limit_per_minute: default_pair_rate_limit(),
             webhook_rate_limit_per_minute: default_webhook_rate_limit(),
             trust_forwarded_headers: false,

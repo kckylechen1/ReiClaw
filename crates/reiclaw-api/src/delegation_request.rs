@@ -41,6 +41,11 @@ pub type DelegationOriginResolver = Arc<dyn Fn(&str) -> Option<DelegationOrigin>
 /// namespace. This filter never grants access without the active turn's origin.
 pub type DelegationSourceFilter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Other paired subjects explicitly allowed to resume tasks with this socket.
+/// Resolve afresh at each use. Never persist these grants in a claim, use them
+/// for transcript/memory access, or substitute them for the approval subject.
+pub type DelegationTaskPeers = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// A next-turn instruction always needs a private one-shot decision. Field
 /// presence selects the stricter policy, including for malformed values.
 pub fn is_operator_instruction(name: &str, args: &serde_json::Value) -> bool {
@@ -50,6 +55,7 @@ pub fn is_operator_instruction(name: &str, args: &serde_json::Value) -> bool {
 tokio::task_local! {
     pub static DELEGATION_ORIGIN_CONTEXT: DelegationOriginResolver;
     pub static DELEGATION_SOURCE_FILTER: DelegationSourceFilter;
+    pub static DELEGATION_TASK_PEERS: DelegationTaskPeers;
     /// Installed by the foreground host only. Bind a redeemed one-shot
     /// decision to the exact arguments. This callback never runs a tool.
     pub static CONFIRM_OPERATOR_INSTRUCTION: fn(&serde_json::Value) -> bool;

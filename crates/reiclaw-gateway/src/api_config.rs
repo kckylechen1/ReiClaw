@@ -340,11 +340,16 @@ fn lookup_prop_spec(
         .or_else(|| unconfigured_secret_spec(path))
 }
 
+const SHARED_TASK_DEVICES: &str = "gateway.shared_task_devices";
+
 /// Reads and OPTIONS retain the display metadata and secret population status.
 fn lookup_prop_field(
     config: &reiclaw_config::schema::Config,
     path: &str,
 ) -> Option<reiclaw_config::traits::PropFieldInfo> {
+    if path == SHARED_TASK_DEVICES {
+        return None;
+    }
     config
         .prop_fields()
         .into_iter()
@@ -484,6 +489,11 @@ async fn persist_and_swap(
         wake_changed,
     ) = {
         let current = state.config.read();
+        // Only local host edits can grant or revoke task sharing. Even explicit
+        // operators and legacy paired operators cannot change it via the API.
+        if current.gateway.shared_task_devices != new_config.gateway.shared_task_devices {
+            return Err(shared_task_devices_forbidden());
+        }
         let bridge_credential_changed = |bridge_name: &str| {
             // /ws/bridge authenticates by this hash (case-insensitive).
             // Chat session scope does not select the delivery socket.
@@ -757,7 +767,7 @@ pub async fn compute_drift(in_memory: &reiclaw_config::schema::Config) -> Vec<Dr
     all_names.extend(in_memory_props.keys().map(String::as_str));
     all_names.extend(on_disk_props.keys().map(String::as_str));
     for name in all_names {
-        if is_gateway_managed_field(name) {
+        if name == SHARED_TASK_DEVICES || is_gateway_managed_field(name) {
             continue;
         }
         // Env overrides (`REI_<path>`) apply in memory but never persist to
@@ -867,7 +877,17 @@ fn is_immutable_security_control_path(path: &str) -> bool {
             .is_some_and(|p| p.eq_ignore_ascii_case("security.otp."))
 }
 
+fn shared_task_devices_forbidden() -> Response {
+    (StatusCode::FORBIDDEN, "shared_task_devices_host_only").into_response()
+}
+
 fn reject_immutable_security_control_path(path: &str) -> Option<Response> {
+    let normalized = path.trim().trim_matches('.');
+    if normalized == "gateway"
+        || field_visibility::path_matches_prefix(normalized, SHARED_TASK_DEVICES)
+    {
+        return Some(shared_task_devices_forbidden());
+    }
     if is_immutable_security_control_path(path) {
         Some(error_response(
             ConfigApiError::new(
@@ -1062,6 +1082,7 @@ pub async fn handle_list(
             Some(p) => field_visibility::path_matches_prefix(&info.name, p),
             None => true,
         })
+        .filter(|info| info.name != SHARED_TASK_DEVICES)
         .filter(|info| !field_visibility::is_excluded(&info.name, &excluded))
         .map(|info| {
             let populated = info.display_value != reiclaw_config::traits::UNSET_DISPLAY;
@@ -2757,6 +2778,92 @@ mod tests {
         .into_response();
         assert_eq!(result.status(), StatusCode::FORBIDDEN);
         assert_eq!(std::fs::read(&original.config_path).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn shared_task_devices_are_host_only_even_for_legacy_and_explicit_operators() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = temp_config(&tmp);
+        config.gateway.shared_task_devices = vec!["ca8d5b55-dd3f-4107-a61e-30325a0e471b".into()];
+        config.save().await.unwrap();
+        let before = std::fs::read(&config.config_path).unwrap();
+        let mut state = test_state(config);
+        let token_hash = PairingGuard::token_hash("paired-fixture");
+        state.pairing = Arc::new(PairingGuard::new(true, std::slice::from_ref(&token_hash)));
+        let peer: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer paired-fixture".parse().unwrap());
+        assert!(lookup_prop_field(&state.config.read(), SHARED_TASK_DEVICES).is_none());
+        let list = handle_list(
+            State(state.clone()),
+            headers.clone(),
+            Query(ListQuery {
+                prefix: Some("gateway".into()),
+            }),
+        )
+        .await;
+        assert_eq!(list.status(), StatusCode::OK);
+        let body = list.into_body().collect().await.unwrap().to_bytes();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(text.contains("gateway.host"));
+        assert!(!text.contains(SHARED_TASK_DEVICES));
+
+        let put = handle_prop_put(
+            ConnectInfo(peer),
+            State(state.clone()),
+            headers.clone(),
+            Json(PropPutBody {
+                path: SHARED_TASK_DEVICES.into(),
+                value: serde_json::json!([]),
+                comment: None,
+            }),
+        )
+        .await;
+        assert_eq!(put.status(), StatusCode::FORBIDDEN);
+        let delete = handle_prop_delete(
+            ConnectInfo(peer),
+            State(state.clone()),
+            headers.clone(),
+            Query(PropQuery {
+                path: SHARED_TASK_DEVICES.into(),
+            }),
+        )
+        .await;
+        assert_eq!(delete.status(), StatusCode::FORBIDDEN);
+        for path in [
+            "/gateway/shared_task_devices",
+            "/gateway/shared_task_devices/0",
+            "/gateway",
+        ] {
+            let patch = handle_patch(
+                ConnectInfo(peer),
+                State(state.clone()),
+                headers.clone(),
+                Json(serde_json::json!([
+                    {"op":"replace", "path":"/gateway/host", "value":"localhost"},
+                    {"op":"remove", "path":path}
+                ])),
+            )
+            .await;
+            assert_eq!(patch.status(), StatusCode::FORBIDDEN);
+        }
+        let guard = Arc::clone(&state.config_write_lock).lock_owned().await;
+        for operators in [vec![], vec![token_hash]] {
+            state.config.write().gateway.operator.token_hashes = operators;
+            for devices in [vec![], vec!["dac1db07-1965-47c3-bdbd-7f88b08ecb7d".into()]] {
+                let mut working = state.config.read().clone();
+                working.gateway.shared_task_devices = devices;
+                working.mark_dirty("gateway");
+                let error = persist_and_swap(&state, working, &guard, Some((peer, &headers)))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.status(), StatusCode::FORBIDDEN);
+            }
+        }
+        let current = state.config.read();
+        assert_eq!(current.gateway.shared_task_devices.len(), 1);
+        assert_eq!(current.gateway.host, "127.0.0.1");
+        assert_eq!(std::fs::read(&current.config_path).unwrap(), before);
     }
 
     #[tokio::test]

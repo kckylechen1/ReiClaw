@@ -90,7 +90,13 @@ impl Observation {
                 .is_some_and(|origin| visible(&origin.session_key))
             && self
                 .db
-                .operator_dispatch(&row.agent_alias, &self.origin, &self.route, &row.request_id)
+                .operator_task_dispatch(
+                    &row.agent_alias,
+                    &self.origin,
+                    &self.route,
+                    &row.request_id,
+                    &task_peers(),
+                )
                 .is_ok_and(|live| {
                     live.is_some_and(|live| {
                         live.rowid == row.rowid
@@ -126,7 +132,7 @@ pub(super) fn observe(
     .ok()?;
     let origin = source(alias, route)?;
     let row = db
-        .operator_dispatch(alias, &origin, route, request_id)
+        .operator_task_dispatch(alias, &origin, route, request_id, &task_peers())
         .ok()??;
     if row.dispatch_id != status.dispatch_id || !visible(&row.origin.as_ref()?.session_key) {
         return None;

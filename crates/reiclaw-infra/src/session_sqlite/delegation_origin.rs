@@ -148,10 +148,22 @@ impl SqliteSessionBackend {
         current: &DelegationOrigin,
         route: &str,
     ) -> Result<Vec<OperatorDelegation>> {
+        self.recent_operator_tasks(alias, current, route, &[])
+    }
+
+    /// Filter before LIMIT so unrelated devices cannot crowd out tasks. Only
+    /// task handles are shared, never memory-session grants or transcript text.
+    pub fn recent_operator_tasks(
+        &self,
+        alias: &str,
+        current: &DelegationOrigin,
+        route: &str,
+        peers: &[String],
+    ) -> Result<Vec<OperatorDelegation>> {
         let DelegationOriginScope::SessionFacts {
             operator_subject,
             agent_id,
-            ..
+            memory_session_id,
         } = &current.scope
         else {
             anyhow::bail!("operator delegation scope required");
@@ -166,7 +178,10 @@ impl SqliteSessionBackend {
              WHERE d.agent_alias = ?1 AND s.agent_alias = d.agent_alias
                AND d.route_digest = ?2 AND d.origin_revoked = 0
                AND json_extract(d.origin_context, '$.scope.kind') = 'session_facts'
-               AND json_extract(d.origin_context, '$.scope.operator_subject') = ?3
+               AND (json_extract(d.origin_context, '$.scope.operator_subject') = ?3
+                    OR (json_extract(d.origin_context, '$.scope.memory_session_id') IS NULL
+                        AND json_extract(d.origin_context, '$.scope.operator_subject')
+                            IN (SELECT value FROM json_each(?7))))
                AND json_extract(d.origin_context, '$.scope.agent_id') = ?4
              ORDER BY d.rowid DESC LIMIT ?6",
         )?;
@@ -179,7 +194,12 @@ impl SqliteSessionBackend {
                     operator_subject,
                     agent_id,
                     current.session_key,
-                    window
+                    window,
+                    serde_json::to_string(if memory_session_id.is_none() {
+                        peers
+                    } else {
+                        &[]
+                    })?
                 ],
                 |row| {
                     Ok(OperatorDelegation {

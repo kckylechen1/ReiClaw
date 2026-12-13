@@ -16,6 +16,7 @@ interface Device {
 
 export default function Pairing() {
   const [devices, setDevices] = useState<Device[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,11 +31,14 @@ export default function Pairing() {
   const fetchDevices = useCallback(async () => {
     try {
       const res = await fetch(`${basePath}/api/devices`, {
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
         const data = await res.json();
-        setDevices(data.devices || []);
+        const rows: Device[] = data.devices || [];
+        setDevices(rows.sort((a, b) => Number(b.id === data.current_device_id) - Number(a.id === data.current_device_id)));
+        setCurrentId(data.current_device_id ?? null);
         setUnauthorized(false);
       } else if (res.status === 401 || res.status === 403) {
         // require_pairing is on and this browser isn't paired (no/invalid
@@ -112,7 +116,7 @@ export default function Pairing() {
   }
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 md:p-6 space-y-6">
       <PageHeader
         title={t('pairing.title')}
         actions={
@@ -171,8 +175,8 @@ export default function Pairing() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
+            <table className="block md:table w-full text-sm">
+              <thead className="hidden md:table-header-group">
                 <tr className="border-b border-pc-border text-left text-xs uppercase tracking-wider text-pc-text-muted">
                   <th className="px-5 py-3 font-medium">{t('pairing.name')}</th>
                   <th className="px-5 py-3 font-medium">{t('pairing.type')}</th>
@@ -184,33 +188,40 @@ export default function Pairing() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-pc-border">
+              <tbody className="block md:table-row-group divide-y divide-pc-border">
                 {devices.map((device) => (
                   <tr
                     key={device.id}
-                    className="transition-colors hover:bg-pc-elevated/50"
+                    className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 px-3 py-4 md:table-row transition-colors hover:bg-pc-elevated/50"
                   >
-                    <td className="px-5 py-3 text-pc-text">
-                      {device.name || t('pairing.unnamed')}
+                    <td className="col-span-2 min-w-0 md:px-5 md:py-3 text-pc-text">
+                      {device.id === currentId && (
+                        <span className="inline-block mr-2 rounded bg-pc-accent/10 px-2 py-1 text-xs text-pc-accent">This device</span>
+                      )}
+                      <span className="break-words">{device.name || t('pairing.unnamed')}</span>
+                      <code className="block mt-1 text-xs text-pc-text-secondary select-all break-all md:whitespace-nowrap">{device.id}</code>
                     </td>
-                    <td className="px-5 py-3 text-pc-text-secondary">
+                    <td className="md:px-5 md:py-3 text-pc-text-secondary">
                       {device.device_type || t('pairing.unknown')}
                     </td>
-                    <td className="px-5 py-3 text-xs text-pc-text-muted">
+                    <td className="col-start-1 md:px-5 md:py-3 text-xs text-pc-text-muted">
+                      <span className="md:hidden">{t('pairing.paired')} </span>
                       {new Date(device.paired_at).toLocaleDateString()}
                     </td>
-                    <td className="px-5 py-3 text-xs text-pc-text-muted">
+                    <td className="col-start-1 md:px-5 md:py-3 text-xs text-pc-text-muted">
+                      <span className="md:hidden">{t('pairing.last_seen')} </span>
                       {new Date(device.last_seen).toLocaleString()}
                     </td>
-                    <td className="px-5 py-3 font-mono text-xs text-pc-text-secondary">
+                    <td className="col-start-1 md:px-5 md:py-3 font-mono text-xs break-all text-pc-text-secondary">
                       {device.ip_address || '-'}
                     </td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="col-start-2 row-start-2 row-span-4 self-center md:px-5 md:py-3 text-right">
                       <Button
                         variant="danger"
                         size="sm"
+                        className="min-h-11 min-w-11"
                         onClick={() => setPendingRevoke(device)}
-                        aria-label={t('pairing.actions')}
+                        aria-label={`${t('pairing.revoke')} ${device.name || ''} ${device.id}`}
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -234,6 +245,7 @@ export default function Pairing() {
               {pendingRevoke?.name || t('pairing.this_device')}
             </span>
             {t('pairing.revoke_message_suffix')}
+            <code className="block mt-2 break-all text-xs">{pendingRevoke?.id}</code>
           </>
         }
         confirmLabel={t('pairing.revoke')}

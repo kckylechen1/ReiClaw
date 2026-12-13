@@ -1350,6 +1350,27 @@ impl Config {
             wake.validate()?;
         }
 
+        let devices = &self.gateway.shared_task_devices;
+        if devices.len() > 32 {
+            validation_bail!(
+                InvalidFormat,
+                "gateway.shared_task_devices",
+                "at most 32 shared task devices are allowed"
+            );
+        }
+        for (index, device) in devices.iter().enumerate() {
+            if !uuid::Uuid::parse_str(device)
+                .is_ok_and(|id| !id.is_nil() && id.to_string() == *device)
+                || devices[..index].contains(device)
+            {
+                validation_bail!(
+                    InvalidFormat,
+                    "gateway.shared_task_devices",
+                    "expected distinct non-nil device UUIDs in lowercase hyphenated form"
+                );
+            }
+        }
+
         for hash in &self.gateway.operator.token_hashes {
             if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
                 validation_bail!(

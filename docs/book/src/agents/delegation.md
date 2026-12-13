@@ -127,10 +127,10 @@ as well as coding; this Staff adapter is not Tachi's entire product scope.
 In a paired operator text chat, use `tachi_status({"recent":5})` to recover
 task references after reconnecting or reopening the agent. Supply either
 `recent` (1 to 20) or `request_id`. Discovery uses a bounded window of local
-claims, newest first. It requires the same paired credential, stable agent,
-live source namespace and Tachi route. Voice, device bridges and turns without
-an operator grant cannot use this chat lookup. The device HTTP list above
-keeps its own authorization.
+claims, newest first. By default it requires the same paired credential.
+The stable agent, live source namespace and Tachi route must still match.
+Voice, device bridges and turns without an operator grant cannot use this
+chat lookup. The device HTTP list above keeps its own authorization.
 
 Each item contains only `request_id`, `same_session` and `submission`.
 Ask which task the user means when there are several candidates. Read a
@@ -152,6 +152,37 @@ still running or waiting. It is not a push stream or a background notification.
 Use immediate status reads to keep chat and voice responsive.
 Status and watch preserve Tachi's `read_projection`: a canonical working receipt
 can coexist with orphaned execution, unavailable control, and unknown outcome.
+
+### Continue a task on another paired device
+
+Pair each browser or installed client separately. On each device open
+**Pairing**, find **This device** and copy the ID next to its name. On the
+Gateway host, add both IDs to the existing `[gateway]` section of
+`config.toml`. Replace these examples with the actual IDs.
+
+```toml
+[gateway]
+require_pairing = true
+session_persistence = true
+shared_task_devices = [
+  "ab9d9a6a-8576-4212-a761-b8ea1ed62611",
+  "3be45f21-dee3-44e3-ab62-a003a709fcc3",
+]
+```
+
+Restart the Gateway to apply the host edit. Only list devices you own.
+The list defaults to empty and accepts up to 32 distinct device UUIDs.
+All listed, currently paired clients can recover each other's eligible
+tasks in text chat with the same agent. Ask about a recent task, read its
+status or report, or give a supervised worker another instruction. The
+client sending the instruction must approve it once in that chat.
+Sharing grants no cancellation, transcript, memory or approval access.
+Existing operator requirements for other APIs still apply.
+
+To stop sharing, remove the ID on the host and apply the change. To
+disconnect a lost device, revoke its pairing under **Pairing**. Pairing
+again creates a new ID. The new device needs a fresh entry even if the
+name matches. Keep pairing codes and tokens out of this list.
 
 ### Correct a supervised task
 

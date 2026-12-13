@@ -33,6 +33,7 @@ struct Fake {
     native_status: Mutex<Option<Value>>,
     malformed_continue: AtomicBool,
     entered: tokio::sync::Notify,
+    status_called: tokio::sync::Notify,
     release: tokio::sync::Notify,
     cancel_mode: AtomicU8,
 }
@@ -88,11 +89,12 @@ async fn mcp(
                     }
                 }
                 "status" if fake.completed.load(Ordering::SeqCst) => {
-                    let revision = if fake.count("continue") == 0 {8} else {9};
+                    let revision = if fake.count("continue") == 0 { 8 } else { 9 };
                     json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_COMPLETED",
                         "status_revision":revision,"result_written":true})
                 }
                 "status" => {
+                    fake.status_called.notify_one();
                     fake.native_status.lock().unwrap().clone().unwrap_or_else(||
                         json!({"dispatch_id":"dispatch-owned-1","state":"TASK_STATE_WORKING","status_revision":7}))
                 }
@@ -187,6 +189,10 @@ impl Fixture {
 
     pub(crate) async fn wait_for_start(&self) {
         self.fake.entered.notified().await;
+    }
+
+    pub(crate) async fn wait_for_status(&self) {
+        self.fake.status_called.notified().await;
     }
 
     pub(crate) fn complete_while_offline(&self) {
