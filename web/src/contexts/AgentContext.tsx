@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
-import type { ApprovalDecision, PendingApproval, WsMessage } from '@/types/api';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import type { ApprovalDecision, PendingApproval, SessionMessageRow, WsMessage } from '@/types/api';
 import { WebSocketClient, getOrCreateSessionId, isSideQueryRequestId } from '@/lib/ws';
 import { generateUUID } from '@/lib/uuid';
 import { t } from '@/lib/i18n';
@@ -10,6 +10,8 @@ import type { ToolCallInfo } from '@/components/ToolCallCard';
 import { resolveToolResultIndex } from '@/lib/toolCardMatch';
 import { TurnSequencer, type SequencedRelease } from '@/lib/turnSequencer';
 import {
+  type CachedTurn,
+  type PersistedChatBubble,
   loadChatHistory,
   mapServerMessagesToPersisted,
   persistedToUiMessages,
@@ -43,6 +45,11 @@ export interface ChatMessage {
   sideQuery?: boolean;
   /** User-visible lifecycle notice, rendered distinctly from agent output. */
   notice?: boolean;
+}
+
+function withConfirmedPrompt(messages: ChatMessage[], prompt: PersistedChatBubble): ChatMessage[] {
+  const confirmed = persistedToUiMessages([prompt]);
+  return [...messages.filter(m => !m.ephemeral), ...confirmed, ...messages.filter(m => m.ephemeral)];
 }
 
 /** S2 correlation state for the one in-flight request this surface tracks
@@ -161,10 +168,24 @@ export interface AgentProviderProps {
 export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   const sessionIdRef = useRef(getOrCreateSessionId(agentAlias));
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    const persisted = loadChatHistory(sessionIdRef.current);
+    const persisted = loadChatHistory(sessionIdRef.current).messages;
     return persisted.length > 0 ? persistedToUiMessages(persisted) : [];
   });
   const [historyReady, setHistoryReady] = useState(false);
+  // Undefined until negotiation or a matching receipt resolves the hidden
+  // browser entry. A faster history response must leave that entry intact.
+  const [historyTurn, setHistoryTurn] = useState<CachedTurn | null>();
+  const [refreshAfterCommit, setRefreshAfterCommit] = useState(false);
+  // session_start counts persisted rows (including system rows) before
+  // turn_ready identifies a still live request. HTTP can arrive either side.
+  const openingHistory = useRef<{
+    count?: number;
+    rows?: SessionMessageRow[];
+    restoredId?: string;
+    settling?: CachedTurn & { prompt: PersistedChatBubble };
+    persistence?: boolean;
+    confirmedPrompt?: PersistedChatBubble;
+  }>({});
   // Only live replies signal activity. HTTP hydration can finish after a turn.
   const [latestReplyId, setLatestReplyId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -200,6 +221,8 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   const pendingModelSwitchRef = useRef<string | null>(null);
   const switchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsVersionRef = useRef(0);
+  // Only edits to the durable transcript fence off hydration. Local commands
+  // and side questions survive a history replacement as ephemeral bubbles.
   const localMessageMutationVersionRef = useRef(0);
   // S2 (#549): correlation for the one in-flight request, the epoch seen by
   // the previous socket (reconnect reconciliation), and model-switch waiters
@@ -215,32 +238,56 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     void primeModelProviderCatalog();
   }, []);
 
-  // Hydrate chat from server (preferred) or localStorage fallback
+  // Give each read its own signal. Otherwise the GET coalescer could
+  // answer the receipt refresh with a still-pending pre-commit response.
   useEffect(() => {
+    const controller = new AbortController();
     const sid = sessionIdRef.current;
     const hydrationStartedAtMutationVersion = localMessageMutationVersionRef.current;
+    if (refreshAfterCommit && hydrationStartedAtMutationVersion !== 0) return;
     let cancelled = false;
 
     (async () => {
       try {
-        const res = await getSessionMessages(sid);
+        const res = await getSessionMessages(sid, controller.signal);
         if (cancelled) return;
+        openingHistory.current.persistence = res.session_persistence;
         if (res.session_persistence) {
-          if (localMessageMutationVersionRef.current === hydrationStartedAtMutationVersion) {
-            setMessages(persistedToUiMessages(mapServerMessagesToPersisted(res.messages)));
+          const { count, restoredId } = openingHistory.current;
+          if (restoredId && count !== undefined) {
+            const prefix = persistedToUiMessages(mapServerMessagesToPersisted(res.messages.slice(0, count)));
+            setMessages(prev => {
+              const start = prev.findIndex(m => m.id === restoredId);
+              return start < 0 ? prev : [...prefix, ...prev.slice(start)];
+            });
+          } else if (localMessageMutationVersionRef.current === hydrationStartedAtMutationVersion) {
+            if (mayRecoverOnOpenRef.current) openingHistory.current.rows = res.messages;
+            const history = persistedToUiMessages(mapServerMessagesToPersisted(res.messages));
+            setMessages(prev => [...history, ...prev.filter(m => m.ephemeral)]);
           }
-        } else if (!res.session_persistence) {
+        } else if (refreshAfterCommit && !localMessageMutationVersionRef.current) {
+          // With no durable session, the matching terminal is the only
+          // receipt for the cached question. Never replay old approvals.
+          const prompt = openingHistory.current.confirmedPrompt;
+          if (prompt) setMessages(prev => withConfirmedPrompt(prev, prompt));
+        } else {
           setMessages((prev) => {
             if (prev.length > 0) return prev;
-            const ls = loadChatHistory(sid);
+            const ls = loadChatHistory(sid).messages;
             return ls.length ? persistedToUiMessages(ls) : prev;
           });
+        }
+        // Replace the hidden entry together with its confirmed history. A
+        // failed read or another refresh must leave the receipt recoverable.
+        if (refreshAfterCommit && !localMessageMutationVersionRef.current) {
+          openingHistory.current.confirmedPrompt = undefined;
+          setHistoryTurn(null);
         }
       } catch {
         if (!cancelled) {
           setMessages((prev) => {
             if (prev.length > 0) return prev;
-            const ls = loadChatHistory(sid);
+            const ls = loadChatHistory(sid).messages;
             return ls.length ? persistedToUiMessages(ls) : prev;
           });
         }
@@ -251,14 +298,14 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, []);
+  }, [refreshAfterCommit]);
 
-  // Mirror transcript to localStorage (bounded); server remains source of truth when persistence is on
-  useEffect(() => {
-    if (!historyReady) return;
-    saveChatHistory(sessionIdRef.current, uiMessagesToPersisted(messages));
-  }, [messages, historyReady]);
+  useLayoutEffect(() => {
+    if (!historyReady && !localMessageMutationVersionRef.current) return;
+    saveChatHistory(sessionIdRef.current, uiMessagesToPersisted(messages), historyTurn);
+  }, [messages, historyReady, historyTurn]);
 
   // Auto-clear a pending approval when its timeout elapses on the backend.
   // The gateway auto-denies after `timeout_secs`; without this effect the
@@ -283,7 +330,6 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // S2 lifecycle helpers (#549). Notices are ephemeral transcript bubbles;
   // finalize clears correlation, the stop badge and the typing spinner.
   const addNotice = useCallback((content: string) => {
-    localMessageMutationVersionRef.current += 1;
     setMessages((prev) => [
       ...prev,
       {
@@ -303,7 +349,6 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     clearTimeout(pending.timer);
     sideQueriesRef.current.delete(requestId);
     setLatestReplyId(pending.messageId);
-    localMessageMutationVersionRef.current += 1;
     setMessages((prev) => prev.map((message) => message.id === pending.messageId
       ? { ...message, content, markdown: !notice, notice }
       : message));
@@ -315,7 +360,6 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     for (const query of pending) clearTimeout(query.timer);
     if (!notice || pending.length === 0) return;
     const ids = new Set(pending.map((query) => query.messageId));
-    localMessageMutationVersionRef.current += 1;
     setMessages((prev) => prev.map((message) => ids.has(message.id)
       ? { ...message, content: notice, markdown: false, notice: true }
       : message));
@@ -344,7 +388,6 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       const messageId = generateUUID();
       const timer = setTimeout(() => settleSideQuery(requestId, t('agent.btw_unknown'), true), SIDE_QUERY_TIMEOUT_MS);
       sideQueriesRef.current.set(requestId, { messageId, timer });
-      localMessageMutationVersionRef.current += 1;
       setMessages((prev) => [
         ...prev,
         { id: generateUUID(), role: 'user', content: `/btw ${question}`, timestamp: new Date(), local: true, ephemeral: true, sideQuery: true },
@@ -373,6 +416,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     const finished = activeTurnRef.current?.turnId;
     if (finished) setPendingApproval(current => current?.recoveredTurn === finished ? null : current);
     activeTurnRef.current = null;
+    if (!openingHistory.current.confirmedPrompt) setHistoryTurn(null);
     setSteeringAvailable(false);
     settleSteering(t('agent.steer_unknown'));
     setStopRequested(false);
@@ -512,14 +556,40 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     const bindTurn = (active: ActiveTurn, turnId: string | null | undefined) => {
       if (active.turnId !== null || typeof turnId !== 'string') return;
       active.turnId = turnId;
+      setHistoryTurn({ requestId: active.requestId, epoch: lastEpochRef.current, turnId });
       setSteeringAvailable(wsRef.current?.canSteer === true && !active.cancelRequested);
       if (active.cancelRequested) {
         wsRef.current?.cancelTurn(active.requestId, turnId);
       }
     };
 
+    const settling = openingHistory.current.settling;
+    if (settling && !localMessageMutationVersionRef.current && !activeTurnRef.current
+      && msg.epoch === settling.epoch && msg.request_id === settling.requestId) {
+      const confirmed = (msg.type === 'turn_replay' || msg.type === 'turn_event') && msg.terminal
+        && msg.turn_id && (!settling.turnId || msg.turn_id === settling.turnId);
+      if (confirmed || (msg.type === 'turn_ack' && msg.status === 'unknown')) {
+        openingHistory.current.settling = undefined;
+        if (!confirmed) {
+          setHistoryTurn(null);
+        } else if (openingHistory.current.persistence === false) {
+          // The local mirror is authoritative. No second read is needed.
+          setMessages(prev => withConfirmedPrompt(prev, settling.prompt));
+          setHistoryTurn(null);
+        } else {
+          openingHistory.current.confirmedPrompt = settling.prompt;
+          setRefreshAfterCommit(true);
+        }
+      }
+    }
+
     switch (msg.type) {
       case 'session_start':
+        if (mayRecoverOnOpenRef.current && msg.session_id === sessionIdRef.current
+          && typeof msg.message_count === 'number' && Number.isSafeInteger(msg.message_count) && msg.message_count >= 0) {
+          openingHistory.current.count = msg.message_count;
+        }
+        break;
       case 'connected':
         break;
 
@@ -544,13 +614,49 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         // A fresh page can receive a pending approval before negotiation.
         // Only the journal's live request/turn pair can identify its stream.
         // The approval ID itself never identifies a turn.
-        if (recoverOnOpen && !activeTurnRef.current && epoch && wsRef.current?.epoch === epoch
-          && msg.request_id && msg.turn_id) {
-          activeTurnRef.current = trackTurn(msg.request_id, msg.turn_id);
-          setTyping(true);
-          wsRef.current.resumeTurn(msg.request_id, 0);
+        if (recoverOnOpen && !activeTurnRef.current && epoch && wsRef.current?.epoch === epoch) {
+          const cached = loadChatHistory(sessionIdRef.current);
+          const pending = localMessageMutationVersionRef.current === 0 && cached.pending?.epoch === epoch
+            ? cached.pending : undefined;
+          if (msg.request_id && msg.turn_id) {
+            if (pending?.requestId === msg.request_id && (pending.turnId === null || pending.turnId === msg.turn_id)) {
+              // HTTP can straddle the commit. Keep only its earlier rows
+              // and let the existing replay supply this turn's events.
+              const { rows, count } = openingHistory.current;
+              const prefix = rows && count !== undefined
+                ? mapServerMessagesToPersisted(rows.slice(0, count)) : cached.messages;
+              openingHistory.current.restoredId = msg.request_id;
+              localMessageMutationVersionRef.current += 1;
+              const restored = persistedToUiMessages([...prefix, pending.prompt]);
+              setMessages(prev => [...restored, ...prev.filter(m => m.ephemeral)]);
+              setHistoryTurn({ requestId: msg.request_id, epoch, turnId: msg.turn_id });
+            } else {
+              setHistoryTurn(null);
+            }
+            activeTurnRef.current = trackTurn(msg.request_id, msg.turn_id);
+            setTyping(true);
+            wsRef.current.resumeTurn(msg.request_id, 0);
+          } else if (pending && !msg.request_id && !msg.turn_id) {
+            // The gateway releases its active slot before committing. Check
+            // for a terminal receipt and reread the transcript only. Never
+            // display an unconfirmed prompt or treat this as a live turn.
+            openingHistory.current.settling = pending;
+          }
         }
+        openingHistory.current.rows = undefined;
         const active = activeTurnRef.current;
+        if (!active && !openingHistory.current.confirmedPrompt) {
+          // The previous socket may have missed the receipt. Keep the prompt
+          // hidden in the browser until the same journal answers our read.
+          const waiting = openingHistory.current.settling;
+          if (waiting && epoch && waiting.epoch === epoch && wsRef.current?.epoch === epoch
+            && !localMessageMutationVersionRef.current && !msg.request_id && !msg.turn_id) {
+            wsRef.current.resumeTurn(waiting.requestId, 0);
+          } else {
+            openingHistory.current.settling = undefined;
+            setHistoryTurn(null);
+          }
+        }
         // Every reconnect can replay the prompt before negotiation.
         if (active && epoch && wsRef.current?.epoch === epoch && (previous === epoch || (recoverOnOpen && !previous))
           && msg.request_id === active.requestId && msg.turn_id && msg.turn_id === active.turnId) {
@@ -560,7 +666,10 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         setSteeringAvailable(wsRef.current?.canSteer === true && !!active?.turnId && !active.cancelRequested && !active.terminalSeen);
         // The transport calls us before flushing unsent messages. A request
         // queued on this attachment has no outcome in the previous epoch.
-        if (active && wsRef.current?.isMessageQueued(active.requestId)) break;
+        if (active && wsRef.current?.isMessageQueued(active.requestId)) {
+          setHistoryTurn({ requestId: active.requestId, epoch, turnId: active.turnId });
+          break;
+        }
         if (epoch && previous === epoch && active) {
           if (active.cancelRequested && active.turnId) {
             wsRef.current?.cancelTurn(active.requestId, active.turnId);
@@ -899,7 +1008,6 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
           .replace('{reason}', reason)
           .replace('{dropped}', String(msg.dropped_messages ?? 0))
           .replace('{kept}', String(msg.kept_turns ?? 0));
-        localMessageMutationVersionRef.current += 1;
         setMessages((prev) => [
           ...prev,
           {
@@ -982,6 +1090,11 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
 
     ws.onOpen = () => {
       if (version !== wsVersionRef.current) return;
+      if (ws.isLegacy) {
+        mayRecoverOnOpenRef.current = false;
+        openingHistory.current = {};
+        setHistoryTurn(null);
+      }
       setConnected(true);
       setError(null);
 
@@ -1039,6 +1152,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
 
     ws.onNegotiationError = (code, unsentRequestIds) => {
       if (version !== wsVersionRef.current) return;
+      openingHistory.current.settling = undefined;
       clearSideQueries(t('agent.btw_unknown'));
       const active = activeTurnRef.current;
       if (active && !unsentRequestIds.includes(active.requestId) && !active.terminalSeen) {
@@ -1152,7 +1266,10 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       // S2 (#549): admission carries a client-minted request_id; every later
       // turn frame for this bubble correlates against it.
       const requestId = wsRef.current.sendTurnMessage(content, attachments);
+      openingHistory.current.settling = undefined;
+      openingHistory.current.confirmedPrompt = undefined;
       activeTurnRef.current = wsRef.current.isLegacy ? null : trackTurn(requestId);
+      setHistoryTurn(wsRef.current.isLegacy ? null : { requestId, epoch: wsRef.current.epoch, turnId: null });
       setStopRequested(false);
       setTyping(true);
       pendingContentRef.current = '';
@@ -1161,7 +1278,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       setMessages((prev) => [
         ...prev,
         {
-          id: generateUUID(),
+          id: requestId,
           role: 'user',
           content,
           hasAttachments: !!attachments?.length,
@@ -1340,6 +1457,8 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   }, [attachSocketCallbacks, modelLoading, typing, agentAlias, waitForTerminal, finalizeActiveTurn, clearSideQueries]);
 
   const deleteMessage = useCallback((id: string) => {
+    if (openingHistory.current.settling || openingHistory.current.confirmedPrompt) setHistoryTurn(null);
+    openingHistory.current = {};
     localMessageMutationVersionRef.current += 1;
     setMessages((prev) => prev.filter((m) => m.id !== id));
   }, []);
@@ -1348,6 +1467,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     // Retire this pane's request/control correlation before rebuilding its
     // attachment. A late receipt or timer cannot bind to the cleared view.
     mayRecoverOnOpenRef.current = false;
+    openingHistory.current = {};
     finalizeActiveTurn();
     clearSideQueries();
     // Optimistically wipe the rendered transcript and any in-flight streaming
@@ -1410,7 +1530,6 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   }, [agentAlias, attachSocketCallbacks, finalizeActiveTurn, clearSideQueries]);
 
   const addLocalMessage = useCallback((content: string) => {
-    localMessageMutationVersionRef.current += 1;
     setMessages((prev) => [
       ...prev,
       {
