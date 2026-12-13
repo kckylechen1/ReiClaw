@@ -260,17 +260,30 @@ pub(super) fn handle(
                 })),
             "S2 turn-control negotiated"
         );
-        return (
-            Some(
-                json!({"type":"turn_ready", "version":VERSION, "epoch":store.epoch,
+        let mut ready = json!({"type":"turn_ready", "version":VERSION, "epoch":store.epoch,
             "limits":{"requests_per_epoch":MAX_REQUESTS,"content_bytes":MAX_CONTENT,
                 "replay_bytes":MAX_REPLAY_BYTES,"replay_events":MAX_EVENTS,
                 "write_timeout_ms":WRITE_TIMEOUT.as_millis()},
             "recovery":"process_epoch", "busy":"reject",
-            "capabilities": if *steering_negotiated { vec!["steer"] } else { Vec::<&str>::new() }}),
-            ),
-            None,
-        );
+            "capabilities": if *steering_negotiated { vec!["steer"] } else { Vec::<&str>::new() }});
+        // A fresh page has no local request ID. Only the live admission can
+        // supply it. A steering receipt shares the turn but owns no output.
+        if scope.bridge.is_none()
+            && state.pairing.tokens().iter().any(|token| token == subject)
+            && let Some(turn) = conversation.active_turn_id()
+            && let Some(entry) = store.entries.lock().values().find(|entry| {
+                !entry.redacted
+                    && entry.terminal.is_none()
+                    && entry.parent_request.is_none()
+                    && entry.conversation == conversation.key()
+                    && entry.subject == subject
+                    && entry.turn == turn
+            })
+        {
+            ready["request_id"] = json!(entry.request);
+            ready["turn_id"] = json!(entry.turn);
+        }
+        return (Some(ready), None);
     }
     if !*negotiated {
         return (Some(error_op("NEGOTIATION_REQUIRED")), None);
