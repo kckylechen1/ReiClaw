@@ -210,13 +210,11 @@ async fn process(
             )
             .await?
         };
-        let hooks = if peer_mode && config.hooks.enabled {
-            Some(Arc::new(
-                crate::hooks::HookRunner::try_from_config_with_estop(
-                    &config.hooks,
-                    security.estop_handle().cloned(),
-                )?,
-            ))
+        let hooks = if peer_mode {
+            crate::hooks::HookRunner::configured_for_runtime(
+                &config.hooks,
+                security.estop_handle().cloned(),
+            )?
         } else {
             hooks
         };

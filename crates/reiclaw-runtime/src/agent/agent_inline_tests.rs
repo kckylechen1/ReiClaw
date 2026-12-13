@@ -2982,8 +2982,7 @@ async fn from_config_passes_extra_headers_to_custom_provider() {
     server_handle.abort();
 }
 
-#[tokio::test]
-async fn from_config_accepts_openai_alias_with_responses_endpoint() {
+fn responses_alias_config() -> (tempfile::TempDir, Config) {
     use reiclaw_config::schema::{
         AliasedAgentConfig, Config, ModelProviderConfig, OpenAIModelProviderConfig,
         RiskProfileConfig, WireApi,
@@ -3024,12 +3023,37 @@ async fn from_config_accepts_openai_alias_with_responses_endpoint() {
         },
     );
 
+    (tmp, config)
+}
+
+#[tokio::test]
+async fn from_config_accepts_openai_alias_with_responses_endpoint() {
+    let (_tmp, config) = responses_alias_config();
     let result = Agent::from_config(&config, "test-agent").await;
 
     assert!(
         result.is_ok(),
         "openai Responses alias should construct from its configured endpoint: {}",
         result.err().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn from_config_only_installs_active_hooks_for_scoped_reads() {
+    let (_tmp, mut config) = responses_alias_config();
+    assert!(config.hooks.enabled);
+    let agent = Agent::from_config(&config, "test-agent").await.unwrap();
+    assert!(
+        agent.hook_runner.is_none(),
+        "an empty runner would reject opted-in Scout and archive reads"
+    );
+    drop(agent);
+
+    config.hooks.builtin.command_logger = true;
+    let agent = Agent::from_config(&config, "test-agent").await.unwrap();
+    assert!(
+        agent.hook_runner.is_some(),
+        "a configured handler must still block reads that cannot inherit it"
     );
 }
 
