@@ -40,6 +40,33 @@ safe to expose unauthenticated regardless of TLS posture.
 See [durable bridge intake](durable-bridge-intake.md) for the opt-in source receipt
 and recovery extension used by the Telegram bridge.
 
+### Node receipts for one chat turn
+
+An operator with a configured independent bearer can query
+`GET /api/logs?node_turn=<turn_uuid>&agent=<alias>&session_sha256=<digest>`.
+Supply the Gateway chat turn ID and the lowercase hex SHA-256 of the exact
+UTF-8 chat session ID. All three keys are required. Other filters and repeated
+keys are rejected. Ordinary paired access, legacy paired operator mode and the
+shared event stream exclude these records.
+
+The `events` array contains up to 128 matching observations in file order.
+Match `run_id` to the approval audit, `approval_id` to a prompt and
+`tool_call_sha256` to the SHA-256 of the tool-call ID. Within a run, use
+`steering_round`, `iteration` and `index` together to distinguish repeated IDs. A Node
+invocation carries its own `call_id`, device, capability, connection ID and
+capability revision. The projection omits arguments and tool output.
+
+A grant records an approval decision. Only a matching Node response can record
+`succeeded` or `failed`. `not_sent` means the pending call was removed
+before writer handoff. `possibly_sent` records the handoff, and `unknown`
+leaves the outcome unresolved. Do not infer success or retry from missing rows.
+
+`scope` is `current_log_file`. After a restart, persisted observations remain
+visible while the current file retains them. `truncated` reports additional
+matching rows in that file. Rotation, asynchronous queue loss or a crash can
+leave the evidence incomplete. If logging is off, `persistence_enabled` is
+false and the result is empty.
+
 ### Reverse proxies and client rate limits
 
 `gateway.trust_forwarded_headers` defaults to `false`: client rate limits use

@@ -453,7 +453,7 @@ pub fn tool_io_policy() -> Option<ResolvedPolicy> {
     current_state().map(|state| state.policy.clone())
 }
 
-/// Emit one event. Always fans out to the broadcast hook + tracing event.
+/// Emit one event. Operator-only Node receipts bypass the shared broadcast.
 /// If persistence is enabled, hands the serialized value to the disk
 /// worker via a bounded `try_send`. The hot path performs no file I/O.
 ///
@@ -481,7 +481,9 @@ pub fn record_event(event: LogEvent) {
         }
     };
 
-    if let Some(hook) = current_broadcast_hook() {
+    if !crate::node_receipt::is_reserved(&event)
+        && let Some(hook) = current_broadcast_hook()
+    {
         let mut broadcast_value = value.clone();
         if !event.ephemeral_attributes.is_null() {
             merge_ephemeral_into_attributes(&mut broadcast_value, &event.ephemeral_attributes);

@@ -4,6 +4,7 @@ use reiclaw_api::attribution::{Attributable, Role, ToolKind};
 use reiclaw_api::node_capability::{self, NodeCapability};
 use reiclaw_api::node_tools::NodeTools;
 use reiclaw_api::tool::{Tool, ToolResult};
+use reiclaw_runtime::agent::node_receipt::{Invocation, Stage};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 
@@ -14,7 +15,30 @@ pub(super) struct Pending {
     revision: u64,
     cap: String,
     sent: bool,
+    receipt: Option<Invocation>,
     tx: oneshot::Sender<ToolResult>,
+}
+
+impl Pending {
+    fn record(&self, stage: Stage) {
+        if let Some(receipt) = &self.receipt {
+            receipt.record(stage);
+        }
+    }
+
+    // Only the path that removed this pending entry owns its terminal receipt.
+    fn record_terminal(&self, success: Option<bool>) {
+        self.record(terminal_stage(self.sent, success));
+    }
+}
+
+fn terminal_stage(sent: bool, success: Option<bool>) -> Stage {
+    match (sent, success) {
+        (false, _) => Stage::NotSent,
+        (true, None) => Stage::Unknown,
+        (true, Some(true)) => Stage::Succeeded,
+        (true, Some(false)) => Stage::Failed,
+    }
 }
 
 pub(super) struct InvocationState {
@@ -37,6 +61,7 @@ impl InvocationState {
     }
     pub fn drain(&mut self, reason: &str) {
         for (_, pending) in self.pending.drain() {
+            pending.record_terminal(None);
             let _ = pending.tx.send(ToolResult::err(reason));
         }
     }
@@ -129,12 +154,14 @@ impl NodeRegistry {
                     });
                 if !valid {
                     if let Some(pending) = state.pending.remove(call_id) {
+                        pending.record_terminal(None);
                         let _ = pending.tx.send(ToolResult::err("before_send_refused"));
                     }
                     return false;
                 }
                 if let Some(pending) = state.pending.get_mut(call_id) {
                     pending.sent = true;
+                    pending.record(Stage::PossiblySent);
                 }
                 true
             })
@@ -154,6 +181,7 @@ impl NodeRegistry {
                 return;
             };
             if let Some(pending) = socket.invocation.pending.remove(call_id) {
+                pending.record_terminal(Some(result.success));
                 let _ = pending.tx.send(result);
             }
         });
@@ -165,6 +193,9 @@ impl NodeRegistry {
             .write()
             .get_mut(connection)
             .and_then(|socket| socket.invocation.pending.remove(call_id));
+        if let Some(pending) = &pending {
+            pending.record_terminal(None);
+        }
         // A concurrent result/revoke/shutdown may have removed the record after
         // timeout won its select. Absence is never proof that nothing was sent.
         ToolResult::err(if pending.is_some_and(|pending| !pending.sent) {
@@ -277,12 +308,16 @@ impl NodeRegistry {
                         revision,
                         cap: cap.into(),
                         sent: false,
+                        receipt: Invocation::capture(device, cap, connection, revision, &call_id),
                         tx,
                     },
                 );
                 if sender.try_send(frame).is_err() {
                     state.pending.remove(&call_id);
                     return Err("before_send_busy");
+                }
+                if let Some(pending) = state.pending.get(&call_id) {
+                    pending.record(Stage::Admitted);
                 }
                 Ok(())
             })
@@ -311,8 +346,10 @@ struct PendingGuard {
 }
 impl Drop for PendingGuard {
     fn drop(&mut self) {
-        if let Some(socket) = self.registry.live.write().get_mut(&self.connection) {
-            socket.invocation.pending.remove(&self.call_id);
+        if let Some(socket) = self.registry.live.write().get_mut(&self.connection)
+            && let Some(pending) = socket.invocation.pending.remove(&self.call_id)
+        {
+            pending.record_terminal(None);
         }
     }
 }
@@ -384,6 +421,15 @@ impl NodeTools for NodeRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_receipt_requires_writer_handoff_and_a_result_for_success() {
+        assert!(matches!(terminal_stage(false, None), Stage::NotSent));
+        assert!(matches!(terminal_stage(false, Some(true)), Stage::NotSent));
+        assert!(matches!(terminal_stage(true, None), Stage::Unknown));
+        assert!(matches!(terminal_stage(true, Some(true)), Stage::Succeeded));
+        assert!(matches!(terminal_stage(true, Some(false)), Stage::Failed));
+    }
 
     fn queued_registry() -> (NodeRegistry, String, String, mpsc::Receiver<GatewayToNode>) {
         let registry = NodeRegistry::new(2);

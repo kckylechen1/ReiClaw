@@ -652,6 +652,7 @@ impl Agent {
             );
             let round_loop =
                 crate::subagent_v1::scope_scout_turn_with(Arc::clone(&scout_pool), round_loop);
+            let round_loop = crate::agent::node_receipt::STEERING_ROUND.scope(round, round_loop);
             // Scope the provider-fallback task-local around the round so the
             // resilient wrapper's requested-vs-served record is visible here,
             // then read it immediately (same pattern as the channels

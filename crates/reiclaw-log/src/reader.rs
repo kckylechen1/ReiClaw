@@ -63,11 +63,49 @@ pub struct LogPage {
 pub fn load_page(path: &Path, filter: &LogFilter, limit: usize) -> Result<LogPage> {
     let limit = limit.clamp(1, 10_000);
 
+    let needle = filter.q.as_deref().map(|s| s.to_ascii_lowercase());
+    let Window {
+        mut events,
+        oldest_line_offset,
+        at_end,
+    } = scan_window(path, filter.until_line_offset, limit, |event| {
+        matches_filter(&event, filter, needle.as_deref()).then_some(event)
+    })?;
+    // Reverse so newest is first.
+    events.reverse();
+
+    // next_cursor is the OLDEST event in the page (the last one in
+    // newest-first ordering = events.last()). Caller uses it as
+    // `until_ts` / `until_id` for the next "load older" request when
+    // they haven't upgraded to byte-offset cursors yet.
+    let next_cursor = events.last().map(|e| (e.timestamp.clone(), e.id.clone()));
+
+    Ok(LogPage {
+        events,
+        next_cursor,
+        next_cursor_line_offset: oldest_line_offset,
+        at_end,
+    })
+}
+
+pub(crate) struct Window<T> {
+    pub(crate) events: Vec<T>,
+    oldest_line_offset: Option<u64>,
+    pub(crate) at_end: bool,
+}
+
+/// Project before limiting so unrelated rows never consume a slot.
+/// Results retain file order, including events with identical timestamps.
+pub(crate) fn scan_window<T>(
+    path: &Path,
+    until_line_offset: Option<u64>,
+    limit: usize,
+    project: impl Fn(LogEvent) -> Option<T>,
+) -> Result<Window<T>> {
     if !path.exists() {
-        return Ok(LogPage {
+        return Ok(Window {
             events: Vec::new(),
-            next_cursor: None,
-            next_cursor_line_offset: None,
+            oldest_line_offset: None,
             at_end: true,
         });
     }
@@ -75,8 +113,7 @@ pub fn load_page(path: &Path, filter: &LogFilter, limit: usize) -> Result<LogPag
     let file = File::open(path).with_context(|| format!("opening log: {}", path.display()))?;
     let mut reader = BufReader::new(file);
 
-    let mut window: VecDeque<(LogEvent, u64)> = VecDeque::with_capacity(limit + 1);
-    let needle = filter.q.as_deref().map(|s| s.to_ascii_lowercase());
+    let mut window: VecDeque<(T, u64)> = VecDeque::with_capacity(limit + 1);
     // `dropped_older` records whether we ever pushed past `limit` and
     // had to evict the oldest matching event. If false at the end, every
     // matching event in the file is in `window` — meaning there are no
@@ -86,11 +123,6 @@ pub fn load_page(path: &Path, filter: &LogFilter, limit: usize) -> Result<LogPag
     // we hit the caller's `until_line_offset` cap. When true, there are
     // older events past the cursor and we must report `at_end = false`.
     let mut stopped_early = false;
-    // Cap on `line_byte_end`. Lines whose end reaches or exceeds this
-    // byte offset belong to a newer page (or are uninteresting partial
-    // reads at file end) and stop the scan. `None` means "scan the
-    // entire file".
-    let until_line_offset = filter.until_line_offset;
     // Running byte offset of the next line we'll read. Starts at 0.
     // We track it manually instead of using `reader.stream_position()`
     // because that method interacts poorly with the `BufReader` borrow
@@ -135,9 +167,9 @@ pub fn load_page(path: &Path, filter: &LogFilter, limit: usize) -> Result<LogPag
             }
         };
 
-        if !matches_filter(&event, filter, needle.as_deref()) {
+        let Some(event) = project(event) else {
             continue;
-        }
+        };
 
         window.push_back((event, line_byte_end));
         if window.len() > limit {
@@ -152,27 +184,19 @@ pub fn load_page(path: &Path, filter: &LogFilter, limit: usize) -> Result<LogPag
     // offsets out of the deque below.
     let oldest_line_offset = window.front().map(|(_, end)| *end);
 
-    let mut events: Vec<LogEvent> = window.into_iter().map(|(e, _)| e).collect();
-    // Reverse so newest is first.
-    events.reverse();
-
-    // next_cursor is the OLDEST event in the page (the last one in
-    // newest-first ordering = events.last()). Caller uses it as
-    // `until_ts` / `until_id` for the next "load older" request when
-    // they haven't upgraded to byte-offset cursors yet.
-    let next_cursor = events.last().map(|e| (e.timestamp.clone(), e.id.clone()));
-
+    let events: Vec<T> = window.into_iter().map(|(e, _)| e).collect();
     let at_end = !dropped_older && !stopped_early || events.is_empty();
-
-    Ok(LogPage {
+    Ok(Window {
         events,
-        next_cursor,
-        next_cursor_line_offset: oldest_line_offset,
+        oldest_line_offset,
         at_end,
     })
 }
 
 fn matches_filter(event: &LogEvent, filter: &LogFilter, needle: Option<&str>) -> bool {
+    if crate::node_receipt::is_reserved(event) {
+        return false;
+    }
     if filter.hide_internal && event.event.category == "internal" {
         return false;
     }
@@ -253,6 +277,7 @@ pub fn find_event_by_id(path: &Path, id: &str) -> Result<Option<LogEvent>> {
         }
         if let Ok(event) = serde_json::from_str::<LogEvent>(trimmed)
             && event.id == id
+            && !crate::node_receipt::is_reserved(&event)
         {
             found = Some(event); // Don't break — last write wins for duplicate ids.
         }

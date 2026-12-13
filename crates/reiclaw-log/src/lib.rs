@@ -12,6 +12,7 @@ pub mod broadcast;
 pub mod config;
 pub mod event;
 pub mod layer;
+pub mod node_receipt;
 pub mod reader;
 mod spawn_task;
 mod subscriber;

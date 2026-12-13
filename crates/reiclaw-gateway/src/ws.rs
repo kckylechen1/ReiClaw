@@ -2817,6 +2817,12 @@ async fn process_chat_message(
         .await
     };
 
+    let turn_fut = reiclaw_runtime::agent::node_receipt::scope_turn(
+        &turn_alias,
+        &scope.session_id,
+        turn_id,
+        turn_fut,
+    );
     let turn_fut: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>> = Box::pin(
         reiclaw_api::delegation_request::DELEGATION_ORIGIN_CONTEXT.scope(
             delegation_resolver,

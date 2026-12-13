@@ -314,3 +314,43 @@ async fn operator_extractor_keeps_the_shared_rate_limit_and_single_admission() {
         assert!(saw_limit, "the limiter must actually be exercised");
     }
 }
+
+#[tokio::test]
+async fn node_receipts_require_a_configured_operator_and_exact_scope() {
+    let query = format!(
+        "/api/logs?node_turn={}&agent=fixture&session_sha256={}",
+        uuid::Uuid::new_v4(),
+        "a".repeat(64)
+    );
+    for pairing in [false, true] {
+        let state = state(pairing);
+        let router = paired_routes(state.clone()).layer(axum::Extension(
+            axum::extract::ConnectInfo("127.0.0.1:51111".parse::<std::net::SocketAddr>().unwrap()),
+        ));
+        let get = |uri: &str, token| router.clone().oneshot(request(Method::GET, uri, token));
+        for (token, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some("paired"), StatusCode::FORBIDDEN),
+            (Some("bridge"), StatusCode::UNAUTHORIZED),
+            (Some("operator"), StatusCode::OK),
+        ] {
+            assert_eq!(get(&query, token).await.unwrap().status(), expected);
+        }
+        for invalid in [
+            "/api/logs?node_turn=".to_string(),
+            format!("{query}&q=all"),
+            format!("{query}&agent=other"),
+            format!("{query}9"),
+        ] {
+            assert_eq!(
+                get(&invalid, Some("operator")).await.unwrap().status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+        state.config.write().gateway.operator.token_hashes.clear();
+        assert_eq!(
+            get(&query, Some("paired")).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+}

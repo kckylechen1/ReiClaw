@@ -234,6 +234,8 @@ pub(crate) async fn gate_tool_approval(
             Some(ctx.channel_name),
         );
 
+        crate::agent::node_receipt::record_decision(audited);
+
         if decision == ApprovalResponse::No {
             // This string is fed back to the MODEL, so it states the outcome and
             // stops there. It deliberately does not name the settings that would

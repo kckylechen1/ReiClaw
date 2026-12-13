@@ -14,6 +14,7 @@ pub mod history_trim;
 pub mod loop_;
 pub mod memory_inject;
 pub mod memory_strategy;
+pub mod node_receipt;
 pub mod persona_projection;
 pub mod personality;
 pub mod personality_templates;
