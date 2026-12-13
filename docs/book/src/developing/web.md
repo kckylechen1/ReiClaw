@@ -66,6 +66,33 @@ is maintained by the Gateway and scoped to the browser origin. Revoke a retired
 installation from the device list. Keep the current Gateway-hosted client
 available until both desktop and real-phone replacement checks pass.
 
+## Install on a phone
+
+Open the private HTTPS site on the phone. In Safari on iPhone, use Share
+and choose **Add to Home Screen**. On Android, use the browser menu and
+choose **Add to Home Screen** or **Install app**. Open ReiClaw from its icon
+and pair there. The installed app may have separate browser storage. If it
+asks for a code, issue a fresh one on the Gateway host. Never copy another
+device's token. Each pairing appears separately in **Pairing**.
+
+Both builds provide `_app/manifest.webmanifest`, icons and `_app/sw.js`.
+The worker response needs `Service-Worker-Allowed` set to the installation
+directory with a trailing slash. The Gateway sets it for its configured
+prefix. The example virtual host sets it to `/` on a dedicated origin.
+Revalidate these files on deploy. Check the installed launch opens
+`agent` under that directory and that the pairing page lists the device.
+
+After the first online visit, disconnect the site and reopen chat.
+The worker provides a local retry page for navigation failures. Reconnect
+and tap **Try again**. The worker stores no API responses, chat history,
+attachments or credentials, and queues no sends or approval decisions.
+This does not change existing browser storage for pairing and chat.
+There is no push subscription or delivery while the app is closed.
+
+For rollback, restore the previous build. A registered worker can outlive
+that build. Unregister it in the browser's site settings or clear this
+origin's site data and pair again. Revoke unused pairings on the host.
+
 ## Quickstart
 
 <div class="os-tabs-src">
@@ -184,7 +211,7 @@ travels in router state only (not the URL or storage), line breaks stay visible
 for the owner to remove, and nothing is stored until the owner saves.
 
 These pages add no background notification channel or offline record cache.
-They do not establish PWA installability or closed-app delivery. Deploy the web
+Installability is covered by the separate phone checks above. Deploy the web
 bundle alongside a gateway with the review APIs. Rolling back the web bundle
 leaves canonical Soul and User Model records intact.
 
