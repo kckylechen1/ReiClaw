@@ -1,4 +1,4 @@
-//! Capabilities granted by the enclosing tool loop to a Scout.
+//! Enclosing tool loop grants for Scouts and direct archive reads.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -146,4 +146,74 @@ pub(crate) async fn scope_parent_turn_grant<F: std::future::Future>(
 /// The grant of the enclosing loop invocation, when there is one.
 pub(crate) fn parent_turn_grant() -> Option<Arc<ParentTurnGrant>> {
     PARENT_TURN_GRANT.try_with(Arc::clone).ok()
+}
+
+/// Keep the original admission intersection even though the parent now reads
+/// timestamps directly. A shared name or a lookalike tool is insufficient.
+#[async_trait::async_trait]
+impl reiclaw_tools::episode_read::recall::ArchiveTimes for super::ReasoningSubagentTool {
+    async fn read(
+        &self,
+        reader: &reiclaw_tools::episode_read::EpisodeReadTool,
+        window: serde_json::Value,
+    ) -> reiclaw_api::tool::ToolResult {
+        use reiclaw_api::tool::ToolResult;
+        use reiclaw_tools::episode_read::recall::RecallScope;
+        let refused = || ToolResult::err("The scoped archive projection is unavailable.");
+        let Ok(grant) = self.foreground_grant() else {
+            return refused();
+        };
+        let Some(parent) = grant.tool(Self::NAME) else {
+            return refused();
+        };
+        let Ok(admitted) = super::scout::admit_read(&grant, &self.security, reader.name()) else {
+            return refused();
+        };
+        let route = grant.model_route();
+        if !std::ptr::addr_eq(parent.as_ref(), self)
+            || !std::ptr::addr_eq(admitted.as_ref(), reader)
+            || grant.approval_requirement(Self::NAME) != Some(ApprovalRequirement::Approved)
+            || !self.security.is_tool_allowed(Self::NAME)
+            || grant.agent_alias.as_deref() != Some(&self.parent_alias)
+            || crate::agent::turn::execution::current_turn_device_bound()
+            || route.provider.is_none()
+            || route.model.trim().is_empty()
+        {
+            return refused();
+        }
+        let Some(scope) = RecallScope::from_parent(&self.parent_alias) else {
+            return refused();
+        };
+        let token = grant.child_token().unwrap_or_default();
+        let parent_stop = grant.estop();
+        let stopped = || {
+            token.is_cancelled()
+                || [parent_stop.as_ref(), self.security.estop_handle()]
+                    .into_iter()
+                    .flatten()
+                    .any(|stop| {
+                        stop.enforce_not_killed().is_err()
+                            || stop.enforce_tool(Self::NAME).is_err()
+                            || stop.enforce_tool(reader.name()).is_err()
+                    })
+        };
+        if stopped() || self.admit_parent().is_err() {
+            return refused();
+        }
+        let Some(meter) = super::pool_budget::ChildMeter::admit(super::scout::SCOUT_BUDGET) else {
+            return refused();
+        };
+        if !meter.try_record_action() {
+            return refused();
+        }
+        tokio::select! {
+            biased;
+            () = token.cancelled() => refused(),
+            () = tokio::time::sleep(meter.remaining_time()) => refused(),
+            result = scope.read(reader, window) => match result {
+                Ok(result) if !stopped() && !meter.time_exhausted() => result,
+                _ => refused(),
+            }
+        }
+    }
 }

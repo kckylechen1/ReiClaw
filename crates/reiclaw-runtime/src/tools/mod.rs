@@ -421,7 +421,7 @@ fn reasoning_spawn_tool_for_registry(
     let Some(agent) = root_config.agents.get(agent_alias) else {
         return tool;
     };
-    let tool = tool.with_scout(agent.scout).with_recall(agent.recall);
+    let tool = tool.with_scout(agent.scout);
     match agent
         .advisor
         .as_ref()
@@ -608,6 +608,22 @@ pub fn all_tools_with_runtime(
     let runtime_kind = root_config.runtime.kind.as_wire();
     let sandbox_cfg = risk_profile.sandbox_config();
     let sandbox = create_sandbox(&sandbox_cfg, runtime_kind, Some(&security.workspace_dir));
+    let reasoning = Arc::new(reasoning_spawn_tool_for_registry(
+        &shared_root_config,
+        agent_alias,
+        security,
+        spawn_lineage.clone(),
+    ));
+    let mut episodes = EpisodeReadTool::new(memory.clone(), agent_alias);
+    if root_config
+        .agents
+        .get(agent_alias)
+        .is_some_and(|agent| agent.recall)
+    {
+        episodes = episodes
+            .with_session_store(&config.data_dir)
+            .with_archive_times(reasoning.clone());
+    }
     let mut tool_arcs: Vec<Arc<dyn Tool>> = vec![
         Arc::new(RateLimitedTool::new(
             PathGuardedTool::new(
@@ -672,9 +688,7 @@ pub fn all_tools_with_runtime(
         Arc::new(CronRunsTool::new(config.clone())),
         Arc::new(MemoryStoreTool::new(memory.clone(), security.clone())),
         Arc::new(MemoryRecallTool::new(memory.clone())),
-        Arc::new(
-            EpisodeReadTool::new(memory.clone(), agent_alias).with_session_store(&config.data_dir),
-        ),
+        Arc::new(episodes),
         Arc::new(MemoryForgetTool::new(memory.clone(), security.clone())),
         Arc::new(ScheduleTool::new(
             security.clone(),
@@ -703,12 +717,7 @@ pub fn all_tools_with_runtime(
                     }
                 }),
         ),
-        Arc::new(reasoning_spawn_tool_for_registry(
-            &shared_root_config,
-            agent_alias,
-            security,
-            spawn_lineage.clone(),
-        )),
+        reasoning,
         Arc::new(SendMessageToPeerTool::with_task_identity(
             Arc::clone(&shared_root_config),
             agent_alias,

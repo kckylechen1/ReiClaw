@@ -79,6 +79,7 @@ pub struct EpisodeReadTool {
     memory: Arc<dyn Memory>,
     agent_alias: String,
     data_dir: Option<std::path::PathBuf>,
+    archive_times: Option<Arc<dyn recall::ArchiveTimes>>,
 }
 
 impl EpisodeReadTool {
@@ -87,9 +88,17 @@ impl EpisodeReadTool {
             memory,
             agent_alias: agent_alias.into(),
             data_dir: None,
+            archive_times: None,
         }
     }
-    /// Bind the existing session evidence store for confined Recall.
+    /// Only the runtime registry can provide the foreground admission policy.
+    #[must_use]
+    pub fn with_archive_times(mut self, policy: Arc<dyn recall::ArchiveTimes>) -> Self {
+        self.archive_times = Some(policy);
+        self
+    }
+
+    /// Bind the existing session evidence store for verified archive timestamps.
     #[must_use]
     pub fn with_session_store(mut self, path: &std::path::Path) -> Self {
         self.data_dir = Some(path.to_owned());
@@ -114,7 +123,7 @@ impl Tool for EpisodeReadTool {
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
-        json!({
+        let mut schema = json!({
             "type": "object",
             "properties": {
                 "since": {
@@ -138,12 +147,30 @@ impl Tool for EpisodeReadTool {
                     "description": "Set true to also include recent daily digest summaries."
                 }
             }
-        })
+        });
+        if self.archive_times.is_some() {
+            schema["properties"]["mode"] = json!({
+                "type": "string",
+                "enum": ["archive_times"],
+                "description": "Set archive_times for verified dialogue and delegated result timestamps in this paired operator chat. Only since and until are accepted with this mode. Omit mode for ordinary episode reads."
+            });
+        }
+        schema
     }
 
-    async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
-        if let Some(result) = recall::project_if_requested(self).await? {
-            return Ok(result);
+    async fn execute(&self, mut args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        // Never fall back to a prose read on a disabled or malformed projection.
+        if let Some(mode) = args
+            .as_object_mut()
+            .and_then(|fields| fields.remove("mode"))
+        {
+            let Some(policy) = &self.archive_times else {
+                return Ok(ToolResult::err("Archive timestamps are disabled."));
+            };
+            if mode != "archive_times" {
+                return Ok(ToolResult::err("Invalid episode_read mode."));
+            }
+            return Ok(policy.read(self, args).await);
         }
         let policy = reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY
             .try_with(|policy| *policy)
@@ -576,6 +603,31 @@ mod tests {
                         .await
                         .is_err()
                 );
+                let at = "2026-11-18T08:30:00Z";
+                let exact = scope
+                    .read(&reader, json!({"since": at, "until": at}))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    exact.output.data().unwrap()["delegated_results_archived_at"],
+                    json!([at])
+                );
+                let later = scope
+                    .read(&reader, json!({"since":"2026-11-18T08:30:01Z"}))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    later.output.data().unwrap()["delegated_results_archived_at"],
+                    json!([])
+                );
+                for invalid in [
+                    json!({"since": "not a timestamp"}),
+                    json!({"until": at, "since":"2026-11-19T00:00:00Z"}),
+                    json!({"limit": 99}),
+                    json!({"include_daily_digests": true}),
+                ] {
+                    assert!(scope.read(&reader, invalid).await.is_err());
+                }
                 db.clear_messages(key).unwrap();
                 let cleared = scope.read(&reader, json!({})).await.unwrap();
                 assert_eq!(

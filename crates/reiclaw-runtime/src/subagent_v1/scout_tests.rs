@@ -412,7 +412,7 @@ impl Fixture {
     fn pinned_read(&self, inner: Arc<dyn Tool>, target: PinnedFileTarget) -> ScoutReadTool {
         ScoutReadTool {
             inner,
-            sources: AdmittedSources::Files(Arc::from([target])),
+            sources: Arc::from([target]),
             security: Arc::clone(&self.security),
             extra_estop: None,
             meter: Arc::new(ChildMeter::in_pool(Arc::default(), SCOUT_BUDGET).unwrap()),
@@ -2080,9 +2080,7 @@ async fn admit_respects_pre_cancelled_parent_and_expired_deadline() {
     );
     let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("check cancellation".to_string()).unwrap(),
-        sources: ConfinedSources::Files(vec![
-            fixture.path("unreadable").to_string_lossy().into_owned(),
-        ]),
+        sources: vec![fixture.path("unreadable").to_string_lossy().into_owned()],
         budget: SCOUT_BUDGET,
         grant: Arc::new(ParentTurnGrant::mint(&parent, None, None)),
         config: test_config(),
@@ -2167,12 +2165,12 @@ async fn hardening_static_allow_with_manager_prompt_and_ledger_dedup_and_scout_a
     for i in 0..3 {
         ledger.record("file_read", &format!("{common_prefix}{i}"));
     }
-    let note = ledger.note("scout");
+    let note = ledger.note();
     assert!(note.contains("file_read x3"), "{note}");
     for i in 0..20 {
         ledger.record("file_read", &format!("distinct-reason-{i}"));
     }
-    let note = ledger.note("scout");
+    let note = ledger.note();
     assert!(note.contains("+5 more"), "{note}");
 
     let child = ScriptedProvider::new(vec![completed("clean scout")]);
@@ -2586,7 +2584,7 @@ async fn scout_read_offloads_path_check_and_cancels_promptly_on_single_thread_ru
     let start = std::time::Instant::now();
     let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("cancel in-flight blocking read".to_string()).unwrap(),
-        sources: ConfinedSources::Files(vec![notes.to_string_lossy().into_owned()]),
+        sources: vec![notes.to_string_lossy().into_owned()],
         budget: SCOUT_BUDGET,
         grant: Arc::new(ParentTurnGrant::mint(&parent, None, None)),
         config: test_config(),
@@ -2643,7 +2641,7 @@ async fn scout_end_to_end_suppresses_llm_request_and_raw_response_log_bodies() {
 
     let report = crate::subagent_v1::scope_scout_turn(run_scout(ScoutSpawn {
         objective: ObjectiveV1::new("read and summarize".to_string()).unwrap(),
-        sources: ConfinedSources::Files(vec![notes.to_string_lossy().into_owned()]),
+        sources: vec![notes.to_string_lossy().into_owned()],
         budget: SCOUT_BUDGET,
         grant: Arc::new(ParentTurnGrant::mint(&parent, None, None)),
         config: test_config(),
@@ -2738,67 +2736,102 @@ async fn scout_end_to_end_suppresses_llm_request_and_raw_response_log_bodies() {
 }
 
 #[tokio::test]
-async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
+async fn archive_times_uses_the_real_registry_and_parent_turn_without_a_child() {
     use reiclaw_api::delegation_request::{
         DELEGATION_ORIGIN_CONTEXT, DelegationOrigin, DelegationOriginScope,
     };
     use reiclaw_infra::session_sqlite::SqliteSessionBackend;
     use reiclaw_memory::NoneMemory;
-    let fixture = Fixture::with_profile(parent_profile(&["episode_read"]));
-    let approval = ApprovalManager::from_risk_profile(&parent_profile(&["episode_read"]));
-    let store = Arc::new(NoneMemory::new("none"));
-    let _db = SqliteSessionBackend::new(&fixture.workspace).unwrap();
-    let make_scope = |device| {
-        let scope = if device {
-            DelegationOriginScope::SourceOnly
-        } else {
-            DelegationOriginScope::SessionFacts {
-                operator_subject: "a".repeat(64),
-                agent_id: "stable".into(),
-                memory_session_id: None,
-            }
-        };
-        Arc::new(move |_: &str| {
-            Some(DelegationOrigin {
-                session_key: "gw_s1".into(),
-                scope: scope.clone(),
-            })
-        }) as reiclaw_api::delegation_request::DelegationOriginResolver
-    };
-    for (enabled, device, spoof, blocked) in [
-        (true, false, false, false),
-        (false, false, false, false),
-        (true, true, false, false),
-        (true, false, true, false),
-        (true, false, false, true),
+
+    for case in [
+        "enabled",
+        "disabled",
+        "device",
+        "excluded",
+        "spoof",
+        "no manager",
+        "parent prompt",
+        "reader prompt",
+        "no route",
+        "extra field",
+        "revoked",
+        "no auto approval",
     ] {
-        let child = ScriptedProvider::new(vec![
-            response(vec![tool_call("episode_read", json!({}))]),
-            if blocked {
-                final_text(
-                    r#"{"child_event":{"kind":"blocked","source":2,"reason":"missing_evidence"}}"#,
-                )
-            } else {
-                completed("archive checked")
-            },
-        ]);
-        let spawn = fixture.scout(&child).with_recall(enabled);
-        let reader: Arc<dyn Tool> = if spoof {
-            fake("episode_read", Some(ToolOperation::Read)).0
+        let mut profile = parent_profile(&["episode_read"]);
+        if case == "no auto approval" {
+            profile.auto_approve.retain(|name| name != "episode_read");
+        }
+        let fixture = Fixture::with_profile(profile.clone());
+        let mut config = (*test_config()).clone();
+        config.data_dir = fixture.workspace.clone();
+        config.config_path = fixture.workspace.join("config.toml");
+        config.composition = Some(reiclaw_config::composition::Composition::Full);
+        let enabled = case != "disabled";
+        config.agents.get_mut("parent").unwrap().recall = enabled;
+        let store = Arc::new(NoneMemory::new("none"));
+        let _db = SqliteSessionBackend::new(&fixture.workspace).unwrap();
+        let mut tools = crate::tools::all_tools(
+            Arc::new(config.clone()),
+            &fixture.security,
+            &profile,
+            "parent",
+            store.clone(),
+            &Default::default(),
+            &Default::default(),
+            &config.agents,
+            None,
+            &config,
+            None,
+        )
+        .tools;
+        let reader = tools
+            .iter()
+            .find(|tool| tool.name() == "episode_read")
+            .unwrap();
+        assert_eq!(
+            reader.parameters_schema()["properties"]
+                .get("mode")
+                .is_some(),
+            enabled
+        );
+        let reasoning = tools
+            .iter()
+            .find(|tool| tool.name() == ReasoningSubagentTool::NAME)
+            .unwrap();
+        assert!(!reasoning.parameters_schema().to_string().contains("recall"));
+        assert!(!reasoning.description().contains("recall"));
+        let mut args = json!({"mode": "archive_times", "since": "2026-01-01T00:00:00Z"});
+        if case == "extra field" {
+            args["session_id"] = json!("gw_foreign");
+        }
+        assert!(
+            !reader.execute(args.clone()).await.unwrap().success,
+            "outside a turn"
+        );
+        if case == "spoof" {
+            tools.retain(|tool| tool.name() != ReasoningSubagentTool::NAME);
+            tools.push(Box::new(ArcToolRef(
+                fake(ReasoningSubagentTool::NAME, None).0,
+            )));
+        }
+        let excluded = if case == "excluded" {
+            vec![ReasoningSubagentTool::NAME.to_owned()]
         } else {
-            Arc::new(
-                crate::tools::EpisodeReadTool::new(store.clone(), "parent")
-                    .with_session_store(&fixture.workspace),
-            )
+            Vec::new()
         };
-        let tools = parent_registry(reader, spawn);
-        let parent = ScriptedProvider::new(vec![
-            response(vec![tool_call(
-                ReasoningSubagentTool::NAME,
-                json!({"objective":"When was my work archived?","mode":"recall"}),
-            )]),
-            final_text("done"),
-        ]);
+        let mut approval_profile = parent_profile(&["episode_read"]);
+        if case == "parent prompt" {
+            approval_profile
+                .always_ask
+                .push(ReasoningSubagentTool::NAME.to_owned());
+        }
+        if case == "reader prompt" {
+            approval_profile.always_ask.push("episode_read".into());
+        }
+        let approval =
+            ApprovalManager::from_risk_profile(&approval_profile).with_prompt_denial(true);
+        let parent = ScriptedProvider::new(vec![call("episode_read", args), final_text("done")]);
+        let model: Arc<dyn ModelProvider> = parent.clone();
         let mut history = vec![ChatMessage::user("PRIVATE PARENT DIALOGUE")];
         let (events, collector) = turn_events();
         let mut turn = parent_loop(
@@ -2807,7 +2840,8 @@ async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
             &mut history,
             events,
             ParentOptions {
-                approval: Some(&approval),
+                approval: (case != "no manager").then_some(&approval),
+                excluded_tools: &excluded,
                 ..ParentOptions::default()
             },
         );
@@ -2818,61 +2852,63 @@ async fn recall_session_scope_reaches_only_the_real_projected_episode_reader() {
             suppress: true,
             cfg: Default::default(),
         });
+        let checks = AtomicUsize::new(0);
+        let resolver = Arc::new(move |_: &str| {
+            if case == "revoked" && checks.fetch_add(1, Ordering::SeqCst) >= 2 {
+                return None;
+            }
+            Some(DelegationOrigin {
+                session_key: "gw_s1".into(),
+                scope: if case == "device" {
+                    DelegationOriginScope::SourceOnly
+                } else {
+                    DelegationOriginScope::SessionFacts {
+                        operator_subject: "a".repeat(64),
+                        agent_id: "stable".into(),
+                        memory_session_id: None,
+                    }
+                },
+            })
+        });
+        let run = crate::agent::turn::run_tool_call_loop_with_security_and_provider(
+            turn,
+            Some(&fixture.security),
+            (case != "no route").then_some(&model),
+        );
         reiclaw_api::TOOL_LOOP_SESSION_KEY
             .scope(
                 Some("gw_s1".into()),
-                DELEGATION_ORIGIN_CONTEXT.scope(
-                    make_scope(device),
-                    run_tool_call_loop_with_security(turn, Some(&fixture.security)),
-                ),
+                DELEGATION_ORIGIN_CONTEXT.scope(resolver, run),
             )
             .await
             .unwrap();
         let events = collector.await.unwrap();
-        let output = spawn_outputs(&events).next().unwrap();
-        if !enabled || device {
-            assert_eq!(child.calls(), 0, "{output}");
-            assert!(
-                output.contains(if device {
-                    "paired operator"
-                } else {
-                    "not admitted"
-                }),
-                "{output}"
+        assert_eq!(parent.calls(), 2, "{case}");
+        assert!(no_approval_card(&events));
+        assert_eq!(spawn_outputs(&events).count(), 0);
+        let output = events
+            .iter()
+            .find_map(|event| match event {
+                TurnEvent::ToolResult { name, output, .. } if name == "episode_read" => {
+                    Some(output)
+                }
+                _ => None,
+            })
+            .unwrap();
+        if case == "enabled" {
+            assert_eq!(
+                serde_json::from_str::<Value>(output).unwrap(),
+                json!({"dialogue_archived_through": [], "delegated_results_archived_at": []})
             );
-            continue;
-        }
-        let report = report_from_output(output);
-        assert_eq!(report["profile_ref"]["profile_id"], "default-recall-v1");
-        if blocked {
-            assert_summary(
-                &report,
-                "failed",
-                "at admitted source 2: there is insufficient evidence",
-            );
+            let messages = join_messages(&parent.messages_seen()[1]);
+            assert!(messages.contains("dialogue_archived_through"), "{messages}");
         } else {
-            assert_summary(&report, "completed", "archive checked");
+            assert!(
+                output.contains("unavailable") || output.contains("disabled"),
+                "{case}: {output}"
+            );
         }
-        assert_eq!(child.calls(), 2);
-        assert_eq!(report["usage"]["actions"], 3);
-        assert_eq!(parent.calls(), 2);
-        assert_eq!(spawn_outputs(&events).count(), 1);
-        assert!(
-            child
-                .tool_names_seen()
-                .iter()
-                .all(|tools| tools == &["episode_read"])
-        );
-        let messages = join_messages(&child.messages_seen()[1]);
-        assert!(!messages.contains("PRIVATE PARENT DIALOGUE"));
-        assert!(
-            messages.contains(if spoof {
-                "projection is unavailable"
-            } else {
-                "dialogue_archived_through"
-            }),
-            "{messages}"
-        );
+        assert!(!output.contains("PRIVATE"));
     }
 }
 
