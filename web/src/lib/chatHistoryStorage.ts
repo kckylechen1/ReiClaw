@@ -22,35 +22,58 @@ function storageKey(sessionId: string): string {
   return `${PREFIX}${sessionId}`;
 }
 
-export function loadChatHistory(sessionId: string): PersistedChatBubble[] {
+export interface CachedTurn {
+  requestId: string;
+  epoch: string | null;
+  turnId: string | null;
+}
+
+/** Uncommitted text stays hidden until the paired gateway identifies the
+ * same live request. Its tool events are supplied by the scoped replay. */
+export function loadChatHistory(sessionId: string): {
+  messages: PersistedChatBubble[];
+  pending?: CachedTurn & { prompt: PersistedChatBubble };
+} {
   try {
     const raw = localStorage.getItem(storageKey(sessionId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as { messages?: PersistedChatBubble[] };
-    if (!parsed.messages?.length) return [];
-    return parsed.messages;
+    if (!raw) return { messages: [] };
+    const { messages, pending } = JSON.parse(raw) as { messages?: PersistedChatBubble[]; pending?: CachedTurn };
+    if (!Array.isArray(messages)) return { messages: [] };
+    if (!pending) return { messages };
+    const index = messages.findIndex(m => m.id === pending.requestId && m.local && m.role === 'user');
+    const prompt = messages[index];
+    if (!prompt || typeof pending.requestId !== 'string') return { messages: [] };
+    return { messages: messages.slice(0, index), pending: { ...pending, prompt } };
   } catch {
-    return [];
+    return { messages: [] };
   }
 }
 
-export function saveChatHistory(sessionId: string, messages: PersistedChatBubble[]): void {
+export function saveChatHistory(sessionId: string, messages: PersistedChatBubble[], turn?: CachedTurn | null): void {
   try {
-    const slice = messages.slice(-MAX_MESSAGES);
-    localStorage.setItem(storageKey(sessionId), JSON.stringify({ messages: slice }));
+    if (turn === undefined) {
+      const previous = localStorage.getItem(storageKey(sessionId));
+      if (previous && JSON.parse(previous)?.pending) return;
+    }
+    const index = turn ? messages.findIndex(m => m.id === turn.requestId && m.local && m.role === 'user') : -1;
+    // Replay reconstructs the active tail. Keep the prompt even after a long
+    // run would otherwise have pushed it out of the bounded browser mirror.
+    const slice = (index < 0 ? messages : messages.slice(0, index + 1)).slice(-MAX_MESSAGES);
+    localStorage.setItem(storageKey(sessionId), JSON.stringify({ messages: slice, pending: index < 0 ? undefined : turn }));
   } catch {
     // QuotaExceeded or private mode
   }
 }
 
-/** Map server-persisted rows into UI messages (timestamps are synthetic for ordering). */
+/** Preserve recorded times. Only undated or invalid legacy rows need a fallback. */
 export function mapServerMessagesToPersisted(rows: SessionMessageRow[]): PersistedChatBubble[] {
   const base = Date.now() - rows.length * 1000;
   const out: PersistedChatBubble[] = [];
   let idx = 0;
   for (const row of rows) {
     if (row.role === 'system') continue;
-    const ts = new Date(base + idx * 1000).toISOString();
+    const recorded = row.created_at ? Date.parse(row.created_at) : NaN;
+    const ts = new Date(Number.isFinite(recorded) ? recorded : base + idx * 1000).toISOString();
     idx += 1;
     if (row.role === 'user') {
       out.push({

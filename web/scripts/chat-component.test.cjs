@@ -355,6 +355,304 @@ test('phone composer sends a scoped attachment while steering and Stop retains t
   assert.equal(ctx.wire.sent.at(-1).request_id, request);
 }, 'phone'));
 
+async function cacheLivePrompt() {
+  let request;
+  await withAgent(true, async ctx => {
+    await update(() => ctx.wire.receive(ready()));
+    await update(() => ctx.value.sendMessage('Repeat this', ['upload-handle']));
+    request = sentMessages().at(-1).request_id;
+    await update(() => ctx.wire.receive({ type: 'turn_ack', status: 'accepted', request_id: request, turn_id: turnId }));
+    await update(() => ctx.wire.receive(event(request, 1, { type: 'approval_request',
+      tool: 'file_read', request_id: 'consent', timeout_secs: 60 })));
+  });
+  return request;
+}
+
+async function reloadWithHistory(messages, late, run) {
+  const fetch = globalThis.fetch;
+  let complete;
+  const response = new Promise(resolve => {
+    complete = () => resolve(new Response(JSON.stringify({ session_persistence: true, messages })));
+  });
+  if (!late) complete();
+  globalThis.fetch = (raw, options) => new URL(raw, window.location.origin).pathname.endsWith('/messages')
+    ? response : fetch(raw, options);
+  try {
+    await withAgent(true, ctx => run(ctx, complete), false, true);
+  } finally {
+    globalThis.fetch = fetch;
+  }
+}
+
+for (const late of [false, true]) {
+  test(`refresh keeps the pending prompt once when HTTP history arrives ${late ? 'last' : 'first'}`, async () => {
+    const request = await cacheLivePrompt();
+    await reloadWithHistory([], late, async (ctx, complete) => {
+      assert.equal(ctx.value.messages.length, 0, 'cached prompt waits for its live identity');
+      await update(() => ctx.wire.receive({ ...ready(), request_id: request, turn_id: turnId }));
+      if (late) await update(complete);
+      assert.deepEqual(ctx.value.messages.map(m => m.content), ['Repeat this']);
+      assert.equal(ctx.value.messages[0].hasAttachments, true);
+      assert.equal(ctx.wire.sent.filter(frame => frame.op === 'resume').length, 1);
+      await update(() => ctx.wire.receive(event(request, 1, { type: 'done', full_response: 'Done.' })));
+      await update(() => ctx.wire.receive(event(request, 2, { type: 'turn_terminal', outcome: 'done' })));
+      assert.deepEqual(ctx.value.messages.map(m => m.content), ['Repeat this', 'Done.']);
+      assert.deepEqual(sentMessages(), []);
+    });
+  });
+
+  test(`a request spanning the history snapshot preserves earlier identical prompts with HTTP ${late ? 'last' : 'first'}`, async () => {
+    const request = await cacheLivePrompt();
+    await reloadWithHistory([
+      { role: 'system', content: 'hidden' },
+      { role: 'user', content: 'Repeat this', created_at: '2026-12-13T03:00:00Z' },
+      { role: 'assistant', content: 'Earlier answer' },
+      // The HTTP read finished after commit. The open socket will replay this turn.
+      { role: 'user', content: 'Repeat this', has_attachments: true },
+      { role: 'assistant', content: 'New answer' },
+    ], late, async (ctx, complete) => {
+      await update(() => ctx.wire.receive({ type: 'session_start', message_count: 3,
+        session_id: localStorage.getItem('reiclaw_session_id.test-agent') }));
+      await update(() => ctx.wire.receive({ ...ready(), request_id: request, turn_id: turnId }));
+      if (late) await update(complete);
+      await update(() => ctx.wire.receive(event(request, 1, { type: 'done', full_response: 'New answer' })));
+      await update(() => ctx.wire.receive(event(request, 2, { type: 'turn_terminal', outcome: 'done' })));
+      assert.deepEqual(ctx.value.messages.map(m => m.content), ['Repeat this', 'Earlier answer', 'Repeat this', 'New answer']);
+      assert.equal(ctx.value.messages[0].timestamp.toISOString(), '2026-12-13T03:00:00.000Z');
+      assert.equal(ctx.value.messages[2].id, request);
+      assert.deepEqual(sentMessages(), []);
+    });
+  });
+}
+
+test('local /help during negotiation survives alongside the confirmed prompt', async () => {
+  const request = await cacheLivePrompt();
+  await withAgent(true, async ctx => {
+    await typeChat(ctx, '/help');
+    await update(() => ctx.container.querySelector('button[aria-label="Send"]').click());
+    const help = ctx.value.messages.at(-1);
+    assert.ok(help?.ephemeral);
+    await update(() => ctx.wire.receive({ ...ready(), request_id: request, turn_id: turnId }));
+    assert.deepEqual(ctx.value.messages.map(m => m.content), ['Repeat this', help.content]);
+    assert.deepEqual(persistedMessages().map(m => m.content), ['Repeat this']);
+    assert.deepEqual(sentMessages(), []);
+  }, 'phone', true);
+});
+
+test('without server persistence a matching terminal confirms the prompt but never reopens consent', async () => {
+  const request = await cacheLivePrompt();
+  await withAgent(true, async ctx => {
+    await update(() => ctx.wire.receive(ready()));
+    const replay = { type: 'turn_replay', epoch: 'epoch-1', request_id: request, turn_id: turnId,
+      terminal: true, events: [event(request, 1, { type: 'approval_request', request_id: 'expired', tool: 'file_read' })] };
+    await update(() => ctx.wire.receive({ ...replay, turn_id: otherTurnId }));
+    assert.deepEqual(ctx.value.messages, []);
+    await update(() => ctx.wire.receive(replay));
+    await update(() => ctx.wire.receive(replay));
+    assert.deepEqual(ctx.value.messages.map(m => m.content), ['Repeat this']);
+    assert.equal(ctx.value.messages[0].hasAttachments, true);
+    assert.equal(ctx.value.pendingApproval, null);
+    assert.equal(ctx.value.typing, false);
+    assert.deepEqual(persistedMessages().map(m => m.content), ['Repeat this']);
+    assert.deepEqual(sentMessages(), []);
+  }, false, true);
+});
+
+for (const via of ['turn_replay', 'turn_event', 'reconnect', 'restart', 'unknown', 'another turn', 'clear', 'new request']) {
+  test(`a commit racing an idle turn_ready refreshes only its own untouched history after ${via}`, async () => {
+    const request = await cacheLivePrompt();
+    let reads = 0;
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (raw, options) => {
+      if (!new URL(raw, window.location.origin).pathname.endsWith('/messages')) return fetch(raw, options);
+      return new Response(JSON.stringify({ session_persistence: true, messages: ++reads === 1 ? [] : [
+        { role: 'user', content: 'Committed caption' }, { role: 'assistant', content: 'Result' },
+      ] }));
+    };
+    try {
+      await withAgent(true, async ctx => {
+        await update(() => ctx.wire.receive(ready()));
+        assert.equal(ctx.wire.sent.filter(m => m.op === 'resume' && m.request_id === request).length, 1);
+        assert.deepEqual(ctx.value.messages, []);
+        const terminal = { type: 'turn_replay', epoch: 'epoch-1', request_id: request, turn_id: turnId, terminal: true };
+        await update(() => ctx.wire.receive({ ...terminal, turn_id: otherTurnId }));
+        await update(() => ctx.wire.receive({ ...terminal, epoch: 'epoch-2' }));
+        await update(() => ctx.wire.receive({ ...terminal, terminal: false }));
+        assert.equal(reads, 1);
+        assert.equal(ctx.value.typing, false);
+        let wire = ctx.wire;
+        if (['reconnect', 'restart', 'unknown', 'another turn'].includes(via)) {
+          if (via === 'unknown') await update(() => wire.receive({
+            type: 'turn_ack', status: 'unknown', epoch: 'epoch-1', request_id: request,
+          }));
+          await update(() => wire.close(1006));
+          await update(() => tick(1000));
+          wire = sockets.at(-1);
+          await update(() => wire.open());
+          const negotiation = via === 'another turn'
+            ? { ...ready(), request_id: 'another-request', turn_id: otherTurnId }
+            : ready(via === 'restart' ? 'epoch-2' : 'epoch-1');
+          await update(() => wire.receive(negotiation));
+          const resumes = wire.sent.filter(m => m.op === 'resume');
+          assert.deepEqual(resumes.map(m => [m.epoch, m.request_id, m.after_seq]),
+            via === 'reconnect' ? [['epoch-1', request, 0]] : []);
+          assert.equal(ctx.value.typing, false);
+          assert.deepEqual(ctx.value.messages, []);
+        }
+        if (via === 'clear') await update(() => ctx.value.clearAllMessages());
+        if (via === 'new request') await update(() => ctx.value.sendMessage('Next turn'));
+        await update(() => wire.receive({ ...terminal, type: via === 'turn_event' ? via : 'turn_replay' }));
+        await update(() => wire.receive(terminal));
+        const untouched = via.startsWith('turn_') || via === 'reconnect';
+        assert.equal(reads, untouched ? 2 : 1);
+        assert.deepEqual(ctx.value.messages.map(m => m.content), untouched
+          ? ['Committed caption', 'Result'] : via === 'new request' ? ['Next turn'] : []);
+        assert.equal(sentMessages().length, via === 'new request' ? 1 : 0);
+        assert.ok(!sockets.some(s => s.sent.some(m => m.type === 'approval_response')));
+      }, false, true);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+}
+
+test('a second refresh can still verify the hidden question until the receipt arrives', async () => {
+  const request = await cacheLivePrompt();
+  const terminal = { type: 'turn_replay', epoch: 'epoch-1', request_id: request, turn_id: turnId, terminal: true };
+  for (const confirmed of [false, true]) {
+    await withAgent(true, async ctx => {
+      await update(() => ctx.wire.receive(ready()));
+      assert.deepEqual(ctx.wire.sent.filter(m => m.op === 'resume').map(m => m.request_id), [request]);
+      assert.deepEqual(ctx.value.messages, []);
+      if (confirmed) {
+        await update(() => ctx.wire.receive(terminal));
+        assert.deepEqual(ctx.value.messages.map(m => m.content), ['Repeat this']);
+      }
+      assert.deepEqual(sentMessages(), []);
+      assert.equal(ctx.value.pendingApproval, null);
+      assert.ok(!ctx.wire.sent.some(m => m.type === 'approval_response'));
+    }, false, true);
+  }
+});
+
+for (const history of ['disabled', 'failed', 'delayed', 'first read pending']) {
+  test(`a confirmed idle receipt survives a refresh with history ${history}`, async () => {
+    const request = await cacheLivePrompt();
+    const terminal = { type: 'turn_replay', epoch: 'epoch-1', request_id: request, turn_id: turnId, terminal: true };
+    const fetch = globalThis.fetch;
+    let reads = 0;
+    let finish;
+    const delayed = new Promise(resolve => { finish = resolve; });
+    const response = messages => new Response(JSON.stringify({ session_persistence: history !== 'disabled', messages }));
+    globalThis.fetch = async (raw, options) => {
+      if (!new URL(raw, window.location.origin).pathname.endsWith('/messages')) return fetch(raw, options);
+      if (++reads === 1) return history === 'first read pending' ? delayed : response([]);
+      if (reads === 2) {
+        if (history === 'delayed') return delayed;
+        throw new Error('History unavailable');
+      }
+      return response(reads === 3 ? [] : [{ role: 'user', content: 'Repeat this' }, { role: 'assistant', content: 'Result' }]);
+    };
+    try {
+      const local = history === 'disabled';
+      for (const reload of [false, true]) {
+        await withAgent(true, async ctx => {
+          await update(() => ctx.wire.receive(ready()));
+          assert.deepEqual(ctx.wire.sent.filter(m => m.op === 'resume').map(m => m.request_id), local && reload ? [] : [request]);
+          if (!local || !reload) await update(() => ctx.wire.receive(terminal));
+          if (local) assert.equal(reads, reload ? 2 : 1);
+          assert.deepEqual(ctx.value.messages.map(m => m.content), local ? ['Repeat this'] : reload ? ['Repeat this', 'Result'] : []);
+          assert.deepEqual(persistedMessages().map(m => m.content), !local && reload ? ['Repeat this', 'Result'] : ['Repeat this']);
+          assert.deepEqual(sentMessages(), []);
+          assert.equal(ctx.value.pendingApproval, null);
+          assert.ok(!ctx.wire.sent.some(m => m.type === 'approval_response'));
+        }, false, true);
+        if (!reload) await update(() => finish(response([])));
+      }
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+}
+
+test('the receipt read cannot share a stale pending history request or be overwritten by it', async () => {
+  const request = await cacheLivePrompt();
+  const fetch = globalThis.fetch;
+  let finish, reads = 0;
+  const stale = new Promise(resolve => { finish = resolve; });
+  const response = messages => new Response(JSON.stringify({ session_persistence: true, messages }));
+  globalThis.fetch = (raw, options) => {
+    if (!new URL(raw, window.location.origin).pathname.endsWith('/messages')) return fetch(raw, options);
+    return ++reads === 1 ? stale : Promise.resolve(response([{ role: 'user', content: 'Repeat this' }, { role: 'assistant', content: 'Done' }]));
+  };
+  try {
+    await withAgent(true, async ctx => {
+      await update(() => ctx.wire.receive(ready()));
+      await update(() => ctx.wire.receive({ type: 'turn_replay', epoch: 'epoch-1', request_id: request, turn_id: turnId, terminal: true }));
+      await update(() => finish(response([])));
+      assert.equal(reads, 2);
+      assert.deepEqual(ctx.value.messages.map(m => m.content), ['Repeat this', 'Done']);
+      assert.deepEqual(persistedMessages().map(m => m.content), ['Repeat this', 'Done']);
+      assert.deepEqual(sentMessages(), []);
+      assert.ok(!ctx.wire.sent.some(m => m.type === 'approval_response'));
+    }, false, true);
+  } finally {
+    globalThis.fetch = fetch;
+  }
+});
+
+for (const sameEpoch of [true, false]) {
+  test(`an admission with no ack yet is bound to its ${sameEpoch ? 'own' : 'old'} negotiated epoch`, async () => {
+    let request;
+    await withAgent(true, async ctx => {
+      await update(() => ctx.value.sendMessage('Sent before negotiation'));
+      assert.deepEqual(sentMessages(), []);
+      await update(() => ctx.wire.receive(ready()));
+      request = sentMessages().at(-1).request_id;
+    });
+    await withAgent(true, async ctx => {
+      await update(() => ctx.wire.receive({ ...ready(sameEpoch ? 'epoch-1' : 'epoch-2'), request_id: request, turn_id: turnId }));
+      assert.deepEqual(ctx.value.messages.map(m => m.content), sameEpoch ? ['Sent before negotiation'] : []);
+      assert.deepEqual(sentMessages(), []);
+    }, false, true);
+  });
+}
+
+for (const action of ['delete', 'clear']) {
+  test(`a late HTTP history cannot undo ${action} after a confirmed replay`, async () => {
+    const request = await cacheLivePrompt();
+    await reloadWithHistory([{ role: 'user', content: 'Old row' }], true, async (ctx, complete) => {
+      await update(() => ctx.wire.receive({ type: 'session_start', message_count: 1,
+        session_id: localStorage.getItem('reiclaw_session_id.test-agent') }));
+      await update(() => ctx.wire.receive({ ...ready(), request_id: request, turn_id: turnId }));
+      assert.equal(ctx.value.messages.at(-1).id, request);
+      await update(() => action === 'delete' ? ctx.value.deleteMessage(request) : ctx.value.clearAllMessages());
+      await update(complete);
+      assert.deepEqual(ctx.value.messages, []);
+      assert.deepEqual(persistedMessages(), []);
+      assert.deepEqual(sentMessages(), []);
+    });
+  });
+}
+
+for (const mismatch of ['turn', 'epoch', 'request', 'clear', 'settled']) {
+  test(`refresh discards an unconfirmed prompt after ${mismatch}`, async () => {
+    const request = await cacheLivePrompt();
+    await withAgent(true, async ctx => {
+      assert.equal(ctx.value.messages.length, 0);
+      if (mismatch === 'clear') await update(() => ctx.value.clearAllMessages());
+      const binding = mismatch === 'settled' ? ready() : {
+        ...ready(mismatch === 'epoch' ? 'epoch-2' : 'epoch-1'),
+        request_id: mismatch === 'request' ? 'a1111111-1111-4111-8111-111111111111' : request,
+        turn_id: mismatch === 'turn' ? otherTurnId : turnId,
+      };
+      await update(() => ctx.wire.receive(binding));
+      assert.deepEqual(ctx.value.messages, []);
+      assert.deepEqual(sentMessages(), []);
+    }, false, true);
+  });
+}
+
 test('a fresh page resumes the approval turn without resending the instruction', async () => withAgent(true, async ctx => {
   const request = 'a1111111-1111-4111-8111-111111111111';
   await update(() => ctx.wire.receive({ type: 'approval_request', request_id: 'once', tool: 'tachi_start',
