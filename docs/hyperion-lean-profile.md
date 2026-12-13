@@ -1,9 +1,8 @@
 # Hyperion lean coding profile
 
-A Pi-class token diet for the Hyperion **coding** agent. It is not the
-unattended trading profile in `docs/hyperion-trading-profile.md`: that
-profile has no `shell` / `file_write`. This one keeps a small coding
-core and names the hapi read facades the agent is allowed to call.
+This profile keeps a small set of coding tools for the Hyperion agent.
+For supervised market reads without shell or file writes, see the
+[Hyperion copilot read profile](./hyperion-trading-profile.md).
 
 No new config schema. Every knob below already exists.
 
@@ -36,9 +35,7 @@ The example names:
 - `tool_search`
 
 Do not relist withdrawn `hapi_save` / `hapi_search` as independent tools.
-`portfolio_*` write facades stay on `hyperion_trading` unless an operator
-explicitly adds them here. A server-side read-only hapi-edge profile
-remains the first line of defence for trading writes.
+Keep trading writes out of both this example and `hyperion_trading`.
 
 `mcp_discovered_tool_policy = "auto_admit"` restores the old `__` bypass
 (whatever the server offers next). Do not set it on this profile.

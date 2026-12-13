@@ -350,19 +350,18 @@ async fn assemble_turn(req: TurnRequest<'_>) -> (ScopedAssembled, WireBudget) {
     .expect("parameter schemas must serialize");
     let parameters_tokens = estimate_tokens(&params_json);
 
-    let parsed: Vec<Value> = serde_json::from_str(&tools_json).unwrap_or_default();
+    let parsed = serde_json::from_str::<Option<Vec<Value>>>(&tools_json)
+        .expect("Responses tools must serialize as an array or null")
+        .unwrap_or_default();
     let mut rows: Vec<ToolWireRow> = parsed
         .iter()
         .map(|item| {
             let name = item
-                .pointer("/function/name")
+                .get("name")
                 .and_then(Value::as_str)
-                .unwrap_or("?")
-                .to_string();
-            let parameters = item
-                .pointer("/function/parameters")
-                .cloned()
-                .unwrap_or(Value::Null);
+                .expect("Responses tool name")
+                .to_owned();
+            let parameters = item.get("parameters").expect("Responses tool parameters");
             ToolWireRow {
                 name,
                 parameters_tokens: estimate_tokens(&parameters.to_string()),
@@ -594,6 +593,104 @@ async fn lean_compact_skills_omit_skill_bodies() {
         !budget.system_prompt.contains(SKILL_BODY_PHRASE),
         "compact mode must not inline SKILL.md body"
     );
+}
+
+#[tokio::test]
+async fn hyperion_trading_profile_limits_eager_and_deferred_tools() {
+    use crate::approval::ApprovalManager;
+    use reiclaw_config::autonomy::McpDiscoveredToolPolicy;
+
+    let server = mock_mcp_http_server(&[
+        ("hapi_risk", "Risk reads"),
+        ("hapi_market", "Market reads"),
+        ("hapi_scanner", "Peer reads"),
+        ("hapi_memory", "Trading records"),
+        ("intent_confirm", "Owner action"),
+        ("future_tool", "New server tool"),
+    ])
+    .await;
+    let reads = [
+        "hapi-edge__hapi_market",
+        "hapi-edge__hapi_risk",
+        "hapi-edge__hapi_scanner",
+    ];
+    let excluded = [
+        "hapi-edge__hapi_memory",
+        "hapi-edge__intent_confirm",
+        "hapi-edge__future_tool",
+    ];
+    let tmp = TempDir::new().unwrap();
+    let mut config = parse_fragment(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/hyperion-trading-profile.toml"
+    )));
+    config.mcp.enabled = true;
+    point_hapi_edge_at(&mut config, server.uri());
+    config.agents.get_mut("hyperion").unwrap().risk_profile = "hyperion_trading".into();
+    pin_install(&mut config, &tmp);
+    let workspace = tmp.path().join("workspace");
+    seed_personality(&workspace, false);
+
+    let profile = config.risk_profile_for_agent("hyperion").unwrap();
+    assert_eq!(
+        profile.mcp_discovered_tool_policy,
+        McpDiscoveredToolPolicy::ExplicitOnly
+    );
+    let mut allowed = profile.allowed_tools.clone().unwrap();
+    allowed.sort();
+    assert_eq!(allowed, [reads.as_slice(), &["tool_search"]].concat());
+    assert!(profile.auto_approve.is_empty());
+    let approval = ApprovalManager::for_non_interactive(profile);
+    for tool in reads
+        .into_iter()
+        .chain(["shell", "file_write", "file_edit"])
+    {
+        assert!(approval.needs_approval(tool), "{tool} requires a decision");
+    }
+
+    for deferred in [false, true] {
+        config.mcp.deferred_loading = deferred;
+        let (assembled, budget) = assemble_turn(TurnRequest {
+            config: &config,
+            agent_alias: "hyperion",
+            skills: &[],
+            connect_mcp: true,
+            inject_memory: false,
+            workspace: &workspace,
+        })
+        .await;
+        let mut names: Vec<_> = budget.rows.iter().map(|row| row.name.as_str()).collect();
+        names.sort_unstable();
+        if !deferred {
+            assert_eq!(names, reads);
+            continue;
+        }
+        assert_eq!(names, ["tool_search"]);
+        let prompt = assembled.combined_mcp_prompt_section();
+        let search = assembled
+            .registry
+            .iter()
+            .find(|t| t.name() == "tool_search")
+            .unwrap();
+        let all = [reads, excluded].concat();
+        search
+            .execute(serde_json::json!({"query": format!("select:{}", all.join(","))}))
+            .await
+            .unwrap();
+        let activated = assembled.activated_handle.as_ref().unwrap().lock().unwrap();
+        for name in all {
+            assert_eq!(
+                prompt.contains(name),
+                reads.contains(&name),
+                "prompt for {name}"
+            );
+            assert_eq!(
+                activated.is_activated(name),
+                reads.contains(&name),
+                "activation for {name}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
