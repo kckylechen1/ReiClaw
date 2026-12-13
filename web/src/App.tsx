@@ -12,7 +12,7 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import { loadLocale, saveLocale } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
 import { DraftContext, useDraftStore } from "./hooks/useDraft";
-import { basePath } from "./lib/basePath";
+import { basePath, standaloneClient } from "./lib/basePath";
 import { ConfigDraftProvider } from "./lib/draftStore";
 import { setLocale, t, type Locale } from "./lib/i18n";
 import { Router } from "./router/router";
@@ -136,7 +136,8 @@ function PairingDialog({
   const [loading, setLoading] = useState(false);
   // Browser requests cannot read or mint owner pairing codes. The operator
   // obtains one on the gateway host and enters it in the existing form.
-  const gatewayPort = window.location.port;
+  // The private HTTPS listener and the host-local gateway need not share a port.
+  const gatewayPort = standaloneClient ? "" : window.location.port;
   const cliRecoveryCommand = `rei gateway get-paircode --new${gatewayPort ? ` --port ${gatewayPort}` : ""}`;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -229,7 +230,7 @@ function PairingDialog({
 }
 
 function AppContent() {
-  const { isAuthenticated, requiresPairing, loading, pair, logout } = useAuth();
+  const { isAuthenticated, requiresPairing, loading, connectionError, pair, logout } = useAuth();
   const [locale, setLocaleState] = useState(loadLocale());
   const draftStore = useDraftStore();
   setLocale(locale as Locale);
@@ -264,6 +265,18 @@ function AppContent() {
             Connecting...
           </p>
         </div>
+      </div>
+    );
+  }
+
+  if (connectionError) {
+    return (
+      <div className="min-h-dvh grid place-content-center gap-4 p-6 text-center">
+        <h1 className="text-xl font-semibold">ReiClaw</h1>
+        <p role="alert">{connectionError}</p>
+        <button className="btn-electric py-3" onClick={() => window.location.reload()}>
+          Try again
+        </button>
       </div>
     );
   }

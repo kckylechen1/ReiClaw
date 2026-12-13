@@ -14,6 +14,7 @@ import {
   isAuthenticated as checkAuth,
 } from '../lib/auth';
 import { pair as apiPair, getPublicHealth } from '../lib/api';
+import { standaloneClient } from '../lib/basePath';
 
 // ---------------------------------------------------------------------------
 // Context shape
@@ -28,6 +29,8 @@ export interface AuthState {
   requiresPairing: boolean;
   /** True while the initial auth check is in progress. */
   loading: boolean;
+  /** A separate client must verify pairing is enabled before using its token. */
+  connectionError: string | null;
   /** Pair with the agent using a pairing code. Stores the token on success. */
   pair: (code: string) => Promise<void>;
   /** Clear the stored token and sign out. */
@@ -48,22 +51,32 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [token, setTokenState] = useState<string | null>(readToken);
   const [authenticated, setAuthenticated] = useState<boolean>(checkAuth);
   const [requiresPairing, setRequiresPairing] = useState<boolean>(true);
-  const [loading, setLoading] = useState<boolean>(!checkAuth());
+  const [loading, setLoading] = useState<boolean>(standaloneClient || !checkAuth());
+  const [connectionError, setConnectionError] = useState<string | null>(null);
 
   // On mount: check if server requires pairing at all
   useEffect(() => {
-    if (checkAuth()) return; // already have a token, no need to check
+    if (!standaloneClient && checkAuth()) return;
+    if (standaloneClient && window.location.protocol !== 'https:') {
+      setConnectionError('Open the private HTTPS address to connect to ReiClaw.');
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     getPublicHealth()
       .then((health) => {
         if (cancelled) return;
-        if (!health.require_pairing) {
+        if (standaloneClient && health.require_pairing !== true) {
+          setConnectionError('Enable pairing on the gateway before connecting this device.');
+        } else if (health.require_pairing === false) {
           setRequiresPairing(false);
           setAuthenticated(true);
         }
       })
       .catch(() => {
-        // health endpoint unreachable — fall back to showing pairing dialog
+        if (!cancelled && standaloneClient) {
+          setConnectionError('Cannot reach the gateway. Check your private connection.');
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -104,6 +117,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     isAuthenticated: authenticated,
     requiresPairing,
     loading,
+    connectionError,
     pair,
     logout,
   };

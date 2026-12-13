@@ -18,3 +18,6 @@ export const basePath: string = isTauri()
 
 /** Full origin for API requests. Empty when served by the gateway (same-origin). */
 export const apiOrigin: string = isTauri() ? tauriGatewayUrl() : '';
+
+/** Separately hosted, same-origin client. Admin routes never cross its proxy. */
+export const standaloneClient = import.meta.env?.MODE === 'client';

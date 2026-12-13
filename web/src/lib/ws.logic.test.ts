@@ -53,6 +53,10 @@ s2.onMessage = () => {
   // no-op: the assertions below inspect the transport's outbound frames.
 };
 s2.connect();
+assert.deepEqual(protocolOffers[protocolOffers.length - 1], ['reiclaw.v1', 'bearer.synthetic-owner']);
+const pairedUrl = new URL(urls[urls.length - 1]!);
+assert.equal(pairedUrl.searchParams.has('token'), false);
+assert.ok(!pairedUrl.href.includes('synthetic-owner'));
 const wire = socket!;
 assert.equal(wire.readyState, 0);
 // The socket becoming OPEN triggers negotiation before anything else.

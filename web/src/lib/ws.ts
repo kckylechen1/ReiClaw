@@ -106,7 +106,8 @@ export class WebSocketClient {
     this.turnControlRequired ||= Boolean(token);
     const sessionId = getOrCreateSessionId(this.agentAlias);
     const params = new URLSearchParams();
-    if (token) params.set('token', token);
+    // The gateway accepts the bearer subprotocol. Keep credentials out of
+    // request URLs, including reconnects through a private reverse proxy.
     params.set('session_id', sessionId);
     params.set('agent', this.agentAlias);
     params.set('surface', 'web');
