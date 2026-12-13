@@ -419,13 +419,23 @@ fn hyperion_binding_changed(
         return false;
     };
     let projection = |cfg: &reiclaw_config::schema::Config| {
+        // Only the explicitly selected wake bridge can receive these alerts.
+        // Chat session selectors do not participate in control socket auth.
+        let job = cfg.cron.get(&wake.job_id);
+        let destination = job
+            .and_then(|job| job.delivery.as_ref())
+            .filter(|delivery| delivery.mode == reiclaw_runtime::cron::hyperion::delivery::SOURCE)
+            .and_then(|delivery| delivery.channel.as_ref())
+            .and_then(|channel| cfg.gateway.bridges.get(channel))
+            .map(|bridge| (bridge.token_hash.to_ascii_lowercase(), bridge.scoped()));
         let owners: std::collections::BTreeMap<_, _> = cfg
             .agents
             .iter()
             .filter(|(_, a)| a.cron_jobs.contains(&wake.job_id))
             .collect();
         serde_json::to_value((
-            cfg.cron.get(&wake.job_id),
+            job,
+            destination,
             owners,
             &cfg.cards,
             &cfg.risk_profiles,
@@ -2624,12 +2634,26 @@ mod tests {
         operator.insert("authorization", "Bearer operator-fixture".parse().unwrap());
         let guard = Arc::clone(&state.config_write_lock).lock_owned().await;
         let mut working = state.config.read().clone();
+        working.cron.entry("fixture".into()).or_default().delivery =
+            Some(reiclaw_config::schema::DeliveryConfigDecl {
+                mode: "hyperion_wake".into(),
+                channel: Some("target".into()),
+                to: Some("owner".into()),
+                ..Default::default()
+            });
+        working
+            .gateway
+            .bridges
+            .entry("target".into())
+            .or_default()
+            .token_hash = PairingGuard::token_hash("target-fixture");
         working.gateway.hyperion_wake = Some(HyperionWakeConfig {
             hmac_secret: "test-wake-only".into(),
             job_id: "fixture".into(),
             mcp_server: "ledger".into(),
             initial_cursor: String::new(),
         });
+        working.mark_dirty("cron");
         working.mark_dirty("gateway");
         assert_eq!(
             persist_and_swap(&state, working.clone(), &guard, Some((peer, &paired)))
@@ -2656,7 +2680,11 @@ mod tests {
         assert_eq!(body, serde_json::json!({"path":path, "populated":true}));
         let original = state.config.read().clone();
         let before = std::fs::read(&original.config_path).unwrap();
-        for i in 0..6 {
+        // Use a second fixture client for the bridge cases so the final
+        // scheduler check exercises authorization before the per-IP limit.
+        let bridge_peer: SocketAddr = "127.0.0.2:12345".parse().unwrap();
+        for i in 0..9 {
+            let peer = if i >= 6 { bridge_peer } else { peer };
             let mut proposed = original.clone();
             match i {
                 0 => proposed.gateway.hyperion_wake = None,
@@ -2676,7 +2704,20 @@ mod tests {
                     .or_default()
                     .cron_jobs
                     .push("fixture".into()),
-                _ => proposed.scheduler.enabled = !original.scheduler.enabled,
+                5 => proposed.scheduler.enabled = !original.scheduler.enabled,
+                6 => {
+                    proposed
+                        .gateway
+                        .bridges
+                        .get_mut("target")
+                        .unwrap()
+                        .token_hash = PairingGuard::token_hash("rotated")
+                }
+                7 => {
+                    proposed.gateway.bridges.get_mut("target").unwrap().device =
+                        Some(Default::default())
+                }
+                _ => proposed.gateway.bridges.clear(),
             }
             let response =
                 persist_and_swap(&state, proposed.clone(), &guard, Some((peer, &paired)))
@@ -2691,6 +2732,19 @@ mod tests {
         }
         let mut unrelated = original.clone();
         unrelated.gateway.port = 42123;
+        unrelated
+            .gateway
+            .bridges
+            .entry("other".into())
+            .or_default()
+            .token_hash = PairingGuard::token_hash("other-fixture");
+        unrelated
+            .gateway
+            .bridges
+            .get_mut("target")
+            .unwrap()
+            .sessions
+            .push("main".into());
         assert!(!hyperion_binding_changed(&original, &unrelated));
         drop(guard);
         let result = crate::api::handle_api_cron_settings_patch(

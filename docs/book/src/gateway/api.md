@@ -985,7 +985,8 @@ Its MCP bundles must grant just that server. The job and profile must both
 list `<server>__hapi_risk`. The only optional tools in either list are
 `<server>__hapi_market`, `<server>__hapi_scanner` and `tool_search`.
 Require Hyperion to enforce its read-only action policy. Configure the job
-with `uses_memory = false`, `session_target = "isolated"` and no delivery.
+with `uses_memory = false` and `session_target = "isolated"`. Delivery is off
+by default. The ordinary `announce` mode is invalid for a wake job.
 A job model overrides the provider model. The selected model must be nonempty.
 If `always_ask` covers the risk tool or `*`, unattended reads are disabled.
 When the scheduler exhausts the hourly action budget for wake turns, further
@@ -1018,6 +1019,42 @@ advances it together with the run receipt before invoking the agent.
 interrupted invocation may remain `unknown` even if the model never started.
 The scheduler never repeats that invocation automatically. Inspect the
 receipt and Hyperion ledger before acting on an uncertain outcome.
+
+### Optional Hyperion alerts
+
+To send event references, use an existing unscoped channel bridge and
+specify the exact destination on the declarative job. For a job named
+`review`, the following example assumes that the host already has a
+bridge named `alerts` and a recipient named `owner`.
+
+```toml
+[cron.review.delivery]
+mode = "hyperion_wake"
+channel = "alerts"
+to = "owner"
+# thread_id = "risk"
+```
+
+This mode sends a short reference for each eligible Go push. It never
+forwards model output, alert text or account details. It does not deliver
+the job's regular time-based runs. The complete opaque ID is the suffix
+after the first two colons of the receipt's `event_id`. The host supplies
+the class and a digest of the job, agent, destination and ledger binding.
+
+Quiet hours apply unless the Go ledger attests a critical risk alert and
+`gateway.attention.important_sources` contains the exact bridge, recipient,
+`source_kind = "hyperion_wake"` and job ID as `source_id`. Mute, snooze
+and dismissal always apply. A model cannot promote an alert. Claims also
+require the current job, destination, ledger and authenticated bridge.
+
+Cron commits one pending handoff with the checkpoint and run receipt.
+A full outbox delays subsequent reads. The scheduler retries the handoff
+even when the next model turn would be over budget. Recovery uses the
+same outbox event and the original 24-hour deadline. A change of destination
+cancels an outstanding handoff. A paused job cannot send. The Cron delivery
+status `accepted` means the outbox took responsibility. Check the attention
+receipt for the platform acknowledgement. An uncertain send stays pending
+owner reconciliation and is never automatically repeated.
 
 ## Discovering the surface
 

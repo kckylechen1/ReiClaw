@@ -26,6 +26,7 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use reiclaw_infra::bridge_outbox::BridgeOutbox;
+use reiclaw_runtime::cron::hyperion::delivery as wake_delivery;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -97,6 +98,21 @@ pub struct BridgeQuery {
     pub token: Option<String>,
 }
 
+// Keep only the authenticated binding. Never serialize or log its fingerprint.
+struct AuthenticatedBridge {
+    name: String,
+    token_hash: String,
+}
+
+impl AuthenticatedBridge {
+    fn matches_live(&self, config: &reiclaw_config::schema::Config, outbox: &BridgeOutbox) -> bool {
+        outbox.is_for_data_dir(&config.data_dir)
+            && config.gateway.bridges.get(&self.name).is_some_and(|live| {
+                !live.scoped() && live.token_hash.eq_ignore_ascii_case(&self.token_hash)
+            })
+    }
+}
+
 /// GET /ws/bridge — a bridge's control socket.
 pub async fn handle_ws_bridge(
     State(state): State<AppState>,
@@ -111,7 +127,10 @@ pub async fn handle_ws_bridge(
             .gateway
             .bridge_for_token(token)
             .filter(|(_, bridge)| !bridge.scoped())
-            .map(|(name, _)| name.to_string());
+            .map(|(name, binding)| AuthenticatedBridge {
+                name: name.to_owned(),
+                token_hash: binding.token_hash.clone(),
+            });
         (bridge, config.data_dir.clone())
     };
     let Some(bridge) = bridge else {
@@ -135,7 +154,7 @@ pub async fn handle_ws_bridge(
                 ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail)
                     .with_outcome(::reiclaw_log::EventOutcome::Failure)
                     .with_attrs(::serde_json::json!({
-                        "bridge": bridge,
+                        "bridge": bridge.name,
                         "error": format!("{e:#}"),
                     })),
                 "bridge outbox unavailable"
@@ -158,12 +177,13 @@ pub async fn handle_ws_bridge(
 
 async fn run_control_socket(
     socket: WebSocket,
-    bridge: String,
+    auth: AuthenticatedBridge,
     outbox: Arc<BridgeOutbox>,
     sockets: Arc<BridgeSockets>,
     state: AppState,
 ) {
-    let (conn_id, replaced) = match sockets.claim(&bridge, &outbox) {
+    let bridge = auth.name.as_str();
+    let (conn_id, replaced) = match sockets.claim(bridge, &outbox) {
         Ok(claim) => claim,
         Err(error) => {
             ::reiclaw_log::record!(
@@ -187,12 +207,12 @@ async fn run_control_socket(
     let reason = tokio::select! {
         biased;
         () = crate::gateway_shutdown(shutdown) => "gateway shutdown",
-        reason = serve(socket, &bridge, &outbox, &replaced, &state, conn_id, &mut in_flight) => reason,
+        reason = serve(socket, &auth, &outbox, &replaced, &state, conn_id, &mut in_flight) => reason,
     };
     // Always release the connection and mark an unacknowledged attempt unknown,
     // including shutdown while a send is suspended. Never requeue it as accepted.
     if let Err(error) = sockets.release(
-        &bridge,
+        bridge,
         conn_id,
         &outbox,
         in_flight.as_ref().map(|(id, _)| id.as_str()),
@@ -215,13 +235,14 @@ async fn run_control_socket(
 /// Drive one control socket until it closes; returns why it ended.
 async fn serve(
     socket: WebSocket,
-    bridge: &str,
+    auth: &AuthenticatedBridge,
     outbox: &BridgeOutbox,
     replaced: &CancellationToken,
     state: &AppState,
     conn_id: u64,
     in_flight: &mut Option<(String, tokio::time::Instant)>,
 ) -> &'static str {
+    let bridge = auth.name.as_str();
     let (mut sender, mut receiver) = socket.split();
     // Subscribe before the first read so a write that lands between the
     // read and the wait still wakes this socket.
@@ -251,7 +272,7 @@ async fn serve(
             }
         }
         if in_flight.is_none() {
-            match send_pending(&mut sender, bridge, outbox, state, conn_id).await {
+            match send_pending(&mut sender, auth, outbox, state, conn_id).await {
                 Ok(Some(id)) => {
                     *in_flight = Some((id, tokio::time::Instant::now() + RECEIPT_TIMEOUT))
                 }
@@ -295,11 +316,12 @@ type Sender = futures_util::stream::SplitSink<WebSocket, Message>;
 
 async fn send_pending(
     sender: &mut Sender,
-    bridge: &str,
+    auth: &AuthenticatedBridge,
     outbox: &BridgeOutbox,
     state: &AppState,
     conn_id: u64,
 ) -> Result<Option<String>, &'static str> {
+    let bridge = auth.name.as_str();
     outbox
         .purge_expired()
         .map_err(|_| "attention_store_unavailable")?;
@@ -324,7 +346,6 @@ async fn send_pending(
         let full = rows.len() == BATCH;
         for row in rows {
             after_seq = row.seq;
-            let now = jiff::Timestamp::now();
             // Hold the canonical config read lock through the durable claim;
             // a policy update cannot slip between evaluation and reservation.
             let claimed = {
@@ -335,25 +356,30 @@ async fn send_pending(
                     return Err("replaced");
                 }
                 let config = state.config.read();
-                let permitted = crate::attention::permits(
-                    config.gateway.attention.as_ref(),
-                    bridge,
-                    &row.to,
-                    &row.source_kind,
-                    &row.source_id,
-                    now,
-                )
-                .map_err(|_| "attention_invalid_policy")?;
-                permitted
-                    && crate::review_notifications::permits_delivery(&config, outbox, &row)
-                    && crate::delegation_notifications::permits_delivery(&config, outbox, &row)
-                    && crate::reminder_notifications::permits_delivery(&config, outbox, &row)
-                    && crate::reminder_notifications::claim(
-                        &config.data_dir,
-                        outbox,
-                        &row,
-                        reiclaw_api::time::epoch_second(now),
-                    )?
+                // A contended Cron or outbox writer can cross a quiet-hours
+                // boundary. Wake claims call this inside both writers.
+                let admit = || {
+                    let now = jiff::Timestamp::now();
+                    crate::attention::permits(config.gateway.attention.as_ref(), &row, now)
+                        .map(|allowed| allowed.then(|| reiclaw_api::time::epoch_second(now)))
+                };
+                if row.source_kind == wake_delivery::SOURCE {
+                    auth.matches_live(&config, outbox)
+                        && wake_delivery::claim(&config, outbox, &row, admit)
+                            .map_err(|_| "attention_store_unavailable")?
+                } else if let Some(now) = admit().map_err(|_| "attention_invalid_policy")? {
+                    crate::review_notifications::permits_delivery(&config, outbox, &row)
+                        && crate::delegation_notifications::permits_delivery(&config, outbox, &row)
+                        && crate::reminder_notifications::permits_delivery(&config, outbox, &row)
+                        && crate::reminder_notifications::claim(
+                            &config.data_dir,
+                            outbox,
+                            &row,
+                            now,
+                        )?
+                } else {
+                    false
+                }
             };
             if !claimed {
                 continue;
@@ -456,6 +482,33 @@ mod tests {
         state
     }
 
+    #[tokio::test]
+    async fn wake_old_socket_loses_eligibility_on_rotation_scope_or_store_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = bridge_state(&tmp, true);
+        let mut config = state.config.write();
+        let outbox = BridgeOutbox::open(&config.data_dir).unwrap();
+        let socket = AuthenticatedBridge {
+            name: "tg".into(),
+            token_hash: PairingGuard::token_hash(TOKEN),
+        };
+        assert!(socket.matches_live(&config, &outbox));
+        config.gateway.bridges.get_mut("tg").unwrap().token_hash =
+            PairingGuard::token_hash("replacement");
+        assert!(!socket.matches_live(&config, &outbox));
+        let target = config.gateway.bridges.get_mut("tg").unwrap();
+        target.token_hash = socket.token_hash.to_ascii_uppercase();
+        assert!(socket.matches_live(&config, &outbox));
+        config.gateway.bridges.get_mut("tg").unwrap().owner = Some(Default::default());
+        assert!(!socket.matches_live(&config, &outbox));
+        config.gateway.bridges.get_mut("tg").unwrap().owner = None;
+        config.data_dir.push("other");
+        assert!(!socket.matches_live(&config, &outbox));
+        config.data_dir.pop();
+        config.gateway.bridges.remove("tg");
+        assert!(!socket.matches_live(&config, &outbox));
+    }
+
     async fn serve(state: AppState) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -510,10 +563,14 @@ mod tests {
                     ws.on_upgrade(move |socket| async move {
                         let outbox = self::outbox(&state);
                         let (mut sender, _) = socket.split();
-                        let stale = send_pending(&mut sender, "tg", &outbox, &state, old).await;
+                        let auth = AuthenticatedBridge {
+                            name: "tg".into(),
+                            token_hash: PairingGuard::token_hash(TOKEN),
+                        };
+                        let stale = send_pending(&mut sender, &auth, &outbox, &state, old).await;
                         let accepted = outbox.pending("tg", 0, BATCH).unwrap().len();
                         let active =
-                            send_pending(&mut sender, "tg", &outbox, &state, current).await;
+                            send_pending(&mut sender, &auth, &outbox, &state, current).await;
                         tx.send((stale, accepted, active)).await.unwrap();
                     })
                 }
