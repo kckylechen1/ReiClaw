@@ -129,6 +129,28 @@ async function typeChat(ctx, text) {
   return input;
 }
 
+test('a supervised next turn displays every byte and allows a single decision', async () => withAgent(true, async ctx => {
+  const summary = JSON.stringify({
+    request_id: 'review', continue_at_revision: 7,
+    task: 'Please inspect the complete review and include the call sites in your report. Preserve this final sentence.',
+  });
+  const prompt = { type: 'approval_request', request_id: 'once', tool: 'tachi_start',
+    arguments_summary: summary, timeout_secs: 60, one_shot: true };
+  await update(() => ctx.wire.receive(ready()));
+  await update(() => ctx.wire.receive(prompt));
+  const banner = () => ctx.container.querySelector('[aria-labelledby="approval-banner-title"]');
+  assert.equal(banner().querySelector('pre').textContent, summary);
+  assert.equal(banner().querySelectorAll('button').length, 2);
+  const responses = () => ctx.wire.sent.filter(frame => frame.type === 'approval_response');
+  await update(() => ctx.value.respondToApproval('always'));
+  assert.deepEqual(responses(), []);
+  await update(() => banner().querySelectorAll('button')[1].click());
+  assert.deepEqual(responses(), [{ type: 'approval_response', request_id: 'once', decision: 'approve' }]);
+  assert.equal(banner(), null);
+  await update(() => ctx.wire.receive({ ...prompt, request_id: 'ordinary', one_shot: undefined }));
+  assert.equal(banner().querySelectorAll('button').length, 3);
+}, true));
+
 test('idle /btw uses the side-query contract and renders a temporary answer without a main turn', async () => withAgent(true, async ctx => {
   await update(() => ctx.wire.receive(ready()));
   await update(() => ctx.value.sendMessage('/btw summarize the context'));

@@ -1473,6 +1473,7 @@ fn module_source_scans_hold() {
         format!("{manifest_dir}/../reiclaw-api/src/tachi_staff.rs"),
         format!("{manifest_dir}/../reiclaw-tools/src/tachi_staff.rs"),
         format!("{manifest_dir}/../reiclaw-tools/src/tachi_delegation.rs"),
+        format!("{manifest_dir}/../reiclaw-tools/src/tachi_delegation/correction.rs"),
         format!("{manifest_dir}/../reiclaw-tools/src/tachi_admission.rs"),
     ];
     for file in sources {

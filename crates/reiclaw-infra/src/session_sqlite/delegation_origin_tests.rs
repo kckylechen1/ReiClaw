@@ -135,6 +135,105 @@ fn recent_operator_handles_require_live_owner_agent_and_route_even_after_reopen(
 }
 
 #[test]
+fn operator_dispatch_requires_both_live_sessions_and_the_pinned_identity_even_beyond_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteSessionBackend::new(dir.path()).unwrap();
+    for key in ["desktop", "phone"] {
+        seed_session(&store, key, AGENT, "private");
+    }
+    let desktop = origin("desktop");
+    let phone = origin("phone");
+    let first = bind(&store, "first", "original", Some(&desktop));
+    for i in 0..22 {
+        bind(
+            &store,
+            &format!("other-{i}"),
+            &format!("dispatch-{i}"),
+            Some(&desktop),
+        );
+    }
+    assert!(
+        store
+            .recent_operator_delegations(AGENT, &phone, ROUTE)
+            .unwrap()
+            .iter()
+            .all(|claim| claim.request_id != "first")
+    );
+    let lookup = |current: &DelegationOrigin, route: &str| {
+        store
+            .operator_dispatch(AGENT, current, route, "first")
+            .unwrap()
+    };
+    assert_eq!(lookup(&phone, ROUTE), Some(first));
+    assert!(lookup(&phone, "new-route").is_none());
+    for change in ["operator", "agent", "memory", "device"] {
+        let mut other = phone.clone();
+        if let DelegationOriginScope::SessionFacts {
+            operator_subject,
+            agent_id,
+            memory_session_id,
+        } = &mut other.scope
+        {
+            match change {
+                "operator" => *operator_subject = "b".repeat(64),
+                "agent" => *agent_id = "different-agent".into(),
+                "memory" => *memory_session_id = Some("other-memory".into()),
+                _ => other.scope = DelegationOriginScope::SourceOnly,
+            }
+        }
+        assert!(lookup(&other, ROUTE).is_none(), "{change}");
+    }
+    store.set_session_agent_alias("phone", "other").unwrap();
+    assert!(lookup(&phone, ROUTE).is_none());
+    store.set_session_agent_alias("phone", AGENT).unwrap();
+    assert!(store.delete_session("desktop").unwrap());
+    seed_session(&store, "desktop", AGENT, "recreated");
+    assert!(lookup(&phone, ROUTE).is_none());
+}
+
+#[test]
+fn operator_dispatch_preview_shares_attempts_with_other_bindings_and_does_not_spend() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteSessionBackend::new(dir.path()).unwrap();
+    seed_session(&store, "source", AGENT, "private");
+    let owner = origin("source");
+    let first = bind(&store, "first", "same", Some(&owner));
+    let second = bind(&store, "second", "same", Some(&owner));
+    let preview = |revision| {
+        store
+            .proxy_continuation_blocker(&second, revision, 3)
+            .unwrap()
+    };
+    for revision in 1..=3 {
+        assert_eq!(preview(revision), None);
+        let ProxyContinuationAdmission::Reserved(reservation) = store
+            .reserve_proxy_continuation(&first, revision, 3)
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(u64::from(reservation.round()), revision);
+        assert_eq!(
+            preview(revision + 1),
+            Some(ProxyContinuationAdmission::Unresolved)
+        );
+        assert!(store.settle_proxy_continuation(&reservation).unwrap());
+        if revision < 3 {
+            assert_eq!(
+                preview(revision),
+                Some(ProxyContinuationAdmission::AlreadyRecorded {
+                    last_revision: revision
+                })
+            );
+        }
+    }
+    assert_eq!(
+        preview(4),
+        Some(ProxyContinuationAdmission::CapExceeded { prior: 3, max: 3 })
+    );
+}
+
+#[test]
 fn origin_is_persisted_with_initial_claim_and_never_replaced_by_replay() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteSessionBackend::new(dir.path()).unwrap();

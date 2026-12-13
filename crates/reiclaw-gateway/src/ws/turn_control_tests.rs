@@ -1847,7 +1847,8 @@ async fn offline_approval_reconnect_keeps_request_and_requires_operator() {
     );
     assert!(!conversation.resolve_approval(
         prompt["request_id"].as_str().unwrap(),
-        ChannelApprovalResponse::Approve
+        ChannelApprovalResponse::Approve,
+        |_, _| false,
     ));
     assert_eq!(
         fixture.seen.lock().len(),
