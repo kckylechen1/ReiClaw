@@ -3,6 +3,7 @@ import { AgentProvider } from '@/contexts/AgentContext';
 import { AgentChatInner, type AgentChatStatus } from '@/pages/AgentChat';
 import { ChatTabBar, type TabIndicator, type WorkspaceLayout } from '@/components/ChatTabBar';
 import { basePath } from '@/lib/basePath';
+import type { AgentPickerSummary } from '@/lib/agents';
 
 const STORAGE_KEY = 'reiclaw-chat-workspace';
 
@@ -14,12 +15,12 @@ interface PersistedState {
 }
 
 interface PaneStatus {
-  /** Last message count the workspace has "seen" while this alias was visible. */
-  lastSeenCount: number;
-  /** Most recent message count the pane reported (visible or not). */
-  liveCount: number;
+  latestReplyId: string | null;
   /** Agent is currently mid-turn. */
   streaming: boolean;
+  connected: boolean;
+  waitingForApproval: boolean;
+  stopping: boolean;
   /** New messages arrived while this alias was hidden. */
   unread: boolean;
 }
@@ -39,11 +40,19 @@ function dedupe(aliases: string[]): string[] {
   return Array.from(new Set(aliases.filter(Boolean)));
 }
 
+/** Never guess between agents or open a disabled, stale stored alias. */
+export function launchAlias(agents: AgentPickerSummary[]): string | undefined {
+  const enabled = agents.filter(agent => agent.enabled);
+  const last = loadPersisted().activeAlias;
+  return enabled.length === 1 ? enabled[0]?.alias : enabled.find(agent => agent.alias === last)?.alias;
+}
+
 export interface ChatWorkspaceProps {
   /** Alias from the `/agent/:alias` route — opened + activated on mount and
    * whenever it changes (deep links / "Open chat"), without remounting the
    * workspace. */
   initialAlias: string;
+  phone?: boolean;
 }
 
 /**
@@ -55,11 +64,12 @@ export interface ChatWorkspaceProps {
  * so background chats stay connected and keep streaming. A pane only unmounts —
  * and its socket only closes — when its tab is explicitly closed.
  */
-export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
+export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorkspaceProps) {
   const persisted = useRef<Partial<PersistedState>>(loadPersisted());
 
   const [openChats, setOpenChats] = useState<string[]>(() => {
-    const fromStorage = persisted.current.openChats ?? [];
+    const saved = persisted.current.openChats;
+    const fromStorage = Array.isArray(saved) ? saved.filter(alias => typeof alias === 'string') : [];
     return dedupe([...fromStorage, initialAlias]);
   });
   const [activeAlias, setActiveAlias] = useState<string>(initialAlias);
@@ -73,9 +83,9 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
   const statusRef = useRef<Record<string, PaneStatus>>({});
   const [indicators, setIndicators] = useState<Record<string, TabIndicator>>({});
 
-  // Effective layout. Split works on mobile too — the panes stack vertically
-  // there (top/bottom) instead of side-by-side; see the split container below.
-  const effectiveLayout: WorkspaceLayout = layout;
+  // A phone shows one conversation at a time. Retain the desktop layout and
+  // every open provider when the viewport changes.
+  const effectiveLayout: WorkspaceLayout = phone ? 'tabs' : layout;
 
   // The two aliases shown in split. Default the second to the next open chat
   // after the active one (or the active itself if it's the only chat).
@@ -85,6 +95,9 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
     if (!right || !openChats.includes(right) || right === left) {
       right = openChats.find((a) => a !== left) ?? null;
     }
+    // A deep link or a phone reminder can activate a third chat while the
+    // desktop split is hidden. Keep that conversation in view on resize.
+    if (left !== activeAlias && right !== activeAlias) right = activeAlias;
     return [left, right];
   }, [splitAliases, openChats, activeAlias]);
 
@@ -103,6 +116,9 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
     for (const [alias, s] of Object.entries(statusRef.current)) {
       next[alias] = {
         streaming: s.streaming,
+        connected: s.connected,
+        waitingForApproval: s.waitingForApproval,
+        stopping: s.stopping,
         unread: s.unread && !visibleAliases.has(alias),
       };
     }
@@ -115,7 +131,7 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
   useEffect(() => { syncIndicatorsRef.current = syncIndicators; }, [syncIndicators]);
 
   // Status callback handed to each pane. Marks a hidden tab unread when its
-  // message count grows; tracks streaming from `typing`. Cached per alias so
+  // live reply changes. Tracks streaming from `typing`. Cached per alias so
   // each pane receives a STABLE function identity — otherwise AgentChatInner's
   // onStatus effect would re-run on every workspace render.
   const onStatusCacheRef = useRef<Record<string, (s: AgentChatStatus) => void>>({});
@@ -123,16 +139,16 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
     const cached = onStatusCacheRef.current[alias];
     if (cached) return cached;
     const fn = (s: AgentChatStatus) => {
-      const prev = statusRef.current[alias] ?? {
-        lastSeenCount: s.messageCount, liveCount: s.messageCount, streaming: false, unread: false,
-      };
+      const prev = statusRef.current[alias];
       const visible = visibleAliasesRef.current.has(alias);
-      const grew = s.messageCount > prev.lastSeenCount;
+      const arrived = s.latestReplyId !== null && s.latestReplyId !== prev?.latestReplyId;
       statusRef.current[alias] = {
-        lastSeenCount: visible ? s.messageCount : prev.lastSeenCount,
-        liveCount: s.messageCount,
+        latestReplyId: s.latestReplyId,
         streaming: s.typing,
-        unread: visible ? false : prev.unread || grew,
+        connected: s.connected,
+        waitingForApproval: s.waitingForApproval,
+        stopping: s.stopping,
+        unread: !visible && (prev?.unread || arrived),
       };
       syncIndicatorsRef.current();
     };
@@ -145,11 +161,10 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
   const visibleAliasesRef = useRef(visibleAliases);
   useEffect(() => {
     visibleAliasesRef.current = visibleAliases;
-    // When visibility changes, clear unread for newly-visible aliases and
-    // snapshot their seen-count to the latest reported live count.
+    // When visibility changes, clear unread for newly visible aliases.
     for (const alias of visibleAliases) {
       const s = statusRef.current[alias];
-      if (s) { s.unread = false; s.lastSeenCount = s.liveCount; }
+      if (s) s.unread = false;
     }
     syncIndicators();
   }, [visibleAliases, syncIndicators]);
@@ -220,8 +235,8 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
     });
   }, [activeAlias, openChats]);
 
-  // Split is only offered when there are >= 2 chats and the viewport is wide.
-  const splitDisabled = openChats.length < 2;
+  const attention = phone && (openChats.find(alias => alias !== activeAlias && indicators[alias]?.waitingForApproval)
+    ?? openChats.find(alias => alias !== activeAlias && indicators[alias]?.unread && !indicators[alias]?.streaming));
 
   return (
     <div translate="no" className="notranslate flex flex-col h-full min-h-0">
@@ -229,18 +244,28 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
         openChats={openChats}
         activeAlias={activeAlias}
         indicators={indicators}
+        phone={phone}
         layout={effectiveLayout}
-        splitDisabled={splitDisabled}
+        splitDisabled={openChats.length < 2}
         onSelect={selectTab}
         onClose={closeChat}
         onOpen={openChat}
         onToggleLayout={toggleLayout}
       />
+      {attention && (
+        <div role="status" className="shrink-0 bg-pc-accent/10 border-b border-pc-accent/20">
+          <button type="button" onClick={() => selectTab(attention)}
+            className="flex items-center justify-between gap-3 w-full min-h-11 px-4 text-sm text-pc-text">
+            <span className="truncate">{indicators[attention]?.waitingForApproval ? 'Approval needed' : 'New activity'} · {attention}</span>
+            <span className="text-pc-accent">Open</span>
+          </button>
+        </div>
+      )}
 
       {/* Content area. Every open chat is mounted here at all times; only CSS
           visibility changes between tab/layout switches, so background sockets
           stay alive. In split layout the two visible panes share the width. */}
-      <div className={effectiveLayout === 'split' ? 'flex flex-col md:flex-row flex-1 min-h-0 divide-y md:divide-y-0 md:divide-x divide-pc-border' : 'flex-1 min-h-0'}>
+      <div className={effectiveLayout === 'split' ? 'flex flex-1 min-h-0 divide-x divide-pc-border' : 'flex-1 min-h-0'}>
         {openChats.map((alias) => {
           const visible = visibleAliases.has(alias);
           // In split, each visible pane takes an equal share of the row.
@@ -252,14 +277,20 @@ export default function ChatWorkspace({ initialAlias }: ChatWorkspaceProps) {
           return (
             <div
               key={alias}
-              role="tabpanel"
+              role={phone ? 'region' : 'tabpanel'}
               id={`chat-panel-${alias}`}
-              aria-labelledby={`chat-tab-${alias}`}
+              aria-label={phone ? alias : undefined}
+              aria-labelledby={phone ? undefined : `chat-tab-${alias}`}
               aria-hidden={!visible}
               className={paneClass}
             >
               <AgentProvider key={alias} agentAlias={alias}>
-                <AgentChatInner agentAlias={alias} onStatus={onStatusFor(alias)} />
+                <AgentChatInner
+                  agentAlias={alias}
+                  onStatus={onStatusFor(alias)}
+                  phone={phone}
+                  visible={visible}
+                />
               </AgentProvider>
             </div>
           );

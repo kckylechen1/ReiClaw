@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
-import Layout from '../components/layout/Layout';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import Layout, { PHONE_CHAT_MEDIA } from '../components/layout/Layout';
 import { AgentChat, AgentsList, Config, Cron, Dashboard, Logs, Monitor, Pairing, Skills, Review } from './lazyPages';
 
 function RouteFallback() {
@@ -14,12 +14,22 @@ function RouteFallback() {
   );
 }
 
+function Home() {
+  const { key, search, hash } = useLocation();
+  // Only a fresh phone launch. Keep explicit dashboard links, the drawer's
+  // Home action and desktop navigation intact.
+  if (key === 'default' && !search && !hash && window.matchMedia(PHONE_CHAT_MEDIA).matches) {
+    return <Navigate to="/agent" replace />;
+  }
+  return <Dashboard />;
+}
+
 export const Router = () => (
   <Suspense fallback={<RouteFallback />}>
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/agent" element={<Navigate to="/agents" replace />} />
+        <Route path="/" element={<Home />} />
+        <Route path="/agent" element={<AgentChat />} />
         <Route path="/agents" element={<AgentsList />} />
         <Route path="/agent/:alias" element={<AgentChat />} />
         <Route path="/review" element={<Review />} />

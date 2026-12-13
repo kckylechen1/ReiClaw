@@ -1,6 +1,6 @@
 import { memo, useState, useEffect, useRef, useCallback } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, BarChart2, Quote, Paperclip } from 'lucide-react';
+import { Navigate, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, BarChart2, Quote, Paperclip, Camera, Ellipsis } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
@@ -24,7 +24,8 @@ import {
   type CommandSpec,
 } from '@/lib/slashCommands';
 import { Button } from '@/components/ui';
-import ChatWorkspace from '@/pages/ChatWorkspace';
+import ChatWorkspace, { launchAlias } from '@/pages/ChatWorkspace';
+import { loadAgentPickerSummaries } from '@/lib/agents';
 
 import ToolCallCard from '@/components/ToolCallCard';
 import ApprovalBanner from '@/components/ApprovalBanner';
@@ -65,7 +66,7 @@ function ContextBar({ contextMaxTokens, contextInputTokens }: {
   const label = `ctx: ${fmtTokens(used).padStart(7)} / ${fmtTokens(max).padStart(7)}  [${bar}]  ${pct.toFixed(0)}%`;
 
   return (
-    <div className="px-4 py-1.5 border-b text-[11px] font-mono flex items-center gap-2" style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}>
+    <div className="chat-context-bar px-4 py-1.5 border-b text-[11px] font-mono flex items-center gap-2" style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}>
       <BarChart2 className="h-3 w-3 shrink-0" style={{ color: 'var(--pc-text-muted)' }} />
       <span style={{ color: 'var(--pc-text-secondary)' }}>{label}</span>
     </div>
@@ -78,20 +79,37 @@ function ContextBar({ contextMaxTokens, contextInputTokens }: {
  * activate. The workspace itself owns the set of open chats and never
  * remounts on tab/layout switches, so the alias is passed as a prop (not used
  * as a React `key`) — that keeps every chat's AgentProvider WebSocket alive
- * across tab switches. Missing alias → redirect to the agents list.
+ * across tab switches. A fresh launch resolves the last active chat.
  */
 export default function AgentChat() {
   const { alias } = useParams<{ alias: string }>();
+  const phone = useOutletContext<boolean>() ?? false;
   if (!alias) {
-    return <Navigate to="/agents" replace />;
+    return <ChatLaunch />;
   }
-  return <ChatWorkspace initialAlias={alias} />;
+  return <ChatWorkspace initialAlias={alias} phone={phone} />;
+}
+
+function ChatLaunch() {
+  const [target, setTarget] = useState<string>();
+  useEffect(() => {
+    let stale = false;
+    loadAgentPickerSummaries().then(launchAlias).catch(() => undefined).then(alias => {
+      if (!stale) setTarget(alias ? `/agent/${encodeURIComponent(alias)}` : '/agents');
+    });
+    return () => { stale = true; };
+  }, []);
+  return target ? <Navigate to={target} replace /> :
+    <p role="status" className="m-auto text-sm text-pc-text-secondary">Opening chat…</p>;
 }
 
 /** Status snapshot a chat pane pushes up to the workspace tab bar. */
 export interface AgentChatStatus {
   typing: boolean;
-  messageCount: number;
+  latestReplyId: string | null;
+  connected: boolean;
+  waitingForApproval: boolean;
+  stopping: boolean;
 }
 
 /**
@@ -100,19 +118,24 @@ export interface AgentChatStatus {
  * multi-agent `ChatWorkspace` can mount one instance per open chat and keep
  * them all alive simultaneously.
  *
- * `onStatus` lets the host (the workspace) observe live typing / message-count
+ * `onStatus` lets the host (the workspace) observe live typing and reply
  * changes per pane without itself subscribing to the agent context — used to
  * drive the streaming and unread indicators in the tab bar.
  */
 export function AgentChatInner({
   agentAlias,
   onStatus,
+  phone = false,
+  visible = true,
 }: {
   agentAlias: string;
   onStatus?: (s: AgentChatStatus) => void;
+  phone?: boolean;
+  visible?: boolean;
 }) {
   const {
     messages,
+    latestReplyId,
     sendMessage,
     sendSideQuery,
     steerMessage,
@@ -147,6 +170,8 @@ export function AgentChatInner({
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const canAttach = connected && !isSideQuery && (!typing || (canSteer && !steeringPending)) && !uploadingAttachment;
 
   /** Upload selected files as scoped attachments. Invalid types/sizes and
    * files past the per-message cap are rejected client-side with a notice;
@@ -188,9 +213,13 @@ export function AgentChatInner({
       setAttachmentError(t('agent.attach_failed'));
     } finally {
       setUploadingAttachment(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }, [agentAlias, attachments.length]);
+  const pickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    if (canAttach && files.length) void addAttachmentFiles(files);
+  };
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   // Slash-command autocomplete popover (#7137). Shown while the input begins
   // with a single '/' and the token still matches at least one command.
@@ -209,7 +238,9 @@ export function AgentChatInner({
     try { return localStorage.getItem('reiclaw_show_tool_activity') === '1'; } catch { return false; }
   });
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const toolsRef = useRef<HTMLDetailsElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -218,21 +249,36 @@ export function AgentChatInner({
     saveDraft(input);
   }, [input, saveDraft]);
 
-  // Report live status (typing + message count) up to the host workspace so it
-  // can render streaming / unread indicators in the tab bar. Fires on every
-  // typing flip or message-count change; the workspace decides what to do with
-  // it (e.g. mark a hidden tab unread when its count grows).
+  const waitingForApproval = Boolean(pendingApproval);
   useEffect(() => {
-    onStatus?.({ typing, messageCount: messages.length });
-  }, [typing, messages.length, onStatus]);
+    onStatus?.({ typing, connected, waitingForApproval, stopping: stopRequested, latestReplyId });
+  }, [typing, connected, waitingForApproval, stopRequested, latestReplyId, onStatus]);
 
-  // Scroll to bottom on new messages / streaming.
-  // Note: WebSocket lifecycle, hydration, and tool_call/tool_result handling
-  // moved to AgentContext (PR #6101). Tool activity is filtered at render
-  // time below using `showToolActivity`, not at the message-handler layer.
+  // Scroll the pane, and let readers stay on earlier messages while streaming.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, typing, streamingContent]);
+    const transcript = transcriptRef.current;
+    if (visible && transcript && followLatest.current) transcript.scrollTop = transcript.scrollHeight;
+  }, [visible, messages, typing, streamingContent, streamingThinking]);
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!phone || !visible || !transcript || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) transcript.scrollTop = transcript.scrollHeight;
+    });
+    observer.observe(transcript);
+    return () => observer.disconnect();
+  }, [phone, visible]);
+
+  useEffect(() => {
+    if (!phone || !visible) return;
+    const closeOutside = (e: PointerEvent) => {
+      const tools = toolsRef.current;
+      if (tools?.open && !tools.contains(e.target as Node)) tools.open = false;
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [phone, visible]);
 
   // Close model dropdown when clicking outside
   useEffect(() => {
@@ -347,6 +393,7 @@ export function AgentChatInner({
     setAttachments([]);
     setAttachmentError(null);
     clearDraft();
+    followLatest.current = true;
     if (inputRef.current) {
       inputRef.current.style.height = 'auto';
       inputRef.current.focus();
@@ -360,6 +407,9 @@ export function AgentChatInner({
       setShowCommandHint(false);
       return;
     }
+    // A phone keyboard's Return key also finishes dictation and composes text.
+    // Keep the draft editable until Send is tapped.
+    if (phone && !e.ctrlKey && !e.metaKey) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isComposingRef.current) {
       e.preventDefault();
       handleSend();
@@ -510,98 +560,124 @@ export function AgentChatInner({
        Hoisting the opt-out to the outermost container covers all of them
        with a single ancestor. Static UI chrome here localizes through
        t() i18n, so losing browser translation on it is intentional. */
-    <div translate="no" className="notranslate flex flex-col h-full min-h-0">
-      {/* Header with model selector */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-pc-border bg-pc-surface">
-        <div className="flex items-center gap-2">
-          <Bot className="h-4 w-4 text-pc-accent" />
-          <span className="text-sm font-medium text-pc-text">{agentAlias}</span>
-        </div>
+    <div translate="no" className="notranslate flex flex-col h-full min-h-0 min-w-0">
+      <details
+        ref={toolsRef}
+        open={!phone}
+        className={phone ? 'phone-chat-tools' : 'contents'}
+        onKeyDown={(e) => {
+          if (phone && e.key === 'Escape') {
+            e.currentTarget.open = false;
+            e.currentTarget.querySelector('summary')?.focus();
+          }
+        }}
+      >
+        <summary className={phone ? 'chat-touch-icon' : 'hidden'} aria-label="Conversation options">
+          <Ellipsis aria-hidden="true" size={22} />
+        </summary>
+        <div className={phone ? 'phone-chat-popover phone-chat-tools-menu' : 'contents'}>
+          {/* Header with model selector */}
+          <div className="chat-model-header flex items-center justify-between px-4 py-2 border-b border-pc-border bg-pc-surface">
+            {!phone && <div className="flex items-center gap-2">
+              <Bot className="h-4 w-4 text-pc-accent" />
+              <span className="text-sm font-medium text-pc-text">{agentAlias}</span>
+            </div>}
 
-        <div className="relative" ref={modelDropdownRef}>
-          <button
-            type="button"
-            onClick={() => setShowModelDropdown((v) => !v)}
-            disabled={modelLoading || typing || (availableModels.length === 0 && currentModel === null)}
-            className="flex items-center gap-2 px-3 h-7 rounded-[var(--radius-md)] text-xs font-medium border border-pc-border bg-pc-elevated text-pc-text-secondary transition-colors hover:text-pc-text hover:border-pc-border-strong disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]"
-          >
-            <span className="max-w-[180px] truncate">
-              {modelLoading
-                ? t('agent.model_switching')
-                : (currentModel ?? (availableModels.length === 0 ? t('agent.model_loading') : t('agent.select_model')))}
-            </span>
-            <ChevronDown className="h-3 w-3" />
-          </button>
+            <div className="relative" ref={modelDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setShowModelDropdown((v) => !v)}
+                disabled={modelLoading || typing || (availableModels.length === 0 && currentModel === null)}
+                aria-expanded={showModelDropdown}
+                className="chat-model-button flex items-center gap-2 px-3 h-7 rounded-[var(--radius-md)] text-xs font-medium border border-pc-border bg-pc-elevated text-pc-text-secondary transition-colors hover:text-pc-text hover:border-pc-border-strong disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]"
+              >
+                <span className="max-w-[180px] truncate" title={currentModel ?? undefined}>
+                  {modelLoading
+                    ? t('agent.model_switching')
+                    : (currentModel ?? (availableModels.length === 0 ? t('agent.model_loading') : t('agent.select_model')))}
+                </span>
+                <ChevronDown className="h-3 w-3" />
+              </button>
 
-          {showModelDropdown && availableModels.length > 0 && (
-            <div className="absolute right-0 mt-1.5 rounded-[var(--radius-md)] border border-pc-border bg-pc-elevated shadow-[var(--pc-shadow-md)] z-50 py-1 min-w-[200px] max-h-60 overflow-y-auto">
-              {availableModels.map((model) => {
-                const isActive = model === currentModel;
-                return (
-                  <button
-                    key={model}
-                    type="button"
-                    onClick={() => handleModelSwitch(model)}
-                    className={`w-full text-left px-3 py-2 text-xs transition-colors ${
-                      isActive
-                        ? 'text-pc-accent bg-pc-accent/10'
-                        : 'text-pc-text hover:bg-[var(--pc-hover)]'
-                    }`}
-                  >
-                    {model}
-                  </button>
-                );
-              })}
+              {showModelDropdown && availableModels.length > 0 && (
+                <div className="chat-model-list absolute right-0 mt-1.5 rounded-[var(--radius-md)] border border-pc-border bg-pc-elevated shadow-[var(--pc-shadow-md)] z-50 py-1 min-w-[200px] max-h-60 overflow-y-auto">
+                  {availableModels.map((model) => {
+                    const isActive = model === currentModel;
+                    return (
+                      <button
+                        key={model}
+                        type="button"
+                        onClick={() => handleModelSwitch(model)}
+                        className={`chat-model-option w-full text-left px-3 py-2 text-xs transition-colors ${
+                          isActive
+                            ? 'text-pc-accent bg-pc-accent/10'
+                            : 'text-pc-text hover:bg-[var(--pc-hover)]'
+                        }`}
+                      >
+                        {model}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Chat toolbar */}
+          {messages.length > 0 && (
+            <div className="chat-tools-row flex items-center justify-end gap-2 px-4 py-2 border-b border-pc-border bg-pc-surface">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={toggleCompact}
+                aria-label={t('agent.compact_mode')}
+                aria-pressed={compact}
+              >
+                {compact ? <Maximize2 className="h-3 w-3" /> : <Minimize2 className="h-3 w-3" />}
+                {t('agent.compact_mode')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={toggleToolActivity}
+                aria-label={showToolActivity ? t('agent.tool_activity_hide') : t('agent.tool_activity_show')}
+                aria-pressed={showToolActivity}
+              >
+                <Wrench className="h-3 w-3" />
+                {showToolActivity ? t('agent.tool_activity_hide') : t('agent.tool_activity_show')}
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleClearAll}
+                aria-label={t('agent.clear_all')}
+              >
+                <Trash2 className="h-3 w-3" />
+                {t('agent.clear_all')}
+              </Button>
             </div>
           )}
+
+          {phone && <ContextBar contextMaxTokens={contextMaxTokens} contextInputTokens={contextInputTokens} />}
         </div>
-      </div>
+      </details>
 
       {/* Connection status bar */}
       {error && (
-        <div className="px-4 py-2 border-b border-status-error/20 bg-status-error/10 text-status-error flex items-center gap-2 text-sm animate-fade-in">
+        <div className="chat-error px-4 py-2 border-b border-status-error/20 bg-status-error/10 text-status-error flex items-center gap-2 text-sm animate-fade-in">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>
       )}
 
-      {/* Chat toolbar */}
-      {messages.length > 0 && (
-        <div className="flex items-center justify-end gap-2 px-4 py-2 border-b border-pc-border bg-pc-surface">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={toggleCompact}
-            aria-label={t('agent.compact_mode')}
-          >
-            {compact ? <Maximize2 className="h-3 w-3" /> : <Minimize2 className="h-3 w-3" />}
-            {t('agent.compact_mode')}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={toggleToolActivity}
-            aria-label={showToolActivity ? t('agent.tool_activity_hide') : t('agent.tool_activity_show')}
-            aria-pressed={showToolActivity}
-          >
-            <Wrench className="h-3 w-3" />
-            {showToolActivity ? t('agent.tool_activity_hide') : t('agent.tool_activity_show')}
-          </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            onClick={handleClearAll}
-            aria-label={t('agent.clear_all')}
-          >
-            <Trash2 className="h-3 w-3" />
-            {t('agent.clear_all')}
-          </Button>
-        </div>
-      )}
-
       {/* Messages area. */}
       <div
-        className={`flex-1 overflow-y-auto p-4 ${compact ? 'space-y-1.5' : 'space-y-4'}`}
+        ref={transcriptRef}
+        onScroll={(e) => {
+          const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+          if (clientHeight) followLatest.current = scrollHeight - scrollTop - clientHeight < 48;
+        }}
+        className={`chat-transcript flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 ${compact ? 'space-y-1.5' : 'space-y-4'}`}
       >
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-center animate-fade-in text-pc-text-muted">
@@ -621,6 +697,7 @@ export function AgentChatInner({
               msg={msg}
               idx={idx}
               compact={compact}
+              phone={phone}
               isCopied={copiedId === msg.id}
               onCopy={handleCopy}
               onDelete={handleDeleteMessage}
@@ -630,11 +707,11 @@ export function AgentChatInner({
 
         {typing && (
           <div className="flex items-start gap-3 animate-fade-in">
-            <div className="flex-shrink-0 w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center border border-pc-border bg-pc-elevated">
+            <div className="chat-message-avatar flex-shrink-0 w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center border border-pc-border bg-pc-elevated">
               <Bot className="h-4 w-4 text-pc-accent" />
             </div>
             {streamingContent || streamingThinking ? (
-              <div className="rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated text-pc-text max-w-[75%]">
+              <div className="chat-bubble rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated text-pc-text min-w-0 max-w-[75%]">
                 {streamingThinking && (
                   <details className="mb-2" open={!streamingContent}>
                     <summary className="text-xs cursor-pointer select-none text-pc-text-muted">{t('agentchat.thinking')}{!streamingContent && '...'}</summary>
@@ -653,7 +730,6 @@ export function AgentChatInner({
           </div>
         )}
 
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Tool approval banner — supervised-mode consent prompt (#6522). */}
@@ -662,12 +738,12 @@ export function AgentChatInner({
       )}
 
       {/* Input area */}
-      <div className="border-t border-pc-border bg-pc-surface p-4">
+      <div className="chat-composer shrink-0 border-t border-pc-border bg-pc-surface p-4">
         {/* Slash-command autocomplete popover (#7137) */}
         {showCommandHint && matchedCommands.length > 0 && (
           <div className="relative max-w-4xl mx-auto">
             <div
-              className="absolute bottom-1 left-0 rounded-xl border shadow-lg z-50 py-1 min-w-[260px] overflow-hidden"
+              className="chat-command-picker absolute bottom-1 left-0 rounded-xl border shadow-lg z-50 py-1 min-w-[260px] overflow-y-auto"
               style={{ background: 'var(--pc-bg-elevated)', borderColor: 'var(--pc-border)' }}
             >
               <div
@@ -680,7 +756,8 @@ export function AgentChatInner({
                 <button
                   key={spec.name}
                   type="button"
-                  onMouseDown={(e) => { e.preventDefault(); applyCommandHint(spec); }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyCommandHint(spec)}
                   className="w-full text-left px-3 py-2 text-xs transition-colors flex items-center gap-2"
                   style={{ color: 'var(--pc-text-primary)' }}
                   onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--pc-bg-surface)'; }}
@@ -693,122 +770,134 @@ export function AgentChatInner({
             </div>
           </div>
         )}
-        <div className="flex items-end gap-3 max-w-4xl mx-auto">
+        <div className="max-w-4xl mx-auto">
           <input
             ref={fileInputRef}
             type="file"
             multiple
             accept={ATTACHMENT_ACCEPTED_MIME.join(',')}
             className="hidden"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                void addAttachmentFiles(e.target.files);
-              }
-            }}
+            onChange={pickFiles}
           />
+          {phone && (
+            <input ref={photoInputRef} type="file" accept="image/*" capture="environment"
+              className="hidden" onChange={pickFiles} />
+          )}
           {(attachments.length > 0 || attachmentError) && (
-            <div className="flex flex-wrap items-center gap-1 px-1 pb-1 text-xs">
+            <div className="chat-attachments flex flex-wrap items-center gap-1 pb-1 text-xs">
               {attachments.map((a) => (
                 <span
                   key={a.id}
-                  className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-pc-border bg-pc-input px-2 py-0.5 text-pc-text"
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-pc-border bg-pc-input pl-2 text-pc-text"
                 >
-                  <span className="truncate">{a.name}</span>
+                  <span className="truncate" title={a.name}>{a.name}</span>
                   <button
                     type="button"
                     aria-label={t('agent.attach_remove')}
                     onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
-                    className="text-pc-text-muted hover:text-pc-text"
+                    className="chat-attachment-remove p-2 text-pc-text-muted hover:text-pc-text"
                   >
                     <X className="h-3 w-3" />
                   </button>
                 </span>
               ))}
               {attachmentError && (
-                <span className="text-red-500" role="alert">{attachmentError}</span>
+                <span className="w-full text-status-error" role="alert">{attachmentError}</span>
               )}
             </div>
           )}
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={input}
-            onChange={handleTextareaChange}
-            onKeyDown={handleKeyDown}
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('Files')) e.preventDefault();
-            }}
-            onDrop={(e) => {
-              if (uploadingAttachment) return;
-              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                e.preventDefault();
-                if (isSideQuery) {
-                  setAttachmentError(t('agent.btw_attachments'));
-                  return;
+          <div className="chat-composer-controls flex items-end gap-3">
+            <textarea
+              ref={inputRef}
+              aria-label={t('agent.type_message')}
+              rows={1}
+              value={input}
+              onChange={handleTextareaChange}
+              onKeyDown={handleKeyDown}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (uploadingAttachment) return;
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                  e.preventDefault();
+                  if (isSideQuery) {
+                    setAttachmentError(t('agent.btw_attachments'));
+                    return;
+                  }
+                  void addAttachmentFiles(e.dataTransfer.files);
                 }
-                void addAttachmentFiles(e.dataTransfer.files);
-              }
-            }}
-            onCompositionStart={() => { isComposingRef.current = true; }}
-            onCompositionEnd={() => { isComposingRef.current = false; }}
-            placeholder={!connected
-              ? t('agent.connecting')
-              : typing
-                ? canSteer ? t('agent.steer_placeholder') : t('agent.btw_placeholder')
-                : t('agent.type_message')}
-            disabled={!connected}
-            className="flex-1 px-4 text-sm resize-none rounded-[var(--radius-md)] border border-pc-border bg-pc-input text-pc-text placeholder:text-pc-text-muted transition-colors focus:outline-none focus:border-pc-accent focus:ring-2 focus:ring-pc-accent/30 disabled:opacity-40"
-            style={{ minHeight: '40px', maxHeight: '200px', paddingTop: '9px', paddingBottom: '9px' }}
-          />
-          <Button
-            variant="ghost"
-            size="md"
-            disabled={!connected || isSideQuery || (typing && (!canSteer || steeringPending)) || uploadingAttachment}
-            onClick={() => fileInputRef.current?.click()}
-            aria-label={t('agent.attach')}
-            title={t('agent.attach')}
-            className="flex-shrink-0 w-10 px-0"
-          >
-            <Paperclip className={`h-4 w-4 ${uploadingAttachment ? 'animate-pulse' : ''}`} />
-          </Button>
-          {typing && (canSteer || isSideQuery) && (
+              }}
+              onCompositionStart={() => { isComposingRef.current = true; }}
+              onCompositionEnd={() => { isComposingRef.current = false; }}
+              placeholder={!connected
+                ? t('agent.connecting')
+                : typing
+                  ? canSteer ? t(phone ? 'agent.steer' : 'agent.steer_placeholder') : t(phone ? 'agent.btw_send' : 'agent.btw_placeholder')
+                  : t('agent.type_message')}
+              disabled={!connected}
+              className="chat-message-input flex-1 min-w-0 px-4 text-sm resize-none rounded-[var(--radius-md)] border border-pc-border bg-pc-input text-pc-text placeholder:text-pc-text-muted transition-colors focus:outline-none focus:border-pc-accent focus:ring-2 focus:ring-pc-accent/30 disabled:opacity-40"
+            />
             <Button
-              variant="primary"
+              variant="ghost"
               size="md"
-              onClick={handleSend}
-              disabled={!connected || !input.trim() || (!isSideQuery && steeringPending) || uploadingAttachment}
-              aria-label={t(isSideQuery ? 'agent.btw_send' : 'agent.steer')}
-              title={t(isSideQuery ? 'agent.btw_send' : 'agent.steer')}
+              disabled={!canAttach}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={t('agent.attach')}
+              title={t('agent.attach')}
+              className="chat-composer-button chat-attach-button flex-shrink-0 w-10 px-0"
             >
-              {isSideQuery ? t('agent.btw_send') : steeringPending ? t('agent.steer_pending') : t('agent.steer')}
+              <Paperclip className={`h-4 w-4 ${uploadingAttachment ? 'animate-pulse' : ''}`} />
             </Button>
-          )}
-          {typing ? (
-            <Button
-              variant="danger"
-              size="md"
-              onClick={handleAbort}
-              disabled={stopRequested}
-              className="flex-shrink-0 w-10 px-0"
-              aria-label={stopRequested ? t('agent.stop_requested') : t('agent.stop')}
-              title={stopRequested ? t('agent.stop_requested') : t('agent.stop')}
-            >
-              <Square className={`h-4 w-4 ${stopRequested ? 'animate-pulse' : ''}`} fill="currentColor" />
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              size="md"
-              onClick={handleSend}
-              disabled={!connected || !input.trim() || uploadingAttachment}
-              className="flex-shrink-0 w-10 px-0"
-              aria-label={t(isSideQuery ? 'agent.btw_send' : 'agent.send')}
-            >
-              <Send className="h-4 w-4" />
-            </Button>
-          )}
+            {phone && !typing && (
+              <Button variant="ghost" size="md" disabled={!canAttach}
+                aria-label="Take a photo" onClick={() => photoInputRef.current?.click()}
+                className="chat-composer-button chat-attach-button px-0">
+                <Camera className="h-[18px] w-[18px]" />
+              </Button>
+            )}
+            {typing && (canSteer || isSideQuery) && (
+              <Button
+                variant="primary"
+                size="md"
+                onClick={handleSend}
+                disabled={!connected || !input.trim() || (!isSideQuery && steeringPending) || uploadingAttachment}
+                aria-label={t(isSideQuery ? 'agent.btw_send' : steeringPending ? 'agent.steer_pending' : 'agent.steer')}
+                title={t(isSideQuery ? 'agent.btw_send' : 'agent.steer')}
+                className={phone ? 'chat-composer-button flex-shrink-0 w-10 px-0' : undefined}
+              >
+                {phone
+                  ? <Send className="h-4 w-4" aria-hidden="true" />
+                  : isSideQuery ? t('agent.btw_send') : steeringPending ? t('agent.steer_pending') : t('agent.steer')}
+              </Button>
+            )}
+            {typing ? (
+              <Button
+                variant="danger"
+                size="md"
+                onClick={handleAbort}
+                disabled={stopRequested}
+                className="chat-composer-button flex-shrink-0 w-10 px-0"
+                aria-label={stopRequested ? t('agent.stop_requested') : t('agent.stop')}
+                title={stopRequested ? t('agent.stop_requested') : t('agent.stop')}
+              >
+                <Square className={`h-4 w-4 ${stopRequested ? 'animate-pulse' : ''}`} fill="currentColor" />
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="md"
+                onClick={handleSend}
+                disabled={!connected || !input.trim() || uploadingAttachment}
+                className="chat-composer-button flex-shrink-0 w-10 px-0"
+                aria-label={t(isSideQuery ? 'agent.btw_send' : 'agent.send')}
+              >
+                <Send className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
         </div>
-        <div className="flex items-center justify-between mt-2 gap-2 max-w-4xl mx-auto">
+        {!phone && <div className="flex items-center justify-between mt-2 gap-2 max-w-4xl mx-auto">
           <div className="flex items-center gap-2">
             <span
               className="status-dot"
@@ -828,7 +917,7 @@ export function AgentChatInner({
             </span>
           </div>
           <ContextBar contextMaxTokens={contextMaxTokens} contextInputTokens={contextInputTokens} />
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -855,6 +944,7 @@ interface MessageItemProps {
   msg: ChatMessage;
   idx: number;
   compact: boolean;
+  phone: boolean;
   isCopied: boolean;
   onCopy: (id: string, content: string) => void;
   onDelete: (id: string) => void;
@@ -865,6 +955,7 @@ const MessageItem = memo(function MessageItem({
   msg,
   idx,
   compact,
+  phone,
   isCopied,
   onCopy,
   onDelete,
@@ -878,14 +969,14 @@ const MessageItem = memo(function MessageItem({
 
   return (
     <div
-      className={`group flex items-start ${compact ? 'gap-2' : 'gap-3'} ${
+      className={`chat-message group flex items-start ${compact ? 'gap-2' : 'gap-3'} ${
         msg.role === 'user' ? 'flex-row-reverse animate-slide-in-right' : 'animate-slide-in-left'
       }`}
       style={{ animationDelay: `${Math.min(idx * 30, 200)}ms` }}
     >
       {!compact && (
         <div
-          className={`flex-shrink-0 w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center border ${
+          className={`chat-message-avatar flex-shrink-0 w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center border ${
             msg.notice
               ? 'bg-status-warning/10 border-status-warning/30'
               : msg.role === 'user'
@@ -902,7 +993,7 @@ const MessageItem = memo(function MessageItem({
           )}
         </div>
       )}
-      <div className="relative max-w-[75%]">
+      <div className="chat-bubble relative min-w-0 max-w-[75%]">
         <div
           className={`${compact ? 'rounded-[var(--radius-md)] px-3 py-1.5 border' : 'rounded-[var(--radius-lg)] px-4 py-3 border'} text-pc-text ${
             msg.notice
@@ -929,40 +1020,47 @@ const MessageItem = memo(function MessageItem({
             <p className={`${compact ? 'text-xs' : 'text-sm'} whitespace-pre-wrap break-words leading-relaxed`}>{cleanContent}</p>
           )}
           {!compact && (
-            <p className="text-[10px] mt-1.5 text-pc-text-faint">
-              {msg.timestamp.toLocaleTimeString()}
+            <p className={phone ? 'text-[11px] mt-1 text-pc-text-secondary' : 'text-[10px] mt-1.5 text-pc-text-faint'}>
+              {msg.timestamp.toLocaleTimeString(undefined, phone ? { hour: '2-digit', minute: '2-digit' } : undefined)}
             </p>
           )}
         </div>
-        <div className="flex items-center justify-end gap-1 mt-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
-          {msg.role === 'agent' && !msg.toolCall && !msg.notice && !msg.ephemeral && cleanContent.trim() && (
-            <button
-              onClick={() => onToneExample(msg.id)}
-              className="flex items-center gap-1 p-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
-            >
-              <Quote className="h-3.5 w-3.5" />
-              {t('agent.use_as_tone_example')}
-            </button>
-          )}
-          <button
-            onClick={() => onCopy(msg.id, cleanContent)}
-            aria-label={t('agent.copy_message')}
-            className="p-1 rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
-          >
-            {isCopied ? (
-              <Check className="h-3.5 w-3.5 text-status-success" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
+        <details open={!phone} className={phone ? '' : 'contents'}>
+          <summary aria-label="Message actions" className={phone
+            ? `chat-touch-icon absolute top-0 ${msg.role === 'user' ? 'end-full' : 'start-full'}`
+            : 'hidden'}>
+            <Ellipsis size={17} aria-hidden="true" />
+          </summary>
+          <div className="chat-message-actions flex items-center justify-end gap-1 mt-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+            {msg.role === 'agent' && !msg.toolCall && !msg.notice && !msg.ephemeral && cleanContent.trim() && (
+              <button
+                onClick={() => onToneExample(msg.id)}
+                className="flex items-center gap-1 p-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
+              >
+                <Quote className="h-3.5 w-3.5" />
+                {t('agent.use_as_tone_example')}
+              </button>
             )}
-          </button>
-          <button
-            onClick={() => onDelete(msg.id)}
-            aria-label={t('agent.delete_message')}
-            className="p-1 rounded-[var(--radius-sm)] text-pc-text-muted hover:text-status-error transition-colors"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+            <button
+              onClick={() => onCopy(msg.id, cleanContent)}
+              aria-label={t('agent.copy_message')}
+              className="p-1 rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
+            >
+              {isCopied ? (
+                <Check className="h-3.5 w-3.5 text-status-success" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              onClick={() => onDelete(msg.id)}
+              aria-label={t('agent.delete_message')}
+              className="p-1 rounded-[var(--radius-sm)] text-pc-text-muted hover:text-status-error transition-colors"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </details>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AlertTriangle, Check, X, ShieldCheck } from 'lucide-react';
 import type { ApprovalDecision, PendingApproval } from '@/types/api';
 import { Button } from '@/components/ui';
@@ -10,6 +10,8 @@ interface ApprovalBannerProps {
 }
 
 export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerProps) {
+  const titleId = useId();
+  const argumentsId = useId();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -24,16 +26,16 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
     <div
       role="alert"
       aria-live="assertive"
-      aria-labelledby="approval-banner-title"
-      className="border-b border-status-warning/20 bg-status-warning/[0.08] px-4 py-3 animate-fade-in"
+      aria-labelledby={titleId}
+      className="chat-approval border-y border-status-warning/20 bg-status-warning/[0.08] px-4 py-3 animate-fade-in"
     >
-      <div className="max-w-4xl mx-auto flex flex-col gap-2">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-status-warning" />
+      <div className="chat-approval-card max-w-4xl mx-auto flex min-h-0 flex-col gap-2">
+        <div className="chat-approval-detail flex items-start gap-3">
+          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-status-warning" aria-hidden="true" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <p
-                id="approval-banner-title"
+                id={titleId}
                 className="text-sm font-semibold text-pc-text"
               >
                 {t('agent.approval_title')}
@@ -47,19 +49,20 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
             </div>
             <p className="text-xs mt-1 text-pc-text-secondary">
               <span className="text-pc-text-muted">{t('agent.approval_tool')}:</span>{' '}
-              <span className="font-mono">{pending.toolName}</span>
+              <span className="font-mono break-all">{pending.toolName}</span>
             </p>
             {pending.argumentsSummary && (
               <>
                 <p
                   className="text-xs mt-1 text-pc-text-muted"
-                  id="approval-banner-args-label"
+                  id={argumentsId}
                 >
                   {t('agent.approval_arguments')}:
                 </p>
                 <pre
                   className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed p-2 rounded-[var(--radius-md)] max-h-40 overflow-auto bg-pc-code text-pc-text-secondary border border-pc-border"
-                  aria-labelledby="approval-banner-args-label"
+                  tabIndex={0}
+                  aria-labelledby={argumentsId}
                 >
                   {pending.argumentsSummary}
                 </pre>
@@ -68,7 +71,7 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
           </div>
         </div>
 
-        <div className="flex items-center gap-2 justify-end">
+        <div className="chat-approval-actions flex items-center gap-2 justify-end">
           <Button
             size="sm"
             variant="danger"

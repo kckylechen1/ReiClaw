@@ -4,7 +4,6 @@ import { LogOut, Settings, ChevronDown, Menu, Globe, Search } from 'lucide-react
 import { t, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useLocaleContext } from '@/App';
 import { useAuth } from '@/hooks/useAuth';
-import { SettingsModal } from '@/components/SettingsModal';
 import { Button } from '@/components/ui';
 
 // Exact-path titles. The dashboard ('/') must stay exact so it doesn't
@@ -42,13 +41,14 @@ function titleKeyFor(pathname: string): string | undefined {
 interface HeaderProps {
   onMenuToggle: () => void;
   onOpenPalette: () => void;
+  onOpenSettings: () => void;
+  phoneChat?: boolean;
 }
 
-export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
+export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, phoneChat = false }: HeaderProps) {
   const location = useLocation();
   const { logout } = useAuth();
   const { locale, setAppLocale } = useLocaleContext();
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const langRef = useRef<HTMLDivElement>(null);
 
@@ -77,8 +77,11 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
 
   return (
     <>
-      <header className="h-14 flex items-center justify-between px-6 border-b animate-fade-in relative" style={{ background: 'var(--pc-bg-surface)', borderColor: 'var(--pc-border)', backdropFilter: 'blur(12px)', zIndex: 100 }}>
-        <div className="flex items-center gap-3 min-w-0">
+      <header
+        className={phoneChat ? 'phone-chat-drawer-controls' : 'h-14 flex items-center justify-between px-6 border-b animate-fade-in relative'}
+        style={phoneChat ? undefined : { background: 'var(--pc-bg-surface)', borderColor: 'var(--pc-border)', backdropFilter: 'blur(12px)', zIndex: 100 }}
+      >
+        {!phoneChat && <div className="flex items-center gap-3 min-w-0">
           {/* Hamburger — opens the mobile drawer; hidden on desktop where the
               slim rail is always present. */}
           <Button
@@ -94,19 +97,19 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
               now that the rail is icon-only. Truncates (rather than pushing the
               action cluster) so the right-side icons never get squeezed. */}
           <h1 className="h-9 leading-9 text-lg font-semibold tracking-tight truncate min-w-0" style={{ color: 'var(--pc-text-primary)' }}>{pageTitle}</h1>
-        </div>
+        </div>}
 
         {/* Right-side controls. shrink-0 so the title yields first and these
             keep their size (icons here are flex items that would otherwise
             collapse in a tight row). */}
-        <div className="flex items-center gap-2 h-9 shrink-0">
+        <div className={phoneChat ? 'flex items-center justify-between gap-1' : 'flex items-center gap-2 h-9 shrink-0'}>
           {/* Command-palette trigger — styled like a search field. Opens the
               palette; the same action is bound globally to ⌘K / Ctrl+K, shown
               as a hint chip on the right. */}
           <button
             type="button"
             onClick={onOpenPalette}
-            className="hidden sm:flex h-9 items-center gap-2 rounded-[var(--radius-md)] border border-pc-border bg-pc-input pl-2.5 pr-2 text-sm text-pc-text-muted transition-colors hover:border-pc-border-strong hover:text-pc-text-secondary hover:bg-[var(--pc-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-surface"
+            className={phoneChat ? 'hidden' : 'hidden sm:flex h-9 items-center gap-2 rounded-[var(--radius-md)] border border-pc-border bg-pc-input pl-2.5 pr-2 text-sm text-pc-text-muted transition-colors hover:border-pc-border-strong hover:text-pc-text-secondary hover:bg-[var(--pc-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-surface'}
             aria-label={t('nav.cmdk.placeholder')}
           >
             <Search className="h-[20px] w-[20px] shrink-0" aria-hidden="true" />
@@ -120,7 +123,7 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
           <Button
             variant="ghost"
             onClick={onOpenPalette}
-            className="sm:hidden h-9 w-9 border-transparent px-0"
+            className={phoneChat ? 'chat-touch-icon border-transparent px-0' : 'sm:hidden h-9 w-9 border-transparent px-0'}
             aria-label={t('nav.cmdk.placeholder')}
           >
             <Search className="h-[20px] w-[20px] shrink-0" />
@@ -129,8 +132,8 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
           {/* Settings */}
           <Button
             variant="ghost"
-            onClick={() => setSettingsOpen(true)}
-            className="h-9 w-9 border-transparent px-0"
+            onClick={onOpenSettings}
+            className={phoneChat ? 'chat-touch-icon border-transparent px-0' : 'h-9 w-9 border-transparent px-0'}
             aria-label={t('settings.title')}
           >
             <Settings className="h-[20px] w-[20px] shrink-0" />
@@ -143,7 +146,7 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
               onClick={() => setLangOpen(!langOpen)}
               aria-expanded={langOpen}
               aria-label={t('settings.language')}
-              className="h-9 px-3 text-xs font-semibold gap-1.5"
+              className={phoneChat ? 'min-h-11 px-2 text-xs font-semibold gap-1.5' : 'h-9 px-3 text-xs font-semibold gap-1.5'}
               style={{ background: 'var(--pc-bg-elevated)' }}
             >
               <Globe className="h-[20px] w-[20px] shrink-0" />
@@ -153,13 +156,14 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
 
             {langOpen && (
               <div
-                className="absolute right-0 top-full mt-1 rounded-xl border overflow-hidden shadow-lg"
+                className={`absolute right-0 rounded-xl border overflow-hidden shadow-lg ${phoneChat ? 'bottom-full mb-1' : 'top-full mt-1'}`}
                 style={{
                   background: 'var(--pc-bg-elevated)',
                   borderColor: 'var(--pc-border)',
-                  maxHeight: '360px',
+                  maxHeight: phoneChat ? 'min(360px, calc(var(--phone-chat-height) - 9rem))' : '360px',
                   overflowY: 'auto',
                   minWidth: '200px',
+                  right: phoneChat ? '-2.5rem' : undefined,
                   zIndex: 9999,
                 }}
               >
@@ -171,7 +175,7 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
                       setAppLocale(code);
                       setLangOpen(false);
                     }}
-                    className="w-full px-3 py-2 text-xs text-left flex items-center gap-2.5 transition-colors"
+                    className={`w-full px-3 py-2 text-xs text-left flex items-center gap-2.5 transition-colors ${phoneChat ? 'min-h-11' : ''}`}
                     style={{
                       color: code === locale ? 'var(--pc-accent)' : 'var(--pc-text-secondary)',
                       background: code === locale ? 'var(--pc-accent-glow)' : 'transparent',
@@ -202,16 +206,14 @@ export default function Header({ onMenuToggle, onOpenPalette }: HeaderProps) {
           <Button
             variant="ghost"
             onClick={handleLogout}
-            className="h-9 px-3 text-xs gap-1.5 hover:text-status-error hover:border-status-error/25 hover:bg-status-error/10"
+            className={`${phoneChat ? 'chat-touch-icon border-transparent px-0' : 'h-9 px-3'} text-xs gap-1.5 hover:text-status-error hover:border-status-error/25 hover:bg-status-error/10`}
             aria-label={t('auth.logout')}
           >
             <LogOut className="h-[20px] w-[20px] shrink-0" />
-            <span className="hidden sm:inline">{t('auth.logout')}</span>
+            {!phoneChat && <span className="hidden sm:inline">{t('auth.logout')}</span>}
           </Button>
         </div>
       </header>
-
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </>
   );
 }
