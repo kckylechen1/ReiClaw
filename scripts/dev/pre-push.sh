@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --leg)
-      [[ $# -ge 2 ]] || { echo "error: --leg requires a leg name" >&2; usage; exit 2; }
+      [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "error: --leg requires a leg name" >&2; usage; exit 2; }
       LEGS+=("$2")
       shift 2
       ;;
