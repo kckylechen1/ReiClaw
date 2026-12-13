@@ -124,6 +124,22 @@ fn eligible(config: &Config, data_dir: &Path) -> bool {
             })
 }
 
+// The automatic continuation gate stops even on a mention in free text.
+// Only canonical fields may promote a routine outcome to an owner decision.
+fn requires_owner_auth(status: &RunStatus) -> bool {
+    let is_auth = |s: &str| {
+        s.eq_ignore_ascii_case("AUTH_REQUIRED")
+            || s.eq_ignore_ascii_case("TASK_STATE_AUTH_REQUIRED")
+    };
+    let auth_flag = status
+        .read_projection
+        .as_ref()
+        .and_then(|p| p.get("auth_required"));
+    is_auth(status.state.as_wire())
+        || status.closure_kind.as_deref().is_some_and(is_auth)
+        || auth_flag.and_then(serde_json::Value::as_bool) == Some(true)
+}
+
 /// The outcome a terminal projection maps to, or `None` when the run is not
 /// (yet) attention-worthy. `InputRequired` counts only when the daemon closed
 /// it as `partial` — the same terminal rule the status projections use.
@@ -1367,7 +1383,7 @@ pub(crate) async fn reconcile_with_deps(
         let gate =
             ProxyContinuationGate::with_prior_count(&row.dispatch_id, row.proxy_continuations);
         let proxy_state = gate.evaluate(&status);
-        let auth_required = matches!(proxy_state, Err(ProxyContinuationError::AuthRequired));
+        let auth_required = requires_owner_auth(&status);
         if let Some(turn) = status
             .supervised_native_waiting_turn()
             .filter(|_| !auth_required)
@@ -1443,7 +1459,9 @@ pub(crate) async fn reconcile_with_deps(
             };
             let prompt = extract_input_required_prompt(&status);
             let escalation_reason = match proxy_state {
-                Err(ProxyContinuationError::AuthRequired) => Some("AUTH_REQUIRED".to_string()),
+                Err(ProxyContinuationError::AuthRequired) if auth_required => {
+                    Some("AUTH_REQUIRED".to_string())
+                }
                 Err(ProxyContinuationError::CapExceeded { prior, max }) => {
                     Some(format!("proxy continuation cap reached ({prior}/{max})"))
                 }

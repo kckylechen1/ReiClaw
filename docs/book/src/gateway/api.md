@@ -872,6 +872,14 @@ an already-started platform send. The mute list retains the creating candidate
 ID so unmute still works after receipt cleanup. Creating more than 1000 mute
 facts per bridge is refused; existing policies are not evicted.
 
+Muting updates from a delegated task leaves its requests for a decision
+eligible for delivery. The Gateway identifies these by its own
+`input_required` event class, including authentication requests and unresolved
+continuations. A message body cannot grant this exception. A receipt's
+`muted` field shows whether the source mute applies to that event. The source
+still appears in `mutes` until explicitly unmuted. Quiet hours, destination
+checks, individual snoozes, dismissal and expiry still apply.
+
 The migration adds columns and a mute table to the existing database. Before
 rolling back to an older binary, disconnect bridge delivery and preserve the
 outbox for reconciliation: an older binary ignores delivery states and would
