@@ -1,89 +1,18 @@
-# ZeroClaw Code Style Guide
+# Reviewing ReiClaw
 
-This style guide provides instructions for Gemini Code Assist when reviewing pull requests for the ZeroClaw project.
+Use the repository's [AGENTS.md](../AGENTS.md) and the issue for this PR. ReiClaw is one personal agent with a lasting identity. It remembers the owner, understands corrections, uses tools and authorized devices, delegates through Tachi, follows work to delivery and serves the same owner across devices. [ADR-029](../docs/book/src/architecture/decisions/ADR-029-personal-controller-and-task-recovery.md) sets the current recovery and attention rules.
 
-## Project Overview
+## Review the changed behavior
 
-ZeroClaw is a Rust-based security-focused project that handles encryption, secrets management, and secure configuration. Code reviews should prioritize security, memory safety, and Rust best practices.
+Trace the actual caller to the component that owns the result. Use only the questions relevant to this diff.
 
-## General Principles
+- **Identity and memory.** Could a session or device see another scope's data? Can an inference overwrite an explicit decision? Check consent, revocation, privacy and what survives a restart.
+- **Conversation and approvals.** After a reconnect, correction or second-window decision, does the UI show the right turn and only one result? Confirm the request and authority still match before an action runs.
+- **Tools and devices.** Follow a request from Gateway to its tool or Node. Verify an unauthorized request stops before execution. Check for secrets in errors, logs and persisted output. A paired device does not inherit administrative approval rights.
+- **Delegation and delivery.** Tachi owns external execution. Trace timeouts, retries and restart recovery on the original task. A lost receipt must not cause a second start. Keep approval and safety decisions visible through mute and snooze.
+- **Replacement and compatibility.** Identify retained consumers, configuration, migrations and tests. Confirm the replacement runs on the production path. Separate offline evidence from live acceptance.
+- **CI.** Trace a failing command to the required result. Check how a skipped job, path classification or stale cache could hide a failure.
 
-### Priority Levels
+## Report findings
 
-- **CRITICAL**: Security vulnerabilities, memory safety issues, data leaks
-- **HIGH**: Logic errors, incorrect error handling, API misuse
-- **MEDIUM**: Code quality, performance concerns, non-idiomatic Rust
-- **LOW**: Style issues, documentation improvements, minor refactoring
-
-## Rust-Specific Guidelines
-
-### Memory Safety
-
-1. **Borrowing and Lifetimes**: Verify proper use of borrowing and lifetime annotations
-2. **Unsafe Code**: Flag any `unsafe` blocks for careful review - they should be minimal and well-justified
-3. **Clone Usage**: Identify unnecessary `.clone()` calls that could be replaced with borrowing
-4. **Memory Leaks**: Watch for potential memory leaks in long-running processes
-
-### Error Handling
-
-1. **Result Types**: All fallible operations should return `Result` types
-2. **Error Propagation**: Use `?` operator for clean error propagation
-3. **Custom Errors**: Ensure custom error types implement appropriate traits
-4. **Panic**: Flag any uses of `panic!`, `unwrap()`, or `expect()` in production code
-
-### Security
-
-1. **Cryptography**: Review all crypto code for:
-   - Proper key generation and storage
-   - Secure random number generation
-   - No hardcoded secrets or keys
-   - Use of well-vetted crypto libraries
-
-2. **Secrets Management**:
-   - Secrets should never be logged
-   - Use secure memory wiping when appropriate
-   - Validate encryption/decryption implementations
-
-3. **Input Validation**: All external input must be validated
-
-### Code Quality
-
-1. **Documentation**: Public APIs should have doc comments with examples
-2. **Tests**: Critical paths should have comprehensive test coverage
-3. **Type Safety**: Prefer type-safe abstractions over primitive types
-4. **Idiomatic Rust**: Follow Rust API guidelines and conventions
-
-## Project-Specific Rules
-
-### Configuration Management
-
-- Configuration migrations must be backward compatible
-- Validate all configuration before applying
-- Test migration paths from legacy to new formats
-
-### Dependencies
-
-- Prefer well-maintained crates with security audit history
-- Avoid unnecessary dependencies
-- Check for known vulnerabilities in dependencies
-
-## Review Focus Areas
-
-When reviewing PRs, pay special attention to:
-
-1. Changes in `src/security/` - highest security scrutiny
-2. Configuration migration code - ensure data integrity
-3. Error handling paths - verify all edge cases
-4. Public API changes - check for breaking changes
-5. Test coverage - ensure critical code is tested
-
-## Common Issues to Flag
-
-- Unhandled errors or generic error messages
-- Missing input validation
-- Hardcoded credentials or secrets
-- Unsafe code without justification
-- Missing documentation on public APIs
-- Inadequate test coverage on security-critical code
-- Performance issues (unnecessary allocations, inefficient algorithms)
-- Breaking API changes without deprecation warnings
+Lead with the highest-impact reachable issue. Cite the changed file and line, the triggering input or sequence, the observable consequence and the smallest useful fix or regression test. Distinguish observations from assumptions. Check unsafe code, resource leaks and production error handling where the diff can cause a failure. Avoid speculative rewrites, unrelated style changes and repeated findings. If the diff has no actionable issue, say so briefly.
