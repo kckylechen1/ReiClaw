@@ -235,6 +235,7 @@ impl Channel for WsApprovalChannel {
             return Ok(None);
         }
 
+        reiclaw_runtime::agent::node_receipt::record_prompt(&request.tool_name, &request_id);
         match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(decision)) => Ok(Some(AttributedApprovalResponse::operator(decision))),
             Ok(Err(_)) => {

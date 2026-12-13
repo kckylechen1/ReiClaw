@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use axum::{
     Json,
-    extract::Query,
-    http::StatusCode,
+    extract::{FromRequestParts, Query},
+    http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
 use reiclaw_log::{
@@ -13,7 +13,11 @@ use reiclaw_log::{
 };
 use serde::Serialize;
 
-use crate::auth::PairedAuth;
+use crate::{
+    AppState,
+    auth::PairedAuth,
+    operator_auth::{OperatorAuth, OperatorCredential},
+};
 
 const TOP_LEVEL_PARAMS: &[&str] = &[
     "since_ts",
@@ -69,11 +73,95 @@ fn attribution_keys_for_response() -> Vec<String> {
     keys
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptQuery {
+    node_turn: String,
+    agent: String,
+    session_sha256: String,
+}
+
+enum Scope {
+    Ordinary(HashMap<String, String>),
+    Node(ReceiptQuery),
+}
+
+/// Use exactly one existing authentication gate, selected by query mode.
+/// A paired request (including legacy operator migration) cannot opt into
+/// privileged evidence via ordinary log filters.
+pub struct LogsQuery(Scope);
+
+impl FromRequestParts<AppState> for LogsQuery {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let params = Query::<HashMap<String, String>>::try_from_uri(&parts.uri);
+        if !params.as_ref().is_ok_and(|p| p.contains_key("node_turn")) {
+            PairedAuth::from_request_parts(parts, state).await?;
+            return Ok(Self(Scope::Ordinary(
+                params.map_err(IntoResponse::into_response)?.0,
+            )));
+        }
+
+        let auth = OperatorAuth::from_request_parts(parts, state).await?;
+        let credential = auth
+            .current_credential(&state.config.read().gateway.operator, &state.pairing)
+            .map_err(IntoResponse::into_response)?;
+        if credential != OperatorCredential::Configured {
+            return Err(StatusCode::FORBIDDEN.into_response());
+        }
+        let Query(q) = Query::<ReceiptQuery>::try_from_uri(&parts.uri)
+            .map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
+        if uuid::Uuid::parse_str(&q.node_turn).is_err()
+            || q.agent.trim().is_empty()
+            || q.session_sha256.len() != 64
+            || !q
+                .session_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(StatusCode::BAD_REQUEST.into_response());
+        }
+        Ok(Self(Scope::Node(q)))
+    }
+}
+
+async fn node_receipts(q: ReceiptQuery) -> Response {
+    use reiclaw_log::node_receipt::{Page, load};
+    let path = reiclaw_log::tool_io_policy()
+        .filter(|policy| policy.storage.is_enabled())
+        .map(|policy| policy.path);
+    let enabled = path.is_some();
+    let page = if let Some(path) = path {
+        match tokio::task::spawn_blocking(move || {
+            load(&path, &q.node_turn, &q.agent, &q.session_sha256)
+        })
+        .await
+        {
+            Ok(Ok(page)) => page,
+            _ => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    } else {
+        Page {
+            events: Vec::new(),
+            truncated: false,
+        }
+    };
+    Json(serde_json::json!({
+        "scope": "current_log_file",
+        "persistence_enabled": enabled,
+        "events": page.events,
+        "truncated": page.truncated,
+    }))
+    .into_response()
+}
+
 #[allow(deprecated)] // we still forward the legacy cursor for backwards compat
-pub async fn handle_api_logs(
-    _auth: PairedAuth,
-    Query(params): Query<HashMap<String, String>>,
-) -> Response {
+pub async fn handle_api_logs(LogsQuery(scope): LogsQuery) -> Response {
+    let params = match scope {
+        Scope::Ordinary(params) => params,
+        Scope::Node(q) => return node_receipts(q).await,
+    };
     let Some(path) = reiclaw_log::current_log_path() else {
         return Json(LogsResponse {
             events: Vec::new(),

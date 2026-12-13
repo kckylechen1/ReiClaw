@@ -62,8 +62,7 @@ pub(crate) use vision_route::{prepare_messages_for_iteration, resolve_vision_pro
 
 use crate::agent::system_prompt::{NATIVE_TOOLS_TASK_FRAMING, NO_TOOLS_TASK_FRAMING};
 use crate::agent::tool_execution::{
-    ToolDispatchContext, execute_tools_parallel, execute_tools_sequential,
-    should_execute_tools_in_parallel,
+    ToolDispatchContext, execute_tools, should_execute_tools_in_parallel,
 };
 use crate::util::truncate_with_ellipsis;
 use anyhow::{Context as _, Result};
@@ -1391,31 +1390,18 @@ async fn run_tool_call_loop_turn(
             activated_tools,
             excluded_tools,
         };
-        let batch = async {
-            if allow_parallel_execution && executable_calls.len() > 1 {
-                execute_tools_parallel(
-                    &executable_calls,
-                    dispatch,
-                    &meta,
-                    observer,
-                    cancellation_token.as_ref(),
-                    receipt_generator,
-                    ctx.event_tx,
-                )
-                .await
-            } else {
-                execute_tools_sequential(
-                    &executable_calls,
-                    dispatch,
-                    &meta,
-                    observer,
-                    cancellation_token.as_ref(),
-                    receipt_generator,
-                    ctx.event_tx,
-                )
-                .await
-            }
-        };
+        let batch = execute_tools(
+            &executable_calls,
+            &executable_indices,
+            iteration,
+            allow_parallel_execution,
+            dispatch,
+            &meta,
+            observer,
+            cancellation_token.as_ref(),
+            receipt_generator,
+            ctx.event_tx,
+        );
         // Only the built-in child entry point can start a Scout. Ordinary
         // tool batches need no steering channel or parent polling loop.
         let child_input = steering.as_deref().filter(|_| {

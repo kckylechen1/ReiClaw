@@ -280,6 +280,49 @@ async fn available_calls_and_recoverable_batch_aliases_still_need_approval() {
     assert_eq!(outcome(&run, 2).output, "Denied by user.");
 }
 
+#[tokio::test]
+async fn preparation_preserves_original_slots_with_repeated_and_absent_ids() {
+    let registry: Vec<Box<dyn Tool>> = vec![
+        Box::new(NamedTool("available")),
+        Box::new(NamedTool("tool_search")),
+    ];
+    let dispatch = ToolDispatchContext {
+        tools_registry: &registry,
+        activated_tools: None,
+        excluded_tools: &[],
+    };
+    let mut denied = call("available");
+    denied.tool_call_id = None;
+    let mut repeated = call("tool_search");
+    repeated.arguments = json!({"query": "another"});
+    let mut missing = call("tool_search");
+    missing.tool_call_id = None;
+    missing.arguments = json!({"query": "last"});
+    let run = prepare(
+        &[call("tool_search"), denied, repeated, missing],
+        dispatch,
+        None,
+    )
+    .await;
+    assert_eq!(run.prompts, 1);
+    assert_eq!(run.prepared.executable_indices, [0, 2, 3]);
+    let calls = &run.prepared.executable_calls;
+    assert_eq!(calls[0].tool_call_id.as_deref(), Some("call-tool_search"));
+    assert_eq!(calls[0].tool_call_id, calls[1].tool_call_id);
+    let generated = calls[2].tool_call_id.as_deref().unwrap();
+    assert!(!generated.is_empty());
+    let [
+        TurnEvent::ToolCall { id, .. },
+        TurnEvent::ToolResult { id: terminal, .. },
+    ] = run.events.as_slice()
+    else {
+        panic!("expected a single denied pair")
+    };
+    assert_eq!(id, terminal);
+    assert!(!id.is_empty());
+    assert_ne!(id, generated);
+}
+
 struct RewriteHook;
 #[async_trait]
 impl HookHandler for RewriteHook {

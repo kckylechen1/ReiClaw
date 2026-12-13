@@ -265,6 +265,7 @@ pub(crate) async fn execute_one_tool(
         call_name,
         call_arguments,
         tool_call_id,
+        (0, 0),
         dispatch,
         meta,
         observer,
@@ -280,6 +281,7 @@ async fn execute_one_tool_with_provenance(
     call_name: &str,
     call_arguments: serde_json::Value,
     tool_call_id: Option<&str>,
+    (iteration, index): (usize, usize),
     dispatch: ToolDispatchContext<'_>,
     meta: &TurnMeta<'_>,
     observer: &dyn Observer,
@@ -471,9 +473,15 @@ async fn execute_one_tool_with_provenance(
 
     let estop = super::turn::execution::current_turn_estop();
     let resolved_tool_name = tool.name().to_string();
-    let tool_future = tool
-        .execute(call_arguments.clone())
-        .instrument(tool_span.clone());
+    let tool_future = super::node_receipt::scope_call(
+        meta.turn_id,
+        iteration,
+        index,
+        &resolved_tool_name,
+        &event_call_id,
+        tool.execute(call_arguments.clone())
+            .instrument(tool_span.clone()),
+    );
     tokio::pin!(tool_future);
     let execute = async {
         loop {
@@ -705,10 +713,13 @@ pub fn should_execute_tools_in_parallel(
     true
 }
 
-// ── Parallel execution ───────────────────────────────────────────────────
-
-pub(crate) async fn execute_tools_parallel(
+// The retained positions are the original provider slots, even after
+// preparation and recovery filtering. Provider IDs need not be unique.
+pub(crate) async fn execute_tools(
     tool_calls: &[ParsedToolCall],
+    original_indices: &[usize],
+    iteration: usize,
+    allow_parallel: bool,
     dispatch: ToolDispatchContext<'_>,
     meta: &TurnMeta<'_>,
     observer: &dyn Observer,
@@ -716,56 +727,18 @@ pub(crate) async fn execute_tools_parallel(
     receipt_generator: Option<&super::tool_receipts::ReceiptGenerator>,
     event_tx: Option<&Sender<TurnEvent>>,
 ) -> Result<Vec<Option<CompletedToolExecution>>> {
-    let futures: Vec<_> = tool_calls
-        .iter()
-        .map(|call| {
-            execute_one_tool_with_provenance(
-                &call.name,
-                call.arguments.clone(),
-                call.tool_call_id.as_deref(),
-                dispatch,
-                meta,
-                observer,
-                cancellation_token,
-                receipt_generator,
-                event_tx,
-            )
-        })
-        .collect();
-
-    let results = futures_util::future::join_all(futures).await;
-    let mut slots = Vec::with_capacity(results.len());
-    for result in results {
-        match result {
-            Ok(outcome) => slots.push(Some(outcome)),
-            Err(e) if is_tool_loop_cancelled(&e) => slots.push(None),
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(slots)
-}
-
-// ── Sequential execution ─────────────────────────────────────────────────
-
-pub(crate) async fn execute_tools_sequential(
-    tool_calls: &[ParsedToolCall],
-    dispatch: ToolDispatchContext<'_>,
-    meta: &TurnMeta<'_>,
-    observer: &dyn Observer,
-    cancellation_token: Option<&CancellationToken>,
-    receipt_generator: Option<&super::tool_receipts::ReceiptGenerator>,
-    event_tx: Option<&Sender<TurnEvent>>,
-) -> Result<Vec<Option<CompletedToolExecution>>> {
-    let mut slots: Vec<Option<CompletedToolExecution>> = Vec::with_capacity(tool_calls.len());
-
-    for call in tool_calls {
-        if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
-            break;
-        }
-        let outcome = match execute_one_tool_with_provenance(
+    anyhow::ensure!(
+        tool_calls.len() == original_indices.len(),
+        "Every executable tool call must retain its original position"
+    );
+    let execute = |slot: usize| {
+        let call = &tool_calls[slot];
+        let index = original_indices[slot];
+        execute_one_tool_with_provenance(
             &call.name,
             call.arguments.clone(),
             call.tool_call_id.as_deref(),
+            (iteration, index),
             dispatch,
             meta,
             observer,
@@ -773,8 +746,24 @@ pub(crate) async fn execute_tools_sequential(
             receipt_generator,
             event_tx,
         )
-        .await
-        {
+    };
+    let mut slots = Vec::with_capacity(tool_calls.len());
+    if allow_parallel && tool_calls.len() > 1 {
+        for result in futures_util::future::join_all((0..tool_calls.len()).map(execute)).await {
+            match result {
+                Ok(outcome) => slots.push(Some(outcome)),
+                Err(e) if is_tool_loop_cancelled(&e) => slots.push(None),
+                Err(e) => return Err(e),
+            }
+        }
+        return Ok(slots);
+    }
+
+    for slot in 0..tool_calls.len() {
+        if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
+            break;
+        }
+        let outcome = match execute(slot).await {
             Ok(outcome) => outcome,
             Err(e) if is_tool_loop_cancelled(&e) => break,
             Err(e) => return Err(e),

@@ -271,11 +271,13 @@ pub(crate) async fn prepare_tool_calls(
             .approval
             .map(|mgr| mgr.needs_approval(&tool_name))
             .unwrap_or(false);
+        // The approval decision and the eventual WS pair must share one ID,
+        // including when the provider omitted it.
+        let call_id = super::events::resolve_tool_call_id(call);
         if requires_prompt {
             let may_activate_in_batch = executable_calls
                 .iter()
                 .any(|prepared| prepared.name == "tool_search");
-            let call_id = super::events::resolve_tool_call_id(call);
             if let Some(outcome) = undispatchable_tool_outcome(
                 &tool_name,
                 &tool_args,
@@ -369,14 +371,24 @@ pub(crate) async fn prepare_tool_calls(
         }
 
         // ── Approval hook ────────────────────────────────
-        let approved = match gate_tool_approval(ctx, &tool_name, &tool_args, iteration).await {
+        let gate = crate::agent::node_receipt::scope_call(
+            ctx.turn_id,
+            iteration,
+            idx,
+            &tool_name,
+            &call_id,
+            gate_tool_approval(ctx, &tool_name, &tool_args, iteration),
+        )
+        .await;
+        let approved = match gate {
             ApprovalGateOutcome::Proceed { approved } => approved,
             ApprovalGateOutcome::Deny(outcome) | ApprovalGateOutcome::Replace(outcome) => {
                 // Streaming consumers see the denied/replaced call and its
                 // synthesized result (e.g. a DenyWithEdit replacement) as a
                 // ToolCall/ToolResult pair, as the direct path always did.
                 if let Some(tx) = ctx.event_tx {
-                    emit_tool_call_pair(tx, call, &outcome).await;
+                    super::events::emit_tool_call_pending(tx, &call_id, call).await;
+                    super::events::emit_tool_result(tx, &call_id, &call.name, &outcome).await;
                 }
                 ordered_results[idx] =
                     Some((tool_name.clone(), call.tool_call_id.clone(), outcome));
@@ -444,11 +456,6 @@ pub(crate) async fn prepare_tool_calls(
         }
 
         executable_indices.push(idx);
-        let call_id = super::events::resolve_tool_call_id(&ParsedToolCall {
-            name: tool_name.clone(),
-            arguments: tool_args.clone(),
-            tool_call_id: call.tool_call_id.clone(),
-        });
         // Pin the resolved id onto the executable call so the pending ToolCall
         // and the terminal ToolResult (both emitted by the executor at dispatch
         // and completion) share one correlation id, even for id-less
