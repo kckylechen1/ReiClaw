@@ -565,7 +565,16 @@ impl BridgeOutbox {
         &self,
         admit: impl FnOnce() -> std::result::Result<OwnerActionRequest<'a>, E>,
     ) -> Result<std::result::Result<bool, E>> {
-        self.owner_action_in_transaction(|| admit().map(|request| (request, now_secs())))
+        self.owner_action_in_transaction(false, || admit().map(|request| (request, now_secs())))
+    }
+
+    /// Confirm a previously recorded decision under the same admission checks.
+    /// A missing receipt must never turn an uncertain retry into a new mutation.
+    pub fn confirm_owner_action_with_admission<'a, E>(
+        &self,
+        admit: impl FnOnce() -> std::result::Result<OwnerActionRequest<'a>, E>,
+    ) -> Result<std::result::Result<bool, E>> {
+        self.owner_action_in_transaction(true, || admit().map(|request| (request, now_secs())))
     }
 
     fn owner_action_with_request(&self, request: OwnerActionRequest<'_>) -> Result<bool> {
@@ -577,7 +586,7 @@ impl BridgeOutbox {
         request: OwnerActionRequest<'_>,
         clock: impl FnOnce() -> i64,
     ) -> Result<bool> {
-        let Ok(applied) = self.owner_action_in_transaction(|| {
+        let Ok(applied) = self.owner_action_in_transaction(false, || {
             Ok::<_, std::convert::Infallible>((request, clock()))
         })?;
         Ok(applied)
@@ -585,6 +594,7 @@ impl BridgeOutbox {
 
     fn owner_action_in_transaction<'a, E>(
         &self,
+        replay_only: bool,
         admit: impl FnOnce() -> std::result::Result<(OwnerActionRequest<'a>, i64), E>,
     ) -> Result<std::result::Result<bool, E>> {
         let mut conn = self.conn.lock();
@@ -635,6 +645,7 @@ impl BridgeOutbox {
                 return Ok(Ok(true));
             }
         }
+        anyhow::ensure!(!replay_only, "attention_action_receipt_missing");
         let state: Option<String> = tx.query_row(
             "SELECT delivery_state FROM bridge_outbox WHERE bridge=?1 AND recipient=?2 AND source_kind=?3 AND source_id=?4 AND id=?5",
             params![bridge,recipient,source_kind,source_id,id], |row| row.get(0),
@@ -1171,6 +1182,26 @@ mod tests {
         drop(store);
         let store = BridgeOutbox::open(dir.path()).unwrap();
         assert!(store.owner_action_with_request(no_op).unwrap());
+        let confirm =
+            |request| store.confirm_owner_action_with_admission(|| Ok::<_, &str>(request));
+        assert_eq!(confirm(no_op).unwrap(), Ok(true));
+        assert_eq!(
+            store
+                .confirm_owner_action_with_admission(|| Err("revoked"))
+                .unwrap(),
+            Err("revoked")
+        );
+        let never_sent = attention_request_id();
+        for request_id in [None, Some(never_sent.as_str())] {
+            let missing = OwnerActionRequest {
+                request_id,
+                ..no_op
+            };
+            assert_eq!(
+                confirm(missing).unwrap_err().to_string(),
+                "attention_action_receipt_missing"
+            );
+        }
         let wrong_scope = OwnerActionRequest {
             recipient: "different",
             ..no_op

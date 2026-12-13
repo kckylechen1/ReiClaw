@@ -26,6 +26,8 @@ struct Action {
     action: String,
     until: Option<i64>,
     request_id: Option<String>,
+    #[serde(default)]
+    replay_only: bool,
 }
 
 fn failure(status: StatusCode, code: &str) -> Response {
@@ -117,7 +119,7 @@ async fn act(
             );
         }
     };
-    match outbox.owner_action_with_admission(|| {
+    let admit = || {
         let credential = action_credential(&state, &auth, &outbox)?;
         Ok(OwnerActionRequest {
             bridge: &bridge,
@@ -131,7 +133,13 @@ async fn act(
             request_id: action.request_id.as_deref(),
             verified_operator: credential == OperatorCredential::Configured,
         })
-    }) {
+    };
+    let result = if action.replay_only {
+        outbox.confirm_owner_action_with_admission(admit)
+    } else {
+        outbox.owner_action_with_admission(admit)
+    };
+    match result {
         Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
         Ok(Ok(false)) => failure(StatusCode::NOT_FOUND, "attention_candidate_not_found"),
         Ok(Err((StatusCode::SERVICE_UNAVAILABLE, code))) => {
@@ -442,6 +450,34 @@ mod tests {
         assert_eq!(
             request(addr, "POST", &path, owner, &old_unmute).await.0,
             204
+        );
+        assert_eq!(store.inspect("tg", &id).unwrap().unwrap()["muted"], true);
+
+        // A disconnected client cannot tell a lost response from a lost request.
+        // Confirm only an exact receipt, even for an unchanged unmute.
+        let replay = |body: &str| {
+            let mut action: serde_json::Value = serde_json::from_str(body).unwrap();
+            action["replay_only"] = true.into();
+            action.to_string()
+        };
+        let confirmed = replay(&old_unmute);
+        assert_eq!(request(addr, "POST", &path, owner, &confirmed).await.0, 204);
+        assert_eq!(request(addr, "POST", &path, None, &confirmed).await.0, 401);
+        for unrecorded in [identified("unmute"), identified("mute"), action] {
+            assert_eq!(
+                request(addr, "POST", &path, owner, &replay(&unrecorded))
+                    .await
+                    .0,
+                409
+            );
+        }
+        let mut wrong: serde_json::Value = serde_json::from_str(&confirmed).unwrap();
+        wrong["recipient"] = "different".into();
+        assert_eq!(
+            request(addr, "POST", &path, owner, &wrong.to_string())
+                .await
+                .0,
+            409
         );
         assert_eq!(store.inspect("tg", &id).unwrap().unwrap()["muted"], true);
         server.abort();

@@ -14,10 +14,13 @@ import { agentBoundChannels, type AgentBoundChannel } from '@/lib/agentChannels'
 import { loadAgentPickerSummaries } from '@/lib/agents';
 import { t } from '@/lib/i18n';
 import { Badge, Button, Card, PageHeader } from '@/components/ui';
+import CronReminder from '@/components/CronReminder';
+import { reminderScope } from '@/lib/cronReminder';
 import ToolPicker from '@/components/ToolPicker';
 import type { CronJob, CronRun } from '@/types/api';
 import {
   AlertCircle,
+  Bell,
   CheckCircle,
   ChevronDown,
   Clock,
@@ -183,6 +186,7 @@ export default function Cron() {
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [expandedJob, setExpandedJob] = useState<string | null>(null);
+  const [reminderJob, setReminderJob] = useState<string | null>(null);
   const [triggering, setTriggering] = useState<string | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
   const [triggerError, setTriggerError] = useState<string | null>(null);
@@ -560,7 +564,7 @@ export default function Cron() {
   }
 
   return (
-    <div className="flex flex-col h-full p-6 gap-6 overflow-hidden">
+    <div className="flex flex-col h-full p-4 gap-3 overflow-y-auto md:p-6 md:gap-6 md:overflow-hidden">
       {/* Header */}
       <PageHeader
         title={t('cron.scheduled_tasks')}
@@ -1013,9 +1017,9 @@ export default function Cron() {
           <p className="text-sm text-pc-text-muted">{t('cron.empty')}</p>
         </Card>
       ) : (
-        <Card padded={false} className="overflow-auto flex-1 min-h-0">
-          <table className="w-full text-sm border-collapse">
-            <thead>
+        <Card padded={false} className="overflow-auto flex-1 min-h-52 md:min-h-0">
+          <table className="block md:table w-full text-sm border-collapse">
+            <thead className="hidden md:table-header-group">
               <tr className="border-b border-pc-border text-[11px] font-medium uppercase tracking-wider text-pc-text-faint">
                 <th className="px-4 py-2.5 text-left font-medium">{t('cron.id')}</th>
                 <th className="px-4 py-2.5 text-center font-medium">{t('cron.name')}</th>
@@ -1028,14 +1032,15 @@ export default function Cron() {
                 <th className="px-4 py-2.5 text-center font-medium">{t('cron.actions')}</th>
               </tr>
             </thead>
-            <tbody>
-              {jobs.map((job) => (
-                <React.Fragment key={job.id}>
-                  <tr className="border-b border-pc-border/60 last:border-0">
-                    <td className="px-4 py-2.5 max-w-44">
-                      <div className="flex min-w-0 flex-col items-start gap-1.5">
+            <tbody className="block md:table-row-group">
+              {jobs.map((job) => {
+                const reminder = reminderScope(job);
+                return <React.Fragment key={job.id}>
+                  <tr className="grid grid-cols-[minmax(0,1fr)_auto] md:table-row gap-x-2 gap-y-1 p-3 border-b border-pc-border/60 last:border-0">
+                    <td className="col-span-2 row-start-5 md:px-4 md:py-2.5 md:max-w-44">
+                      <div className="flex min-w-0 flex-wrap md:flex-col items-start gap-1.5 max-md:[&_button]:min-h-11">
                         <span
-                          className="min-w-0 max-w-full truncate font-mono text-xs text-pc-text-secondary"
+                          className="min-w-0 w-full truncate font-mono text-xs text-pc-text-secondary"
                           title={job.id}
                         >
                           {job.id}
@@ -1058,40 +1063,48 @@ export default function Cron() {
                           />
                           {t('cron.run_history')}
                         </Button>
+                        {reminder && (
+                          <Button variant="ghost" size="sm" aria-expanded={reminderJob === job.id}
+                            onClick={() => setReminderJob(prev => prev === job.id ? null : job.id)}>
+                            <Bell className="h-3.5 w-3.5" />Reminders
+                          </Button>
+                        )}
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 font-medium text-center text-pc-text">
+                    <td className="row-start-1 col-start-1 break-words md:px-4 md:py-2.5 font-medium md:text-center text-pc-text">
                       {job.name ?? '-'}
                     </td>
-                    <td className="px-4 py-2.5 text-center">
+                    <td className="row-start-2 col-start-2 md:px-4 md:py-2.5 text-right md:text-center">
                       <Badge tone={job.job_type === 'agent' ? 'ok' : 'neutral'}>
                         {job.job_type === 'agent' ? t('cron.job_type_agent') : t('cron.job_type_shell')}
                       </Badge>
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs max-w-50 truncate text-center text-pc-text-secondary">
+                    <td className="row-start-2 col-start-1 md:px-4 md:py-2.5 font-mono text-xs md:max-w-50 truncate md:text-center text-pc-text-secondary">
                       {job.prompt ?? job.command}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-center text-pc-text-muted">
+                    <td className="row-start-3 col-start-2 max-md:max-w-24 max-md:break-all md:px-4 md:py-2.5 font-mono text-xs md:text-center text-pc-text-muted">
                       {scheduleTimezone(job) ?? t('cron.runtime_local_timezone')}
                     </td>
-                    <td className="px-4 py-2.5 text-xs text-center text-pc-text-muted">
+                    <td className="row-start-3 col-start-1 md:px-4 md:py-2.5 text-xs md:text-center text-pc-text-muted">
+                      <span className="md:hidden">{t('cron.next_run')} </span>
                       {formatDate(job.next_run)}
                     </td>
-                    <td className="px-4 py-2.5 text-center">
-                      <div className="flex items-center gap-1.5 justify-center">
+                    <td className="row-start-4 col-span-2 md:px-4 md:py-2.5 md:text-center">
+                      <div className="flex items-center gap-1.5 md:justify-center">
+                        <span className="md:hidden text-xs text-pc-text-muted">{t('cron.last_status')}</span>
                         {statusIcon(job.last_status)}
                         <span className="text-xs capitalize text-pc-text-secondary">
                           {job.last_status ?? '-'}
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 text-center">
+                    <td className="row-start-1 col-start-2 md:px-4 md:py-2.5 text-right md:text-center">
                       <Badge tone={job.enabled ? 'ok' : 'neutral'}>
                         {job.enabled ? t('cron.enabled_status') : t('cron.disabled_status')}
                       </Badge>
                     </td>
-                    <td className="px-4 py-2.5 text-center">
-                      <div className="flex items-center justify-center gap-1">
+                    <td className="row-start-6 col-span-2 md:px-4 md:py-2.5 text-center">
+                      <div className="flex items-center flex-wrap md:flex-nowrap gap-1 md:justify-center max-md:[&_button]:min-w-11 max-md:[&_button]:min-h-11">
                         <Button
                           variant="ghost"
                           size="sm"
@@ -1165,15 +1178,22 @@ export default function Cron() {
                       </div>
                     </td>
                   </tr>
+                  {reminder && reminderJob === job.id && (
+                    <tr className="block md:table-row">
+                      <td colSpan={9} className="block md:table-cell bg-pc-elevated border-b border-pc-border">
+                        <CronReminder key={JSON.stringify(reminder)} scope={reminder} />
+                      </td>
+                    </tr>
+                  )}
                   {expandedJob === job.id && (
-                    <tr>
-                      <td colSpan={9} className="bg-pc-elevated border-b border-pc-border">
+                    <tr className="block md:table-row">
+                      <td colSpan={9} className="block md:table-cell bg-pc-elevated border-b border-pc-border">
                         <RunHistoryPanel jobId={job.id} refreshKey={runHistoryRefresh[job.id] ?? 0} />
                       </td>
                     </tr>
                   )}
-                </React.Fragment>
-              ))}
+                </React.Fragment>;
+              })}
             </tbody>
           </table>
         </Card>
