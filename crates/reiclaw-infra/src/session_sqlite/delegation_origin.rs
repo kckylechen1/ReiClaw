@@ -131,7 +131,68 @@ pub struct DelegationSessionFacts {
     pub transcript_hits: Vec<SessionFtsHit>,
 }
 
+/// Private host projection. Only the request reference and submission state
+/// reach the model. The source key is for the gateway's live namespace check.
+pub struct OperatorDelegation {
+    pub request_id: String,
+    pub source_key: String,
+    pub bound: bool,
+}
+
 impl SqliteSessionBackend {
+    /// Keep uncertain claims visible, including after restart. Unlike the
+    /// device facade's agent-wide list, require an exact principal and route.
+    pub fn recent_operator_delegations(
+        &self,
+        alias: &str,
+        current: &DelegationOrigin,
+        route: &str,
+    ) -> Result<Vec<OperatorDelegation>> {
+        let DelegationOriginScope::SessionFacts {
+            operator_subject,
+            agent_id,
+            ..
+        } = &current.scope
+        else {
+            anyhow::bail!("operator delegation scope required");
+        };
+        let conn = self.conn.lock();
+        let mut query = conn.prepare(
+            "SELECT d.request_id, s.session_key, d.dispatch_id IS NOT NULL
+             FROM session_delegations d JOIN session_metadata s
+               ON s.session_key = json_extract(d.origin_context, '$.session_key')
+             JOIN session_metadata active
+               ON active.session_key = ?5 AND active.agent_alias = d.agent_alias
+             WHERE d.agent_alias = ?1 AND s.agent_alias = d.agent_alias
+               AND d.route_digest = ?2 AND d.origin_revoked = 0
+               AND json_extract(d.origin_context, '$.scope.kind') = 'session_facts'
+               AND json_extract(d.origin_context, '$.scope.operator_subject') = ?3
+               AND json_extract(d.origin_context, '$.scope.agent_id') = ?4
+             ORDER BY d.rowid DESC LIMIT ?6",
+        )?;
+        let window = u16::from(reiclaw_api::delegation_control::MAX_RECENT) + 1;
+        query
+            .query_map(
+                params![
+                    alias,
+                    route,
+                    operator_subject,
+                    agent_id,
+                    current.session_key,
+                    window
+                ],
+                |row| {
+                    Ok(OperatorDelegation {
+                        request_id: row.get(0)?,
+                        source_key: row.get(1)?,
+                        bound: row.get(2)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
     pub fn delegation_origin_is_current(&self, binding: &DispatchBindingRow) -> Result<bool> {
         is_current(&self.conn.lock(), binding)
     }

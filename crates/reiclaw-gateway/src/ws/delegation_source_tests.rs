@@ -96,6 +96,46 @@ async fn source(
 }
 
 #[tokio::test]
+async fn ws_recent_task_filter_rechecks_original_namespace_and_pairing_conflicts() {
+    let fixture = OriginFixture::new();
+    fixture.state.config.write().gateway.session_persistence = true;
+    let visible = delegation_source_filter(&fixture.state, &fixture.scope);
+    assert!(visible("gw_source-a") && visible("gw_source-b"));
+    assert!(!visible("foreign-source"));
+    {
+        let mut config = fixture.state.config.write();
+        config.gateway.bridges.insert(
+            "reserved".into(),
+            reiclaw_config::schema::GatewayBridgeConfig {
+                token_hash: reiclaw_config::tokens::hash_token("another-device"),
+                sessions: vec!["source-b".into()],
+                device: Some(reiclaw_config::schema::GatewayDeviceBridgeConfig {
+                    agent: "web".into(),
+                    risk_profile: None,
+                    operations: vec!["chat".into()],
+                }),
+                ..Default::default()
+            },
+        );
+    }
+    assert!(!visible("gw_source-b"));
+    assert!(visible("gw_source-a"));
+    fixture
+        .state
+        .config
+        .write()
+        .gateway
+        .bridges
+        .get_mut("reserved")
+        .unwrap()
+        .token_hash = reiclaw_config::tokens::hash_token(TOKEN);
+    assert!(!visible("gw_source-a"));
+    fixture.state.config.write().gateway.bridges.clear();
+    fixture.state.config.write().gateway.session_persistence = false;
+    assert!(!visible("gw_source-a"));
+}
+
+#[tokio::test]
 async fn ws_delegation_source_uses_exact_host_session_and_memory_scope() {
     let fixture = OriginFixture::new();
     let resolver = fixture.resolver(true);

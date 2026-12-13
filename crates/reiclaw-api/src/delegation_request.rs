@@ -37,8 +37,13 @@ pub enum DelegationOriginScope {
 /// A present resolver returning `None` means the admitted source is no longer valid.
 pub type DelegationOriginResolver = Arc<dyn Fn(&str) -> Option<DelegationOrigin> + Send + Sync>;
 
+/// Recheck whether a previously admitted session still belongs to the paired
+/// namespace. This filter never grants access without the active turn's origin.
+pub type DelegationSourceFilter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 tokio::task_local! {
     pub static DELEGATION_ORIGIN_CONTEXT: DelegationOriginResolver;
+    pub static DELEGATION_SOURCE_FILTER: DelegationSourceFilter;
 }
 
 /// The outcome of atomically claiming an agent-scoped delegation request.

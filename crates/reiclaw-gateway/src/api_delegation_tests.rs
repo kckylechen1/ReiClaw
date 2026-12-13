@@ -114,7 +114,7 @@ async fn mcp(
     }
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _tmp: tempfile::TempDir,
     state: AppState,
     app: Router,
@@ -129,7 +129,17 @@ impl Drop for Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(crate) fn chat_config(&self) -> reiclaw_config::tachi::TachiConfig {
+        let mut route = self.state.config.read().tachi.clone();
+        route.agent_identity = Some(format!("reiclaw:{AGENT}"));
+        route
+    }
+
+    pub(crate) fn count(&self, action: &str) -> usize {
+        self.fake.count(action)
+    }
+
+    pub(crate) async fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let fake = Arc::new(Fake::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

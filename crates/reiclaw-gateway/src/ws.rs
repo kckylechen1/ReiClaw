@@ -1019,6 +1019,33 @@ pub(crate) fn operator_source_namespace_allowed(
         .is_some_and(|session| device::namespace_allowed(config, None, session))
 }
 
+/// An old chat namespace may have been reserved for a device since submission.
+/// The active turn's origin resolver separately checks pairing and identity.
+fn delegation_source_filter(
+    state: &AppState,
+    scope: &WsTurnScope,
+) -> reiclaw_api::delegation_request::DelegationSourceFilter {
+    let config = Arc::clone(&state.config);
+    let operator = scope
+        .auth_subject
+        .clone()
+        .filter(|_| scope.bridge.is_none());
+    Arc::new(move |session_key| {
+        let Some(operator) = operator.as_deref() else {
+            return false;
+        };
+        let current = config.read();
+        current.gateway.session_persistence
+            && operator_source_namespace_allowed(&current, session_key)
+            && !current.gateway.bridges.values().any(|bridge| {
+                reiclaw_config::tokens::constant_time_eq(
+                    &bridge.token_hash.to_ascii_lowercase(),
+                    operator,
+                )
+            })
+    })
+}
+
 /// Source authority comes from the admitted socket and active turn, never tool
 /// arguments. This resolver captures no transcript and rechecks live reductions.
 fn delegation_origin_resolver(
@@ -2746,7 +2773,10 @@ async fn process_chat_message(
     let turn_fut: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>> = Box::pin(
         reiclaw_api::delegation_request::DELEGATION_ORIGIN_CONTEXT.scope(
             delegation_resolver,
-            reiclaw_api::review::OWNER_CORRECTION_CONTEXT.scope(correction_resolver, turn_fut),
+            reiclaw_api::delegation_request::DELEGATION_SOURCE_FILTER.scope(
+                delegation_source_filter(state, scope),
+                reiclaw_api::review::OWNER_CORRECTION_CONTEXT.scope(correction_resolver, turn_fut),
+            ),
         ),
     );
 
