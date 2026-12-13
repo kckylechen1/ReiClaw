@@ -76,49 +76,20 @@ Project facts (type placement, divergences from upstream, known gaps) are in [`d
 
 ## Validation
 
-Use `scripts/dev/cargo-local.sh` for host-side Cargo checks across linked worktrees; it shares the main checkout target and defaults to non-incremental compilation. Serialize checks sharing that target. At delivery closeout, measure retained targets and retire unused workspace artifacts only after confirming no live users; see the testing guide.
+Use `scripts/dev/cargo-local.sh` for host Cargo. Iterate with `check -p <crate>` or `clippy -p <crate> --all-targets` and targeted `test -p <crate>` on default features. Follow the pinned toolchain. Run permission-sensitive tests unprivileged.
 
-For docs-only changes, run the relevant Markdown and link gates; do not run Cargo just to validate prose. Workflow, policy, or configuration changes also need their applicable structural checks and risk review. Report the checks actually run and any coverage gap. Hosted CI decides its own required path; do not assume a Markdown extension makes a change eligible for a lightweight route.
-
-Set `PR_BASE_SHA` to the actual PR base commit from the bound repository's PR metadata, including the temporary parent for a stack. Before opening a PR, record the explicitly intended target commit instead. Make that commit available locally and run the docs gates against the committed candidate; refresh the base after a restack or retarget. Pass `BASE_SHA` to each gate explicitly: a missing or invalid base deliberately falls back to a full documentation scan.
-
-For code changes, validate in two tiers and paste the commands and results in the PR. Reuse fresh required CI when it covers the same head, target, and feature set; add local work for a named gap rather than repeating equivalent checks.
-
-**Iterate** on the crates you are changing, with their default features:
+Before pushing, set `PR_BASE_SHA` to the bound PR's actual base commit, including a temporary parent. Before opening, use the intended target commit. Make it available locally. Refresh after restacking or retargeting and run the gates on the committed candidate.
 
 ```bash
-scripts/dev/cargo-local.sh check -p <crate>  # or: scripts/dev/cargo-local.sh clippy -p <crate> --all-targets
-scripts/dev/cargo-local.sh test -p <crate> [--lib <filter> | --test <name>]
+scripts/dev/pre-push.sh --base "$PR_BASE_SHA" [--leg <leg>]... [--protected] [--web] [--docs-only]
 ```
 
-**Before pushing**, run once:
-
-```bash
-scripts/dev/cargo-local.sh fmt --all -- --check
-scripts/dev/leg.sh <leg>                # each leg that owns a crate you touched or tests what you changed — never all legs by default
-bash scripts/ci/provider_dispatch_gate.sh   # model calls go through ProviderDispatch
-python3 scripts/ci/source_tree_gate.py      # orphans, silencing, crates, outbound HTTP client builders
-BASE_SHA="${PR_BASE_SHA:?resolve the actual PR base SHA}" bash scripts/ci/docs_quality_gate.sh
-BASE_SHA="${PR_BASE_SHA:?resolve the actual PR base SHA}" bash scripts/ci/docs_links_gate.sh
-(cd web && npm ci && npm run build)     # gateway routes or web/ changed
-```
-
-**Protected-surface slices** (the Protected list above) additionally run before pushing:
-
-```bash
-scripts/dev/cargo-local.sh lint-ci      # workspace clippy with ci-all features
-```
-
-All other slices rely on hosted CI for workspace clippy: a red CI round costs ~20 min and no local attention, while a local lint-ci costs the same 10–20 min serialized on the shared machine. When CI fails on clippy for a non-protected slice, fix and rerun — do not treat it as a process violation.
-
-- A leg also "tests what you changed" when its tests read it: root `Cargo.toml` features, `[package.metadata.reiclaw]`, the channel registry and dist/listing metadata are read by `xtask` tests in the `tail` leg, so changing them runs `tail` even if no `xtask` file changed.
-- In a multi-slice campaign, do not open the next slice while the previous slice's PR is red. Not blocking on CI is fine; stacking more slices on a red one is not.
-- `scripts/dev/leg.sh` runs a leg from `dev/ci/test-partition.json` with the same packages and features as CI (`--list` shows the legs, `--dry-run` prints the commands). Do not run a full-workspace `cargo test`; CI runs every leg in parallel.
-- One cargo process per worktree at a time, and only one agent runs the before-push tier at a time on a shared machine.
-- When a host check needs a cold build or the normal target is unwritable, allocate a fresh Cargo target with `mktemp -d /private/tmp/target-1234.XXXXXX` on macOS (replace `1234` with the task ID). For shared and temporary targets alike, pass the absolute path in Cargo’s argument list so the host can identify active builds, e.g. `scripts/dev/cargo-local.sh check --target-dir "$CARGO_TARGET_DIR"` with `CARGO_TARGET_DIR` set to that path. The creating task removes its temporary target after its final user exits. Keep using `scripts/dev/cargo-local.sh` so the target maintenance lock covers the build.
-- When disk is tight, run `scripts/dev/target_sweep.sh` (it removes only workspace-owned artifacts and refuses while a build is running). Never `cargo clean`, and never delete third-party artifacts from `target/`: they are the expensive part to rebuild.
-
-`scripts/ci/toolchain_gate.sh` checks that the active toolchain matches `rust-toolchain.toml`. Tests that rely on a `chmod`-read-only directory fail when run as root; CI runs unprivileged.
+- For code, the wrapper runs formatting, the selected test legs, provider dispatch, the source tree gate (including outbound HTTP client builders) and both docs checks. Pass `--leg` for every leg that owns a changed crate or reads the change. Use `scripts/dev/leg.sh --list` or `--dry-run`. Root features, `[package.metadata.reiclaw]`, channel registry and distribution metadata require `tail` for xtask. Never default to all legs or a full workspace test.
+- Add `--protected` for any Protected surface to run workspace Clippy with CI features. Other changes rely on hosted Clippy. Add `--web` for Gateway routes or `web/`.
+- Use `--docs-only` for prose alone. Workflow, policy and configuration changes also need their structural checks and applicable review. Hosted CI chooses its own route.
+- Report commands, results and coverage gaps in the PR. Reuse fresh required CI only for the same head, target and features. Do not open the next stacked slice while its predecessor is red.
+- Serialize Cargo checks sharing a target and allow one Cargo process per worktree and one before-push run per host. For a cold build or unwritable target on macOS, use `mktemp -d /private/tmp/target-<id>.XXXXXX`. Pass absolute target paths in Cargo arguments, e.g. `scripts/dev/cargo-local.sh check --target-dir "$CARGO_TARGET_DIR"`. Remove your temporary target after its final user exits.
+- At batch closeout or under disk pressure, measure targets and follow the [testing guide](docs/book/src/contributing/testing.md). Run `scripts/dev/target_sweep.sh --dry-run` before sweeping unused workspace artifacts. Verify no active users. Never run `cargo clean` or remove shared third-party artifacts.
 
 After investigating the available evidence, ask the owner about a remaining substantive blocker when:
 
