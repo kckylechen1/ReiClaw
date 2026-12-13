@@ -93,6 +93,21 @@ needs approval or has new activity. Open it to see the actual request or
 reply. The reminder cannot approve anything. Use **Stop** to cancel the
 current turn, or send updated instructions while the turn accepts them.
 
+In **Automations**, expand **Reminders** on a scheduled job with announcement
+delivery. Keep that panel visible to check for new receipts every 45 seconds.
+Returning to the tab triggers a check. Only receipts for that job, bridge
+and recipient appear. A completed run can still have a queued reminder.
+Only delivery through a configured Gateway bridge creates these receipts.
+
+An authorized operator can snooze a queued reminder for 15 minutes if it
+will still be valid, dismiss a message, or mute and unmute that job's
+reminders. Dismissal clears the message in the delivery queue. It cannot
+recall a message already sent. These actions leave the schedule unchanged.
+If a reply is lost, **Retry action** sends the same request while the panel
+stays open. If access is denied, pairing still works for chat. The device
+needs separate operator authorization on a Gateway with operator tokens.
+Neither the panel nor the chat banner sends background notifications.
+
 Both builds provide `_app/manifest.webmanifest`, icons and `_app/sw.js`.
 The worker response needs `Service-Worker-Allowed` set to the installation
 directory with a trailing slash. The Gateway sets it for its configured

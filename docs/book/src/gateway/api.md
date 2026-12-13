@@ -883,6 +883,14 @@ or anonymous caller is refused even with `require_pairing = false`:
   already unmuted returns HTTP 204. An identified request records an unchanged
   outcome. Retrying that request within the admission window returns HTTP 204
   and preserves any later mute, including after restart.
+  If the first submission might never have reached the gateway, add
+  `"replay_only": true` to confirm the original request. The gateway returns
+  HTTP 204 only for a matching, admitted receipt. An absent ID, missing receipt
+  or mismatch returns HTTP 409 without changing anything. The foreground panel
+  uses this check for snooze, mute and unmute retries. On HTTP 409 or an older
+  gateway's HTTP 400, refresh the current state and require a fresh decision.
+  Never fall back to resubmitting a mutable action. This check cannot cancel
+  an original submission still in flight.
 
 Identified action receipts are recorded atomically with the outbox mutation
 in the existing outbox database. The evidence log is bounded by 30 days and
