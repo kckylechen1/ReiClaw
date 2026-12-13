@@ -158,7 +158,7 @@ fn newer_hint_survives_an_empty_read_and_stale_pages_cannot_overwrite_progress()
     checkpoint::advance(&cfg, &second, "page2", true, None).unwrap();
     let (job, _) = binding(&cfg).unwrap();
     assert!(
-        checkpoint::advance(&cfg, &first, "old", false, Some((&job, "stale")))
+        checkpoint::advance(&cfg, &first, "old", false, Some((&job, "stale", None)))
             .unwrap()
             .is_none()
     );
@@ -176,8 +176,9 @@ fn pause_busy_and_crash_do_not_lose_or_replay_an_admitted_event() {
     let (job, _) = binding(&cfg).unwrap();
     request_catch_up(&cfg).unwrap();
     let first = checkpoint::pending(&cfg).unwrap().unwrap();
-    let admit =
-        || checkpoint::advance(&cfg, &first, "committed", false, Some((&job, "ref1"))).unwrap();
+    let admit = || {
+        checkpoint::advance(&cfg, &first, "committed", false, Some((&job, "ref1", None))).unwrap()
+    };
     pause_job(&cfg, JOB).unwrap();
     assert!(admit().is_none());
     resume_job(&cfg, JOB).unwrap();
@@ -202,9 +203,15 @@ fn pause_busy_and_crash_do_not_lose_or_replay_an_admitted_event() {
     let pending = checkpoint::pending(&cfg).unwrap().unwrap();
     assert_eq!(pending.cursor, "committed");
     let (new_job, _) = binding(&cfg).unwrap();
-    let claim = checkpoint::advance(&cfg, &pending, "next", false, Some((&new_job, "ref2")))
-        .unwrap()
-        .unwrap();
+    let claim = checkpoint::advance(
+        &cfg,
+        &pending,
+        "next",
+        false,
+        Some((&new_job, "ref2", None)),
+    )
+    .unwrap()
+    .unwrap();
     checkpoint::complete(&cfg, &new_job, claim, "ref2", false).unwrap();
     let last = list_runs(&cfg, JOB, 1).unwrap().remove(0);
     assert_eq!(last.execution_status.as_deref(), Some("failed"));
@@ -261,3 +268,5 @@ async fn exhausted_action_window_survives_new_hints_and_leaves_work_pending() {
         assert!(list_runs(&cfg, JOB, 10).unwrap().is_empty());
     }
 }
+
+mod attention;

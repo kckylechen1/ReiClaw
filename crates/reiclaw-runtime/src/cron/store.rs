@@ -1357,7 +1357,9 @@ fn convert_schedule_decl(decl: &reiclaw_config::schema::CronScheduleDecl) -> Res
 }
 
 /// Convert a `DeliveryConfigDecl` to the runtime `DeliveryConfig`.
-fn convert_delivery_decl(decl: &reiclaw_config::schema::DeliveryConfigDecl) -> DeliveryConfig {
+pub(super) fn convert_delivery_decl(
+    decl: &reiclaw_config::schema::DeliveryConfigDecl,
+) -> DeliveryConfig {
     DeliveryConfig {
         mode: decl.mode.clone(),
         channel: decl.channel.clone(),

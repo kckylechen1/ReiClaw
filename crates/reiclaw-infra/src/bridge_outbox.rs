@@ -10,7 +10,8 @@
 //! marks a row confirmed; confirmed does not mean the owner read the message.
 //! Pending rows expire after 24 hours; uncertain rows never expire automatically.
 //! Terminal tombstones retain source deduplication for up to 30 days or the
-//! latest 10,000 terminal rows per bridge, whichever is shorter. Capacity rejects
+//! latest 10,000 terminal rows per bridge, whichever is shorter. Reminders and
+//! Hyperion handoffs retain deduplication until their deadlines. Capacity rejects
 //! new rows instead of evicting active, deferred, or uncertain notifications.
 //!
 //! The store is a separate SQLite file next to the session database
@@ -459,7 +460,7 @@ impl BridgeOutbox {
         // marked) — capacity eviction must not evict it before the occurrence's
         // absolute deadline passes, or a re-scan would insert a second candidate.
         conn.execute(
-            "DELETE FROM bridge_outbox WHERE seq IN (SELECT seq FROM (SELECT seq, ROW_NUMBER() OVER (PARTITION BY bridge ORDER BY resolved_at DESC, seq DESC) AS rank FROM bridge_outbox WHERE delivery_state IN ('confirmed','dismissed','expired') AND NOT (source_kind='reminder' AND expires_at > ?1)) WHERE rank > 10000)",
+            "DELETE FROM bridge_outbox WHERE seq IN (SELECT seq FROM (SELECT seq, ROW_NUMBER() OVER (PARTITION BY bridge ORDER BY resolved_at DESC, seq DESC) AS rank FROM bridge_outbox WHERE delivery_state IN ('confirmed','dismissed','expired') AND NOT (source_kind IN ('reminder','hyperion_wake') AND expires_at > ?1)) WHERE rank > 10000)",
             [now],
         )?;
         Ok(expired)
@@ -468,7 +469,30 @@ impl BridgeOutbox {
     /// Atomically reserve immediately before I/O. Policy mutations and competing
     /// sockets cannot make a second reservation. An interrupted attempt is unknown.
     pub fn claim(&self, bridge: &str, id: &str, now: i64) -> Result<bool> {
-        let changed = self.conn.lock().execute(
+        Self::claim_locked(&self.conn.lock(), bridge, id, now)
+    }
+
+    /// For claims subject to a time-dependent policy, sample the clock only
+    /// after the writer is acquired. None leaves the candidate deferred.
+    /// The admission time also governs expiry and snooze in the update.
+    pub fn claim_with_admission(
+        &self,
+        bridge: &str,
+        id: &str,
+        admit: impl FnOnce() -> Result<Option<i64>>,
+    ) -> Result<bool> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some(now) = admit()? else {
+            return Ok(false);
+        };
+        let claimed = Self::claim_locked(&tx, bridge, id, now)?;
+        tx.commit()?;
+        Ok(claimed)
+    }
+
+    fn claim_locked(conn: &Connection, bridge: &str, id: &str, now: i64) -> Result<bool> {
+        let changed = conn.execute(
             &format!(
                 "UPDATE bridge_outbox SET delivery_state='unknown' WHERE bridge=?1 AND id=?2
                  AND delivery_state='accepted' AND expires_at > ?3
@@ -1552,6 +1576,20 @@ mod tests {
             .unwrap();
         assert!(outbox.claim("tg", &kept, now).unwrap());
         assert!(outbox.ack("tg", &kept).unwrap());
+        let wake = outbox
+            .enqueue_source_deadline(
+                "tg",
+                "owner",
+                None,
+                "wake",
+                "hyperion_wake",
+                "review",
+                "event",
+                Some(now + 3600),
+            )
+            .unwrap();
+        assert!(outbox.claim("tg", &wake, now).unwrap());
+        assert!(outbox.ack("tg", &wake).unwrap());
         {
             let conn = outbox.conn.lock();
             for i in 0..10_050 {
@@ -1569,8 +1607,12 @@ mod tests {
             "a reminder tombstone inside its validity window must survive capacity eviction"
         );
         assert!(
+            outbox.inspect("tg", &wake).unwrap().is_some(),
+            "an unexpired Hyperion handoff must not replay after rank eviction"
+        );
+        assert!(
             outbox.inspect("tg", "noise-0").unwrap().is_none(),
-            "non-reminder terminal rows are still rank-evicted past 10,000"
+            "ordinary terminal rows are still rank-evicted past 10,000"
         );
     }
 

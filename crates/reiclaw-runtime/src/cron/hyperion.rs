@@ -1,5 +1,6 @@
 //! Signed requests only schedule a read. The owner binds a single, existing
 //! declarative job to one Go ledger. No POST field is a prompt or a decision.
+pub mod delivery;
 mod reader;
 
 use super::{CronJob, JobType, SessionTarget, get_job, scheduler, store::hyperion as checkpoint};
@@ -27,6 +28,12 @@ fn binding(config: &Config) -> Result<(CronJob, SecurityPolicy)> {
         .context("Hyperion wake is off")?;
     let id = &wake.job_id;
     let decl = config.cron.get(id).context("Missing Hyperion job")?;
+    let delivery = decl
+        .delivery
+        .as_ref()
+        .map(super::store::convert_delivery_decl)
+        .unwrap_or_default();
+    delivery::validate(config, &delivery)?;
     ensure!(
         config.scheduler.enabled
             && decl.enabled
@@ -34,9 +41,8 @@ fn binding(config: &Config) -> Result<(CronJob, SecurityPolicy)> {
             && decl.prompt.as_ref().is_some_and(|v| !v.trim().is_empty())
             && !decl.uses_memory
             && !matches!(decl.schedule, CronScheduleDecl::At { .. })
-            && decl.session_target.as_deref().unwrap_or("isolated") == "isolated"
-            && decl.delivery.as_ref().is_none_or(|d| d.mode == "none"),
-        "Hyperion requires a recurring isolated stateless agent job without direct delivery"
+            && decl.session_target.as_deref().unwrap_or("isolated") == "isolated",
+        "Hyperion requires a recurring isolated stateless agent job"
     );
     let alias = config
         .agent_for_cron_job(id)
@@ -109,7 +115,7 @@ fn binding(config: &Config) -> Result<(CronJob, SecurityPolicy)> {
             && job.name == decl.name
             && job.model == decl.model
             && job.allowed_tools == decl.allowed_tools
-            && job.delivery.mode == "none",
+            && job.delivery == delivery,
         "Hyperion job is paused or no longer matches its declaration"
     );
     Ok((job, security))
@@ -136,6 +142,9 @@ pub(super) async fn tick(
         request_catch_up(config)?;
         poll.started = true;
     }
+    // A previously admitted event must reach the outbox even if the
+    // scheduler has exhausted its turn budget or there are no more pages.
+    delivery::flush_pending(config)?;
     let Some(pending) = checkpoint::pending(config)? else {
         return Ok(());
     };
@@ -158,16 +167,21 @@ pub(super) async fn tick(
     security
         .enforce_estop_not_killed()
         .map_err(anyhow::Error::msg)?;
+    let notice = delivery::notice(config, &job, event)?;
     let Some(claim) = checkpoint::advance(
         config,
         &pending,
         &event.cursor,
         more,
-        Some((&job, &reference)),
+        Some((&job, &reference, notice.as_ref())),
     )?
     else {
         return Ok(());
     };
+    // Enqueue the reference independently of model completion. A full
+    // outbox leaves the durable handoff for the next poll, never a retry
+    // of the model turn.
+    let queued = delivery::flush_pending(config);
     // Only the host read above can call MCP. The ordinary agent job runs
     // once, with no tools, no session memory and no transport-supplied text.
     let mut run_config = config.clone();
@@ -189,7 +203,8 @@ pub(super) async fn tick(
         Some(identities.for_alias(&job.agent_alias)),
     ))
     .await;
-    checkpoint::complete(config, &job, claim, &reference, succeeded)
+    checkpoint::complete(config, &job, claim, &reference, succeeded)?;
+    queued
 }
 
 #[cfg(test)]
