@@ -27,11 +27,24 @@ pub async fn handle_static(State(state): State<AppState>, uri: Uri) -> Response 
         .trim_start_matches('/');
 
     #[cfg(feature = "embedded-web")]
-    if let Some(resp) = serve_embedded_file(path) {
-        return resp;
+    let embedded = serve_embedded_file(path);
+    #[cfg(not(feature = "embedded-web"))]
+    let embedded = None;
+    let mut response = match embedded {
+        Some(resp) => resp,
+        None => serve_fs_file(state.web_dist_dir.as_ref(), path).await,
+    };
+    // Only this worker may control client navigations above /_app/. Never
+    // extend a prefixed installation's scope to the rest of the origin.
+    if path == "sw.js" && response.status().is_success() {
+        let Ok(scope) = header::HeaderValue::from_str(&format!("{}/", state.path_prefix)) else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        response
+            .headers_mut()
+            .insert("service-worker-allowed", scope);
     }
-
-    serve_fs_file(state.web_dist_dir.as_ref(), path).await
+    response
 }
 
 /// SPA fallback: serve index.html for any non-API, non-static GET request.

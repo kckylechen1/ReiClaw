@@ -493,6 +493,42 @@ async fn spa_fallback_response(path: &'static str, state: AppState) -> axum::res
     static_files::handle_spa_fallback(State(state), Uri::from_static(path)).await
 }
 
+#[tokio::test]
+async fn installable_client_scopes_only_its_worker_to_the_gateway_mount() {
+    for prefix in ["", "/controller"] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut state = spa_fallback_state(&tmp);
+        state.path_prefix = prefix.to_string();
+        let dist = state.web_dist_dir.as_ref().unwrap();
+        for name in ["sw.js", "other.js", "manifest.webmanifest"] {
+            std::fs::write(dist.join(name), b"{}").unwrap();
+        }
+        for (name, expected_mime) in [
+            ("sw.js", "javascript"),
+            ("other.js", "javascript"),
+            ("manifest.webmanifest", "application/manifest+json"),
+        ] {
+            let uri = format!("/_app/{name}").parse().unwrap();
+            let response = static_files::handle_static(State(state.clone()), uri).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let headers = response.headers();
+            assert!(
+                headers[header::CONTENT_TYPE]
+                    .to_str()
+                    .unwrap()
+                    .contains(expected_mime)
+            );
+            assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+            let scope = headers.get("service-worker-allowed");
+            if name == "sw.js" {
+                assert_eq!(scope.unwrap(), &format!("{prefix}/"));
+            } else {
+                assert!(scope.is_none());
+            }
+        }
+    }
+}
+
 /// Pair a device into both the pairing guard and the device registry,
 /// returning the plaintext token so the test can assert it is revoked.
 async fn pair_device(state: &AppState, device_id: &str) -> String {

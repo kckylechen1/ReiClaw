@@ -139,9 +139,11 @@ function PairingDialog({
   // The private HTTPS listener and the host-local gateway need not share a port.
   const gatewayPort = standaloneClient ? "" : window.location.port;
   const cliRecoveryCommand = `rei gateway get-paircode --new${gatewayPort ? ` --port ${gatewayPort}` : ""}`;
+  const canPair = !loading && /^[0-9]{6}$/.test(code);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canPair) return;
     setLoading(true);
     setError("");
     try {
@@ -155,50 +157,39 @@ function PairingDialog({
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center"
+      className="min-h-dvh flex items-center justify-center px-4 py-10"
       style={{ background: "var(--pc-bg-base)" }}
     >
-      {/* Ambient glow */}
-      <div className="relative surface-panel p-8 w-full max-w-md animate-fade-in-scale">
-        <div className="text-center mb-8">
+      <div className="surface-panel p-6 sm:p-8 w-full max-w-sm">
+        <div className="text-center mb-6">
           <img
-            src={`${basePath}/_app/logo.png`}
+            src={`${basePath}/_app/rei-192.png`}
             alt="ReiClaw"
-            className="h-20 w-20 rounded-2xl object-cover mx-auto mb-4 animate-float"
+            className="h-16 w-16 rounded-2xl mx-auto mb-4"
             onError={(e) => {
               e.currentTarget.style.display = "none";
             }}
           />
-          <h1 className="text-2xl font-bold mb-2 text-gradient-blue">
+          <h1 className="text-2xl font-semibold mb-2 text-pc-text">
             ReiClaw
           </h1>
-          <p className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
+          <p className="text-sm text-pc-text-secondary">
             {t("auth.enter_code")}
           </p>
-        </div>
-
-        <div
-          className="mb-6 p-4 rounded-2xl border text-center text-sm"
-          style={{ background: "var(--pc-bg-elevated)", borderColor: "var(--pc-border)", color: "var(--pc-text-muted)" }}
-        >
-          <p className="mb-2">{t("pairing.owner_code_hint")}</p>
-          <code
-            className="block px-3 py-2 rounded-lg font-mono text-xs break-all select-all"
-            style={{ background: "var(--pc-bg-code)", color: "var(--pc-text-primary)" }}
-          >
-            {cliRecoveryCommand}
-          </code>
         </div>
 
         <form onSubmit={handleSubmit}>
           <input
             type="text"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+            autoComplete="one-time-code"
+            aria-label={t("auth.pairing_code")}
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="6-digit code"
-            className="input-electric w-full px-4 py-4 text-center text-2xl tracking-[0.3em] font-medium mb-4"
+            placeholder="• • • • • •"
+            className="input-electric w-full px-4 py-3 text-center text-2xl tracking-[0.3em] tabular-nums mb-4"
             maxLength={6}
-            autoFocus
           />
           {error && (
             <p
@@ -211,7 +202,7 @@ function PairingDialog({
           )}
           <button
             type="submit"
-            disabled={loading || code.length < 6}
+            disabled={!canPair}
             className="btn-electric w-full py-3.5 text-sm font-semibold tracking-wide"
           >
             {loading ? (
@@ -220,10 +211,24 @@ function PairingDialog({
                 Pairing...
               </span>
             ) : (
-              "Pair"
+              "Pair this device"
             )}
           </button>
         </form>
+        <details className="mt-5 text-sm text-pc-text-secondary">
+          <summary className="cursor-pointer py-3">Where do I get a code?</summary>
+          <p className="mb-2">{t("pairing.owner_code_hint")}</p>
+          <code className="block text-xs break-words select-all text-pc-text">
+            {cliRecoveryCommand}
+          </code>
+        </details>
+        {window.isSecureContext && !window.matchMedia("(display-mode: standalone)").matches && (
+          <details className="text-sm text-pc-text-secondary border-t border-pc-border">
+            <summary className="cursor-pointer py-3">Add to Home Screen</summary>
+            <p>On iPhone, open Share in Safari. On Android, open the browser menu.
+              Choose Add to Home Screen, then open ReiClaw from its icon and pair there.</p>
+          </details>
+        )}
       </div>
     </div>
   );
