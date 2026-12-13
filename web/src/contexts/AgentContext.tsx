@@ -1,10 +1,13 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import type { ApprovalDecision, PendingApproval, SessionMessageRow, WsMessage } from '@/types/api';
-import { WebSocketClient, getOrCreateSessionId, isSideQueryRequestId } from '@/lib/ws';
+import { WebSocketClient, getOrCreateSessionId, rememberSession, isSideQueryRequestId } from '@/lib/ws';
+import { DraftContext } from '@/hooks/useDraft';
+import { CHAT_DELETED, clearLocalChat, draftKey, deleteChat } from '@/lib/chatSessions';
 import { generateUUID } from '@/lib/uuid';
 import { t } from '@/lib/i18n';
 import { sideQueryQuestion } from '@/lib/slashCommands';
-import { getProp, putProp, listProps, getStatus, getSessionMessages, abortSession, deleteSession } from '@/lib/api';
+import { getProp, putProp, listProps, getStatus, getSessionMessages, abortSession, SessionPersistenceDisabled } from '@/lib/api';
+import { Button } from '@/components/ui/Button';
 import { primeModelProviderCatalog, modelProviderDisplayName } from '@/lib/modelProviders';
 import type { ToolCallInfo } from '@/components/ToolCallCard';
 import { resolveToolResultIndex } from '@/lib/toolCardMatch';
@@ -16,6 +19,7 @@ import {
   mapServerMessagesToPersisted,
   persistedToUiMessages,
   saveChatHistory,
+  storageKey,
   uiMessagesToPersisted,
 } from '@/lib/chatHistoryStorage';
 
@@ -90,6 +94,10 @@ const MAX_SIDE_QUERY_BYTES = 16 * 1024;
 const SIDE_QUERY_TIMEOUT_MS = 65_000;
 
 interface AgentContextValue {
+  sessionId: string;
+  selectConversation: (id?: string) => void;
+  previousIds: string[];
+  conversationBusy: boolean;
   messages: ChatMessage[];
   latestReplyId: string | null;
   sendMessage: (content: string, attachments?: string[]) => void;
@@ -166,12 +174,117 @@ export interface AgentProviderProps {
 }
 
 export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
-  const sessionIdRef = useRef(getOrCreateSessionId(agentAlias));
+  const [selection, setSelection] = useState<{
+    id: string; fresh: boolean; deleting?: boolean; localOnly?: boolean; failure?: string;
+    retained?: ChatMessage[];
+  }>(
+    () => ({ id: getOrCreateSessionId(agentAlias), fresh: false }),
+  );
+  // Only IDs from this mounted agent. The gateway may have no saved row
+  // for a local-only chat or an unsent draft. Never enumerate browser storage.
+  const [previousIds, setPreviousIds] = useState<string[]>([]);
+  const { getDraft, clearDraft } = useContext(DraftContext);
+  const requireTurnControl = useRef(false);
+  const { id, fresh, deleting, failure } = selection;
+
+  const select = (next: string | undefined, hasMessages: boolean) => {
+    const target = next ?? generateUUID();
+    const draft = getDraft(draftKey(agentAlias, id)).trim();
+    setPreviousIds(ids => {
+      const others = ids.filter(old => old !== id && old !== target);
+      return hasMessages || (draft && draft !== '/new') ? [id, ...others] : others;
+    });
+    rememberSession(agentAlias, target);
+    setSelection({ id: target, fresh: !next });
+  };
+
+  useLayoutEffect(() => {
+    // A slow first history read must not make a newly opened conversation
+    // disappear from this browser's picker after a quick switch.
+    try {
+      if (!localStorage.getItem(storageKey(id))) saveChatHistory(id, []);
+    } catch { /* Private browsing. */ }
+    const retire = (removed: string) => {
+      if (removed !== id && !previousIds.includes(removed)) return;
+      clearDraft(draftKey(agentAlias, removed));
+      if (removed !== id) {
+        setPreviousIds(ids => ids.filter(old => old !== removed));
+        return;
+      }
+      const next = generateUUID();
+      rememberSession(agentAlias, next, true);
+      setSelection({ id: next, fresh: true });
+    };
+    const local = (e: Event) => retire((e as CustomEvent<string>).detail);
+    const otherTab = (e: StorageEvent) => {
+      if (e.newValue !== null) return;
+      const removed = [id, ...previousIds].find(old => e.key === storageKey(old));
+      if (removed) retire(removed);
+    };
+    window.addEventListener(CHAT_DELETED, local);
+    window.addEventListener('storage', otherTab);
+    return () => {
+      window.removeEventListener(CHAT_DELETED, local);
+      window.removeEventListener('storage', otherTab);
+    };
+  }, [agentAlias, id, clearDraft, previousIds]);
+
+  const remove = async (retained: ChatMessage[]) => {
+    setSelection({ id, fresh, deleting: true });
+    try {
+      await deleteChat(agentAlias, id);
+      clearDraft(draftKey(agentAlias, id));
+    } catch (error) {
+      setSelection(current => {
+        if (current.id !== id) return current;
+        if (error instanceof SessionPersistenceDisabled) return { id, fresh, localOnly: true, retained };
+        return { id, fresh: false, retained, failure: 'Could not delete the conversation. Try again.' };
+      });
+    }
+  };
+
+  // A generation owns its entire socket, pending controls, composer and
+  // asynchronous history. Unmount it before waiting for a deletion receipt.
+  if (deleting) return <p role="status" className="m-auto text-sm">Deleting conversation…</p>;
+  if (selection.localOnly) return (
+    <section className="m-auto max-w-sm space-y-4 p-4 text-sm text-pc-text">
+      <p role="status">Session persistence is disabled. The gateway did not delete this conversation or stop any work.
+        Clear the history and draft in this browser and start a new conversation?</p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="ghost" onClick={() => setSelection({ id, fresh, retained: selection.retained })}>Cancel</Button>
+        <Button variant="danger" onClick={() => clearLocalChat(agentAlias, id)}>Clear local history</Button>
+      </div>
+    </section>
+  );
+  return (
+    <ConversationProvider key={id} agentAlias={agentAlias} sessionId={id} fresh={fresh}
+      retained={selection.retained} previousIds={previousIds}
+      requireTurnControl={requireTurnControl} select={select} remove={remove} failure={failure ?? null}>
+      {children}
+    </ConversationProvider>
+  );
+}
+
+function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl, select, remove, failure, retained, previousIds, children }:
+  AgentProviderProps & {
+    sessionId: string;
+    fresh: boolean;
+    requireTurnControl: React.RefObject<boolean>;
+    select: (id: string | undefined, hasMessages: boolean) => void;
+    remove: (visible: ChatMessage[]) => void;
+    retained?: ChatMessage[];
+    previousIds: string[];
+    failure: string | null;
+  }) {
+  const sessionIdRef = useRef(sessionId);
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    // DELETE can fail after the socket has been retired. The visible
+    // transcript can be much longer than the 100-row browser mirror.
+    if (retained?.length) return retained;
     const persisted = loadChatHistory(sessionIdRef.current).messages;
     return persisted.length > 0 ? persistedToUiMessages(persisted) : [];
   });
-  const [historyReady, setHistoryReady] = useState(false);
+  const [historyReady, setHistoryReady] = useState(fresh);
   // Undefined until negotiation or a matching receipt resolves the hidden
   // browser entry. A faster history response must leave that entry intact.
   const [historyTurn, setHistoryTurn] = useState<CachedTurn | null>();
@@ -189,6 +302,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // Only live replies signal activity. HTTP hydration can finish after a turn.
   const [latestReplyId, setLatestReplyId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [negotiating, setNegotiating] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
@@ -228,8 +342,9 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // the previous socket (reconnect reconciliation), and model-switch waiters
   // parked until the cancelled turn's terminal marker arrives.
   const activeTurnRef = useRef<ActiveTurn | null>(null);
+  const legacyPending = useRef(false);
   const lastEpochRef = useRef<string | null>(null);
-  const mayRecoverOnOpenRef = useRef(true);
+  const mayRecoverOnOpenRef = useRef(!fresh);
   const terminalWaitersRef = useRef(new Map<string, () => void>());
 
   // Prime the model-provider catalog once so error formatting can resolve
@@ -241,6 +356,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // Give each read its own signal. Otherwise the GET coalescer could
   // answer the receipt refresh with a still-pending pre-commit response.
   useEffect(() => {
+    if (fresh) return;
     const controller = new AbortController();
     const sid = sessionIdRef.current;
     const hydrationStartedAtMutationVersion = localMessageMutationVersionRef.current;
@@ -249,7 +365,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
 
     (async () => {
       try {
-        const res = await getSessionMessages(sid, controller.signal);
+        const res = await getSessionMessages(`gw_${sid}`, controller.signal);
         if (cancelled) return;
         openingHistory.current.persistence = res.session_persistence;
         if (res.session_persistence) {
@@ -263,6 +379,9 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
           } else if (localMessageMutationVersionRef.current === hydrationStartedAtMutationVersion) {
             if (mayRecoverOnOpenRef.current) openingHistory.current.rows = res.messages;
             const history = persistedToUiMessages(mapServerMessagesToPersisted(res.messages));
+            // Retry even if the original read was interrupted by DELETE.
+            // An empty read after a failed delete is no deletion receipt.
+            if (failure && !refreshAfterCommit && history.length === 0) return;
             setMessages(prev => [...history, ...prev.filter(m => m.ephemeral)]);
           }
         } else if (refreshAfterCommit && !localMessageMutationVersionRef.current) {
@@ -300,7 +419,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       cancelled = true;
       controller.abort();
     };
-  }, [refreshAfterCommit]);
+  }, [refreshAfterCommit, fresh, failure]);
 
   useLayoutEffect(() => {
     if (!historyReady && !localMessageMutationVersionRef.current) return;
@@ -600,6 +719,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         break;
 
       case 'turn_ready': {
+        setNegotiating(false);
         // Negotiation completed on this socket. Reconcile a request still
         // pending from a previous socket: same process epoch → resume from
         // the contiguous anchor (a held-open terminal resumes too — the
@@ -859,6 +979,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
 
       case 'message':
       case 'done': {
+        legacyPending.current = false;
         const raw_content = msg.full_response ?? msg.content ?? pendingContentRef.current;
         // Skip whitespace-only content (e.g. models that emit "\n\n"
         // alongside tool_calls) to avoid accumulating blank lines in the
@@ -1042,6 +1163,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       }
 
       case 'aborted': {
+        legacyPending.current = false;
         // Gateway sends this after a cancelled turn; the parked approval (if
         // any) is no longer valid because its request_id belongs to the old
         // turn. Clear so the banner does not linger across the abort.
@@ -1056,6 +1178,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       }
 
       case 'error':
+        legacyPending.current = false;
         const friendlyMessage = friendlyAgentError(msg.message);
         const errorId = generateUUID();
         setLatestReplyId(errorId);
@@ -1095,6 +1218,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         openingHistory.current = {};
         setHistoryTurn(null);
       }
+      setNegotiating(!ws.isLegacy);
       setConnected(true);
       setError(null);
 
@@ -1112,13 +1236,20 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     };
 
     ws.onClose = (ev: CloseEvent) => {
-      // Clear pending approval ahead of the version guard: even if this is a
-      // stale socket whose other state we don't want to write, the parked
-      // request_id is gone on the server side regardless and the banner must
-      // not survive the close.
-      setPendingApproval(null);
       if (version !== wsVersionRef.current) return;
+      setPendingApproval(null);
       setConnected(false);
+      if (ws.isLegacy && legacyPending.current) {
+        // A legacy connection has no replay journal or scoped cancellation.
+        legacyPending.current = false;
+        pendingContentRef.current = '';
+        pendingThinkingRef.current = '';
+        capturedThinkingRef.current = '';
+        setStreamingContent('');
+        setStreamingThinking('');
+        setTyping(false);
+        addNotice(t('agent.turn_outcome_unknown'));
+      }
       setSteeringAvailable(false);
       settleSteering(t('agent.steer_unknown'));
       clearSideQueries(t('agent.btw_unknown'));
@@ -1169,10 +1300,8 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     };
   }, [handleWsMessage, addNotice, finalizeActiveTurn, settleSteering, clearSideQueries]);
 
-  // WebSocket bound to the configured agent. Re-keys (via the outer
-  // <AgentProvider key={alias}>) when the alias changes.
   useEffect(() => {
-    const ws = new WebSocketClient({ agentAlias });
+    const ws = new WebSocketClient({ agentAlias, sessionId, requireTurnControl: requireTurnControl.current });
     attachSocketCallbacks(ws);
     ws.connect();
     wsRef.current = ws;
@@ -1182,9 +1311,17 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       if (pending?.timer) clearTimeout(pending.timer);
       pendingSteerRef.current = null;
       clearSideQueries();
-      ws.disconnect();
+      if (switchTimeoutRef.current) clearTimeout(switchTimeoutRef.current);
+      pendingModelSwitchRef.current = null;
+      if (activeTurnRef.current?.holeTimer) clearTimeout(activeTurnRef.current.holeTimer);
+      wsVersionRef.current++;
+      // A model switch may have replaced the original socket.
+      const current = wsRef.current;
+      requireTurnControl.current ||= current?.requiresTurnControl === true;
+      wsRef.current = null;
+      current?.disconnect();
     };
-  }, [attachSocketCallbacks, agentAlias, clearSideQueries]);
+  }, [attachSocketCallbacks, agentAlias, sessionId, requireTurnControl, clearSideQueries]);
 
   // Fetch current model and available models from config.
   useEffect(() => {
@@ -1268,6 +1405,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       const requestId = wsRef.current.sendTurnMessage(content, attachments);
       openingHistory.current.settling = undefined;
       openingHistory.current.confirmedPrompt = undefined;
+      legacyPending.current = wsRef.current.isLegacy;
       activeTurnRef.current = wsRef.current.isLegacy ? null : trackTurn(requestId);
       setHistoryTurn(wsRef.current.isLegacy ? null : { requestId, epoch: wsRef.current.epoch, turnId: null });
       setStopRequested(false);
@@ -1400,6 +1538,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       }
 
       // Abort any in-flight streaming before rebuilding the connection.
+      legacyPending.current = false;
       pendingContentRef.current = '';
       pendingThinkingRef.current = '';
       capturedThinkingRef.current = '';
@@ -1431,7 +1570,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         oldWs.disconnect();
       }
 
-      const ws = new WebSocketClient({ agentAlias, requireTurnControl: oldWs?.requiresTurnControl });
+      const ws = new WebSocketClient({ agentAlias, sessionId, requireTurnControl: oldWs?.requiresTurnControl });
       // Point wsRef at the NEW client before connect(), so a synchronous
       // connect() throw (e.g. an invalid WebSocket URL/protocol token) still
       // leaves a live, reconnect-capable socket in the ref instead of the old
@@ -1454,7 +1593,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       setModelLoading(false);
       setError(err instanceof Error ? err.message : t('agent.failed_switch_model'));
     }
-  }, [attachSocketCallbacks, modelLoading, typing, agentAlias, waitForTerminal, finalizeActiveTurn, clearSideQueries]);
+  }, [attachSocketCallbacks, modelLoading, typing, agentAlias, sessionId, waitForTerminal, finalizeActiveTurn, clearSideQueries]);
 
   const deleteMessage = useCallback((id: string) => {
     if (openingHistory.current.settling || openingHistory.current.confirmedPrompt) setHistoryTurn(null);
@@ -1462,72 +1601,6 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     localMessageMutationVersionRef.current += 1;
     setMessages((prev) => prev.filter((m) => m.id !== id));
   }, []);
-
-  const clearAllMessages = useCallback(() => {
-    // Retire this pane's request/control correlation before rebuilding its
-    // attachment. A late receipt or timer cannot bind to the cleared view.
-    mayRecoverOnOpenRef.current = false;
-    openingHistory.current = {};
-    finalizeActiveTurn();
-    clearSideQueries();
-    // Optimistically wipe the rendered transcript and any in-flight streaming
-    // state. Bumping the mutation version fences off a racing hydration fetch
-    // so it can't repopulate the just-cleared view.
-    localMessageMutationVersionRef.current += 1;
-    setMessages([]);
-    pendingContentRef.current = '';
-    pendingThinkingRef.current = '';
-    capturedThinkingRef.current = '';
-    setStreamingContent('');
-    setStreamingThinking('');
-    setTyping(false);
-    setPendingApproval(null);
-
-    const sid = sessionIdRef.current;
-
-    // The live WebSocket Agent holds the full conversation in memory for the
-    // life of the connection, and the gateway persists each turn to the
-    // session backend. Clearing only React state leaves both intact, so the
-    // next turn still carries prior context and a reload/reconnect repopulates
-    // the old transcript (issue #7126). To genuinely reset context we must:
-    //   1. delete the persisted backend session history, and
-    //   2. tear down + reconnect the socket so the gateway builds a fresh
-    //      Agent that seeds from the now-empty backend.
-    void (async () => {
-      try {
-        // Reuses the existing DELETE /api/sessions/{id} primitive
-        // (gateway -> SessionBackend::delete_session). Best-effort: a 404 when
-        // session persistence is disabled, or any transport failure, must not
-        // block the local clear or the reconnect below.
-        await deleteSession(sid);
-      } catch {
-        // Persistence disabled or request failed — proceed with the reconnect
-        // so the live in-memory context is reset regardless.
-      }
-
-      // Rebuild the socket so the backend constructs a new Agent with no seeded
-      // history. Detach the old socket's callbacks first so its onClose does
-      // not write stale connection state. If there is no socket (disconnected),
-      // the alias-bound effect will reconnect on its own — nothing to do here.
-      const oldWs = wsRef.current;
-      if (oldWs) {
-        clearSideQueries(t('agent.btw_unknown'));
-        oldWs.onOpen = null;
-        oldWs.onClose = null;
-        oldWs.onError = null;
-        oldWs.onMessage = null;
-        oldWs.onNegotiationError = null;
-        oldWs.disconnect();
-
-        const ws = new WebSocketClient({ agentAlias, requireTurnControl: oldWs.requiresTurnControl });
-        // Assign wsRef before connect() so a synchronous throw can't strand the
-        // page on the old intentionally-closed socket (see switchModel).
-        wsRef.current = ws;
-        attachSocketCallbacks(ws);
-        ws.connect();
-      }
-    })();
-  }, [agentAlias, attachSocketCallbacks, finalizeActiveTurn, clearSideQueries]);
 
   const addLocalMessage = useCallback((content: string) => {
     setMessages((prev) => [
@@ -1557,6 +1630,14 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   }, []);
 
   const value: AgentContextValue = {
+    sessionId,
+    previousIds,
+    selectConversation: next => {
+      const { settling, confirmedPrompt } = openingHistory.current;
+      if (wsRef.current) select(next, !!settling || !!confirmedPrompt || messages.some(m => !m.ephemeral));
+    },
+    conversationBusy: !connected || negotiating || typing || stopRequested || !!pendingApproval || modelLoading
+      || sideQueriesRef.current.size > 0 || !!activeTurnRef.current,
     messages,
     latestReplyId,
     sendMessage,
@@ -1565,7 +1646,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     canSteer: connected && steeringAvailable && !stopRequested,
     steeringPending,
     connected,
-    error,
+    error: failure ?? error,
     typing,
     streamingContent,
     streamingThinking,
@@ -1575,7 +1656,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     modelLoading,
     refreshModels: () => setModelInfoVersion((v) => v + 1),
     deleteMessage,
-    clearAllMessages,
+    clearAllMessages: () => { if (wsRef.current) void remove(messages.filter(m => !m.ephemeral)); },
     addLocalMessage,
     abortSession: async () => {
       // Clear local approval state immediately — the in-flight request_id

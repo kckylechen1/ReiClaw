@@ -17,6 +17,10 @@ const jiti = createJiti(__filename, {
   jsx: { runtime: 'automatic' }, alias: { '@': path.resolve(__dirname, '../src') },
 });
 const { AgentProvider, useAgent } = jiti('../src/contexts/AgentContext.tsx');
+const { DraftContext, useDraftStore } = jiti('../src/hooks/useDraft.ts');
+function Drafts({ children }) {
+  return React.createElement(DraftContext.Provider, { value: useDraftStore() }, children);
+}
 const { AgentChatInner } = jiti('../src/pages/AgentChat.tsx');
 const { default: ChatWorkspace, launchAlias } = jiti('../src/pages/ChatWorkspace.tsx');
 const { MemoryRouter } = require('react-router-dom');
@@ -96,10 +100,10 @@ async function withAgent(token, run, renderChat = false, reload = false) {
     }));
   }
   try {
-    await update(() => root.render(React.createElement(AgentProvider, { agentAlias: 'test-agent' },
+    await update(() => root.render(React.createElement(Drafts, null, React.createElement(AgentProvider, { agentAlias: 'test-agent' },
       React.createElement(MemoryRouter, null,
         React.createElement(Probe),
-        renderChat && React.createElement(AgentChatInner, { agentAlias: 'test-agent', phone: renderChat === 'phone' })))));
+        renderChat && React.createElement(AgentChatInner, { agentAlias: 'test-agent', phone: renderChat === 'phone' }))))));
     await update(() => sockets[0].open());
     await run({ get value() { return value; }, wire: sockets[0], container });
   } finally {
@@ -735,7 +739,7 @@ for (const lateReady of [true, false]) {
     globalThis.fetch = async (raw, options) => {
       if (options?.method !== 'DELETE') return originalFetch(raw, options);
       await pendingDelete;
-      return new Response('{}', { status: 404 });
+      return Response.json({ error: 'Session not found' }, { status: 404 });
     };
     try {
       await update(() => ctx.value.addLocalMessage('Old transcript.'));
@@ -1323,6 +1327,411 @@ test('an earlier replay gap cannot discard recoverable events beyond that snapsh
   assert.ok(ctx.value.messages.some(message => message.content === 'AB'));
   assert.equal(ctx.value.typing, false);
 }));
+
+const selectionKey = 'reiclaw_session_id.test-agent';
+const browserHistory = id => `reiclaw_chat_history_v1:${id}`;
+const chatRow = (session_id, name) => ({
+  session_id, session_key: `gw_${session_id}`, channel_id: null, agent_alias: 'test-agent', name, message_count: 1,
+});
+const chatButton = (ctx, label) => {
+  const button = [...ctx.container.querySelectorAll('button')].find(button =>
+    button.getAttribute('aria-label') === label || button.textContent.includes(label));
+  assert.ok(button, `Missing button: ${label}`);
+  return button;
+};
+const clickChat = (ctx, label) => update(() => chatButton(ctx, label).click());
+const socketSession = wire => new URL(wire.url).searchParams.get('session_id');
+const connectLatest = () => update(() => {
+  sockets.at(-1).open();
+  sockets.at(-1).receive(ready());
+});
+
+test('phone A → new → A scopes drafts, ignores late history and socket events, and renames only a known web chat', async () => {
+  const fetch = globalThis.fetch;
+  const firstRead = Promise.withResolvers();
+  const other = crypto.randomUUID();
+  const unknown = crypto.randomUUID();
+  let original, second, reads = 0, rename;
+  globalThis.fetch = (raw, options) => {
+    const path = new URL(raw, window.location.origin).pathname;
+    if (path.endsWith('/messages')) {
+      original ??= localStorage.getItem(selectionKey);
+      assert.equal(path, `/api/sessions/gw_${original}/messages`);
+      if (++reads === 1) return firstRead.promise;
+      return Response.json({ session_persistence: true, messages: [{ role: 'assistant', content: 'Current snapshot' }] });
+    }
+    if (path === '/api/sessions') return Response.json({ sessions: [
+      chatRow(original, 'First chat'), ...(second ? [chatRow(second, 'Second chat')] : []),
+      chatRow(unknown, 'Other device'),
+      { ...chatRow(other, 'Other agent'), agent_alias: 'different' },
+      { ...chatRow(other, 'Channel'), channel_id: 'linked' },
+      { ...chatRow(other, 'Wrong key'), session_key: 'gw_bad' },
+    ] });
+    if (options.method === 'PUT') {
+      rename = [path, JSON.parse(options.body)];
+      return Response.json({ session_id: original, name: rename[1].name });
+    }
+    return fetch(raw, options);
+  };
+  try {
+    await withAgent(true, async ctx => {
+      await update(() => ctx.wire.receive(ready()));
+      localStorage.setItem(browserHistory(other), '{"messages":[]}');
+      await typeChat(ctx, 'A draft');
+      await clickChat(ctx, 'Conversations');
+      assert.doesNotMatch(ctx.container.querySelector('[role="dialog"]').textContent, /Other device|Other agent|Channel|Wrong key/);
+      assert.equal(ctx.container.textContent.includes(original.slice(0, 8)), false);
+      assert.equal(ctx.container.textContent.includes('Clear all'), false);
+      assert.ok(chatButton(ctx, 'Conversations').closest('.chat-model-header'));
+      await clickChat(ctx, 'New conversation');
+      second = localStorage.getItem(selectionKey);
+      assert.notEqual(second, original);
+      assert.equal(socketSession(sockets.at(-1)), second);
+      await connectLatest();
+      assert.equal(ctx.container.querySelector('textarea').value, '');
+      await typeChat(ctx, 'B draft');
+      await clickChat(ctx, 'Conversations');
+      await clickChat(ctx, 'First chat');
+      await connectLatest();
+      assert.equal(reads, 2, 'returning must not coalesce with the first read');
+      assert.equal(ctx.container.querySelector('textarea').value, 'A draft');
+      await update(() => {
+        ctx.wire.receive({ type: 'approval_request', request_id: 'stale', timeout_secs: 60 });
+        firstRead.resolve(Response.json({ session_persistence: true, messages: [{ role: 'assistant', content: 'Old snapshot' }] }));
+      });
+      assert.equal(ctx.value.pendingApproval, null);
+      assert.deepEqual(ctx.value.messages.map(m => m.content), ['Current snapshot']);
+      await clickChat(ctx, 'Conversations');
+      const field = ctx.container.querySelector('input[aria-label="Conversation name"]');
+      await update(() => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(field, '  Renamed  ');
+        field.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+      await clickChat(ctx, 'Rename');
+      assert.deepEqual(rename, [`/api/sessions/${original}`, { name: 'Renamed' }]);
+      await clickChat(ctx, 'Second chat');
+      assert.equal(ctx.container.querySelector('textarea').value, 'B draft');
+      assert.equal(requests.some(r => r.method === 'DELETE'), false);
+    }, 'phone');
+  } finally {
+    firstRead.resolve(Response.json({ messages: [] }));
+    globalThis.fetch = fetch;
+  }
+});
+
+test('delete requires confirmation, preserves history on failure and retires the exact chat on success', async () => {
+  const fetch = globalThis.fetch;
+  const pending = Promise.withResolvers();
+  const deletes = [];
+  globalThis.fetch = (raw, options) => {
+    if (new URL(raw, window.location.origin).pathname === '/api/sessions')
+      return Response.json({ sessions: [] }); // A local chat with no listed row must still be clearable.
+    if (options.method === 'DELETE') {
+      deletes.push(new URL(raw, window.location.origin).pathname);
+      return deletes.length === 1 ? new Response('{}', { status: 503 }) : pending.promise;
+    }
+    return fetch(raw, options);
+  };
+  try {
+    await withAgent(true, async ctx => {
+      const id = socketSession(ctx.wire);
+      await update(() => ctx.wire.receive(ready()));
+      await update(() => ctx.value.addLocalMessage('Local feedback'));
+      await clickChat(ctx, 'Conversations');
+      await clickChat(ctx, 'Delete current conversation');
+      assert.match(ctx.container.textContent, /Delegated tasks may continue/);
+      await clickChat(ctx, 'Cancel');
+      assert.equal(deletes.length, 0);
+      await typeChat(ctx, '/clear');
+      await clickChat(ctx, 'Send');
+      assert.equal(deletes.length, 0);
+      await clickChat(ctx, 'Delete');
+      assert.equal(socketSession(sockets.at(-1)), id);
+      assert.match(ctx.container.textContent, /Could not delete/);
+      await connectLatest();
+      await update(() => ctx.value.addLocalMessage('Still here'));
+      await clickChat(ctx, 'Conversations');
+      await clickChat(ctx, 'Delete current conversation');
+      await clickChat(ctx, 'Delete');
+      assert.equal(ctx.container.querySelector('textarea'), null);
+      assert.deepEqual(deletes, Array(2).fill(`/api/sessions/gw_${id}`));
+      await update(() => pending.resolve(Response.json({ deleted: true })));
+      assert.notEqual(socketSession(sockets.at(-1)), id);
+      assert.equal(localStorage.getItem(browserHistory(id)), null);
+      assert.equal(localStorage.getItem(selectionKey), socketSession(sockets.at(-1)));
+      assert.equal(restAborts().length, 0);
+    }, true);
+  } finally {
+    pending.resolve(Response.json({ deleted: true }));
+    globalThis.fetch = fetch;
+  }
+});
+
+for (const disabled of [false, true]) {
+  test(disabled ? 'persistence disabled offers an explicit browser-only clear without confirming a remote delete'
+    : 'an unknown 404 preserves the selected conversation, draft and history', async () => {
+    const fetch = globalThis.fetch;
+    const pending = Promise.withResolvers();
+    const body = disabled ? { error: 'Session persistence is disabled' } : {};
+    let deletes = 0;
+    globalThis.fetch = (raw, options) => {
+      if (!disabled && new URL(raw, window.location.origin).pathname.endsWith('/messages'))
+        return Response.json({ session_persistence: true, messages: [] });
+      if (options.method !== 'DELETE') return fetch(raw, options);
+      deletes++;
+      if (deletes === 2) return pending.promise;
+      return Response.json(body, { status: 404 });
+    };
+    try {
+      const { deleteChat } = jiti('../src/lib/chatSessions.ts');
+      await withAgent(true, async ctx => {
+        const id = ctx.value.sessionId;
+        await update(() => ctx.wire.receive(ready()));
+        await update(() => ctx.value.sendMessage('Keep me'));
+        const request = sentMessages().at(-1).request_id;
+        await update(() => ctx.wire.receive(event(request, 1, { type: 'done', full_response: 'Reply' })));
+        await update(() => ctx.wire.receive(event(request, 2, { type: 'turn_terminal', outcome: 'done' })));
+        await typeChat(ctx, 'Keep this draft');
+        const history = localStorage.getItem(browserHistory(id));
+        assert.match(history, /Keep me/);
+        // Dashboard calls this same helper without any local-clear fallback.
+        await assert.rejects(deleteChat('test-agent', id));
+        await update(() => ctx.value.clearAllMessages());
+        assert.equal(ctx.container.querySelector('textarea'), null);
+        await update(() => pending.resolve(Response.json(body, { status: 404 })));
+        assert.equal(localStorage.getItem(selectionKey), id);
+        assert.equal(localStorage.getItem(browserHistory(id)), history);
+        if (disabled) {
+          assert.match(ctx.container.textContent, /gateway did not delete/);
+          await clickChat(ctx, 'Cancel');
+        } else {
+          assert.match(ctx.container.textContent, /Could not delete/);
+          assert.doesNotMatch(ctx.container.textContent, /Clear local history/);
+        }
+        assert.equal(ctx.value.sessionId, id);
+        assert.equal(ctx.container.querySelector('textarea').value, 'Keep this draft');
+        assert.equal(ctx.value.messages[0].content, 'Keep me');
+        if (disabled) {
+          await connectLatest();
+          await update(() => ctx.value.clearAllMessages());
+          await clickChat(ctx, 'Clear local history');
+          assert.equal(deletes, 3, 'the local action does not repeat DELETE');
+          assert.notEqual(ctx.value.sessionId, id);
+          assert.equal(localStorage.getItem(browserHistory(id)), null);
+          assert.equal(ctx.container.querySelector('textarea').value, '');
+          assert.deepEqual(ctx.value.messages, []);
+        }
+      }, true);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+}
+
+test('another tab changing its selection does not retarget a reconnect, upload or legacy Stop', async () => {
+  const fetch = globalThis.fetch;
+  let upload;
+  globalThis.fetch = (raw, options) => {
+    const url = new URL(raw, window.location.origin);
+    if (url.pathname === '/api/attachments') upload = url.searchParams.get('session_id');
+    if (url.pathname === '/api/sessions') return Response.json({ sessions: [chatRow(upload, 'Active')] });
+    return fetch(raw, options);
+  };
+  try {
+    await withAgent(false, async ctx => {
+      const id = socketSession(ctx.wire);
+      localStorage.setItem(selectionKey, crypto.randomUUID());
+      await update(() => ctx.wire.close(1006));
+      await update(() => tick(1000));
+      assert.equal(socketSession(sockets.at(-1)), id);
+      await update(() => sockets.at(-1).open());
+      const file = ctx.container.querySelector('input[type="file"]');
+      await update(() => {
+        Object.defineProperty(file, 'files', { value: [new File(['ok'], 'a.txt', { type: 'text/plain' })] });
+        file.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      });
+      assert.equal(upload, id);
+      await clickChat(ctx, 'Conversations');
+      assert.ok(chatButton(ctx, 'New conversation').disabled);
+      assert.ok(chatButton(ctx, 'Delete current conversation').disabled);
+      await clickChat(ctx, 'Close conversations');
+      await typeChat(ctx, 'Send this');
+      await clickChat(ctx, 'Send');
+      await clickChat(ctx, 'Conversations');
+      assert.ok(chatButton(ctx, 'New conversation').disabled);
+      await clickChat(ctx, 'Close conversations');
+      await update(() => ctx.value.abortSession());
+      assert.deepEqual(restAborts(), [{ method: 'POST', path: `/api/sessions/${id}/abort` }]);
+    }, true);
+  } finally {
+    globalThis.fetch = fetch;
+  }
+});
+
+test('/new keeps the original chat and stale controls cannot act on its replacement', async () => withAgent(true, async ctx => {
+  await update(() => ctx.wire.receive(ready()));
+  const previous = ctx.value;
+  await typeChat(ctx, '/new');
+  await clickChat(ctx, 'Send');
+  const replacement = ctx.value.sessionId;
+  assert.notEqual(replacement, previous.sessionId);
+  await connectLatest();
+  await update(() => previous.clearAllMessages());
+  await update(() => previous.selectConversation());
+  assert.equal(ctx.value.sessionId, replacement);
+  assert.equal(localStorage.getItem(selectionKey), replacement);
+  assert.ok(localStorage.getItem(browserHistory(previous.sessionId)));
+  assert.equal(requests.some(r => r.method === 'DELETE'), false);
+  assert.equal(sentMessages().length, 0);
+}, true));
+
+test('remount during a pending delete never reattaches the old id or loses the newer selection', async () => {
+  const fetch = globalThis.fetch;
+  const pending = Promise.withResolvers();
+  let removed;
+  globalThis.fetch = (raw, options) => {
+    if (options.method === 'DELETE') return pending.promise;
+    if (new URL(raw, window.location.origin).pathname === '/api/sessions')
+      return Response.json({ sessions: [chatRow(removed, 'Pending delete')] });
+    return fetch(raw, options);
+  };
+  try {
+    await withAgent(true, async ctx => {
+      removed = ctx.value.sessionId;
+      await update(() => ctx.value.clearAllMessages());
+    });
+    await withAgent(true, async ctx => {
+      const selected = ctx.value.sessionId;
+      assert.notEqual(selected, removed);
+      await update(() => ctx.wire.receive(ready()));
+      await clickChat(ctx, 'Conversations');
+      assert.doesNotMatch(ctx.container.textContent, /Pending delete/);
+      await update(() => pending.resolve(Response.json({ deleted: true })));
+      assert.equal(localStorage.getItem(selectionKey), selected);
+      assert.equal(localStorage.getItem(browserHistory(removed)), null);
+      assert.equal(sockets.length, 1);
+    }, true, true);
+  } finally {
+    pending.resolve(Response.json({ deleted: true }));
+    globalThis.fetch = fetch;
+  }
+});
+
+for (const action of ['picker', 'command']) {
+  test(`a local conversation stays reachable after New via ${action} with persistence disabled`, async () => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (raw, options) => new URL(raw, window.location.origin).pathname === '/api/sessions'
+      ? Response.json({ sessions: [], message: 'Session persistence is disabled' }) : fetch(raw, options);
+    try {
+      await withAgent(true, async ctx => {
+        const first = ctx.value.sessionId;
+        await update(() => ctx.wire.receive(ready()));
+        await update(() => ctx.value.sendMessage('My original question'));
+        const request = sentMessages()[0].request_id;
+        await update(() => ctx.wire.receive(event(request, 1, { type: 'done', full_response: 'Original answer' })));
+        await update(() => ctx.wire.receive(event(request, 2, { type: 'turn_terminal', outcome: 'done' })));
+        if (action === 'picker') {
+          await typeChat(ctx, 'Original draft');
+          await clickChat(ctx, 'Conversations');
+          await clickChat(ctx, 'New conversation');
+        } else {
+          await typeChat(ctx, '/new');
+          await clickChat(ctx, 'Send');
+        }
+        const second = ctx.value.sessionId;
+        assert.notEqual(second, first);
+        await connectLatest();
+        assert.deepEqual(ctx.value.messages, []);
+        await typeChat(ctx, 'Unsent second draft');
+        await clickChat(ctx, 'Conversations');
+        await clickChat(ctx, 'Local conversation 1');
+        await connectLatest();
+        assert.equal(ctx.value.sessionId, first);
+        assert.deepEqual(ctx.value.messages.map(m => m.content), ['My original question', 'Original answer']);
+        assert.equal(ctx.container.querySelector('textarea').value, action === 'picker' ? 'Original draft' : '');
+        await clickChat(ctx, 'Conversations');
+        await clickChat(ctx, 'Local conversation 1');
+        await connectLatest();
+        assert.equal(ctx.value.sessionId, second);
+        assert.equal(ctx.container.querySelector('textarea').value, 'Unsent second draft');
+        assert.equal(sentMessages().length, 1);
+        assert.ok(!requests.some(r => r.method === 'DELETE'));
+        await update(() => {
+          localStorage.removeItem(browserHistory(first));
+          window.dispatchEvent(new window.StorageEvent('storage', { key: browserHistory(first), newValue: null }));
+        });
+        await clickChat(ctx, 'Conversations');
+        assert.doesNotMatch(ctx.container.querySelector('[role="dialog"]').textContent, /Local conversation/);
+      }, 'phone');
+    } finally { globalThis.fetch = fetch; }
+  });
+}
+
+for (const via of ['empty response', 'read failure', 'pending first read']) {
+  test(`a failed deletion restores the full visible transcript after ${via}`, async () => {
+    const fetch = globalThis.fetch;
+    const slow = Promise.withResolvers();
+    const deletion = Promise.withResolvers();
+    const rows = Array.from({ length: 103 }, (_, i) => ({ role: 'assistant', content: 'Line ' + i }));
+    const respond = messages => Response.json({ session_persistence: true, messages });
+    let reads = 0;
+    globalThis.fetch = (raw, options) => {
+      if (options.method === 'DELETE') return deletion.promise;
+      if (!new URL(raw, window.location.origin).pathname.endsWith('/messages')) return fetch(raw, options);
+      if (++reads === 1) return via === 'pending first read' ? slow.promise : respond(rows);
+      if (via === 'read failure') throw new Error('temporarily unavailable');
+      return respond(via === 'empty response' ? [] : rows);
+    };
+    try {
+      await withAgent(true, async ctx => {
+        const id = ctx.value.sessionId;
+        await update(() => ctx.wire.receive(ready()));
+        if (via !== 'pending first read') {
+          assert.equal(ctx.value.messages.length, 103);
+          assert.equal(persistedMessages().length, 100);
+        }
+        await update(() => ctx.value.clearAllMessages());
+        assert.match(ctx.container.textContent, /Deleting conversation/);
+        await update(() => deletion.resolve(new Response('{}', { status: 503 })));
+        await connectLatest();
+        await update(() => slow.resolve(respond([{ role: 'assistant', content: 'Stale' }])));
+        assert.equal(ctx.value.sessionId, id);
+        assert.match(ctx.value.error, /Could not delete/);
+        assert.equal(ctx.value.messages.length, 103);
+        assert.equal(ctx.value.messages[0].content, 'Line 0');
+        assert.equal(ctx.value.messages.at(-1).content, 'Line 102');
+        assert.equal(persistedMessages().length, 100);
+        assert.equal(reads, 2);
+        assert.equal(sentMessages().length, 0);
+      });
+    } finally { slow.resolve(respond([])); globalThis.fetch = fetch; }
+  });
+}
+
+test('a lost legacy reply stops blocking conversation management without replay', async () => {
+  await withAgent(false, async ctx => {
+    await update(() => ctx.value.sendMessage('One submission', ['test-file']));
+    await update(() => ctx.wire.receive({ type: 'thinking', content: 'Busy' }));
+    await update(() => ctx.wire.receive({ type: 'chunk', content: 'Partial' }));
+    assert.equal(ctx.value.conversationBusy, true);
+    await update(() => ctx.wire.close(1006));
+    assert.equal(ctx.value.conversationBusy, true, 'still offline');
+    await update(() => tick(1000));
+    await update(() => sockets.at(-1).open());
+    assert.equal(ctx.value.typing, false);
+    assert.equal(ctx.value.conversationBusy, false);
+    assert.equal(ctx.value.streamingContent, '');
+    assert.equal(ctx.value.streamingThinking, '');
+    assert.equal(ctx.value.messages.filter(m => m.notice && m.content.includes('unknown')).length, 1);
+    assert.equal(sentMessages().length, 1);
+    assert.equal(restAborts().length, 0);
+    await update(() => sockets.at(-1).close(1006));
+    await update(() => tick(1000));
+    await update(() => sockets.at(-1).open());
+    assert.equal(ctx.value.messages.filter(m => m.notice).length, 1, 'idle disconnect stays quiet');
+    assert.equal(sentMessages().length, 1);
+  });
+});
 
 after(() => {
   globalThis.setTimeout = realSetTimeout;

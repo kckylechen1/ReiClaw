@@ -13,6 +13,8 @@ export type WsNegotiationErrorHandler = (code: string, unsentRequestIds: string[
 export interface WebSocketClientOptions {
   /** Agent alias to bind this socket to (required by the gateway). */
   agentAlias: string;
+  /** Fixed for the lifetime of this client, including reconnects. */
+  sessionId?: string;
   /** Base URL override. Defaults to current host with ws(s) protocol. */
   baseUrl?: string;
   /** Delay in ms before attempting reconnect. Doubles on each failure up to maxReconnectDelay. */
@@ -37,16 +39,30 @@ export function isSideQueryRequestId(id: string | undefined): id is string {
 
 const SESSION_ID_KEY_PREFIX = 'reiclaw_session_id';
 
-/** Return a stable session ID for the given agent alias, persisted in
- * localStorage. Each agent gets its own session so parallel conversations
- * don't collide. */
-export function getOrCreateSessionId(agentAlias: string): string {
+export function rememberSession(agentAlias: string, id: string, onlyIfUnset = false): void {
   const key = `${SESSION_ID_KEY_PREFIX}.${agentAlias}`;
-  let id = localStorage.getItem(key);
-  if (!id) {
-    id = generateUUID();
-    localStorage.setItem(key, id);
-  }
+  try {
+    if (!onlyIfUnset || !localStorage.getItem(key)) localStorage.setItem(key, id);
+  } catch { /* Private browsing. */ }
+}
+
+export function forgetSession(agentAlias: string, id: string): boolean {
+  const key = `${SESSION_ID_KEY_PREFIX}.${agentAlias}`;
+  try {
+    if (localStorage.getItem(key) !== id) return false;
+    localStorage.removeItem(key);
+    return true;
+  } catch { return false; }
+}
+
+/** The existing per-agent pointer selects a conversation only at mount. */
+export function getOrCreateSessionId(agentAlias: string): string {
+  try {
+    const saved = localStorage.getItem(`${SESSION_ID_KEY_PREFIX}.${agentAlias}`);
+    if (saved) return saved;
+  } catch { /* Private browsing. */ }
+  const id = generateUUID();
+  rememberSession(agentAlias, id);
   return id;
 }
 
@@ -74,6 +90,7 @@ export class WebSocketClient {
   private readonly queuedSends: { requestId: string; frame: Record<string, unknown> }[] = [];
 
   private readonly agentAlias: string;
+  private readonly sessionId: string;
   private readonly baseUrl: string;
   private readonly reconnectDelay: number;
   private readonly maxReconnectDelay: number;
@@ -81,6 +98,7 @@ export class WebSocketClient {
 
   constructor(options: WebSocketClientOptions) {
     this.agentAlias = options.agentAlias;
+    this.sessionId = options.sessionId ?? getOrCreateSessionId(options.agentAlias);
     let defaultBase: string;
     if (isTauri() && apiOrigin) {
       // In Tauri, derive ws URL from the gateway origin.
@@ -104,20 +122,21 @@ export class WebSocketClient {
 
     const token = getToken();
     this.turnControlRequired ||= Boolean(token);
-    const sessionId = getOrCreateSessionId(this.agentAlias);
     const params = new URLSearchParams();
     // The gateway accepts the bearer subprotocol. Keep credentials out of
     // request URLs, including reconnects through a private reverse proxy.
-    params.set('session_id', sessionId);
+    params.set('session_id', this.sessionId);
     params.set('agent', this.agentAlias);
     params.set('surface', 'web');
     const url = `${this.baseUrl}${basePath}/ws/chat?${params.toString()}`;
 
     const protocols: string[] = ['reiclaw.v1'];
     if (token) protocols.push(`bearer.${token}`);
-    this.ws = new WebSocket(url, protocols);
+    const socket = new WebSocket(url, protocols);
+    this.ws = socket;
 
-    this.ws.onopen = () => {
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
       this.currentDelay = this.reconnectDelay;
       // Anonymous connections are supported when pairing is disabled, but S2
       // requires an authenticated subject. Use the existing legacy contract
@@ -132,7 +151,8 @@ export class WebSocketClient {
       this.onOpen?.();
     };
 
-    this.ws.onmessage = (ev: MessageEvent) => {
+    socket.onmessage = (ev: MessageEvent) => {
+      if (this.ws !== socket) return;
       try {
         const msg = JSON.parse(ev.data) as WsMessage;
         const negotiationRefused = msg.type === 'turn_error' && (msg.op === 'negotiate' || msg.op === undefined)
@@ -164,12 +184,14 @@ export class WebSocketClient {
       }
     };
 
-    this.ws.onclose = (ev: CloseEvent) => {
+    socket.onclose = (ev: CloseEvent) => {
+      if (this.ws !== socket) return;
       this.onClose?.(ev);
       this.scheduleReconnect();
     };
 
-    this.ws.onerror = (ev: Event) => {
+    socket.onerror = (ev: Event) => {
+      if (this.ws !== socket) return;
       this.onError?.(ev);
     };
   }

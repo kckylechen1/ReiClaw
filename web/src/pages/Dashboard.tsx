@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { deleteChat } from "@/lib/chatSessions";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Clock,
@@ -1011,7 +1012,9 @@ function SessionsTab() {
     setPendingDelete(null);
     setDeleting(session.session_key);
     try {
-      await deleteSession(session.session_key);
+      if (session.agent_alias && session.session_key === `gw_${session.session_id}`)
+        await deleteChat(session.agent_alias, session.session_id);
+      else await deleteSession(session.session_key);
       setSessions((prev) =>
         prev.filter((s) => s.session_key !== session.session_key),
       );
