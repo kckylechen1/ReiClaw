@@ -874,6 +874,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
           requestId: msg.request_id,
           toolName: msg.tool ?? 'unknown',
           argumentsSummary: msg.arguments_summary ?? '',
+          oneShot: msg.one_shot === true,
           timeoutSecs: msg.timeout_secs ?? 120,
           receivedAt: Date.now(),
         });
@@ -1378,6 +1379,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   const respondToApproval = useCallback((decision: ApprovalDecision) => {
     setPendingApproval((current) => {
       if (!current) return null;
+      if (current.oneShot && decision === 'always') return current;
       try {
         wsRef.current?.sendApprovalResponse(current.requestId, decision);
       } catch {

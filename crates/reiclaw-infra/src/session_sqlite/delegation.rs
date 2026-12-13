@@ -9,6 +9,7 @@ use reiclaw_api::delegation_request::{
     DelegationOrigin, DelegationRequestBinding, DelegationRequestClaim,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::ops::ControlFlow;
 
 // Existing scoped rows stay untouched. Schema discovery and migration share
 // the write lock so independently opened handles cannot race the ALTER.
@@ -150,7 +151,7 @@ pub struct DispatchBindingRow {
     pub origin: Option<DelegationOrigin>,
 }
 
-/// Durable disposition of the latest automatic continuation attempt.
+/// Durable disposition of the latest automatic or operator continuation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyContinuationState {
     Idle,
@@ -321,6 +322,53 @@ fn continuation_bindings(
         "proxy continuation binding no longer matches its canonical identity"
     );
     Ok(group)
+}
+
+// The same rules drive the non-spending prompt preview and the durable
+// reservation. Only the latter runs under an immediate write transaction.
+fn continuation_budget(
+    group: &[ContinuationBinding],
+    expected_revision: u64,
+    max_attempts: u8,
+) -> Result<ControlFlow<ProxyContinuationAdmission, u64>> {
+    if group.iter().any(|row| {
+        matches!(
+            row.state,
+            ProxyContinuationState::Reserved | ProxyContinuationState::Unknown
+        )
+    }) {
+        return Ok(ControlFlow::Break(ProxyContinuationAdmission::Unresolved));
+    }
+    let prior = group.iter().try_fold(0_u64, |total, row| {
+        total
+            .checked_add(row.count)
+            .context("proxy continuation aggregate count overflow")
+    })?;
+    if prior >= u64::from(max_attempts) {
+        return Ok(ControlFlow::Break(
+            ProxyContinuationAdmission::CapExceeded {
+                prior,
+                max: max_attempts,
+            },
+        ));
+    }
+    if let Some(last_revision) = group.iter().filter_map(|row| row.revision).max() {
+        if expected_revision < last_revision {
+            return Ok(ControlFlow::Break(
+                ProxyContinuationAdmission::StaleRevision { last_revision },
+            ));
+        }
+        if expected_revision == last_revision
+            && group.iter().any(|row| {
+                row.revision == Some(last_revision) && row.state != ProxyContinuationState::Unsent
+            })
+        {
+            return Ok(ControlFlow::Break(
+                ProxyContinuationAdmission::AlreadyRecorded { last_revision },
+            ));
+        }
+    }
+    Ok(ControlFlow::Continue(prior))
 }
 
 /// Bounded recovery projection of the existing claims, including uncertain
@@ -571,8 +619,7 @@ impl SqliteSessionBackend {
     ) -> Result<Vec<DispatchBindingRow>> {
         self.dispatch_bindings(
             "dispatch_id IS NOT NULL AND rowid > ?1",
-            &after_rowid,
-            limit,
+            params![after_rowid, limit as i64],
         )
     }
 
@@ -582,14 +629,43 @@ impl SqliteSessionBackend {
         dispatch_id: &str,
         limit: usize,
     ) -> Result<Vec<DispatchBindingRow>> {
-        self.dispatch_bindings("dispatch_id = ?1", &dispatch_id, limit)
+        self.dispatch_bindings("dispatch_id = ?1", params![dispatch_id, limit as i64])
+    }
+
+    /// Exact binding for an operator's active turn, including older work
+    /// outside the discovery page. A device or legacy claim has no such grant.
+    pub fn operator_dispatch(
+        &self,
+        alias: &str,
+        current: &DelegationOrigin,
+        route: &str,
+        request_id: &str,
+    ) -> Result<Option<DispatchBindingRow>> {
+        use reiclaw_api::delegation_request::DelegationOriginScope;
+        if !matches!(current.scope, DelegationOriginScope::SessionFacts { .. }) {
+            return Ok(None);
+        }
+        let row = self.dispatch_bindings(
+            "agent_alias = ?1 AND request_id = ?2 AND route_digest = ?3
+             AND dispatch_id IS NOT NULL AND origin_revoked = 0
+             AND EXISTS (SELECT 1 FROM session_metadata
+                 WHERE session_key = ?4 AND agent_alias = ?1)
+             AND EXISTS (SELECT 1 FROM session_metadata
+                 WHERE session_key = json_extract(session_delegations.origin_context, '$.session_key')
+                   AND agent_alias = ?1)",
+            params![alias, request_id, route, current.session_key, 1],
+        )?.pop();
+        Ok(row.filter(|row| {
+            row.origin
+                .as_ref()
+                .is_some_and(|source| source.scope == current.scope)
+        }))
     }
 
     fn dispatch_bindings(
         &self,
         predicate: &str,
-        binding: &dyn rusqlite::ToSql,
-        limit: usize,
+        bindings: impl rusqlite::Params,
     ) -> Result<Vec<DispatchBindingRow>> {
         let conn = self.conn.lock();
         let mut query = conn.prepare(&format!(
@@ -597,10 +673,10 @@ impl SqliteSessionBackend {
                     proxy_continuations, last_proxy_revision, proxy_continuation_state, origin_context, terminal_digest
              FROM session_delegations
              WHERE {predicate}
-             ORDER BY rowid LIMIT ?2",
+             ORDER BY rowid LIMIT ?",
         ))?;
         let rows = query
-            .query_map(params![binding, limit as i64], |row| {
+            .query_map(bindings, |row| {
                 let scope: String = row.get(1)?;
                 let stored_digest: Option<String> = row.get(4)?;
                 // Legacy route scope (`alias:<64-hex>`): report the owner AND
@@ -774,7 +850,19 @@ impl SqliteSessionBackend {
         Ok(())
     }
 
-    /// Reserve one automatic continuation before sending. The canonical route
+    /// A refusal stops the host from requesting an unusable approval.
+    /// Absence of a blocker grants no authority to transmit.
+    pub fn proxy_continuation_blocker(
+        &self,
+        binding: &DispatchBindingRow,
+        expected_revision: u64,
+        max_attempts: u8,
+    ) -> Result<Option<ProxyContinuationAdmission>> {
+        let group = continuation_bindings(&self.conn.lock(), binding)?;
+        Ok(continuation_budget(&group, expected_revision, max_attempts)?.break_value())
+    }
+
+    /// Reserve one automatic or operator continuation before sending. The canonical route
     /// and dispatch own the budget: additional request IDs, aliases sharing a
     /// Tachi identity, and preserved legacy scopes cannot reset it.
     ///
@@ -795,38 +883,10 @@ impl SqliteSessionBackend {
         let mut conn = self.conn.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let group = continuation_bindings(&tx, binding)?;
-        if group.iter().any(|row| {
-            matches!(
-                row.state,
-                ProxyContinuationState::Reserved | ProxyContinuationState::Unknown
-            )
-        }) {
-            return Ok(ProxyContinuationAdmission::Unresolved);
-        }
-        let prior = group.iter().try_fold(0_u64, |total, row| {
-            total
-                .checked_add(row.count)
-                .context("proxy continuation aggregate count overflow")
-        })?;
-        if prior >= u64::from(max_attempts) {
-            return Ok(ProxyContinuationAdmission::CapExceeded {
-                prior,
-                max: max_attempts,
-            });
-        }
-        if let Some(last_revision) = group.iter().filter_map(|row| row.revision).max() {
-            if expected_revision < last_revision {
-                return Ok(ProxyContinuationAdmission::StaleRevision { last_revision });
-            }
-            if expected_revision == last_revision
-                && group.iter().any(|row| {
-                    row.revision == Some(last_revision)
-                        && row.state != ProxyContinuationState::Unsent
-                })
-            {
-                return Ok(ProxyContinuationAdmission::AlreadyRecorded { last_revision });
-            }
-        }
+        let prior = match continuation_budget(&group, expected_revision, max_attempts)? {
+            ControlFlow::Break(reason) => return Ok(reason),
+            ControlFlow::Continue(prior) => prior,
+        };
         if !super::delegation_origin::is_current(&tx, binding)? {
             return Ok(ProxyContinuationAdmission::SourceUnavailable);
         }

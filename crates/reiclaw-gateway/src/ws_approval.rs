@@ -12,6 +12,7 @@ use reiclaw_api::channel::{
     ApprovalSource, AttributedApprovalResponse, Channel, ChannelApprovalRequest,
     ChannelApprovalResponse, ChannelMessage, SendMessage,
 };
+use reiclaw_tools::tachi_delegation::correction;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -25,6 +26,9 @@ pub struct PendingApproval {
     sender: oneshot::Sender<ChannelApprovalResponse>,
     pub(crate) tool_name: String,
     pub(crate) arguments_summary: String,
+    // Only a one-shot continuation binds to its original operator. Never put
+    // the paired subject on the wire or in the broadcast ring.
+    pub(crate) correction_subject: Option<String>,
     deadline: tokio::time::Instant,
 }
 
@@ -38,6 +42,7 @@ impl PendingApproval {
             sender,
             tool_name: request.tool_name.clone(),
             arguments_summary: request.arguments_summary.clone(),
+            correction_subject: None,
             deadline: tokio::time::Instant::now() + timeout,
         }
     }
@@ -180,7 +185,32 @@ impl Channel for WsApprovalChannel {
     ) -> anyhow::Result<Option<AttributedApprovalResponse>> {
         let request_id = Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
-        let entry = PendingApproval::new(tx, request, self.timeout);
+        let mut entry = PendingApproval::new(tx, request, self.timeout);
+        if let Some(raw) = request.raw_arguments.as_ref()
+            && correction::is_correction(&request.tool_name, raw)
+        {
+            // The production WS port holds the live outbound policy. A
+            // shortened or redacted prompt cannot authorize different bytes.
+            let subject = correction::approval_subject(raw).filter(|subject| {
+                !subject.is_empty()
+                    && serde_json::to_string(raw)
+                        .is_ok_and(|json| json == request.arguments_summary)
+                    && self.questions.as_ref().is_some_and(|port| {
+                        let config = port.config.read();
+                        super::ws::redact_frame_text(
+                            &request.arguments_summary,
+                            &config.security.leak_detection,
+                        ) == request.arguments_summary
+                    })
+            });
+            if subject.is_none() {
+                return Ok(Some(AttributedApprovalResponse::from_runtime(
+                    ChannelApprovalResponse::Deny,
+                    ApprovalSource::Unreachable,
+                )));
+            }
+            entry.correction_subject = subject;
+        }
         let deadline = entry.deadline;
         self.pending.lock().insert(request_id.clone(), entry);
         // Cancellation/aborting the waiter must also revoke the prompt, even
@@ -254,6 +284,29 @@ mod tests {
             arguments_summary: "path=a.txt".to_string(),
             raw_arguments: None,
         }
+    }
+
+    #[tokio::test]
+    async fn correction_without_operator_context_never_reaches_the_relay() {
+        let (tx, mut events) = mpsc::channel(1);
+        let pending = new_pending_approvals();
+        let channel = WsApprovalChannel::new(tx, pending.clone(), Duration::from_secs(1));
+        let raw =
+            serde_json::json!({"continue_at_revision": 3, "request_id": "task-1", "task": "text"});
+        let request = ChannelApprovalRequest {
+            tool_name: "tachi_start".into(),
+            arguments_summary: raw.to_string(),
+            raw_arguments: Some(raw),
+        };
+        let result = channel
+            .request_approval_attributed("operator", &request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.response, ChannelApprovalResponse::Deny);
+        assert_eq!(result.source, ApprovalSource::Unreachable);
+        assert!(pending.lock().is_empty());
+        assert!(events.try_recv().is_err());
     }
 
     /// The operator never taps anything and the prompt times out. The channel

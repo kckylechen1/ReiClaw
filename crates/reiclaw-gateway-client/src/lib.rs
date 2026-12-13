@@ -233,6 +233,9 @@ pub enum Frame {
     ApprovalRequest {
         request_id: String,
         tool: String,
+        /// Offer only approval for this operation or denial.
+        #[serde(default)]
+        one_shot: bool,
         #[serde(default)]
         arguments_summary: String,
         #[serde(default)]

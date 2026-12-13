@@ -41,9 +41,18 @@ pub type DelegationOriginResolver = Arc<dyn Fn(&str) -> Option<DelegationOrigin>
 /// namespace. This filter never grants access without the active turn's origin.
 pub type DelegationSourceFilter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// A next-turn instruction always needs a private one-shot decision. Field
+/// presence selects the stricter policy, including for malformed values.
+pub fn is_operator_instruction(name: &str, args: &serde_json::Value) -> bool {
+    name == "tachi_start" && args.get("continue_at_revision").is_some()
+}
+
 tokio::task_local! {
     pub static DELEGATION_ORIGIN_CONTEXT: DelegationOriginResolver;
     pub static DELEGATION_SOURCE_FILTER: DelegationSourceFilter;
+    /// Installed by the foreground host only. Bind a redeemed one-shot
+    /// decision to the exact arguments. This callback never runs a tool.
+    pub static CONFIRM_OPERATOR_INSTRUCTION: fn(&serde_json::Value) -> bool;
 }
 
 /// The outcome of atomically claiming an agent-scoped delegation request.
