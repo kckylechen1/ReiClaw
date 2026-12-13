@@ -948,7 +948,6 @@ pub struct ReasoningSubagentTool {
     /// Whether the operator admitted the read-only Scout child for this
     /// agent (`agents.<alias>.scout`).
     scout: bool,
-    recall: bool,
     /// The description shown while Scout is admitted.
     scout_description: Option<String>,
     #[cfg(test)]
@@ -992,16 +991,6 @@ const SCOUT_DESCRIPTION: &str = "With `mode = \"scout\"` it instead runs a read-
      that reads ONLY the `sources` files you list (at most 8, regular files in this agent's \
      workspace; memory and persona files are refused) and returns the same structured report. \
      Use it to pull facts out of files without loading them here.";
-
-/// The child mode of one `reasoning_subagent` call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpawnMode {
-    /// The zero-tool reasoning child (the default).
-    Reasoning,
-    /// The read-only Scout child.
-    Scout,
-    Recall,
-}
 
 /// The structured report as the parent sees it: the full `SubAgentReportV1`
 /// travels as `ToolOutput.data`, the display text carries the report JSON
@@ -1073,13 +1062,8 @@ pub(crate) fn render_scout_report_strings(
         .as_str()
         .unwrap_or("unknown")
         .to_string();
-    let mode = if report.profile_ref.profile_id == "default-recall-v1" {
-        "recall"
-    } else {
-        "scout"
-    };
     let header = format!(
-        "reasoning_subagent {} [{}] {mode}\nsummary: {}",
+        "reasoning_subagent {} [{}] scout\nsummary: {}",
         report.run_ref.as_str(),
         status_str,
         report.summary,
@@ -1090,7 +1074,7 @@ pub(crate) fn render_scout_report_strings(
     let rendered = format!("{header}\n\n[SubAgentReportV1]\n{json_text}");
     let error = (!success).then(|| {
         format!(
-            "child ended {:?} {mode}\n[SubAgentReportV1]\n{json_text}",
+            "child ended {:?} scout\n[SubAgentReportV1]\n{json_text}",
             report.status
         )
     });
@@ -1122,7 +1106,6 @@ impl ReasoningSubagentTool {
             lineage: None,
             advisor: None,
             scout: false,
-            recall: false,
             scout_description: None,
             #[cfg(test)]
             model_binding_override: None,
@@ -1153,14 +1136,6 @@ impl ReasoningSubagentTool {
         self
     }
 
-    /// Independently admit an archive-metadata child. Scout never grants Recall.
-    #[must_use]
-    pub fn with_recall(mut self, admitted: bool) -> Self {
-        self.recall = admitted;
-        self.refresh_description();
-        self
-    }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) fn with_scout_model_provider(
@@ -1174,18 +1149,13 @@ impl ReasoningSubagentTool {
     /// The description is the reasoning or advisor text, plus the Scout
     /// sentence only while Scout is admitted.
     fn refresh_description(&mut self) {
-        self.scout_description = (self.scout || self.recall).then(|| {
+        self.scout_description = self.scout.then(|| {
             let base = if self.advisor.is_some() {
                 ADVISOR_DESCRIPTION
             } else {
                 REASONING_DESCRIPTION
             };
-            let mut text = base.to_owned();
-            if self.scout { text.push(' '); text.push_str(SCOUT_DESCRIPTION); }
-            if self.recall {
-                text.push_str(" With mode = \"recall\", inspect when dialogue or a delegated result was archived in this paired operator session. The child receives bounded archive metadata only.");
-            }
-            text
+            format!("{base} {SCOUT_DESCRIPTION}")
         });
     }
 
@@ -1390,9 +1360,64 @@ impl ReasoningSubagentTool {
         Ok(run.execute(ctx).await)
     }
 
-    async fn execute_confined(
+    fn admit_parent(&self) -> Result<(), String> {
+        // Card / risk-profile self-check:
+        // the tool must be granted by the governing card or listed in the
+        // risk profile's allowed_tools (when a list exists), and not
+        // excluded.
+        if let Some(card) = self.config.card_for_agent(&self.parent_alias) {
+            let granted = card.grants.tools.iter().any(|g| g.tool == Self::NAME);
+            if !granted {
+                return Err(format!(
+                    "reasoning_subagent: refused — card governing agent '{}' does not grant reasoning_subagent",
+                    self.parent_alias
+                ));
+            }
+        } else if let Some(rp) = self.config.risk_profile_for_agent(&self.parent_alias) {
+            let excluded = rp.excluded_tools.iter().any(|t| t == Self::NAME);
+            let allowed_when_listed = match &rp.allowed_tools {
+                None => true,
+                Some(tools) => tools.iter().any(|t| t == Self::NAME),
+            };
+            if excluded || !allowed_when_listed {
+                return Err(format!(
+                    "reasoning_subagent: refused — agent '{}' risk_profile does not list reasoning_subagent in allowed_tools",
+                    self.parent_alias
+                ));
+            }
+        }
+
+        self.security
+            .enforce_tool_operation(crate::security::policy::ToolOperation::Act, Self::NAME)
+    }
+
+    fn foreground_grant(&self) -> Result<Arc<ParentTurnGrant>, String> {
+        let Some(grant) = parent_turn_grant() else {
+            return Err("the Scout can only start from within an agent turn".to_string());
+        };
+        if !matches!(
+            grant.origin(),
+            reiclaw_api::ingress::TurnOrigin::Interactive
+                | reiclaw_api::ingress::TurnOrigin::Channel
+                | reiclaw_api::ingress::TurnOrigin::AgentDirect
+        ) {
+            return Err("the Scout is admitted for foreground turns only".to_string());
+        }
+        if self.effective_lineage().depth() > 0 {
+            return Err("only a parent at depth 0 may start a Scout".to_string());
+        }
+        if grant.hooks_configured() {
+            return Err(
+                "the Scout cannot inherit this turn's tool hooks, so it is refused while hooks \
+                 are configured"
+                    .to_string(),
+            );
+        }
+        Ok(grant)
+    }
+
+    async fn execute_scout(
         &self,
-        mode: SpawnMode,
         objective: String,
         args: &serde_json::Value,
     ) -> anyhow::Result<ToolResult> {
@@ -1403,78 +1428,30 @@ impl ReasoningSubagentTool {
                 error: Some(format!("reasoning_subagent: {error}")),
             })
         };
-        let (label, admitted) = match mode {
-            SpawnMode::Scout => ("scout", self.scout),
-            SpawnMode::Recall => ("recall", self.recall),
-            SpawnMode::Reasoning => return refused("reasoning uses the zero-tool child".into()),
-        };
-        if !admitted {
-            return refused(format!(
-                "{label} mode is not admitted for this agent (set `{label} = true` on the agent)"
-            ));
-        }
-        let Some(grant) = parent_turn_grant() else {
-            return refused("the Scout can only start from within an agent turn".to_string());
-        };
-        if !matches!(
-            grant.origin(),
-            reiclaw_api::ingress::TurnOrigin::Interactive
-                | reiclaw_api::ingress::TurnOrigin::Channel
-                | reiclaw_api::ingress::TurnOrigin::AgentDirect
-        ) {
-            return refused("the Scout is admitted for foreground turns only".to_string());
-        }
-        if self.effective_lineage().depth() > 0 {
-            return refused("only a parent at depth 0 may start a Scout".to_string());
-        }
-        if grant.hooks_configured() {
+        if !self.scout {
             return refused(
-                "the Scout cannot inherit this turn's tool hooks, so it is refused while hooks \
-                 are configured"
-                    .to_string(),
+                "scout mode is not admitted for this agent (set `scout = true` on the agent)"
+                    .into(),
             );
         }
-        let sources = if mode == SpawnMode::Recall {
-            if args.as_object().is_none_or(|fields| {
-                fields
-                    .keys()
-                    .any(|key| !matches!(key.as_str(), "objective" | "mode"))
-            }) {
-                return refused(
-                    "Recall accepts only mode and objective; its session is assigned by the host"
-                        .into(),
-                );
-            }
-            if grant.agent_alias.as_deref() != Some(&self.parent_alias)
-                || crate::agent::turn::execution::current_turn_device_bound()
-            {
-                return refused("Recall requires a paired operator session".into());
-            }
-            let Some(scope) =
-                reiclaw_tools::episode_read::recall::RecallScope::from_parent(&self.parent_alias)
-            else {
-                return refused(
-                    "Recall requires a paired operator session with current fact access".into(),
-                );
-            };
-            scout::ConfinedSources::Archive(scope)
-        } else {
-            let sources = args
-                .get("sources")
-                .and_then(serde_json::Value::as_array)
-                .filter(|list| !list.is_empty() && list.len() <= MAX_SOURCES)
-                .and_then(|list| {
-                    list.iter()
-                        .map(|value| value.as_str().map(str::to_string))
-                        .collect::<Option<Vec<String>>>()
-                })
-                .filter(|list| list.iter().all(|source| !source.trim().is_empty()));
-            let Some(sources) = sources else {
-                return refused(format!(
-                    "scout mode needs `sources`: 1 to {MAX_SOURCES} file paths"
-                ));
-            };
-            scout::ConfinedSources::Files(sources)
+        let grant = match self.foreground_grant() {
+            Ok(grant) => grant,
+            Err(reason) => return refused(reason),
+        };
+        let sources = args
+            .get("sources")
+            .and_then(serde_json::Value::as_array)
+            .filter(|list| !list.is_empty() && list.len() <= MAX_SOURCES)
+            .and_then(|list| {
+                list.iter()
+                    .map(|value| value.as_str().map(str::to_string))
+                    .collect::<Option<Vec<String>>>()
+            })
+            .filter(|list| list.iter().all(|source| !source.trim().is_empty()));
+        let Some(sources) = sources else {
+            return refused(format!(
+                "scout mode needs `sources`: 1 to {MAX_SOURCES} file paths"
+            ));
         };
         let objective =
             ObjectiveV1::new(objective).map_err(|error| anyhow::Error::msg(error.to_string()))?;
@@ -1483,13 +1460,13 @@ impl ReasoningSubagentTool {
             Some(binding) => binding,
             None => match self.scout_binding(&grant) {
                 Ok(binding) => binding,
-                Err(reason) => return refused(format!("{label} refused: {reason}")),
+                Err(reason) => return refused(format!("scout refused: {reason}")),
             },
         };
         #[cfg(not(test))]
         let binding = match self.scout_binding(&grant) {
             Ok(binding) => binding,
-            Err(reason) => return refused(format!("{label} refused: {reason}")),
+            Err(reason) => return refused(format!("scout refused: {reason}")),
         };
         let lineage = self.effective_lineage();
         #[cfg(test)]
@@ -1510,7 +1487,7 @@ impl ReasoningSubagentTool {
         .await
         {
             Ok(report) => Ok(render_scout_report(&report)),
-            Err(error) => refused(format!("{label} refused: {error}")),
+            Err(error) => refused(format!("scout refused: {error}")),
         }
     }
 
@@ -1559,22 +1536,13 @@ impl Tool for ReasoningSubagentTool {
             },
             "required": ["objective"]
         });
-        if self.recall || self.scout {
-            let mut modes = vec!["reasoning"];
-            if self.scout {
-                modes.push("scout");
-            }
-            if self.recall {
-                modes.push("recall");
-            }
+        if self.scout {
             schema["properties"]["mode"] = serde_json::json!({
                 "type": "string",
-                "enum": modes,
+                "enum": ["reasoning", "scout"],
                 "default": "reasoning",
                 "description": "Choose the default zero-tool reasoning child or an enabled read-only mode."
             });
-        }
-        if self.scout {
             schema["properties"]["sources"] = serde_json::json!({
                 "type": "array",
                 "items": {"type": "string"},
@@ -1619,49 +1587,8 @@ impl Tool for ReasoningSubagentTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
-        // Card / risk-profile self-check:
-        // the tool must be granted by the governing card or listed in the
-        // risk profile's allowed_tools (when a list exists), and not
-        // excluded.
-        if let Some(card) = self.config.card_for_agent(&self.parent_alias) {
-            let granted = card.grants.tools.iter().any(|g| g.tool == Self::NAME);
-            if !granted {
-                return Ok(ToolResult {
-                    success: false,
-                    output: ToolOutput::default(),
-                    error: Some(format!(
-                        "reasoning_subagent: refused — card governing agent '{}' does not grant reasoning_subagent",
-                        self.parent_alias
-                    )),
-                });
-            }
-        } else if let Some(rp) = self.config.risk_profile_for_agent(&self.parent_alias) {
-            let excluded = rp.excluded_tools.iter().any(|t| t == Self::NAME);
-            let allowed_when_listed = match &rp.allowed_tools {
-                None => true,
-                Some(tools) => tools.iter().any(|t| t == Self::NAME),
-            };
-            if excluded || !allowed_when_listed {
-                return Ok(ToolResult {
-                    success: false,
-                    output: ToolOutput::default(),
-                    error: Some(format!(
-                        "reasoning_subagent: refused — agent '{}' risk_profile does not list reasoning_subagent in allowed_tools",
-                        self.parent_alias
-                    )),
-                });
-            }
-        }
-
-        if let Err(error) = self
-            .security
-            .enforce_tool_operation(crate::security::policy::ToolOperation::Act, Self::NAME)
-        {
-            return Ok(ToolResult {
-                success: false,
-                output: ToolOutput::default(),
-                error: Some(error),
-            });
+        if let Err(error) = self.admit_parent() {
+            return Ok(ToolResult::err(error));
         }
 
         let objective = match args
@@ -1696,25 +1623,16 @@ impl Tool for ReasoningSubagentTool {
             });
         }
 
-        let mode = match args.get("mode") {
-            None => SpawnMode::Reasoning,
-            Some(value) => match value.as_str() {
-                Some("reasoning") => SpawnMode::Reasoning,
-                Some("scout") => SpawnMode::Scout,
-                Some("recall") => SpawnMode::Recall,
+        if let Some(mode) = args.get("mode") {
+            match mode.as_str() {
+                Some("reasoning") => {}
+                Some("scout") => return self.execute_scout(objective, &args).await,
                 _ => {
-                    return Ok(ToolResult {
-                        success: false,
-                        output: ToolOutput::default(),
-                        error: Some(
-                            "reasoning_subagent: 'mode' must be \"reasoning\", \"scout\" or \"recall\"".into(),
-                        ),
-                    });
+                    return Ok(ToolResult::err(
+                        "reasoning_subagent: 'mode' must be \"reasoning\" or \"scout\"",
+                    ));
                 }
-            },
-        };
-        if mode != SpawnMode::Reasoning {
-            return self.execute_confined(mode, objective, &args).await;
+            }
         }
 
         if let Some(advisor) = &self.advisor {
