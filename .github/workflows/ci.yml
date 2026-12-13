@@ -207,7 +207,8 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     # First-party PRs use the disposable local VM for the Darwin target.
-    # Fork PRs, merge groups, and default-branch cache warming use hosted jobs.
+    # Hosted ARM keeps cache warming off the single PR VM. Fork PRs and
+    # merge groups also stay on hosted runners.
     runs-on: ${{ matrix.target == 'aarch64-apple-darwin' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'reiclaw-macos-vm' || matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -218,7 +219,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             cmd: build
             label: Build
-          - os: macos-26-intel
+          - os: macos-26
             target: aarch64-apple-darwin
             cmd: check
             label: Check
@@ -235,17 +236,67 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           if ! brew list --versions bash >/dev/null 2>&1; then
-            brew install bash
+            brew install --force-bottle bash
           fi
           host_bash_dir="$(brew --prefix bash)/bin"
           export PATH="$host_bash_dir:$PATH"
           bash scripts/dev/cargo-local.test.sh
           bash scripts/dev/leg.test.sh
+      - name: Prepare portable macOS dependency cache
+        id: darwin
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # The cache service hashes its path list. Use workspace-relative
+          # entries across both runners, including the Cargo registry.
+          mkdir .ci-cargo .ci-npm
+          echo "CARGO_HOME=.ci-cargo" >> "$GITHUB_ENV"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+          # Gateway's build script runs npm ci from web/. Only share
+          # content-addressed bytes, excluding request metadata and logs.
+          echo "npm_config_cache=$PWD/.ci-npm" >> "$GITHUB_ENV"
+
+          # Hash the active compiler, not other toolchains in the image.
+          compiler="$(rustc -vV | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         id: rust-cache
         with:
           cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+          # Keep the action's Linux defaults. On macOS the installed
+          # toolchain list and absolute checkout roots differ by runner.
+          key: ${{ runner.os == 'macOS' && format('ci-{0}-{1}', steps.darwin.outputs.compiler, hashFiles('rust-toolchain.toml', '.cargo/config.toml', '**/Cargo.toml', 'Cargo.lock', 'web/package-lock.json')) || '' }}
+          add-rust-environment-hash-key: ${{ runner.os != 'macOS' }}
+          cache-bin: ${{ runner.os != 'macOS' }}
+          cache-targets: ${{ runner.os != 'macOS' }}
+          cache-directories: ${{ runner.os == 'macOS' && 'target .ci-npm/_cacache/content-v2/sha512' || '' }}
+      - name: Stabilize macOS dependency paths for Cargo and cache cleanup
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # On a cache miss the disposable PR VM can already have public
+          # sources. Use only missing dependency directories from that VM.
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            for part in registry git; do
+              if [[ ! -e "$CARGO_HOME/$part" && -d "$HOME/.cargo/$part" ]]; then
+                ln -s "$HOME/.cargo/$part" "$CARGO_HOME/$part"
+              fi
+            done
+          fi
+
+          # Cargo fingerprints absolute source paths. Its metadata must also
+          # report dependencies outside the checkout to the post-job cleanup.
+          # Only the archive entries above stay relative. Every guest is fresh.
+          mkdir -m 700 /private/tmp/reiclaw-ci
+          ln -s "$PWD/.ci-cargo" /private/tmp/reiclaw-ci/cargo
+          echo "CARGO_HOME=/private/tmp/reiclaw-ci/cargo" >> "$GITHUB_ENV"
+          for index in "$CARGO_HOME"/registry/index/index.crates.io-*; do
+            saved="$CARGO_HOME/registry/${index##*/}.json"
+            if [[ -d "$index" && -f "$saved" && ! -f "$index/config.json" ]]; then
+              cp "$saved" "$index/config.json"
+            fi
+          done
       - name: Install mold linker
         if: runner.os == 'Linux'
         run: bash scripts/ci/install_mold.sh
@@ -289,6 +340,16 @@ jobs:
           RUST_CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+      - name: Keep the public crates.io index usable on a cache hit
+        if: runner.os == 'macOS' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          # rust-cache prunes non-package files inside the sparse index.
+          # Cargo needs config.json even when every locked crate is present.
+          for index in "$CARGO_HOME"/registry/index/index.crates.io-*; do
+            [[ -f "$index/config.json" ]] || continue
+            cp "$index/config.json" "$CARGO_HOME/registry/${index##*/}.json"
+          done
 
   # `lint` checks the ci-all graph. Keep these distinct no-default-feature
   # graphs (and the 32-bit target) in the required gate. Each job checks two
