@@ -344,7 +344,8 @@ export default function Review() {
     const [pastCandidates, setPastCandidates] = useState<CandidatePage | null>(null);
     const [historyLoading, setHistoryLoading] = useState(false);
     const [candidate, setCandidate] = useState<CandidateHistory | null>(null);
-    const [needsPair, setNeedsPair] = useState(!token);
+    const [accessError, setAccessError] = useState<401 | 403 | null>(token ? null : 401);
+    const needsPair = accessError === 401;
     const [pairingEnabled, setPairingEnabled] = useState<boolean | null>(null);
     const [staleProposals, setStaleProposals] = useState<Set<string>>(new Set());
     const [code, setCode] = useState('');
@@ -375,7 +376,10 @@ export default function Review() {
     };
     const report = (err: unknown) => {
         if (err instanceof ReviewError && (err.status === 401 || err.status === 403)) {
-            setNeedsPair(true);
+            setAccessError(err.status);
+            setEditing(null);
+            setAnchorRollback(false);
+            setRollback(null);
             setInbox(null);
             setSoul(null);
             setHeadRead(null);
@@ -406,7 +410,7 @@ export default function Review() {
         resetCandidateHistory();
         setError('');
         if (!token) {
-            setNeedsPair(true);
+            setAccessError(401);
             return () => { controller.abort(); candidateRequest.current?.abort(); generation.current++; };
         }
         setLoading(true);
@@ -425,23 +429,23 @@ export default function Review() {
             if (tab === 'inbox') {
                 const data = await reviewFetch<Inbox>(`/api/review/inbox?limit=100${agent ? `&agent=${encodeURIComponent(agent)}` : ''}`, controller.signal);
                 if (request !== generation.current) return;
-                setNeedsPair(false);
+                setAccessError(null);
                 setInbox(data);
                 // Keep healthy Soul/receipts visible if heads fail. A null headRead
                 // keeps User Model approvals unavailable until this read succeeds.
                 const current = await reviewFetch<{ heads: Head[]; supports_expected_head?: boolean }>('/api/user-model/heads', controller.signal);
                 if (request !== generation.current) return;
-                setNeedsPair(false);
+                setAccessError(null);
                 setHeadRead(current);
             } else if (tab === 'user_model') {
                 const current = await reviewFetch<{ heads: Head[]; supports_expected_head?: boolean }>('/api/user-model/heads', controller.signal);
                 if (request !== generation.current) return;
-                setNeedsPair(false);
+                setAccessError(null);
                 setHeadRead(current);
             } else if (agent) {
                 const value = await reviewFetch<Soul>(`/api/soul?agent=${encodeURIComponent(agent)}`, controller.signal);
                 if (request !== generation.current) return;
-                setNeedsPair(false);
+                setAccessError(null);
                 setSoul(value);
             }
 
@@ -456,7 +460,7 @@ export default function Review() {
     // revisions are what keep and roll back check, so a write landing between
     // the two reads makes the action stale (409) rather than wrong.
     useEffect(() => {
-        if (needsPair || !token || !agent || (tab !== 'inbox' && tab !== 'profile')) return;
+        if (accessError || !token || !agent || (tab !== 'inbox' && tab !== 'profile')) return;
         const controller = new AbortController();
         void (async () => {
             try {
@@ -471,7 +475,7 @@ export default function Review() {
             }
         })();
         return () => controller.abort();
-    }, [agent, token, tab, version, needsPair]);
+    }, [agent, token, tab, version, accessError]);
     const perform = async (work: () => Promise<unknown>, recordDecision = true, onFailure?: (error: unknown) => void, savedKey = 'review.saved') => {
         if (inAction.current)
             return;
@@ -594,7 +598,10 @@ export default function Review() {
     </header>
     {error && <p role="alert" className="text-status-error border border-pc-border rounded-md p-3">{error}</p>}
     {notice && <p role="status" className="text-pc-text-secondary">{notice}</p>}
-    {needsPair ? pairingEnabled !== true ? <section className="space-y-4 border-t border-pc-border pt-6">
+    {accessError === 403 ? <section className="space-y-4">
+        <p>{t('review.operator_required')}</p>
+        <Button variant="ghost" disabled={busy || loading} onClick={() => setVersion(v => v + 1)}>{t('review.refresh')}</Button>
+        </section> : needsPair ? pairingEnabled !== true ? <section className="space-y-4 border-t border-pc-border pt-6">
         <h2 className="text-lg font-medium">{t('review.owner_access')}</h2>
         <p>{t(pairingEnabled === false ? 'review.pair_disabled' : 'review.pair_checking')}</p>
         {pairingEnabled === false && <code className="block break-words">rei gateway get-paircode --new</code>}
