@@ -1,7 +1,7 @@
 ---
 type: architecture
 status: accepted
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-12
 relates-to:
   - docs/book/src/foundations/fnd-002-documentation-standards.md
 ---
@@ -23,9 +23,10 @@ Accepted ADRs are immutable. If the architecture changes, write a new ADR and ma
 | [ADR-017](./ADR-017-personal-agent-body-edges-and-delegation.md) | accepted (voice amended by [ADR-023](./ADR-023-realtime-voice-carrier-with-body-delegation.md); L1/L2 and peer boundaries amended by [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md)) | One personal body owns workflow closure, Clients/Nodes, and approvals; bounded read-only L1 and mid-run communication complement general external execution through Tachi and independent peer relationships. |
 | [ADR-019](./ADR-019-one-body-many-hands.md) | accepted (collaboration clarified by [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md)) | The body retains Soul, approval, and safety authority. Processes/crates split for real boundaries; L1 and named peers keep distinct identities and scopes. Clients, Nodes, and body-initiated MCP remain separate contracts. |
 | [ADR-024](./ADR-024-bounded-tachi-provider-broker.md) | proposed | Tachi brokers inference through its provider/vault control plane and a narrow local data plane. Amendment 1 fixes the end state: zero model-provider families or upstream credentials remain in the body. |
-| [ADR-025](./ADR-025-long-context-sleep-memory-and-delegation-continuity.md) | accepted (continuity clarified by [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md)) | Existing session and memory owners support context, sleep, and review. Task-scoped continuation, live SSE, candidate promotion, and feedback learning require their named implementation and recovery acceptance; acceptance of the ADR is not delivery. |
+| [ADR-025](./ADR-025-long-context-sleep-memory-and-delegation-continuity.md) | accepted (amended by [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md) and [ADR-029](./ADR-029-personal-controller-and-task-recovery.md)) | Session and memory owners support context, sleep and review. Scoped continuation, SSE and candidate promotion require implementation and recovery checks. |
 | [ADR-026](./ADR-026-headless-rust-kernel-external-workbenches-and-complexity-budget.md) | accepted (Amendment 1 via [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md)) | Headless Rust kernel with external workbenches and file-first configuration. Remove redundant implementation while preserving peer communication, personal commitments/reminders, scheduling, and scoped skill use; workbench/broker cutovers retain their own replacement gates. |
-| [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md) | accepted | Owner workflow closure through bounded L1 communication, independent peers, and general Tachi delegation; scoped recoverable continuation, atomic candidate dispatch, evidence-based attention learning, quiet sentinels, and approved external services. Implementation slices remain separately gated. |
+| [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md) | accepted (amended by [ADR-029](./ADR-029-personal-controller-and-task-recovery.md)) | Owner workflow closure, bounded L1 communication, independent peers, Tachi delegation, scoped services and explicit attention controls. |
+| [ADR-029](./ADR-029-personal-controller-and-task-recovery.md) | accepted | Personal controller scope, recovery of the same task across devices and retirement of redundant inference and collection. |
 
 ## Soul and Character Governance
 

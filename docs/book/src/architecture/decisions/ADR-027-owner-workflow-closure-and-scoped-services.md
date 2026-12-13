@@ -36,6 +36,8 @@ relates-to:
 
 ## Status
 
+**Amended 2026-12-12.** [ADR-029](./ADR-029-personal-controller-and-task-recovery.md) amends sections 1, 2, 3, 5 and 6, slices 2 and 5, and acceptance items 1, 5 and 7. It retires the proposed attention learner and prioritizes recovery of the same task across devices.
+
 Accepted by the owner on 2026-11-20 and clarified on the same date to preserve mid-run communication and peer collaboration while reducing duplicate implementation. Acceptance establishes a target contract; it does not claim runtime delivery, grant new permissions, delete code, or reorder `#374`. Each implementation slice needs a bounded issue, PR, and validation under `AGENTS.md`.
 
 Relationships with existing decisions:

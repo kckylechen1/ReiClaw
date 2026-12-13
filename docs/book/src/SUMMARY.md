@@ -53,6 +53,7 @@
     - [ADR-026: Headless pure-Rust kernel, external workbenches, and complexity budget](./architecture/decisions/ADR-026-headless-rust-kernel-external-workbenches-and-complexity-budget.md)
     - [ADR-027: Owner workflow closure, bounded collaboration, and scoped services](./architecture/decisions/ADR-027-owner-workflow-closure-and-scoped-services.md)
     - [ADR-028: Session affect engine and intimate companion isolation](./architecture/decisions/ADR-028-session-affect-engine-and-intimate-mode-isolation.md)
+    - [ADR-029: Personal controller and task recovery](./architecture/decisions/ADR-029-personal-controller-and-task-recovery.md)
   - [Logging](./architecture/logging.md)
   - [Runtime state and persistence](./architecture/runtime-state-and-persistence.md)
   - [Memory and payload lifecycle](./architecture/memory-payload-lifecycle.md)

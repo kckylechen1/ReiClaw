@@ -31,6 +31,8 @@ relates-to:
 
 ## Status
 
+**Amended 2026-12-12.** [ADR-029](./ADR-029-personal-controller-and-task-recovery.md) replaces the planned attention feedback pass with explicit, reversible commands. Existing sleep and memory duties remain.
+
 Proposed and accepted by the owner on 2026-11-18. Acceptance records the architecture and its ownership boundaries; it does not by itself change runtime behavior, modify a protected contract, delete code, or reorder the `#374` execution queue. Each implementation slice below requires its own bounded issue, PR review, and validation evidence.
 
 Amended on 2026-11-20 by [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md): the body owns the authorized workflow through acceptance and delivery; Tachi retains delegated execution truth. Sections 5 and 8 distinguish review from execution intent, confine continuation evidence to the delegated task, and require durable admission before an automatic continuation is sent. ADR-027 also extends the scheduled sleep pass with review-gated attention feedback. These decisions do not establish that the gateway resolver, SSE listener, candidate dispatch, or feedback pass is active in production.
