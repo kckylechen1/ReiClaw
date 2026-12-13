@@ -194,6 +194,7 @@ fn recovery_reply(last: &Value) -> Option<Value> {
 /// persisted session. No Conversation or provider trait object is injected.
 async fn device_provider(
     State(seen): State<Arc<parking_lot::Mutex<Vec<Value>>>>,
+    axum::Extension(checkpoint): axum::Extension<Arc<tokio::sync::Notify>>,
     axum::Json(request): axum::Json<Value>,
 ) -> impl IntoResponse {
     seen.lock().push(request.clone());
@@ -208,7 +209,17 @@ async fn device_provider(
         && !input.iter().any(|item| item["type"] == "function_call_output");
     let confinement_probe = input.last().is_some_and(|item| user_contains(item, "device-tool-probe"));
     let cap_probe = input.iter().any(|item| user_contains(item, "device-cap-probe"));
-    let response = if input.last().is_some_and(|item| user_contains(item, "delegate-recovery-probe")) {
+    let response = if input.last().is_some_and(|item| item["call_id"] == "stage-archive") {
+        checkpoint.notify_one();
+        json!({"output_text":"checkpoint recorded"})
+    } else if input.last().is_some_and(|item| user_contains(item, "archive-usage-probe")) {
+        if request["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "checkpoint_stage")) {
+            json!({"output":[{"type":"function_call","call_id":"stage-archive","name":"checkpoint_stage",
+                "arguments":json!({"digest":"archive digest"}).to_string()}]})
+        } else {
+            json!({"output_text":"archive reply","usage":{"input_tokens":24000,"output_tokens":4,"total_tokens":24004}})
+        }
+    } else if input.last().is_some_and(|item| user_contains(item, "delegate-recovery-probe")) {
         json!({"output":[{"type":"function_call","call_id":"delegate-task","name":"tachi_start",
             "arguments":json!({"request_id":"desktop-review","harness":"reviewer",
                 "task":"Review the synthetic implementation","staffing_reason":"explicit_user_request"}).to_string()}]})
@@ -248,6 +259,8 @@ struct DeviceFixture {
     state: AppState,
     address: std::net::SocketAddr,
     seen: Arc<parking_lot::Mutex<Vec<Value>>>,
+    #[cfg(feature = "memory-core")]
+    checkpoint: Arc<tokio::sync::Notify>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     workspace: PathBuf,
 }
@@ -281,8 +294,10 @@ impl DeviceFixture {
             "http://{}/v1/responses",
             provider_listener.local_addr().unwrap()
         );
+        let checkpoint = Arc::new(tokio::sync::Notify::new());
         let provider_app = axum::Router::new()
             .route("/v1/responses", axum::routing::post(device_provider))
+            .layer(axum::Extension(Arc::clone(&checkpoint)))
             .with_state(Arc::clone(&seen));
         let provider_task = ::reiclaw_log::spawn!(async move {
             axum::serve(provider_listener, provider_app).await.unwrap();
@@ -386,6 +401,8 @@ impl DeviceFixture {
             state,
             address,
             seen,
+            #[cfg(feature = "memory-core")]
+            checkpoint,
             tasks: vec![provider_task, gateway_task],
             workspace,
         }
@@ -414,6 +431,39 @@ impl DeviceFixture {
         assert_eq!(client.until("ack").await["status"], "accepted");
         client.until("done").await;
     }
+}
+
+#[cfg(feature = "memory-core")]
+#[tokio::test]
+async fn paired_chat_archives_an_owner_turn_with_the_configured_provider_alias() {
+    let fixture = DeviceFixture::new(&["chat"]).await;
+    let config = {
+        let mut config = fixture.state.config.write();
+        config.memory.auto_save = true;
+        config.agents.get_mut("device-agent").unwrap().memory.backend =
+            reiclaw_config::multi_agent::MemoryBackendKind::MemoryCore;
+        config.clone()
+    };
+    let memory = resolve_ws_memory_handle(&config, "device-agent").await.unwrap().unwrap();
+    let mut owner = fixture.socket(OWNER_TOKEN).await;
+    fixture.send_turn(&mut owner, "archive-1", "archive-usage-probe").await;
+
+    // Wait for the confined provider to see the stage result. A successful
+    // foreground reply alone says nothing about background compaction.
+    tokio::time::timeout(LIMIT, fixture.checkpoint.notified())
+        .await.expect("WS compaction must resolve the session's full provider reference");
+    let episodes = memory.read_episodes_in_window(
+        "device-agent", None, None, Some("gw_owner-session"), 2,
+    ).await.unwrap();
+    assert_eq!(episodes.len(), 1);
+    let backend = fixture.state.session_backend.as_ref().unwrap();
+    let window = backend.load_session_window("gw_owner-session").unwrap();
+    let checkpoint = window.staged_checkpoint.unwrap();
+    assert_eq!(checkpoint.digest, "archive digest");
+    let (last_id, last) = window.delta_messages.last().unwrap();
+    assert_eq!(checkpoint.up_to_message_id, *last_id);
+    assert_eq!(last.message.role, "assistant");
+    assert_eq!(reiclaw_api::sleep_records::complete_batch_episode_watermark(&episodes[0]), Some(*last_id));
 }
 
 fn configure_delegation(fixture: &DeviceFixture, staff: &crate::api_delegation::TestStaffPeer) {
