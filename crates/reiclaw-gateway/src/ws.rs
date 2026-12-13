@@ -1056,6 +1056,40 @@ fn operator_source_allowed(
         })
 }
 
+/// Task sharing is a live, two-sided grant. Only the WS turn that owns a
+/// validated operator origin may use it. Re-pairing issues a new device ID.
+fn delegation_task_peers(
+    state: &AppState,
+    scope: &WsTurnScope,
+) -> reiclaw_api::delegation_request::DelegationTaskPeers {
+    let registry = state.device_registry.clone();
+    let pairing = Arc::clone(&state.pairing);
+    let config = Arc::clone(&state.config);
+    let session = scope.session_key.clone();
+    let caller = scope
+        .auth_subject
+        .clone()
+        .filter(|_| scope.bridge.is_none() && scope.surface != Some(ChatSurface::Voice));
+    Arc::new(move || {
+        let (Some(registry), Some(caller)) = (&registry, &caller) else {
+            return Vec::new();
+        };
+        let config = config.read();
+        let devices = &config.gateway.shared_task_devices;
+        if devices.len() < 2
+            || !config.gateway.require_pairing
+            || !pairing.require_pairing()
+            || !operator_source_allowed(&config, &session, caller)
+        {
+            return Vec::new();
+        }
+        let mut peers = registry.task_peers(caller, devices, &pairing.tokens());
+        peers.retain(|subject| operator_source_allowed(&config, &session, subject));
+        peers.sort_unstable();
+        peers
+    })
+}
+
 /// Re-evaluate the same policy at live delivery, replay and response. A
 /// bridge can share a session, and pairing and outbound policy can change.
 fn correction_allowed(
@@ -2828,8 +2862,11 @@ async fn process_chat_message(
             delegation_resolver,
             reiclaw_api::delegation_request::DELEGATION_SOURCE_FILTER.scope(
                 delegation_source_filter(state, scope),
-                reiclaw_api::review::OWNER_CORRECTION_CONTEXT
-                    .scope(correction_resolver, correction::scope(state, turn_fut)),
+                reiclaw_api::delegation_request::DELEGATION_TASK_PEERS.scope(
+                    delegation_task_peers(state, scope),
+                    reiclaw_api::review::OWNER_CORRECTION_CONTEXT
+                        .scope(correction_resolver, correction::scope(state, turn_fut)),
+                ),
             ),
         ),
     );

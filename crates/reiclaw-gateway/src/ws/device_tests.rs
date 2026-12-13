@@ -287,6 +287,10 @@ impl DeviceFixture {
     }
 
     async fn with_root(operations: &[&str], require_pairing: bool, address: std::net::SocketAddr, tmp: Arc<tempfile::TempDir>) -> Self {
+        Self::with_devices(operations, require_pairing, address, tmp, false).await
+    }
+
+    async fn with_devices(operations: &[&str], require_pairing: bool, address: std::net::SocketAddr, tmp: Arc<tempfile::TempDir>, registry: bool) -> Self {
         assert!(address.ip().is_loopback());
         let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let provider_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -302,7 +306,7 @@ impl DeviceFixture {
         let provider_task = ::reiclaw_log::spawn!(async move {
             axum::serve(provider_listener, provider_app).await.unwrap();
         });
-        let mut state = crate::tests::admin_paircode_state(&tmp, require_pairing, false);
+        let mut state = crate::tests::admin_paircode_state(&tmp, require_pairing, registry);
         // A collision must not turn a restricted bridge into a paired Operator.
         state.pairing = Arc::new(reiclaw_runtime::security::pairing::PairingGuard::new(
             require_pairing,

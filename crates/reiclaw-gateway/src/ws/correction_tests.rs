@@ -17,6 +17,23 @@ fn waiting(revision: u64) -> Value {
 pub(super) fn provider(input: &[Value]) -> Option<Value> {
     let last = input.last()?;
     let user = input.iter().rev().find(|item| item["role"] == "user")?["content"].to_string();
+    if last["role"] == "user" && user.contains("known-task-probe") {
+        let (name, args) = if user.contains("cancel") {
+            (
+                "tachi_cancel",
+                json!({"request_id":"desktop-review","expected_status_revision":7}),
+            )
+        } else if user.contains("watch") {
+            (
+                "tachi_watch",
+                json!({"request_id":"desktop-review","max_wait_secs":3}),
+            )
+        } else {
+            ("tachi_status", json!({"request_id":"desktop-review"}))
+        };
+        return Some(json!({"output":[{"type":"function_call","name":name,
+            "call_id":"known-task","arguments":args.to_string()}]}));
+    }
     if !user.contains(INSTRUCTION) {
         return None;
     }
@@ -142,6 +159,202 @@ pub(super) async fn correct_before_shutdown(fixture: &DeviceFixture, staff: &Tes
         "Instruction accepted."
     );
     staff.assert_only_instruction(INSTRUCTION);
+}
+
+async fn paired_devices(
+    root: Arc<tempfile::TempDir>,
+    staff: &TestStaffPeer,
+) -> (DeviceFixture, Vec<String>) {
+    let fixture =
+        DeviceFixture::with_devices(&[], true, "127.0.0.1:0".parse().unwrap(), root, true).await;
+    configure_delegation(&fixture, staff);
+    {
+        let mut config = fixture.state.config.write();
+        config.gateway.bridges.clear();
+        let profile = config.risk_profiles.get_mut("test").unwrap();
+        profile
+            .allowed_tools
+            .as_mut()
+            .unwrap()
+            .push("tachi_cancel".into());
+        profile.auto_approve.push("tachi_cancel".into());
+    }
+    let registry = fixture.state.device_registry.as_ref().unwrap();
+    registry
+        .reconcile_from_token_hashes(&fixture.state.pairing.tokens())
+        .unwrap();
+    let mut ids = registry
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|device| device.id)
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids.len(), 2);
+    (fixture, ids)
+}
+
+async fn report(fixture: &DeviceFixture, token: &str, session: &str) -> Value {
+    let mut phone = socket(fixture, token, session).await;
+    phone
+        .send(json!({"type":"message","id":"report","content":"recover-report-probe"}))
+        .await;
+    assert_eq!(phone.until("ack").await["status"], "accepted");
+    phone.until("done").await["full_response"].clone()
+}
+
+#[tokio::test]
+async fn shared_task_devices_recover_after_restart_without_transferring_cancellation() {
+    let staff = TestStaffPeer::new().await;
+    let root = Arc::new(tempfile::tempdir().unwrap());
+    let (fixture, ids) = paired_devices(root.clone(), &staff).await;
+    let mut desktop = fixture.socket(OWNER_TOKEN).await;
+    fixture
+        .send_turn(&mut desktop, "initial", "delegate-recovery-probe")
+        .await;
+    drop(desktop);
+    drop(fixture);
+    staff.complete_while_offline();
+    let (fixture, reopened) = paired_devices(root, &staff).await;
+    assert_eq!(ids, reopened);
+    assert_eq!(
+        report(&fixture, DEVICE_TOKEN, "default").await,
+        "No visible task."
+    );
+    fixture.state.config.write().gateway.shared_task_devices = ids.clone();
+    let pairing = &fixture.state.pairing;
+    let code = pairing.generate_new_pairing_code().unwrap();
+    let outsider = pairing.try_pair(&code, "separate").await.unwrap().unwrap();
+    fixture
+        .state
+        .device_registry
+        .as_ref()
+        .unwrap()
+        .reconcile_from_token_hashes(&pairing.tokens())
+        .unwrap();
+    assert_eq!(
+        report(&fixture, &outsider, "unlisted").await,
+        "No visible task."
+    );
+    let mut third = socket(&fixture, &outsider, "exact-id").await;
+    fixture
+        .send_turn(&mut third, "known", "known-task-probe")
+        .await;
+    assert_eq!(staff.count("status"), 0);
+    let mut phone = socket(&fixture, DEVICE_TOKEN, "mobile").await;
+    fixture
+        .send_turn(&mut phone, "cancel", "cancel known-task-probe")
+        .await;
+    assert_eq!(staff.count("cancel"), 0);
+    assert_eq!(
+        report(&fixture, DEVICE_TOKEN, "handoff").await,
+        "Unverified report — Synthetic untrusted report"
+    );
+    staff.assert_recovery_calls(false, false);
+    fixture
+        .state
+        .config
+        .write()
+        .gateway
+        .shared_task_devices
+        .pop();
+    fixture
+        .send_turn(&mut phone, "after-removal", "known-task-probe")
+        .await;
+    assert_eq!(staff.count("status"), 1);
+    fixture.state.config.write().gateway.shared_task_devices = ids;
+    assert!(pairing.revoke_token(OWNER_TOKEN));
+    assert_eq!(
+        report(&fixture, DEVICE_TOKEN, "retired-source").await,
+        "No visible task."
+    );
+}
+
+#[tokio::test]
+async fn shared_task_devices_stop_polling_after_source_revocation() {
+    let staff = TestStaffPeer::new().await;
+    let (fixture, ids) = paired_devices(Arc::new(tempfile::tempdir().unwrap()), &staff).await;
+    {
+        let mut config = fixture.state.config.write();
+        config.tachi.poll_secs = 1;
+        config.gateway.shared_task_devices = ids;
+        let profile = config.risk_profiles.get_mut("test").unwrap();
+        profile
+            .allowed_tools
+            .as_mut()
+            .unwrap()
+            .push("tachi_watch".into());
+        profile.auto_approve.push("tachi_watch".into());
+    }
+    let mut desktop = fixture.socket(OWNER_TOKEN).await;
+    fixture
+        .send_turn(&mut desktop, "initial", "delegate-recovery-probe")
+        .await;
+    let mut phone = socket(&fixture, DEVICE_TOKEN, "phone-watch").await;
+    phone
+        .send(json!({"type":"message","id":"watch","content":"watch known-task-probe"}))
+        .await;
+    assert_eq!(phone.until("ack").await["status"], "accepted");
+    tokio::time::timeout(LIMIT, staff.wait_for_status())
+        .await
+        .unwrap();
+    assert!(fixture.state.pairing.revoke_token(OWNER_TOKEN));
+    staff.complete_while_offline();
+    phone.until("done").await;
+    assert_eq!(
+        staff.count("status"),
+        1,
+        "recheck the grant before each Staff request"
+    );
+}
+
+#[tokio::test]
+async fn shared_task_devices_need_a_fresh_private_decision_and_live_grant() {
+    for revoke in [false, true] {
+        let staff = TestStaffPeer::new().await;
+        let (fixture, ids) = paired_devices(Arc::new(tempfile::tempdir().unwrap()), &staff).await;
+        let mut desktop = fixture.socket(OWNER_TOKEN).await;
+        fixture
+            .send_turn(&mut desktop, "initial", "delegate-recovery-probe")
+            .await;
+        fixture.state.config.write().gateway.shared_task_devices = ids;
+        staff.set_native_status(waiting(7));
+        let mut phone = socket(&fixture, DEVICE_TOKEN, "phone").await;
+        let mut other = socket(&fixture, OWNER_TOKEN, "phone").await;
+        let prompt = approval(&mut phone).await;
+        other.send(decision(&prompt, "approve")).await;
+        drop(phone);
+        let mut phone = socket(&fixture, DEVICE_TOKEN, "phone").await;
+        assert_eq!(
+            phone.until("approval_request").await["request_id"],
+            prompt["request_id"]
+        );
+        if revoke {
+            fixture
+                .state
+                .config
+                .write()
+                .gateway
+                .shared_task_devices
+                .clear();
+        }
+        phone.send(decision(&prompt, "approve")).await;
+        let done = phone.until("done").await;
+        if revoke {
+            assert_eq!(done["full_response"], "Instruction not confirmed.");
+            assert_eq!(staff.count("continue"), 0);
+        } else {
+            assert_eq!(done["full_response"], "Instruction accepted.");
+            staff.assert_only_instruction(INSTRUCTION);
+        }
+        loop {
+            let frame = other.next().await.unwrap();
+            assert_ne!(frame["type"], "approval_request");
+            if frame["type"] == "done" {
+                break;
+            }
+        }
+    }
 }
 
 #[tokio::test]

@@ -302,6 +302,30 @@ impl DeviceRegistry {
     pub fn device_count(&self) -> usize {
         self.cache.lock().len()
     }
+
+    /// Resolve only server-assigned device IDs. Names, capabilities and IPs
+    /// are not proof of device identity. An unlisted caller gets no peers.
+    pub(crate) fn task_peers(
+        &self,
+        caller: &str,
+        devices: &[String],
+        paired: &[String],
+    ) -> Vec<String> {
+        let registry = self.cache.lock();
+        let listed = |subject: &str| {
+            registry
+                .get(subject)
+                .is_some_and(|device| devices.contains(&device.id))
+        };
+        if !listed(caller) || !paired.iter().any(|hash| hash == caller) {
+            return Vec::new();
+        }
+        paired
+            .iter()
+            .filter(|hash| hash.as_str() != caller && listed(hash))
+            .cloned()
+            .collect()
+    }
 }
 
 /// Store for pending pairing requests.
@@ -516,9 +540,18 @@ pub async fn list_devices(State(state): State<AppState>, headers: HeaderMap) -> 
     };
 
     let count = devices.len();
+    // Mark this browser by the authenticated credential. Device names and
+    // IPs can coincide, especially behind the same private HTTPS proxy.
+    let current_device_id = extract_bearer(&headers).and_then(|token| {
+        let registry = state.device_registry.as_ref()?;
+        let hash = reiclaw_config::tokens::hash_token(token);
+        let id = registry.cache.lock().get(&hash)?.id.clone();
+        devices.iter().any(|device| device.id == id).then_some(id)
+    });
     Json(serde_json::json!({
         "devices": devices,
-        "count": count
+        "count": count,
+        "current_device_id": current_device_id,
     }))
     .into_response()
 }
@@ -731,6 +764,66 @@ mod tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         (status, json)
+    }
+
+    #[tokio::test]
+    async fn shared_task_devices_mark_the_caller_and_never_inherit_a_retired_uuid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = crate::tests::admin_paircode_state(&tmp, true, true);
+        let registry = state.device_registry.as_ref().unwrap();
+        let hash = |s: &str| reiclaw_config::tokens::hash_token(s);
+        let mut tokens = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let code = state.pairing.generate_new_pairing_code().unwrap();
+            let token = state
+                .pairing
+                .try_pair(&code, "same-client")
+                .await
+                .unwrap()
+                .unwrap();
+            registry
+                .reconcile_from_token_hashes(&state.pairing.tokens())
+                .unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+            let (status, list) = response_json(
+                list_devices(State(state.clone()), headers)
+                    .await
+                    .into_response(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let id = list["current_device_id"].as_str().unwrap().to_string();
+            assert_eq!(registry.cache.lock()[&hash(&token)].id, id);
+            assert!(!list.to_string().contains(&hash(&token)));
+            assert!(!ids.contains(&id));
+            ids.push(id);
+            tokens.push(hash(&token));
+            if ids.len() == 2 {
+                assert_eq!(
+                    registry.task_peers(&tokens[0], &ids, &state.pairing.tokens()),
+                    [tokens[1].clone()]
+                );
+                let removed = registry.revoke(&ids[1]).unwrap().unwrap();
+                assert!(
+                    registry
+                        .task_peers(&tokens[0], &ids, &state.pairing.tokens())
+                        .is_empty()
+                );
+                assert!(state.pairing.revoke_token_hash(&removed));
+            }
+        }
+        assert!(
+            registry
+                .task_peers(&tokens[0], &ids[..2], &state.pairing.tokens())
+                .is_empty()
+        );
+        assert!(
+            registry
+                .task_peers(&tokens[2], &ids[..2], &state.pairing.tokens())
+                .is_empty()
+        );
     }
 
     #[tokio::test]

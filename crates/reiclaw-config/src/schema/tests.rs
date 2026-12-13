@@ -2856,6 +2856,39 @@ async fn checklist_gateway_cli_default_host_is_localhost() {
 }
 
 #[test]
+async fn shared_task_devices_default_closed_and_validate_registry_ids() {
+    let mut config = Config::default();
+    assert!(config.gateway.shared_task_devices.is_empty());
+    let legacy: GatewayConfig = toml::from_str("").unwrap();
+    assert!(legacy.shared_task_devices.is_empty());
+    assert!(
+        !toml::to_string(&legacy)
+            .unwrap()
+            .contains("shared_task_devices")
+    );
+
+    let ids: Vec<String> = (1..=32)
+        .map(|n| uuid::Uuid::from_u128(n).to_string())
+        .collect();
+    config.gateway.shared_task_devices = ids.clone();
+    config.validate().unwrap();
+    let id = "ca8d5b55-dd3f-4107-a61e-30325a0e471b";
+    for invalid in [
+        vec!["invalid-device-material".into()],
+        vec![id.to_ascii_uppercase()],
+        vec![id.replace('-', "")],
+        vec![uuid::Uuid::nil().to_string()],
+        vec![id.into(), id.into()],
+        [ids, vec![id.into()]].concat(),
+    ] {
+        config.gateway.shared_task_devices = invalid;
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("gateway.shared_task_devices"));
+        assert!(!error.contains("invalid-device-material"));
+    }
+}
+
+#[test]
 async fn checklist_gateway_serde_roundtrip() {
     let g = GatewayConfig {
         operator: GatewayOperatorConfig::default(),
@@ -2868,6 +2901,7 @@ async fn checklist_gateway_serde_roundtrip() {
         dangerously_allow_unauthenticated_public_bind: false,
         allow_remote_admin: false,
         paired_tokens: vec!["zc_test_token".into()],
+        shared_task_devices: vec!["ca8d5b55-dd3f-4107-a61e-30325a0e471b".into()],
         pair_rate_limit_per_minute: 12,
         webhook_rate_limit_per_minute: 80,
         trust_forwarded_headers: true,
@@ -2901,6 +2935,7 @@ async fn checklist_gateway_serde_roundtrip() {
     assert_eq!(parsed.session_ttl_hours, 0);
     assert!(!parsed.allow_public_bind);
     assert_eq!(parsed.paired_tokens, vec!["zc_test_token"]);
+    assert_eq!(parsed.shared_task_devices, g.shared_task_devices);
     assert_eq!(parsed.pair_rate_limit_per_minute, 12);
     assert_eq!(parsed.webhook_rate_limit_per_minute, 80);
     assert!(parsed.trust_forwarded_headers);

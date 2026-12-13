@@ -641,6 +641,19 @@ impl SqliteSessionBackend {
         route: &str,
         request_id: &str,
     ) -> Result<Option<DispatchBindingRow>> {
+        self.operator_task_dispatch(alias, current, route, request_id, &[])
+    }
+
+    /// A paired peer can recover a task reference only. The original claim,
+    /// identity, session and any associated memory authority remain unchanged.
+    pub fn operator_task_dispatch(
+        &self,
+        alias: &str,
+        current: &DelegationOrigin,
+        route: &str,
+        request_id: &str,
+        peers: &[String],
+    ) -> Result<Option<DispatchBindingRow>> {
         use reiclaw_api::delegation_request::DelegationOriginScope;
         if !matches!(current.scope, DelegationOriginScope::SessionFacts { .. }) {
             return Ok(None);
@@ -656,9 +669,14 @@ impl SqliteSessionBackend {
             params![alias, request_id, route, current.session_key, 1],
         )?.pop();
         Ok(row.filter(|row| {
-            row.origin
-                .as_ref()
-                .is_some_and(|source| source.scope == current.scope)
+            row.origin.as_ref().is_some_and(|source| {
+                source.scope == current.scope
+                    || matches!((&current.scope, &source.scope),
+                        (DelegationOriginScope::SessionFacts { agent_id, memory_session_id: None, .. },
+                         DelegationOriginScope::SessionFacts {
+                             operator_subject, agent_id: source_agent, memory_session_id: None,
+                         }) if agent_id == source_agent && peers.contains(operator_subject))
+            })
         }))
     }
 

@@ -135,6 +135,57 @@ fn recent_operator_handles_require_live_owner_agent_and_route_even_after_reopen(
 }
 
 #[test]
+fn shared_operator_tasks_require_two_memory_free_live_origins_and_a_current_peer() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteSessionBackend::new(dir.path()).unwrap();
+    for key in ["desktop", "phone"] {
+        seed_session(&store, key, AGENT, "private");
+    }
+    let unscoped = |key: &str, subject: &str| DelegationOrigin {
+        session_key: key.into(),
+        scope: DelegationOriginScope::SessionFacts {
+            operator_subject: subject.repeat(64),
+            agent_id: "stable-owner-agent".into(),
+            memory_session_id: None,
+        },
+    };
+    let desktop = unscoped("desktop", "a");
+    let phone = unscoped("phone", "b");
+    let peers = ["a".repeat(64)];
+    let shared = bind(&store, "shared", "dispatch", Some(&desktop));
+    bind(&store, "private", "private", Some(&origin("desktop")));
+    let check = |current: &DelegationOrigin, allowed: &[String], expected: bool| {
+        let recent = store
+            .recent_operator_tasks(AGENT, current, ROUTE, allowed)
+            .unwrap();
+        assert_eq!(recent.len(), usize::from(expected));
+        if expected {
+            assert_eq!(recent[0].request_id, "shared");
+        }
+        let lookup = |request| {
+            store
+                .operator_task_dispatch(AGENT, current, ROUTE, request, allowed)
+                .unwrap()
+        };
+        assert_eq!(lookup("shared").as_ref(), expected.then_some(&shared));
+        assert!(lookup("private").is_none());
+    };
+    check(&phone, &[], false);
+    check(&phone, &peers, true);
+    let mut with_memory = origin("phone");
+    if let DelegationOriginScope::SessionFacts {
+        operator_subject, ..
+    } = &mut with_memory.scope
+    {
+        *operator_subject = "b".repeat(64);
+    }
+    check(&with_memory, &peers, false);
+    assert!(store.delete_session("desktop").unwrap());
+    seed_session(&store, "desktop", AGENT, "recreated");
+    check(&phone, &peers, false);
+}
+
+#[test]
 fn operator_dispatch_requires_both_live_sessions_and_the_pinned_identity_even_beyond_discovery() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteSessionBackend::new(dir.path()).unwrap();
