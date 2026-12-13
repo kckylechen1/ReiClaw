@@ -1,6 +1,6 @@
 import { memo, useState, useEffect, useRef, useCallback } from 'react';
 import { Navigate, useNavigate, useOutletContext, useParams } from 'react-router-dom';
-import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, BarChart2, Quote, Paperclip, Camera, Ellipsis } from 'lucide-react';
+import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Minimize2, Maximize2, ChevronDown, Wrench, BarChart2, Quote, Paperclip, Camera, Ellipsis, MessagesSquare } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
@@ -12,7 +12,9 @@ import {
   attachmentMaxBytes,
   uploadAttachment,
 } from '@/lib/api';
-import { getOrCreateSessionId } from '@/lib/ws';
+import { draftKey } from '@/lib/chatSessions';
+import { ConversationPicker } from '@/components/ConversationPicker';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { pinnedExemplarDraft, type ChatRow } from '@/lib/review';
 import {
   COMMANDS,
@@ -29,8 +31,6 @@ import { loadAgentPickerSummaries } from '@/lib/agents';
 
 import ToolCallCard from '@/components/ToolCallCard';
 import ApprovalBanner from '@/components/ApprovalBanner';
-
-const DRAFT_KEY_PREFIX = 'agent-chat';
 
 // Open chat links in a new tab so navigation never replaces the live chat
 // page. In-page anchors (e.g. GFM footnote refs) keep default navigation.
@@ -134,6 +134,9 @@ export function AgentChatInner({
   visible?: boolean;
 }) {
   const {
+    sessionId,
+    selectConversation,
+    conversationBusy,
     messages,
     latestReplyId,
     sendMessage,
@@ -161,7 +164,8 @@ export function AgentChatInner({
     contextInputTokens,
   } = useAgent();
 
-  const { draft, saveDraft, clearDraft } = useDraft(`${DRAFT_KEY_PREFIX}.${agentAlias}`);
+  const [dialog, setDialog] = useState<'picker' | 'delete' | null>(null);
+  const { draft, saveDraft, clearDraft } = useDraft(draftKey(agentAlias, sessionId));
   const [input, setInput] = useState(draft);
   // The gateway also reserves /btw after the documented // escape is removed.
   const sideQuestion = sideQueryQuestion(input.trim().replace(/^\/\//, '/'));
@@ -171,6 +175,14 @@ export function AgentChatInner({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const upload = useRef<AbortController | null>(null);
+  useEffect(() => () => upload.current?.abort(), []);
+  const blocked = uploadingAttachment || attachments.length
+    ? 'Finish uploading and send or remove attachments before switching or deleting.'
+    : conversationBusy ? 'Wait for the current activity to finish before switching or deleting.' : null;
+  useEffect(() => {
+    if (!visible || (dialog === 'delete' && blocked)) setDialog(null);
+  }, [visible, dialog, blocked]);
   const canAttach = connected && !isSideQuery && (!typing || (canSteer && !steeringPending)) && !uploadingAttachment;
 
   /** Upload selected files as scoped attachments. Invalid types/sizes and
@@ -191,18 +203,20 @@ export function AgentChatInner({
       setAttachmentError(t('agent.attach_rejected'));
     }
     if (accepted.length === 0) return;
+    const controller = new AbortController();
+    upload.current = controller;
     setUploadingAttachment(true);
     // Concurrent batches are blocked while uploading (paperclip disabled,
     // drop guarded), so the closure count is authoritative for this batch.
     let count = attachments.length;
     try {
-      const sessionId = getOrCreateSessionId(agentAlias);
       for (const file of accepted) {
         if (count >= ATTACHMENT_MAX_PER_MESSAGE) {
           setAttachmentError(t('agent.attach_limit').replace('{n}', String(ATTACHMENT_MAX_PER_MESSAGE)));
           break;
         }
-        const info = await uploadAttachment(sessionId, agentAlias, file);
+        const info = await uploadAttachment(sessionId, agentAlias, file, controller.signal);
+        if (controller.signal.aborted) return;
         count += 1;
         // Persist each success immediately: a later failure must not
         // discard handles the server already accepted (they expire on
@@ -212,9 +226,10 @@ export function AgentChatInner({
     } catch (e) {
       setAttachmentError(t('agent.attach_failed'));
     } finally {
+      upload.current = null;
       setUploadingAttachment(false);
     }
-  }, [agentAlias, attachments.length]);
+  }, [agentAlias, sessionId, attachments.length]);
   const pickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.currentTarget.files ?? []);
     e.currentTarget.value = '';
@@ -311,8 +326,12 @@ export function AgentChatInner({
 
       case 'clear':
       case 'new':
-        clearAllMessages();
-        addLocalMessage(t('agent.cmd_cleared'));
+        if (blocked) {
+          addLocalMessage(blocked);
+          return false;
+        }
+        if (command === 'new') selectConversation();
+        else setDialog('delete');
         return true;
 
       case 'model': {
@@ -359,7 +378,7 @@ export function AgentChatInner({
         addLocalMessage(t('agent.cmd_unknown').replace('{cmd}', `/${command}`));
         return true;
     }
-  }, [addLocalMessage, clearAllMessages, currentModel, availableModels, switchModel, modelLoading, sendSideQuery, attachments]);
+  }, [addLocalMessage, blocked, selectConversation, currentModel, availableModels, switchModel, modelLoading, sendSideQuery, attachments]);
 
   const handleSend = () => {
     const trimmed = input.trim();
@@ -373,7 +392,7 @@ export function AgentChatInner({
     // unavailable or awaiting a receipt. They must never enter the steer path.
     if (sideQuestion !== null) {
       if (!sendSideQuery(sideQuestion, attachments.map((attachment) => attachment.id))) return;
-    } else if (typing) {
+    } else if (typing && !/^\/(new|clear)(?:\s|$)/i.test(trimmed)) {
       if (!steerMessage(trimmed, attachments.length > 0 ? attachments.map((a) => a.id) : undefined)) return;
     } else if (isSlashCommand(trimmed)) {
       if (!runCommand(trimmed)) return;
@@ -483,9 +502,10 @@ export function AgentChatInner({
     deleteMessage(msgId);
   }, [deleteMessage]);
 
-  const handleClearAll = useCallback(() => {
-    clearAllMessages();
-  }, [clearAllMessages]);
+  const showConversations = () => {
+    if (phone && toolsRef.current) toolsRef.current.open = false;
+    setDialog('picker');
+  };
 
   // Stop button (#549): S2 scoped cancellation of the observed turn — the
   // gateway acks `requested`, then the terminal marker confirms `aborted`
@@ -577,19 +597,24 @@ export function AgentChatInner({
         </summary>
         <div className={phone ? 'phone-chat-popover phone-chat-tools-menu' : 'contents'}>
           {/* Header with model selector */}
-          <div className="chat-model-header flex items-center justify-between px-4 py-2 border-b border-pc-border bg-pc-surface">
-            {!phone && <div className="flex items-center gap-2">
-              <Bot className="h-4 w-4 text-pc-accent" />
-              <span className="text-sm font-medium text-pc-text">{agentAlias}</span>
+          <div className={`chat-model-header flex min-w-0 items-center gap-2 px-4 py-2 border-b border-pc-border bg-pc-surface ${phone ? 'flex-col' : ''}`}>
+            {!phone && <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Bot className="h-4 w-4 shrink-0 text-pc-accent" />
+              <span className="truncate text-sm font-medium text-pc-text" title={agentAlias}>{agentAlias}</span>
             </div>}
+            <Button variant="ghost" size="sm" onClick={showConversations} aria-haspopup="dialog"
+              className={phone ? undefined : 'min-w-0 max-w-[42%]'} title="Conversations" aria-label="Conversations">
+              <MessagesSquare size={16} className="shrink-0" />
+              <span className="truncate">Conversations</span>
+            </Button>
 
-            <div className="relative" ref={modelDropdownRef}>
+            <div className={phone ? 'relative' : 'relative min-w-0 max-w-[38%]'} ref={modelDropdownRef}>
               <button
                 type="button"
                 onClick={() => setShowModelDropdown((v) => !v)}
                 disabled={modelLoading || typing || (availableModels.length === 0 && currentModel === null)}
                 aria-expanded={showModelDropdown}
-                className="chat-model-button flex items-center gap-2 px-3 h-7 rounded-[var(--radius-md)] text-xs font-medium border border-pc-border bg-pc-elevated text-pc-text-secondary transition-colors hover:text-pc-text hover:border-pc-border-strong disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]"
+                className="chat-model-button flex max-w-full items-center gap-2 px-3 h-7 rounded-[var(--radius-md)] text-xs font-medium border border-pc-border bg-pc-elevated text-pc-text-secondary transition-colors hover:text-pc-text hover:border-pc-border-strong disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]"
               >
                 <span className="max-w-[180px] truncate" title={currentModel ?? undefined}>
                   {modelLoading
@@ -625,7 +650,7 @@ export function AgentChatInner({
 
           {/* Chat toolbar */}
           {messages.length > 0 && (
-            <div className="chat-tools-row flex items-center justify-end gap-2 px-4 py-2 border-b border-pc-border bg-pc-surface">
+            <div className="chat-tools-row flex flex-wrap items-center justify-end gap-2 px-4 py-2 border-b border-pc-border bg-pc-surface">
               <Button
                 variant="ghost"
                 size="sm"
@@ -646,21 +671,22 @@ export function AgentChatInner({
                 <Wrench className="h-3 w-3" />
                 {showToolActivity ? t('agent.tool_activity_hide') : t('agent.tool_activity_show')}
               </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleClearAll}
-                aria-label={t('agent.clear_all')}
-              >
-                <Trash2 className="h-3 w-3" />
-                {t('agent.clear_all')}
-              </Button>
             </div>
           )}
 
           {phone && <ContextBar contextMaxTokens={contextMaxTokens} contextInputTokens={contextInputTokens} />}
         </div>
       </details>
+
+      {visible && dialog === 'picker' && <ConversationPicker agent={agentAlias} blocked={blocked}
+        onClose={() => setDialog(null)} onDelete={() => setDialog('delete')} />}
+      <ConfirmDialog open={visible && dialog === 'delete'} title="Delete conversation?" danger
+        message={`Delete the current conversation with ${agentAlias}, including its history and draft? The current chat reply will stop. Delegated tasks may continue. This cannot be undone.`}
+        confirmLabel="Delete" onClose={() => setDialog(null)}
+        onConfirm={() => {
+          setDialog(null);
+          if (!blocked) clearAllMessages();
+        }} />
 
       {/* Connection status bar */}
       {error && (

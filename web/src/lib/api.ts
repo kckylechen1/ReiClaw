@@ -65,6 +65,12 @@ interface RawResult {
   text: string;
 }
 
+class HttpError extends Error {
+  constructor(readonly result: RawResult) {
+    super(`API ${result.status}: ${result.text || result.statusText}`);
+  }
+}
+
 // In-flight GET coalescer. Concurrent identical GETs (same URL + token, no body)
 // share a single network request instead of each firing their own — this folds
 // away the duplicate fetches from React StrictMode's double-invoked effects and
@@ -156,7 +162,7 @@ export async function apiFetch<T = unknown>(
         // JSON.parse failure → fall through to the plain Error path.
       }
     }
-    throw new Error(`API ${result.status}: ${result.text || result.statusText}`);
+    throw new HttpError(result);
   }
 
   // Only 204 No Content is a genuinely empty success. A non-204 success with
@@ -1696,6 +1702,7 @@ export async function uploadAttachment(
   sessionId: string,
   agent: string,
   file: File,
+  signal?: AbortSignal,
 ): Promise<UploadedAttachment> {
   const qs = new URLSearchParams({
     session_id: sessionId,
@@ -1706,6 +1713,7 @@ export async function uploadAttachment(
     method: "POST",
     headers: { "Content-Type": file.type || "text/plain" },
     body: file,
+    signal,
   });
 }
 
@@ -1713,8 +1721,8 @@ export async function uploadAttachment(
 // Sessions
 // ---------------------------------------------------------------------------
 
-export function getSessions(): Promise<Session[]> {
-  return apiFetch<Session[] | { sessions: Session[] }>("/api/sessions").then(
+export function getSessions(signal?: AbortSignal): Promise<Session[]> {
+  return apiFetch<Session[] | { sessions: Session[] }>("/api/sessions", { signal }).then(
     (data) => {
       const result = unwrapField(data, "sessions");
       return Array.isArray(result) ? result : [];
@@ -1737,14 +1745,40 @@ export function getSessionMessages(
   );
 }
 
+/** The rename handler adds gw_ itself, unlike the delete handler. */
+export function renameSession(id: string, name: string): Promise<{ session_id: string; name: string }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ name }),
+  });
+}
+
+export class SessionPersistenceDisabled extends Error {}
+
 /** Delete a persisted session by its full DB key. */
-export function deleteSession(
+export async function deleteSession(
   sessionKey: string,
-): Promise<{ deleted: boolean }> {
-  return apiFetch<{ deleted: boolean }>(
-    `/api/sessions/${encodeURIComponent(sessionKey)}`,
-    { method: "DELETE" },
-  );
+): Promise<{ deleted: boolean; absent?: boolean }> {
+  try {
+    const result = await apiFetch<{ deleted: boolean; session_id?: string }>(
+      `/api/sessions/${encodeURIComponent(sessionKey)}`,
+      { method: "DELETE" },
+    );
+    if (result.deleted !== true || (result.session_id && result.session_id !== sessionKey)) {
+      throw new Error("Delete was not confirmed.");
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof HttpError && error.result.status === 404) {
+      // A missing row is already gone. Persistence disabled also returns
+      // 404, but it is not a receipt for deletion.
+      const body = JSON.parse(error.result.text);
+      if (body?.error === "Session not found") return { deleted: false, absent: true };
+      if (body?.error === "Session persistence is disabled")
+        throw new SessionPersistenceDisabled(body.error);
+    }
+    throw error;
+  }
 }
 
 /**

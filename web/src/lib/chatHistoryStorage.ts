@@ -18,7 +18,7 @@ export interface PersistedChatBubble {
   timestamp: string;
 }
 
-function storageKey(sessionId: string): string {
+export function storageKey(sessionId: string): string {
   return `${PREFIX}${sessionId}`;
 }
 
