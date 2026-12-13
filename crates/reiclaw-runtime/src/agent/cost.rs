@@ -23,6 +23,18 @@ pub struct TurnUsage {
     pub output_tokens: u64,
     pub cost_usd: f64,
     pub last_input_tokens: u64,
+    last_broker_cost_micros: Option<u64>,
+    incomplete_broker_cost: bool,
+}
+
+impl TurnUsage {
+    pub fn reported_cost_usd(&self) -> Option<f64> {
+        if self.incomplete_broker_cost {
+            return None;
+        }
+        (self.input_tokens > 0 || self.output_tokens > 0 || self.last_broker_cost_micros.is_some())
+            .then_some(self.cost_usd)
+    }
 }
 
 pub fn build_model_provider_pricing(config: &Config) -> ModelProviderPricing {
@@ -191,6 +203,47 @@ tokio::task_local! {
 
 tokio::task_local! {
     pub static TOOL_LOOP_TURN_USAGE: Option<Arc<Mutex<TurnUsage>>>;
+}
+
+fn current_turn_usage() -> Option<Arc<Mutex<TurnUsage>>> {
+    TOOL_LOOP_TURN_USAGE
+        .try_with(Clone::clone)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            TOOL_LOOP_COST_TRACKING_CONTEXT
+                .try_with(|ctx| ctx.as_ref().map(|c| Arc::clone(&c.turn_usage)))
+                .ok()
+                .flatten()
+        })
+}
+
+/// Project a newly observed terminal broker receipt into its current foreground
+/// turn. Durable attempt deduplication belongs to the receipt writer.
+pub fn record_broker_turn_usage(actual: Option<(u64, u64, u64)>) {
+    let Some(accumulator) = current_turn_usage() else {
+        return;
+    };
+    let mut usage = accumulator.lock();
+    if let Some((input, output, micros)) = actual {
+        usage.input_tokens = usage.input_tokens.saturating_add(input);
+        usage.output_tokens = usage.output_tokens.saturating_add(output);
+        usage.last_input_tokens = input;
+        usage.last_broker_cost_micros = Some(micros);
+        #[allow(clippy::cast_precision_loss)]
+        {
+            usage.cost_usd += micros as f64 / 1_000_000.0;
+        }
+    } else {
+        usage.last_broker_cost_micros = None;
+        usage.incomplete_broker_cost = true;
+    }
+}
+
+pub(crate) fn last_broker_call_cost_usd() -> Option<f64> {
+    let micros = current_turn_usage()?.lock().last_broker_cost_micros?;
+    #[allow(clippy::cast_precision_loss)]
+    Some(micros as f64 / 1_000_000.0)
 }
 
 fn resolve_rates_opt(pricing: &HashMap<String, f64>, model: &str) -> ModelRates {
@@ -376,6 +429,25 @@ pub fn check_tool_loop_budget() -> Option<BudgetCheck> {
 mod tests {
     use super::*;
     use reiclaw_config::schema::{Config, ModelProviderConfig, OpenAIModelProviderConfig};
+
+    #[tokio::test]
+    async fn broker_receipts_report_known_cost_and_keep_a_partial_turn_unknown() {
+        let usage = Arc::new(Mutex::new(TurnUsage::default()));
+        TOOL_LOOP_TURN_USAGE
+            .scope(Some(usage.clone()), async {
+                record_broker_turn_usage(Some((3, 7, 125_000)));
+                assert_eq!(last_broker_call_cost_usd(), Some(0.125));
+                assert_eq!(usage.lock().reported_cost_usd(), Some(0.125));
+                record_broker_turn_usage(None);
+                assert_eq!(last_broker_call_cost_usd(), None);
+                record_broker_turn_usage(Some((2, 1, 250_000)));
+                assert_eq!(last_broker_call_cost_usd(), Some(0.25));
+                let total = *usage.lock();
+                assert_eq!((total.input_tokens, total.output_tokens), (5, 8));
+                assert_eq!(total.reported_cost_usd(), None);
+            })
+            .await;
+    }
 
     fn fresh_seen() -> Mutex<HashSet<(String, String)>> {
         Mutex::new(HashSet::new())

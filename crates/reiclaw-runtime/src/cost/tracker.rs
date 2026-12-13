@@ -1,3 +1,4 @@
+mod broker;
 use anyhow::{Context, Result};
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use reiclaw_api::cost::{
@@ -289,6 +290,7 @@ impl CostTracker {
             by_model,
             by_agent,
             rejected_records,
+            unsettled_broker_calls: records.iter().filter(|r| broker::is_unsettled(r)).count(),
         })
     }
 
@@ -395,6 +397,10 @@ impl CostTracker {
             by_model,
             by_agent,
             rejected_records,
+            unsettled_broker_calls: model_records
+                .iter()
+                .filter(|r| broker::is_unsettled(r))
+                .count(),
         })
     }
 
@@ -584,6 +590,7 @@ struct CostSummaryAccumulator {
     by_agent: HashMap<String, AgentCostStats>,
     /// Ledger lines the producing scan could not read as complete records.
     rejected_records: usize,
+    unsettled_broker_calls: usize,
 }
 
 impl CostSummaryAccumulator {
@@ -591,6 +598,7 @@ impl CostSummaryAccumulator {
         self.total_cost += record.usage.cost_usd;
         self.total_tokens += record.usage.total_tokens;
         self.request_count += 1;
+        self.unsettled_broker_calls += usize::from(broker::is_unsettled(record));
         add_model_stats(&mut self.by_model, record);
         add_agent_stats(&mut self.by_agent, record);
     }
@@ -605,6 +613,7 @@ impl CostSummaryAccumulator {
             by_model: self.by_model,
             by_agent: self.by_agent,
             rejected_records: self.rejected_records,
+            unsettled_broker_calls: self.unsettled_broker_calls,
         }
     }
 }
@@ -624,6 +633,7 @@ struct CostStorage {
     cached_month: u32,
     /// Whether the cached day/month aggregates reflect the current ledger.
     aggregates_current: bool,
+    cached_size: u64,
 }
 
 impl CostStorage {
@@ -642,6 +652,7 @@ impl CostStorage {
             cached_year: i32::from(now.year()),
             cached_month: u32::from(now.month().unsigned_abs()),
             aggregates_current: false,
+            cached_size: 0,
         })
     }
 
@@ -663,6 +674,7 @@ impl CostStorage {
             .with_context(|| format!("Failed to read cost storage from {}", self.path.display()))?;
         let reader = BufReader::new(file);
         let mut rejected_records = 0_usize;
+        let mut pending = HashMap::new();
 
         for (line_number, line) in reader.lines().enumerate() {
             let raw_line = line.with_context(|| {
@@ -678,16 +690,16 @@ impl CostStorage {
                 continue;
             }
 
-            match serde_json::from_str::<CostRecord>(trimmed) {
-                Ok(record) => on_record(record),
+            match serde_json::from_str::<broker::LedgerRow>(trimmed) {
+                Ok(row) => broker::project(row, &mut pending, &mut on_record),
                 Err(parse_error) => {
                     let mut recovered = 0usize;
-                    let stream =
-                        serde_json::Deserializer::from_str(trimmed).into_iter::<CostRecord>();
+                    let stream = serde_json::Deserializer::from_str(trimmed)
+                        .into_iter::<broker::LedgerRow>();
                     for value in stream {
                         match value {
                             Ok(record) => {
-                                on_record(record);
+                                broker::project(record, &mut pending, &mut on_record);
                                 recovered += 1;
                             }
                             Err(recovery_error) => {
@@ -719,6 +731,7 @@ impl CostStorage {
             }
         }
 
+        broker::project_remaining(pending, on_record);
         Ok(rejected_records)
     }
 
@@ -756,12 +769,19 @@ impl CostStorage {
         let year = i32::from(now.year());
         let month = u32::from(now.month().unsigned_abs());
 
+        let size = match fs::metadata(&self.path) {
+            Ok(meta) => meta.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(e.into()),
+        };
         if !self.aggregates_current
+            || self.cached_size != size
             || day != self.cached_day
             || year != self.cached_year
             || month != self.cached_month
         {
             self.rebuild_aggregates(day, year, month)?;
+            self.cached_size = size;
         }
 
         Ok(())
@@ -769,20 +789,10 @@ impl CostStorage {
 
     /// Add a new record.
     fn add_record(&mut self, record: CostRecord) -> Result<()> {
+        let mut file = self.writer()?;
         self.ensure_period_cache_current()?;
-
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .with_context(|| format!("Failed to open cost storage at {}", self.path.display()))?;
-
-        let mut line = serde_json::to_string(&record)?;
-        line.push('\n');
-        file.write_all(line.as_bytes())
-            .with_context(|| format!("Failed to write cost record to {}", self.path.display()))?;
-        file.sync_all()
-            .with_context(|| format!("Failed to sync cost storage at {}", self.path.display()))?;
+        Self::append(&mut file, &record)?;
+        self.cached_size = file.metadata()?.len();
 
         let timestamp = jiff::tz::Offset::UTC.to_datetime(record.usage.timestamp);
         if timestamp.date() == self.cached_day {

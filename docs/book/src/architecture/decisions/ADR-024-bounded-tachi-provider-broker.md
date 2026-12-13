@@ -25,6 +25,31 @@ Proposed on 2026-11-17. This record does not change runtime behavior, activate a
 
 Owner acceptance would approve the **bounded pilot** and its ownership boundaries, not a universal provider gateway or a commitment to migrate every provider and OAuth flow. Each implementation slice remains subject to #374 dispatch, its named issue, and the repository's replace-before-delete rules.
 
+### Opt-in foreground pilot
+
+In the default agent's configuration, select a named OpenAI alias with
+`kind = "tachi"` and set its model to the exact model enrolled in Tachi.
+
+```toml
+[providers.models.openai.pilot]
+kind = "tachi"
+model = "your-enrolled-model"
+
+[agents.default]
+model_provider = "openai.pilot"
+```
+
+The broker must advertise `uncapped_calls` on its owner-local socket. Tachi
+keeps the provider credential. Foreground text and native function results
+are delivered after the terminal receipt. After a connection loss, the client
+queries the original receipt once and reports any lost output. A later turn
+in the same session can settle outstanding receipts while their bindings are
+still valid. Looking up a receipt never invokes the model or runs a tool.
+The pilot records invocation correlations in the session database and actual
+charges in the existing cost ledger. To roll back, select the previous named
+provider for subsequent turns. The installed default remains a deployment
+decision.
+
 ## Context
 
 ZeroClaw is becoming a personal controller: the body owns identity, sessions, approvals, tools, and device authority, while Tachi owns delegated harness execution. The body's memory backend already links Tachi's portable kernel as a library and opens a ZeroClaw-owned database. L2 delegation calls the separately running Tachi daemon over MCP.
@@ -92,7 +117,7 @@ If that inventory cannot determine one bounded path, the pilot stops before brok
 The broker is not an open HTTP forward proxy. Its minimum contract has two stages:
 
 1. **Resolve/admit** an authorized logical alias and purpose. Return an opaque, immutable route binding containing the admitted revision, actual recipient/model, capabilities, limits, and pricing reference. Unknown aliases, unsupported capabilities, and unauthorized recipients fail before any upstream send.
-2. **Invoke** with a request ID, route binding, conversation/turn correlation, input/history, tool schemas and results, sampling/output limits, a spend allowance covering all attempts, and a deadline. The caller cannot supply an arbitrary upstream URL, credential reference, or authentication header.
+2. **Invoke** with a request ID, route binding, conversation/turn correlation, input/history, tool schemas and results, sampling/output limits, and a deadline. The caller cannot supply an arbitrary upstream URL, credential reference, or authentication header.
 
 ZeroClaw's invocation ID is unique within an authenticated local-principal, agent, conversation, and purpose scope. The route binding belongs to that same scope and is immutably associated with both the admitted route and a canonical request-payload hash. Invoke, receipt read, and cancellation all verify current authorization within that scope.
 
@@ -115,9 +140,9 @@ Current `ChatResponse` and `StreamEvent` shapes do not carry all of this route/a
 
 Public session/UI receipts contain real provider/model, request ID, usage, and outcome. Vault names, key suffixes, token hashes, and other credential identifiers remain in protected audit.
 
-Unknown usage or cost remains unknown; it is never serialized as a known zero. Strict-budget callers must reject unknown price evidence or apply an explicit conservative policy.
+The pilot tracks unresolved charges separately. A receipt can establish a zero charge when it proves the upstream request never started.
 
-Tachi is authoritative for upstream-attempt usage and cost. ZeroClaw retains body-level budgets and the owner-facing accounting projection. The caller's admitted spend and deadline allowances cover the sum of all broker attempts, not only the final response. Usage settles idempotently by invocation/attempt identity: duplicate or retransmitted receipts never double-charge, and later authoritative usage reconciles provisional or unknown usage instead of appending another charge. Cancelled, failed, and fallback attempts follow the same accounting contract.
+Tachi is authoritative for upstream-attempt usage and cost. ZeroClaw retains body-level budgets and the owner-facing accounting projection. The owner retired the per-call monetary limit on 2026-12-03. Configured daily and monthly budgets use accrued charges. The invocation deadline applies across all attempts. Usage settles idempotently by invocation/attempt identity: duplicate or retransmitted receipts never double-charge, and later authoritative usage reconciles provisional or unknown usage instead of appending another charge. Cancelled, failed, and fallback attempts follow the same accounting contract.
 
 ### 7. Give upstream retry and fallback one owner
 
@@ -257,7 +282,7 @@ The pilot is accepted only when all applicable checks pass:
 9. Rotating credential A to B requires no ZeroClaw provider rebuild, and the next request uses B. A disabled/refused credential cannot reappear through raw retrieval.
 10. Unauthorized aliases, caller-selected URLs/headers, web origins, and PWA/Node credentials are rejected before any upstream send.
 11. Unique privacy markers from prompts, tool arguments, and upstream errors appear in no broker logs, audit, error output, or broker-owned persistent files.
-12. Receipts and cost accounting attribute every attempt to actual served model, usage, and pricing revision; unknown values remain unknown. Duplicate receipts do not double-charge, later authoritative usage reconciles rather than appends, and the admitted spend/deadline allowance covers cancelled, failed, and fallback attempts.
+12. Receipts and cost accounting attribute every attempt to actual served model, usage, and pricing revision; unknown values remain unknown. Duplicate receipts do not double-charge, later authoritative usage reconciles rather than appends, and cancelled, failed, and fallback attempts share the same accounting rules.
 13. With Tachi stopped, estop/status still work and affected inference returns typed unavailable without direct fallback.
 14. Before default cutover or deletion, an owner-authorized test of the installed ZeroClaw/Tachi candidate pair against the retained real endpoint proves chat/tool continuation, rotation, explicit cancellation, restart and unsupported-peer refusal, and rollback. The predeclared observation window meets its latency/availability criteria.
 15. The completed pilot names concrete ZeroClaw production adapters/authentication modules that can now be deleted, with retained-consumer evidence. If there are none, the data-plane experiment has not justified itself.

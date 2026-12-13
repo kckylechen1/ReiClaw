@@ -347,7 +347,44 @@ pub fn reject_retired_openai_auth() -> anyhow::Error {
     RetiredModelProviderError("openai-codex").into()
 }
 
+pub(crate) fn validate_responses_kind(kind: &str) -> anyhow::Result<()> {
+    if kind == "tachi" {
+        return Ok(());
+    }
+    require_openai_model_provider(kind)
+}
+
+impl ModelProviderConfig {
+    /// Send this alias through the owner-local Tachi Responses broker.
+    pub fn uses_tachi_broker(&self) -> bool {
+        self.kind.as_deref().map(str::trim) == Some("tachi")
+    }
+}
+
 pub fn validate_responses_entry(entry: &ModelProviderConfig) -> anyhow::Result<()> {
+    if entry.uses_tachi_broker() {
+        anyhow::ensure!(
+            entry.api_key.is_none()
+                && entry.uri.is_none()
+                && entry.extra_headers.is_empty()
+                && entry.tls_ca_cert_path.is_none(),
+            "Tachi owns this alias's credentials and endpoint. Remove api_key, uri, headers and TLS settings."
+        );
+        anyhow::ensure!(
+            entry.fallback.is_empty() && entry.fallback_models.is_empty(),
+            "Tachi inference aliases cannot configure provider or model fallback."
+        );
+        anyhow::ensure!(
+            entry.vision != Some(true),
+            "Tachi inference supports text and function tools only."
+        );
+        anyhow::ensure!(
+            entry.max_tokens.is_none_or(|v| (1..=8192).contains(&v))
+                && entry.timeout_secs.is_none_or(|v| (1..=60).contains(&v)),
+            "Tachi inference requires max_tokens in 1..=8192 and timeout_secs in 1..=60."
+        );
+        return Ok(());
+    }
     if let Some(kind) = entry
         .kind
         .as_deref()
@@ -389,9 +426,7 @@ pub(crate) fn check_model_provider_prop(path: &str, value: &str) -> anyhow::Resu
             return match suffix.rsplit('.').next() {
                 Some("wire_api") if !value.is_empty() => reject_responses_wire_api(value),
                 Some("requires_openai_auth") => Err(reject_retired_openai_auth()),
-                Some("kind") if !value.trim().is_empty() => {
-                    require_openai_model_provider(value.trim())
-                }
+                Some("kind") if !value.trim().is_empty() => validate_responses_kind(value.trim()),
                 _ => Ok(()),
             };
         }
@@ -441,7 +476,7 @@ pub fn reject_retired_model_provider_config(value: &toml::Value) -> anyhow::Resu
                         if let Some(kind) = alias.get("kind").and_then(toml::Value::as_str)
                             && !kind.trim().is_empty()
                         {
-                            require_openai_model_provider(kind.trim())?;
+                            validate_responses_kind(kind.trim())?;
                         }
                         if let Some(wire) = alias.get("wire_api").and_then(toml::Value::as_str) {
                             reject_responses_wire_api(wire)?;
@@ -977,6 +1012,29 @@ impl TranscriptionProviders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tachi_kind_keeps_custody_and_retries_out_of_body_config() {
+        for forbidden in [
+            r#"api_key = "vault:FIXTURE""#,
+            r#"base_url = "https://local.invalid""#,
+            r#"fallback = ["openai.direct"]"#,
+            r#"extra_headers = { Authorization = "fixture" }"#,
+            r#"fallback_models = ["other"]"#,
+            "vision = true",
+        ] {
+            let config = format!("[openai.pilot]\nkind = 'tachi'\n{forbidden}");
+            assert!(
+                toml::from_str::<ModelProviders>(&config).is_err(),
+                "{forbidden}"
+            );
+        }
+        let aliases = toml::from_str::<ModelProviders>(
+            "[openai.pilot]\nkind='tachi'\nmodel='fixture'\n[openai.direct]\nmodel='fixture'\napi_key='direct-fixture'"
+        ).unwrap();
+        assert!(aliases.openai["pilot"].base.uses_tachi_broker());
+        assert!(!aliases.openai["direct"].base.uses_tachi_broker());
+    }
 
     fn live_model_provider_slots() -> Vec<&'static str> {
         macro_rules! collect_slot_names {

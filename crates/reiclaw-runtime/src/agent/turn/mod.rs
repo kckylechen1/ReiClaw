@@ -1,6 +1,7 @@
 //! The agent turn engine, decomposed into single-purpose step modules.
 
 pub(crate) mod approval_gate;
+mod broker;
 pub(crate) mod call_prep;
 pub(crate) mod context;
 pub(crate) mod context_recovery;
@@ -65,7 +66,7 @@ use crate::agent::tool_execution::{
     should_execute_tools_in_parallel,
 };
 use crate::util::truncate_with_ellipsis;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use reiclaw_api::agent::TurnEvent;
 use reiclaw_api::channel::Channel;
 use reiclaw_api::ingress::IngressContext;
@@ -548,6 +549,7 @@ async fn run_tool_call_loop_turn(
         ..
     } = exec;
 
+    let mut broker_context = None;
     let mut turn_state = TurnState::new(raw_history, raw_canonical);
 
     turn_state.sync_pending();
@@ -968,13 +970,7 @@ async fn run_tool_call_loop_turn(
             );
         }
 
-        let ProviderCallOutcome {
-            chat_result,
-            streamed_live_deltas,
-            streamed_protocol_suppressed,
-            streamed_visible_text,
-            streamed_affect_event,
-        } = call_provider_with_affect(
+        let call = call_provider_with_affect(
             &ctx,
             active_model_provider,
             active_model,
@@ -984,8 +980,34 @@ async fn run_tool_call_loop_turn(
             should_consume_provider_stream,
             iteration,
             turn_affect_mode,
-        )
-        .await?;
+        );
+        let ProviderCallOutcome {
+            chat_result,
+            streamed_live_deltas,
+            streamed_protocol_suppressed,
+            streamed_visible_text,
+            streamed_affect_event,
+        } = if active_model_provider.uses_broker_receipts(active_model) {
+            if broker_context.is_none() {
+                broker_context = Some(
+                    broker::foreground(
+                        &ctx,
+                        ingress.origin,
+                        affect_session_key.as_deref(),
+                        active_model,
+                    )
+                    .await?,
+                );
+            }
+            let context = broker_context
+                .as_ref()
+                .context("Missing foreground broker scope")?;
+            reiclaw_providers::broker_turn::FOREGROUND
+                .scope(context.clone(), call)
+                .await?
+        } else {
+            call.await?
+        };
         if let Some(ev) = streamed_affect_event {
             latest_affect_event = Some(ev);
         }
@@ -1023,7 +1045,13 @@ async fn run_tool_call_loop_turn(
                     streamed_protocol_suppressed,
                     llm_started_at,
                     iteration,
-                    knobs.detect_protocol_without_tools,
+                    if active_model_provider.uses_broker_receipts(active_model) {
+                        parse_response::ResponseProtocol::BrokerReceipt
+                    } else {
+                        parse_response::ResponseProtocol::Direct {
+                            detect_without_tools: knobs.detect_protocol_without_tools,
+                        }
+                    },
                 )
                 .await;
                 (

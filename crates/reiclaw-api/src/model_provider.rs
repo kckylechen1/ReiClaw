@@ -326,9 +326,23 @@ impl StreamOptions {
 /// Result type for streaming operations.
 pub type StreamResult<T> = std::result::Result<T, StreamError>;
 
+/// A provider outcome that must reach the caller without retry, truncation or failover.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ProviderNoReplay(pub String);
+
+impl ProviderNoReplay {
+    pub fn in_chain(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| cause.is::<Self>())
+    }
+}
+
 /// Errors that can occur during streaming.
 #[derive(Debug, thiserror::Error)]
 pub enum StreamError {
+    #[error("{0}")]
+    NoReplay(#[from] ProviderNoReplay),
+
     #[error("HTTP error: {0}")]
     Http(String),
 
@@ -503,6 +517,12 @@ pub trait ModelProvider: Send + Sync + crate::attribution::Attributable {
     /// Model-aware variant of [`Self::endpoint_host`], overridden by routers.
     fn endpoint_host_for_model(&self, _model: &str) -> Option<String> {
         self.endpoint_host()
+    }
+
+    /// The selected route supplies authoritative broker receipts and accepts
+    /// only structured function calls from its terminal response.
+    fn uses_broker_receipts(&self, _model: &str) -> bool {
+        false
     }
 
     /// Wire protocol variant. Either `"responses"` (OpenAI Codex-style) or
@@ -768,6 +788,10 @@ impl<T: ModelProvider + ?Sized> ModelProvider for Arc<T> {
 
     fn endpoint_host_for_model(&self, model: &str) -> Option<String> {
         self.as_ref().endpoint_host_for_model(model)
+    }
+
+    fn uses_broker_receipts(&self, model: &str) -> bool {
+        self.as_ref().uses_broker_receipts(model)
     }
 
     fn default_wire_api(&self) -> &str {

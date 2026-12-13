@@ -18,6 +18,7 @@ mod delegation;
 mod delegation_origin;
 #[cfg(test)]
 mod delegation_origin_tests;
+mod inference;
 pub use delegation::{
     CandidateDispatchClaim, CandidateDispatchClaimInput, CandidateDispatchRecord,
     CandidateDispatchState, DispatchBindingRow, ProxyContinuationAdmission,
@@ -137,6 +138,16 @@ impl SqliteSessionBackend {
                 name         TEXT
              );
 
+             CREATE TABLE IF NOT EXISTS inference_calls (
+                id TEXT PRIMARY KEY NOT NULL,
+                session_key TEXT NOT NULL,
+                conversation TEXT NOT NULL,
+                turn TEXT NOT NULL,
+                binding TEXT NOT NULL,
+                receipt TEXT,
+                updated_at TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_inference_session ON inference_calls(session_key);
              CREATE TABLE IF NOT EXISTS session_requests (
                 session_key TEXT NOT NULL,
                 request_id  TEXT NOT NULL,
@@ -653,11 +664,16 @@ impl SessionBackend for SqliteSessionBackend {
                 params![key],
             )
             .map_err(std::io::Error::other)?;
+            tx.execute("DELETE FROM inference_calls WHERE session_key=?1", [key])
+                .map_err(std::io::Error::other)?;
             affect::delete_for_session_tx(&tx, key)?;
             checkpoints::delete_for_session_tx(&tx, key)?;
             bridge_intake::redact_session_inputs(&tx, key)?;
         }
 
+        tx.execute("DELETE FROM inference_calls WHERE updated_at < ?1 AND NOT EXISTS (
+             SELECT 1 FROM session_metadata WHERE session_metadata.session_key = inference_calls.session_key)", [&cutoff])
+            .map_err(std::io::Error::other)?;
         // Receipts are keyed by client-supplied session ids and can outlive
         // (or never have) a metadata row; the per-key cap in `record_request`
         // does not bound them across keys. Sweep receipts whose session no
@@ -698,6 +714,11 @@ impl SessionBackend for SqliteSessionBackend {
             )
             .map_err(std::io::Error::other)?;
         }
+        tx.execute(
+            "DELETE FROM inference_calls WHERE session_key=?1",
+            [session_key],
+        )
+        .map_err(std::io::Error::other)?;
         affect::delete_for_session_tx(&tx, session_key)?;
         checkpoints::delete_for_session_tx(&tx, session_key)?;
         bridge_intake::redact_session_inputs(&tx, session_key)?;
@@ -737,6 +758,11 @@ impl SessionBackend for SqliteSessionBackend {
         tx.execute(
             "DELETE FROM session_requests WHERE session_key = ?1",
             params![session_key],
+        )
+        .map_err(std::io::Error::other)?;
+        tx.execute(
+            "DELETE FROM inference_calls WHERE session_key=?1",
+            [session_key],
         )
         .map_err(std::io::Error::other)?;
         affect::delete_for_session_tx(&tx, session_key)?;

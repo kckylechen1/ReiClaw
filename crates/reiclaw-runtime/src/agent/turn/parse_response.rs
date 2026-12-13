@@ -115,6 +115,12 @@ pub(crate) struct InterpretedResponse {
     pub(crate) input_tokens: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ResponseProtocol {
+    BrokerReceipt,
+    Direct { detect_without_tools: bool },
+}
+
 /// Interpret a successful chat response. Takes the response by value and
 /// holds no borrows of `ctx` past the call (RUN_SHEET `turn.parse_response`).
 pub(crate) async fn interpret_chat_response(
@@ -124,7 +130,7 @@ pub(crate) async fn interpret_chat_response(
     streamed_protocol_suppressed: bool,
     llm_started_at: Instant,
     iteration: usize,
-    detect_protocol_without_tools: bool,
+    protocol: ResponseProtocol,
 ) -> InterpretedResponse {
     let (resp_input_tokens, resp_output_tokens) = resp
         .usage
@@ -146,17 +152,17 @@ pub(crate) async fn interpret_chat_response(
         turn_id: Some(ctx.turn_id.to_string()),
     });
 
-    let call_cost_usd = resp
-        .usage
-        .as_ref()
-        .and_then(|usage| {
+    let call_cost_usd = match protocol {
+        ResponseProtocol::BrokerReceipt => crate::agent::cost::last_broker_call_cost_usd(),
+        ResponseProtocol::Direct { .. } => resp.usage.as_ref().and_then(|usage| {
             record_tool_loop_cost_usage(
                 ctx.exec.model_access.provider_name,
                 ctx.exec.model_access.model,
                 usage,
             )
-        })
-        .map(|(_total_tokens, cost_usd)| cost_usd);
+            .map(|(_tokens, cost_usd)| cost_usd)
+        }),
+    };
 
     // Per-LLM-call usage event, right after the observer success event
     // (upstream E2 parity, agent.rs Usage emission).
@@ -196,9 +202,11 @@ pub(crate) async fn interpret_chat_response(
     };
     let mut parsed_text = String::new();
 
+    let structured_only =
+        ctx.exec.strict_tool_parsing || matches!(protocol, ResponseProtocol::BrokerReceipt);
     if calls.is_empty()
         && has_resolvable_tools
-        && !ctx.exec.strict_tool_parsing
+        && !structured_only
         && !looks_like_tool_protocol_example(&response_text)
     {
         let (fallback_text, fallback_calls) = parse_tool_calls(&response_text);
@@ -216,20 +224,25 @@ pub(crate) async fn interpret_chat_response(
         calls = filtered_calls;
     }
 
-    let parse_issue = if ctx.exec.strict_tool_parsing {
+    let parse_issue = if structured_only {
         None
     } else if !has_resolvable_tools {
         // Knob-gated (embedders return model text verbatim); a live stream
         // suppression already altered the visible text, so it is always
         // reported regardless of the knob.
-        detect_protocol_without_tools
-            .then(|| detect_internal_protocol_without_tools(&response_text))
-            .flatten()
-            .or_else(|| {
-                streamed_protocol_suppressed.then(|| {
-                    "streaming text guard suppressed an internal tool protocol envelope".to_string()
-                })
+        matches!(
+            protocol,
+            ResponseProtocol::Direct {
+                detect_without_tools: true
+            }
+        )
+        .then(|| detect_internal_protocol_without_tools(&response_text))
+        .flatten()
+        .or_else(|| {
+            streamed_protocol_suppressed.then(|| {
+                "streaming text guard suppressed an internal tool protocol envelope".to_string()
             })
+        })
     } else {
         detect_tool_call_parse_issue_for_known_tools(
             &response_text,
@@ -525,7 +538,18 @@ mod cost_usd_regression_tests {
         let now = std::time::Instant::now();
         crate::agent::cost::TOOL_LOOP_COST_TRACKING_CONTEXT
             .scope(Some(cost_ctx), async {
-                interpret_chat_response(&ctx, resp, &specs, false, now, 0, false).await;
+                interpret_chat_response(
+                    &ctx,
+                    resp,
+                    &specs,
+                    false,
+                    now,
+                    0,
+                    ResponseProtocol::Direct {
+                        detect_without_tools: false,
+                    },
+                )
+                .await;
             })
             .await;
 

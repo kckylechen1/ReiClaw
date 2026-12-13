@@ -1,5 +1,6 @@
 //! Model inference through the OpenAI Responses API.
 
+pub mod broker_turn;
 pub mod dispatch;
 pub mod model_pin;
 pub mod multimodal;
@@ -7,6 +8,8 @@ pub mod openai;
 pub mod reliable;
 pub mod router;
 pub(crate) mod stream_guard;
+#[cfg(unix)]
+pub mod tachi;
 pub mod traits;
 pub mod vision_override;
 
@@ -293,6 +296,9 @@ fn validate_endpoint_credential(url: Option<&str>, key: Option<&str>) -> anyhow:
 
 /// Whether a configured alias has a usable endpoint and its required credential.
 pub fn model_provider_endpoint_ready(entry: &reiclaw_config::schema::ModelProviderConfig) -> bool {
+    if entry.uses_tachi_broker() {
+        return cfg!(unix) && reiclaw_config::providers::validate_responses_entry(entry).is_ok();
+    }
     let url = nonempty(entry.uri.as_deref());
     let explicit_key = nonempty(entry.api_key.as_deref());
     let ambient_key = if explicit_key.is_none() && url.is_none() {
@@ -395,15 +401,37 @@ fn create_model_provider_inner(
     options: &ModelProviderRuntimeOptions,
 ) -> anyhow::Result<Box<dyn ModelProvider>> {
     require_openai_model_provider(name)?;
-    if let Some(kind) = nonempty(options.provider_kind.as_deref()) {
-        require_openai_model_provider(kind)?;
-    }
     if let Some(wire) = options.wire_api.as_deref() {
         reject_responses_wire_api(wire)?;
     }
     let entry = config.and_then(|cfg| cfg.providers.models.find(name, alias));
     if let Some(entry) = entry {
         reiclaw_config::providers::validate_responses_entry(entry)?;
+        if entry.uses_tachi_broker() {
+            anyhow::ensure!(
+                api_key.is_none()
+                    && api_url.is_none()
+                    && options.provider_api_url.is_none()
+                    && options.extra_headers.is_empty()
+                    && options.tls_ca_cert_path.is_none(),
+                "Tachi inference cannot accept an endpoint, credentials or HTTP settings from its caller."
+            );
+            anyhow::ensure!(
+                options.reasoning_effort.is_none() && options.vision != Some(true),
+                "Tachi inference supports text and function tools only."
+            );
+            #[cfg(unix)]
+            return Ok(Box::new(tachi::TachiProvider::new(
+                entry.max_tokens.unwrap_or(1024),
+                entry.timeout_secs.unwrap_or(60) * 1000,
+            )?));
+            #[cfg(not(unix))]
+            anyhow::bail!("Tachi inference requires an owner-local Unix socket.");
+        }
+    }
+    if let Some(kind) = nonempty(options.provider_kind.as_deref()) {
+        anyhow::ensure!(kind != "tachi", "Select a configured Tachi provider alias.");
+        require_openai_model_provider(kind)?;
     }
     let url = nonempty(api_url)
         .or_else(|| nonempty(options.provider_api_url.as_deref()))
@@ -494,6 +522,16 @@ fn create_resilient_model_provider_for_alias_with_model_override(
 ) -> anyhow::Result<Box<dyn ModelProvider>> {
     let primary_model_provider =
         create_model_provider_inner(Some(config), family, alias, api_key, api_url, options)?;
+
+    if config
+        .providers
+        .models
+        .find(family, alias)
+        .is_some_and(|entry| entry.uses_tachi_broker())
+    {
+        // The broker owns the invocation. A retry wrapper could replay an uncertain send.
+        return Ok(primary_model_provider);
+    }
 
     let mut model_providers: Vec<ReliableModelProviderEntry> = Vec::new();
     push_pinned_entries(
@@ -619,6 +657,10 @@ fn append_fallback_chain(
             continue;
         }
 
+        anyhow::ensure!(
+            !entry.uses_tachi_broker(),
+            "A Tachi inference alias must be selected explicitly and cannot be a fallback."
+        );
         let opts = provider_runtime_options_for_alias(config, family, &alias);
         if nonempty(entry.api_key.as_deref()).is_none() {
             let profile = format!("[providers.models.{family}.{alias}]");
@@ -798,6 +840,22 @@ pub fn create_routed_model_provider_with_options(
             options,
             Some(default_model),
         );
+    }
+
+    for name in
+        std::iter::once(primary_name).chain(model_routes.iter().map(|r| r.model_provider.as_str()))
+    {
+        if let Some((family, alias)) = name.split_once('.')
+            && config
+                .providers
+                .models
+                .find(family, alias)
+                .is_some_and(|entry| entry.uses_tachi_broker())
+        {
+            anyhow::bail!(
+                "Tachi inference requires an explicitly selected primary alias without model routes."
+            );
+        }
     }
 
     // Collect unique model_provider names needed

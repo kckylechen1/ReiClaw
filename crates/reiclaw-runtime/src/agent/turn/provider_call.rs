@@ -400,7 +400,7 @@ pub(crate) async fn call_provider_with_affect(
                         event_tx: ctx.event_tx,
                         delivered_event_text: &mut delivered_event_text,
                     },
-                    ctx.exec.strict_tool_parsing,
+                    ctx.exec.strict_tool_parsing || active_model_provider.uses_broker_receipts(active_model),
                     affect_mode,
                 );
                 // Let `consume_provider_streaming_response` handle `ctx.cancellation_token`
@@ -459,6 +459,7 @@ pub(crate) async fn call_provider_with_affect(
                     }
                     Err(stream_err)
                         if is_tool_loop_cancelled(&stream_err)
+                            || reiclaw_api::model_provider::ProviderNoReplay::in_chain(&stream_err)
                             || is_stream_auth_error(&stream_err)
                             || stream_err
                                 .downcast_ref::<StreamInterruptedAfterOutput>()
@@ -837,9 +838,16 @@ mod fallback_tests {
             assert!(error.contains("model_provider stream error"), "{error}");
         }
     }
+    #[derive(Clone, Copy)]
+    enum FailureKind {
+        Http,
+        Provider,
+        NoReplay,
+    }
+
     struct FailingStreamProvider {
         error: &'static str,
-        transport: bool,
+        kind: FailureKind,
         stream_calls: std::sync::atomic::AtomicUsize,
         chat_calls: std::sync::atomic::AtomicUsize,
     }
@@ -900,20 +908,22 @@ mod fallback_tests {
             use reiclaw_providers::traits::StreamError;
             self.stream_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let error = if self.transport {
-                StreamError::Http(self.error.into())
-            } else {
-                StreamError::ModelProvider(self.error.into())
+            let error = match self.kind {
+                FailureKind::Http => StreamError::Http(self.error.into()),
+                FailureKind::Provider => StreamError::ModelProvider(self.error.into()),
+                FailureKind::NoReplay => {
+                    reiclaw_api::model_provider::ProviderNoReplay(self.error.into()).into()
+                }
             };
             Box::pin(futures_util::stream::once(async move { Err(error) }))
         }
     }
 
-    async fn check_stream_fallback(error: &'static str, transport: bool, should_fallback: bool) {
+    async fn check_stream_fallback(error: &'static str, kind: FailureKind, should_fallback: bool) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let provider = FailingStreamProvider {
             error,
-            transport,
+            kind,
             stream_calls: AtomicUsize::new(0),
             chat_calls: AtomicUsize::new(0),
         };
@@ -973,8 +983,13 @@ mod fallback_tests {
             "invalid token",
             "token expired",
         ] {
-            check_stream_fallback(error, false, false).await;
+            check_stream_fallback(error, FailureKind::Provider, false).await;
         }
+    }
+
+    #[tokio::test]
+    async fn uncertain_broker_stream_is_not_replayed_as_chat() {
+        check_stream_fallback("connection reset by peer", FailureKind::NoReplay, false).await;
     }
 
     #[tokio::test]
@@ -986,7 +1001,7 @@ mod fallback_tests {
             "error sending request for url (https://example.invalid/forbidden): connection reset by peer",
             "permission denied",
         ] {
-            check_stream_fallback(error, true, true).await;
+            check_stream_fallback(error, FailureKind::Http, true).await;
         }
     }
 
@@ -1000,7 +1015,7 @@ mod fallback_tests {
             "",
             "0",
         ] {
-            check_stream_fallback(error, false, true).await;
+            check_stream_fallback(error, FailureKind::Provider, true).await;
         }
     }
 }

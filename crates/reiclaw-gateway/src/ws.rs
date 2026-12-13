@@ -3006,9 +3006,7 @@ async fn process_chat_message(
             };
             let cost_usd = turn_usage
                 .as_ref()
-                .map(|usage| *usage.lock())
-                .filter(|usage| usage.input_tokens > 0 || usage.output_tokens > 0)
-                .map(|usage| usage.cost_usd);
+                .and_then(|usage| usage.lock().reported_cost_usd());
 
             let full_response = reiclaw_runtime::security::outbound::sanitize_outbound_response(
                 &outcome.response,

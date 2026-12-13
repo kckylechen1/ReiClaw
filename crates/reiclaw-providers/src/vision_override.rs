@@ -71,6 +71,10 @@ impl ModelProvider for VisionOverrideProvider {
         self.inner.endpoint_host_for_model(model)
     }
 
+    fn uses_broker_receipts(&self, model: &str) -> bool {
+        self.inner.uses_broker_receipts(model)
+    }
+
     fn default_wire_api(&self) -> &str {
         self.inner.default_wire_api()
     }
