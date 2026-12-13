@@ -54,6 +54,7 @@ export interface ChatMessage {
 interface ActiveTurn {
   requestId: string;
   turnId: string | null;
+  recovered: boolean;
   sequencer: TurnSequencer<WsMessage>;
   /** The terminal marker was RECEIVED (it may still be buffered behind a
    * hole); the outcome is known even before it is applied. */
@@ -64,6 +65,13 @@ interface ActiveTurn {
    * for a resume; the second declares the hole unrecoverable and flushes. */
   holeTimer: ReturnType<typeof setTimeout> | null;
   holeTimerStage: 0 | 1;
+}
+
+function trackTurn(requestId: string, turnId: string | null = null): ActiveTurn {
+  return {
+    requestId, turnId, recovered: turnId !== null, sequencer: new TurnSequencer<WsMessage>(),
+    terminalSeen: false, cancelRequested: false, holeTimer: null, holeTimerStage: 0,
+  };
 }
 
 /** Grace for a hole to be filled by an in-flight / requested replay. */
@@ -164,7 +172,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [modelLoading, setModelLoading] = useState(false);
   const [modelInfoVersion, setModelInfoVersion] = useState(0);
-  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<(PendingApproval & { recoveredTurn?: string }) | null>(null);
   // Context window tracking (from "done" WS frames). See #7311.
   const [contextMaxTokens, setContextMaxTokens] = useState<number | null>(null);
   const [contextInputTokens, setContextInputTokens] = useState<number | null>(null);
@@ -194,6 +202,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // parked until the cancelled turn's terminal marker arrives.
   const activeTurnRef = useRef<ActiveTurn | null>(null);
   const lastEpochRef = useRef<string | null>(null);
+  const mayRecoverOnOpenRef = useRef(true);
   const terminalWaitersRef = useRef(new Map<string, () => void>());
 
   // Prime the model-provider catalog once so error formatting can resolve
@@ -356,6 +365,8 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     if (activeTurnRef.current?.holeTimer) {
       clearTimeout(activeTurnRef.current.holeTimer);
     }
+    const finished = activeTurnRef.current?.turnId;
+    if (finished) setPendingApproval(current => current?.recoveredTurn === finished ? null : current);
     activeTurnRef.current = null;
     setSteeringAvailable(false);
     settleSteering(t('agent.steer_unknown'));
@@ -430,7 +441,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
           capturedThinkingRef.current = '';
           setStreamingContent('');
           setStreamingThinking('');
-          setPendingApproval(null);
+          if (!active.recovered) setPendingApproval(null);
         }
         releaseTerminalWaiter(wrapper.turn_id ?? active.turnId ?? '');
         // Ordered delivery guarantees every lower seq was applied (or
@@ -523,7 +534,24 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         const epoch = typeof msg.epoch === 'string' ? msg.epoch : null;
         const previous = lastEpochRef.current;
         lastEpochRef.current = epoch;
+        const recoverOnOpen = mayRecoverOnOpenRef.current;
+        mayRecoverOnOpenRef.current = false;
+        // A fresh page can receive a pending approval before negotiation.
+        // Only the journal's live request/turn pair can identify its stream.
+        // The approval ID itself never identifies a turn.
+        if (recoverOnOpen && !activeTurnRef.current && epoch && wsRef.current?.epoch === epoch
+          && msg.request_id && msg.turn_id) {
+          activeTurnRef.current = trackTurn(msg.request_id, msg.turn_id);
+          setTyping(true);
+          wsRef.current.resumeTurn(msg.request_id, 0);
+        }
         const active = activeTurnRef.current;
+        // Every reconnect can replay the prompt before negotiation.
+        if (active && epoch && wsRef.current?.epoch === epoch && (previous === epoch || (recoverOnOpen && !previous))
+          && msg.request_id === active.requestId && msg.turn_id && msg.turn_id === active.turnId) {
+          const recoveredTurn = msg.turn_id;
+          setPendingApproval(current => current ? { ...current, recoveredTurn } : null);
+        }
         setSteeringAvailable(wsRef.current?.canSteer === true && !!active?.turnId && !active.cancelRequested && !active.terminalSeen);
         // The transport calls us before flushing unsent messages. A request
         // queued on this attachment has no outcome in the previous epoch.
@@ -772,10 +800,21 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         }
         const toolName = msg.name;
         const toolArgs = msg.args;
+        const active = activeTurnRef.current;
+        const cardId = active?.turnId && msg.id ? `s2-tool:${active.turnId}:${msg.id}` : undefined;
         localMessageMutationVersionRef.current += 1;
         setMessages((prev) => {
           const argsKey = JSON.stringify(toolArgs ?? {});
-          if (pendingContentRef.current) {
+          // A fresh page replays from zero, including completed cards.
+          // Older caches have random bubble IDs. Adopt only an unresolved
+          // card with the same gateway ID, never the rendered arguments.
+          if (cardId && prev.some(m => m.id === cardId)) return prev;
+          if (cardId && active?.recovered) {
+            const old = prev.findIndex(m => !m.id?.startsWith('s2-tool:') && m.toolCall?.name === toolName
+              && m.toolCall.id === msg.id && m.toolCall.output === undefined);
+            if (old !== -1) return prev.map((m, i) => i === old ? { ...m, id: cardId } : m);
+          }
+          if (pendingContentRef.current && !cardId) {
             // Dedup re-delivered frames by gateway tool_call_id. The redacted
             // args must not serve as identity: full credential redaction maps
             // every secret to the same mask, so two parallel calls that differ
@@ -795,7 +834,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
           return [
             ...prev,
             {
-              id: generateUUID(),
+              id: cardId ?? generateUUID(),
               role: 'agent' as const,
               content: `${t('agent.tool_call_prefix')} ${toolName}(${argsKey})`,
               toolCall: { name: toolName, args: toolArgs, id: msg.id },
@@ -815,13 +854,16 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         }
         const toolName = msg.name;
         const resultId = msg.id;
+        const turn = activeTurnRef.current?.turnId;
+        const cardId = turn && resultId ? `s2-tool:${turn}:${resultId}` : undefined;
         localMessageMutationVersionRef.current += 1;
         setMessages((prev) => {
           // Correlate the result to its pending card by gateway tool_call_id so
           // out-of-order parallel results land on the right card; see
           // resolveToolResultIndex for the id-less fallback.
-          const idx = resolveToolResultIndex(prev, resultId);
+          const idx = cardId ? prev.findIndex(m => m.id === cardId) : resolveToolResultIndex(prev, resultId);
           if (idx !== -1) {
+            if (prev[idx]?.toolCall?.output !== undefined) return prev;
             const updated = [...prev];
             const existing = prev[idx]!;
             updated[idx] = {
@@ -833,10 +875,10 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
           return [
             ...prev,
             {
-              id: generateUUID(),
+              id: cardId ?? generateUUID(),
               role: 'agent' as const,
               content: `${t('agent.tool_result_prefix')} ${msg.output ?? ''}`,
-              toolCall: { name: toolName, output: msg.output ?? '' },
+              toolCall: { name: toolName, id: resultId, output: msg.output ?? '' },
               timestamp: new Date(),
             },
           ];
@@ -870,14 +912,17 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         // until we send `approval_response` or the original timeout elapses.
         // Reconnect reprojects the same request with only its remaining time.
         if (!msg.request_id) break;
-        setPendingApproval({
-          requestId: msg.request_id,
+        const requestId = msg.request_id;
+        const receivedAt = Date.now();
+        setPendingApproval(current => ({
+          requestId,
+          recoveredTurn: current?.requestId === requestId ? current.recoveredTurn : undefined,
           toolName: msg.tool ?? 'unknown',
           argumentsSummary: msg.arguments_summary ?? '',
           oneShot: msg.one_shot === true,
           timeoutSecs: msg.timeout_secs ?? 120,
-          receivedAt: Date.now(),
-        });
+          receivedAt,
+        }));
         break;
       }
 
@@ -1098,15 +1143,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       // S2 (#549): admission carries a client-minted request_id; every later
       // turn frame for this bubble correlates against it.
       const requestId = wsRef.current.sendTurnMessage(content, attachments);
-      activeTurnRef.current = wsRef.current.isLegacy ? null : {
-        requestId,
-        turnId: null,
-        sequencer: new TurnSequencer<WsMessage>(),
-        terminalSeen: false,
-        cancelRequested: false,
-        holeTimer: null,
-        holeTimerStage: 0,
-      };
+      activeTurnRef.current = wsRef.current.isLegacy ? null : trackTurn(requestId);
       setStopRequested(false);
       setTyping(true);
       pendingContentRef.current = '';
@@ -1300,6 +1337,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   const clearAllMessages = useCallback(() => {
     // Retire this pane's request/control correlation before rebuilding its
     // attachment. A late receipt or timer cannot bind to the cleared view.
+    mayRecoverOnOpenRef.current = false;
     finalizeActiveTurn();
     clearSideQueries();
     // Optimistically wipe the rendered transcript and any in-flight streaming

@@ -180,6 +180,70 @@ async fn correction_requires_the_original_operator_and_one_shot_even_under_full_
 }
 
 #[tokio::test]
+async fn correction_fresh_page_recovers_the_active_s2_turn_only_for_its_operator() {
+    async fn ready(client: &mut DeviceWire) -> Value {
+        client
+            .send(json!({"type":"turn_control","version":1,"op":"negotiate"}))
+            .await;
+        client.until("turn_ready").await
+    }
+
+    let (fixture, staff) = fresh().await;
+    let mut original = socket(&fixture, OWNER_TOKEN, "phone").await;
+    let initial = ready(&mut original).await;
+    assert!(initial.get("request_id").is_none());
+    let request = uuid::Uuid::new_v4().to_string();
+    original
+        .send(json!({"type":"turn_control","version":1,"op":"message",
+            "epoch":initial["epoch"],"request_id":request,"content":INSTRUCTION}))
+        .await;
+    let accepted = original.until("turn_ack").await;
+    assert_eq!(accepted["status"], "accepted");
+    let prompt = original.until("approval_request").await;
+    drop(original);
+
+    for (token, session) in [(DEVICE_TOKEN, "phone"), (OWNER_TOKEN, "other")] {
+        let mut other = socket(&fixture, token, session).await;
+        let snapshot = ready(&mut other).await;
+        assert!(snapshot.get("request_id").is_none());
+        assert!(snapshot.get("turn_id").is_none());
+    }
+
+    let mut page = socket(&fixture, OWNER_TOKEN, "phone").await;
+    let pending = page.until("approval_request").await;
+    assert_eq!(pending["request_id"], prompt["request_id"]);
+    let snapshot = ready(&mut page).await;
+    assert_eq!(snapshot["epoch"], initial["epoch"]);
+    assert_eq!(snapshot["request_id"], request);
+    assert_eq!(snapshot["turn_id"], accepted["turn_id"]);
+    assert!(!snapshot.to_string().contains(INSTRUCTION));
+    page.send(json!({"type":"turn_control","version":1,"op":"resume",
+        "epoch":snapshot["epoch"],"request_id":snapshot["request_id"],"after_seq":0}))
+        .await;
+    let replay = page.until("turn_replay").await;
+    assert_eq!(replay["turn_id"], accepted["turn_id"]);
+    assert_eq!(replay["terminal"], false);
+    assert!(replay["last_seq"].as_u64().unwrap() > 0);
+    assert_eq!(staff.count("continue"), 0);
+    page.send(decision(&pending, "approve")).await;
+    let mut answers = Vec::new();
+    loop {
+        let frame = page.until("turn_event").await;
+        assert_eq!(frame["request_id"], request);
+        assert_eq!(frame["turn_id"], accepted["turn_id"]);
+        match frame["event"]["type"].as_str() {
+            Some("done") => answers.push(frame["event"]["full_response"].clone()),
+            Some("turn_terminal") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(answers, [json!("Instruction accepted.")]);
+    assert!(ready(&mut page).await.get("request_id").is_none());
+    assert_eq!(staff.count("start"), 1);
+    staff.assert_only_instruction(INSTRUCTION);
+}
+
+#[tokio::test]
 async fn correction_refuses_guesses_changed_text_mixed_arguments_and_nonwaiting_runs() {
     let (fixture, staff) = fresh().await;
     for (i, prefix) in [

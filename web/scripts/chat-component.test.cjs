@@ -79,8 +79,8 @@ globalThis.fetch = async (raw, options = {}) => {
 async function update(action) {
   await act(async () => { await action(); await new Promise(resolve => setImmediate(resolve)); });
 }
-async function withAgent(token, run, renderChat = false) {
-  localStorage.clear();
+async function withAgent(token, run, renderChat = false, reload = false) {
+  if (!reload) localStorage.clear();
   if (token) localStorage.setItem('reiclaw_token', 'synthetic-owner');
   sockets.length = 0;
   requests.length = 0;
@@ -150,6 +150,130 @@ test('a supervised next turn displays every byte and allows a single decision', 
   await update(() => ctx.wire.receive({ ...prompt, request_id: 'ordinary', one_shot: undefined }));
   assert.equal(banner().querySelectorAll('button').length, 3);
 }, true));
+
+test('a fresh page resumes the approval turn without resending the instruction', async () => withAgent(true, async ctx => {
+  const request = 'a1111111-1111-4111-8111-111111111111';
+  await update(() => ctx.wire.receive({ type: 'approval_request', request_id: 'once', tool: 'tachi_start',
+    arguments_summary: 'Check the caller', timeout_secs: 60, one_shot: true }));
+  await update(() => ctx.wire.receive({ ...ready(), request_id: request, turn_id: turnId }));
+  assert.equal(ctx.value.typing, true);
+  assert.deepEqual(ctx.wire.sent.filter(frame => frame.op === 'resume'), [{
+    type: 'turn_control', version: 1, op: 'resume', epoch: 'epoch-1', request_id: request, after_seq: 0,
+  }]);
+  assert.equal(ctx.value.pendingApproval.requestId, 'once');
+  await update(() => ctx.value.respondToApproval('approve'));
+  assert.deepEqual(ctx.wire.sent.filter(frame => frame.type === 'approval_response'),
+    [{ type: 'approval_response', request_id: 'once', decision: 'approve' }]);
+  const done = event(request, 2, { type: 'done', full_response: 'Instruction accepted.' });
+  await update(() => ctx.wire.receive(event('another', 1, { type: 'done', full_response: 'unrelated' }, otherTurnId)));
+  await update(() => ctx.wire.receive(done));
+  assert.equal(ctx.value.messages.length, 0, 'wait for the replay prefix');
+  await update(() => ctx.wire.receive({ type: 'turn_replay', request_id: request, turn_id: turnId, last_seq: 2,
+    events: [event(request, 1, { type: 'chunk', content: 'Instruction ' }), done] }));
+  await update(() => ctx.wire.receive(event(request, 3, { type: 'turn_terminal', outcome: 'done' })));
+  assert.equal(ctx.value.typing, false);
+  assert.deepEqual(ctx.value.messages.map(m => m.content), ['Instruction accepted.']);
+  assert.deepEqual(sentMessages(), []);
+}));
+
+test('a fresh replay completes a cached pending tool exactly once, even before the first chunk', async () => {
+  const request = 'a1111111-1111-4111-8111-111111111111';
+  const call = { type: 'tool_call', id: 'lookup-1', name: 'lookup', args: {} };
+  const result = { type: 'tool_result', id: call.id, name: call.name, output: 'found' };
+  const binding = { ...ready(), request_id: request, turn_id: turnId };
+  await withAgent(true, async ctx => {
+    await update(() => ctx.wire.receive(binding));
+    await update(() => ctx.wire.receive(event(request, 1, call)));
+    assert.equal(persistedMessages().filter(m => m.toolCall?.id === call.id).length, 1);
+  });
+  for (const expected of [undefined, 'found']) {
+    await withAgent(true, async ctx => {
+      assert.equal(ctx.value.messages.filter(m => m.toolCall).length, 1);
+      assert.equal(ctx.value.messages[0].toolCall.output, expected);
+      await update(() => ctx.wire.receive(binding));
+      await update(() => ctx.wire.receive({ type: 'turn_replay', request_id: request, turn_id: turnId, last_seq: 2,
+        events: [event(request, 1, call), event(request, 2, result)] }));
+      assert.deepEqual(ctx.value.messages.map(m => m.toolCall?.output), ['found']);
+      assert.deepEqual(sentMessages(), []);
+    }, false, true);
+  }
+});
+
+for (const next of [false, true, 'reconnect']) {
+  test(`the recovered terminal retires its original approval and preserves a later one (${next})`, async () => withAgent(true, async ctx => {
+    const request = 'a1111111-1111-4111-8111-111111111111';
+    const prompt = { type: 'approval_request', request_id: 'original', tool: 'lookup', timeout_secs: 60 };
+    await update(() => ctx.wire.receive(prompt));
+    const binding = { ...ready(), request_id: request, turn_id: turnId };
+    await update(() => ctx.wire.receive(binding));
+    assert.equal(ctx.value.pendingApproval.requestId, prompt.request_id);
+    if (next === 'reconnect') {
+      await update(() => ctx.wire.close(1006));
+      await update(() => tick(1000));
+      ctx.wire = sockets.at(-1);
+      await update(() => ctx.wire.open());
+    }
+    await update(() => ctx.wire.receive(prompt));
+    if (next === 'reconnect') await update(() => ctx.wire.receive(binding));
+    await update(() => ctx.wire.receive(event(request, 1, { type: 'done', full_response: 'Handled elsewhere.' })));
+    if (next === true) await update(() => ctx.wire.receive({ ...prompt, request_id: 'next' }));
+    await update(() => ctx.wire.receive(event(request, 2, { type: 'turn_terminal', outcome: 'done' })));
+    assert.equal(ctx.value.pendingApproval?.requestId, next === true ? 'next' : undefined);
+    assert.equal(ctx.wire.sent.some(frame => frame.type === 'approval_response'), false);
+  }));
+}
+
+for (const lateReady of [true, false]) {
+  test(`clear before negotiation retires recovery even if the old socket ${lateReady ? 'negotiates' : 'stays silent'}`, async () => withAgent(true, async ctx => {
+    const binding = { ...ready(), request_id: 'a1111111-1111-4111-8111-111111111111', turn_id: turnId };
+    const stale = event(binding.request_id, 1, { type: 'done', full_response: 'Old reply.' });
+    const originalFetch = globalThis.fetch;
+    let release;
+    const pendingDelete = new Promise(resolve => { release = resolve; });
+    globalThis.fetch = async (raw, options) => {
+      if (options?.method !== 'DELETE') return originalFetch(raw, options);
+      await pendingDelete;
+      return new Response('{}', { status: 404 });
+    };
+    try {
+      await update(() => ctx.value.addLocalMessage('Old transcript.'));
+      await update(() => ctx.value.clearAllMessages());
+      assert.equal(sockets.length, 1);
+      if (lateReady) {
+        await update(() => ctx.wire.receive(binding));
+        await update(() => ctx.wire.receive(stale));
+      }
+      await update(release);
+      const replacement = sockets.at(-1);
+      assert.notEqual(replacement, ctx.wire);
+      await update(() => replacement.open());
+      await update(() => replacement.receive(binding));
+      await update(() => replacement.receive(stale));
+      assert.equal(sockets.some(socket => socket.sent.some(frame => frame.op === 'resume')), false);
+      assert.equal(ctx.value.typing, false);
+      assert.deepEqual(ctx.value.messages, []);
+      assert.deepEqual(persistedMessages(), []);
+    } finally {
+      release();
+      globalThis.fetch = originalFetch;
+    }
+  }));
+}
+
+test('a fresh binding never displaces a queued message or crosses an epoch change', async () => withAgent(true, async ctx => {
+  await update(() => ctx.value.sendMessage('my new request'));
+  await update(() => ctx.wire.receive({ ...ready(), request_id: 'busy', turn_id: turnId }));
+  assert.equal(sentMessages().length, 1);
+  assert.equal(ctx.wire.sent.some(frame => frame.op === 'resume'), false);
+  await update(() => ctx.wire.close());
+  await update(() => tick(1000));
+  const replacement = sockets.at(-1);
+  await update(() => replacement.open());
+  await update(() => replacement.receive({ ...ready('epoch-2'), request_id: 'newer', turn_id: otherTurnId }));
+  assert.equal(ctx.value.typing, false);
+  assert.ok(ctx.value.messages.some(m => m.notice));
+  assert.equal(replacement.sent.some(frame => ['resume', 'message', 'cancel'].includes(frame.op)), false);
+}));
 
 test('idle /btw uses the side-query contract and renders a temporary answer without a main turn', async () => withAgent(true, async ctx => {
   await update(() => ctx.wire.receive(ready()));
