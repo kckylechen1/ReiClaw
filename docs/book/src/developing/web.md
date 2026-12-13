@@ -73,14 +73,16 @@ and `structuredClone()`.
 ## Owner review on a phone-sized screen
 
 The `/review` page uses the existing operator-only review, Soul and User Model
-APIs. A token's presence does not grant review authority; an owner-only read
-verifies access. The local recovery view checks `/health`: it offers code
-entry only when pairing is enabled. With pairing disabled, the gateway cannot
-issue a new operator token. The owner must enable `gateway.require_pairing`
-in the gateway host configuration, apply it through the normal lifecycle,
-then run `zeroclaw gateway get-paircode --new` on that host. The page provides
-a check-again action; it does not change configuration or start services.
-Existing authorized operator tokens still work with pairing disabled.
+APIs. An owner-only read verifies access. With a missing or unrecognized
+credential (HTTP 401), the page checks `/health` and offers code entry only
+when device pairing is enabled. On a legacy gateway, paired credentials can
+still authorize review. Existing operator credentials work with pairing disabled.
+
+With [separate operator credentials](../gateway/api.md#operator-credentials-and-migration),
+a paired device receives HTTP 403. The page clears owner data, preserves chat
+pairing and offers a read-only **Refresh**. Pairing again cannot grant operator
+access. Use an authorized operator session for review. Keep its credential off
+ordinary devices.
 
 The inbox separates unapplied candidates from reflection receipts. Accept and
 reword use the candidate's existing authority path; limiting a User Model

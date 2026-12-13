@@ -84,6 +84,8 @@ const server = http.createServer((req, res) => { const file = path.join(dist, re
         if (url.pathname === '/api/config/drift')
             return send({ drifted: [] });
         if (url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/soul') || url.pathname.startsWith('/api/user-model')) {
+            if (req.headers().authorization === 'Bearer synthetic-paired')
+                return send({ error: 'Forbidden' }, 403);
             if (req.headers().authorization !== 'Bearer synthetic-owner')
                 return send({ error: 'Unauthorized' }, 401);
         }
@@ -189,6 +191,24 @@ const server = http.createServer((req, res) => { const file = path.join(dist, re
     await page.getByText('Pairing is disabled.', { exact: false }).waitFor();
     assert.equal(await page.getByLabel('Pairing code', { exact: true }).count(), 0);
     assert.equal(pairCalls, 0);
+    // A recognized paired device cannot acquire operator authority by re-pairing.
+    pairingEnabled = true;
+    await page.evaluate(() => localStorage.setItem('reiclaw_token', 'synthetic-paired'));
+    await page.reload();
+    await page.getByText('This device cannot review owner records.', { exact: false }).waitFor();
+    await page.getByText('Pairing again cannot grant operator access.', { exact: false }).waitFor({ timeout: 2500 });
+    assert.equal(await page.getByLabel('Pairing code', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Pair as owner', exact: true }).count(), 0);
+    assert.equal(await page.getByText(user.item.statement, { exact: true }).count(), 0);
+    const deniedRead = page.waitForResponse(r => r.url().includes('/api/review/inbox') && r.status() === 403);
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await deniedRead;
+    assert.equal(await page.evaluate(() => localStorage.getItem('reiclaw_token')), 'synthetic-paired');
+    assert.equal(pairCalls, 0);
+    pairingEnabled = false;
+    await page.evaluate(() => localStorage.setItem('reiclaw_token', 'synthetic-bridge'));
+    await page.reload();
+    await page.getByText('Pairing is disabled.', { exact: false }).waitFor();
     // Explicit fixture configuration change models the documented operator recovery.
     pairingEnabled = true;
     await page.getByRole('button', { name: 'Check pairing availability' }).click();
