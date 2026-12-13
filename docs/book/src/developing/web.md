@@ -75,6 +75,24 @@ and pair there. The installed app may have separate browser storage. If it
 asks for a code, issue a fresh one on the Gateway host. Never copy another
 device's token. Each pairing appears separately in **Pairing**.
 
+Fresh phone visits to the root and launches from the installed icon open
+the last enabled chat on this browser, or the sole enabled agent. With
+several choices and no match, select an agent. A desktop browser still opens
+the dashboard. The phone menu keeps the dashboard and settings accessible.
+
+Use the phone keyboard for typing or system dictation. Return inserts a
+line break. Tap **Send** to submit the edited draft. The camera button asks
+the system file picker for a photo when supported. The paperclip accepts
+existing files. Both use the same session-scoped upload and file limits
+(2 MiB per supported image, 64 KiB per supported text file). No microphone
+or live camera stream is requested by the page.
+
+Tap the chat title to switch agents. Open chats stay connected while the
+workspace is open. An in-page reminder points to a different chat that
+needs approval or has new activity. Open it to see the actual request or
+reply. The reminder cannot approve anything. Use **Stop** to cancel the
+current turn, or send updated instructions while the turn accepts them.
+
 Both builds provide `_app/manifest.webmanifest`, icons and `_app/sw.js`.
 The worker response needs `Service-Worker-Allowed` set to the installation
 directory with a trailing slash. The Gateway sets it for its configured

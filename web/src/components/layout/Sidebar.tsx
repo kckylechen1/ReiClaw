@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { t } from '@/lib/i18n';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { getStatus } from '@/lib/api';
 import type { StatusResponse } from '@/types/api';
 
@@ -193,9 +193,10 @@ function DrawerGroup({ group, index, onClick }: {
 interface SidebarProps {
   open: boolean;
   onClose: () => void;
+  mobileFooter?: ReactNode;
 }
 
-export default function Sidebar({ open, onClose }: SidebarProps) {
+export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   useEffect(() => {
     getStatus()
@@ -262,6 +263,7 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
             <DrawerGroup key={group.headingKey} group={group} index={index} onClick={onClose} />
           ))}
         </nav>
+        {mobileFooter}
         <DrawerFooter version={version} />
       </aside>
 

@@ -18,8 +18,8 @@ const jiti = createJiti(__filename, {
 });
 const { AgentProvider, useAgent } = jiti('../src/contexts/AgentContext.tsx');
 const { AgentChatInner } = jiti('../src/pages/AgentChat.tsx');
+const { default: ChatWorkspace, launchAlias } = jiti('../src/pages/ChatWorkspace.tsx');
 const { MemoryRouter } = require('react-router-dom');
-dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 
 const sockets = [];
 class Socket {
@@ -99,7 +99,7 @@ async function withAgent(token, run, renderChat = false, reload = false) {
     await update(() => root.render(React.createElement(AgentProvider, { agentAlias: 'test-agent' },
       React.createElement(MemoryRouter, null,
         React.createElement(Probe),
-        renderChat && React.createElement(AgentChatInner, { agentAlias: 'test-agent' })))));
+        renderChat && React.createElement(AgentChatInner, { agentAlias: 'test-agent', phone: renderChat === 'phone' })))));
     await update(() => sockets[0].open());
     await run({ get value() { return value; }, wire: sockets[0], container });
   } finally {
@@ -138,8 +138,9 @@ test('a supervised next turn displays every byte and allows a single decision', 
     arguments_summary: summary, timeout_secs: 60, one_shot: true };
   await update(() => ctx.wire.receive(ready()));
   await update(() => ctx.wire.receive(prompt));
-  const banner = () => ctx.container.querySelector('[aria-labelledby="approval-banner-title"]');
+  const banner = () => ctx.container.querySelector('[role="alert"][aria-labelledby]');
   assert.equal(banner().querySelector('pre').textContent, summary);
+  assert.equal(document.getElementById(banner().getAttribute('aria-labelledby')).textContent, 'Tool approval required');
   assert.equal(banner().querySelectorAll('button').length, 2);
   const responses = () => ctx.wire.sent.filter(frame => frame.type === 'approval_response');
   await update(() => ctx.value.respondToApproval('always'));
@@ -150,6 +151,176 @@ test('a supervised next turn displays every byte and allows a single decision', 
   await update(() => ctx.wire.receive({ ...prompt, request_id: 'ordinary', one_shot: undefined }));
   assert.equal(banner().querySelectorAll('button').length, 3);
 }, true));
+
+test('launch resumes only an enabled last agent or the sole available agent', () => {
+  localStorage.clear();
+  const one = { alias: 'one', enabled: true };
+  const two = { alias: 'two', enabled: true };
+  const old = { alias: 'old', enabled: false };
+  assert.equal(launchAlias([one, two]), undefined);
+  assert.equal(launchAlias([one, old]), 'one');
+  localStorage.setItem('reiclaw-chat-workspace', JSON.stringify({ activeAlias: 'old' }));
+  assert.equal(launchAlias([old]), undefined);
+  assert.equal(launchAlias([old, one, two]), undefined);
+  localStorage.setItem('reiclaw-chat-workspace', JSON.stringify({ activeAlias: 'two' }));
+  assert.equal(launchAlias([two, old, one]), 'two');
+  localStorage.setItem('reiclaw-chat-workspace', 'invalid');
+  assert.equal(launchAlias([]), undefined);
+});
+
+for (const slowHistory of [false, true]) {
+  test(`phone keeps live reminders, drafts and the active split pane with ${slowHistory ? 'late' : 'ready'} history`,
+    () => exercisePhoneWorkspace(slowHistory));
+}
+
+async function exercisePhoneWorkspace(slowHistory) {
+  localStorage.clear();
+  localStorage.setItem('reiclaw_token', 'synthetic-owner');
+  localStorage.setItem('reiclaw-chat-workspace', JSON.stringify({
+    openChats: ['test-agent', 'other-agent', 'third-agent'], activeAlias: 'test-agent',
+    layout: 'split', splitAliases: ['test-agent', 'third-agent'],
+  }));
+  const originalFetch = globalThis.fetch;
+  const delayed = [];
+  if (slowHistory) {
+    globalThis.fetch = (raw, options) => new URL(raw, window.location.origin).pathname.endsWith('/messages')
+      ? new Promise(resolve => delayed.push(() => resolve(new Response(JSON.stringify({
+        session_persistence: true, messages: [{ role: 'assistant', content: 'Older saved message' }],
+      })))))
+      : originalFetch(raw, options);
+  }
+  sockets.length = 0;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = phone => root.render(React.createElement(MemoryRouter, null,
+    React.createElement(ChatWorkspace, { initialAlias: 'test-agent', phone })));
+  const pane = alias => container.querySelector(`#chat-panel-${alias}`);
+  const title = () => container.querySelector('.phone-chat-title');
+  async function select(alias) {
+    await update(() => title().click());
+    await update(() => container.querySelector(`#chat-tab-${alias}`).click());
+  }
+
+  try {
+    await update(() => render(true));
+    assert.equal(sockets.length, 3);
+    const [first, second, third] = sockets;
+    await update(() => {
+      first.open();
+      second.open();
+      third.open();
+      first.receive(ready());
+      second.receive(ready());
+      third.receive(ready());
+    });
+    assert.match(title().textContent, /test-agentConnected/);
+    assert.equal(pane('other-agent').getAttribute('aria-hidden'), 'true');
+    await typeChat({ container: pane('test-agent') }, 'first draft');
+    await select('other-agent');
+    await typeChat({ container: pane('other-agent') }, 'second task');
+    await update(() => pane('other-agent').querySelector('button[aria-label="Send"]').click());
+    const request = second.sent.find(frame => frame.op === 'message').request_id;
+    await update(() => second.receive({ type: 'turn_ack', request_id: request, turn_id: turnId, status: 'accepted' }));
+    await select('test-agent');
+    await update(() => second.receive(event(request, 1, { type: 'chunk', content: 'Hidden stream' })));
+    await update(() => second.receive({
+      type: 'approval_request', request_id: 'other-approval', tool: 'lookup', arguments_summary: 'Full arguments',
+      timeout_secs: 60, one_shot: true,
+    }));
+    assert.equal(pane('test-agent').querySelector('textarea').value, 'first draft');
+    assert.match(title().textContent, /Activity in another chat/);
+    assert.equal(pane('other-agent').getAttribute('aria-hidden'), 'true');
+    const reminder = container.querySelector('div[role="status"] button');
+    assert.match(reminder.textContent, /Approval needed · other-agent/);
+    assert.doesNotMatch(reminder.textContent, /Full arguments/);
+    await update(() => reminder.click());
+    assert.equal(container.querySelector('div[role="status"] button'), null);
+    assert.match(title().textContent, /other-agentTool approval required/);
+    assert.match(pane('other-agent').textContent, /Hidden stream/);
+    assert.equal(pane('other-agent').querySelector('.chat-approval pre').textContent, 'Full arguments');
+    await update(() => pane('other-agent').querySelector('.chat-approval button:last-child').click());
+    assert.deepEqual(second.sent.at(-1), {
+      type: 'approval_response', request_id: 'other-approval', decision: 'approve',
+    });
+    await select('test-agent');
+    await update(() => second.receive(event(request, 2, { type: 'done', full_response: 'Finished in another tab' })));
+    await update(() => second.receive(event(request, 3, { type: 'turn_terminal', outcome: 'done' })));
+    const activity = container.querySelector('div[role="status"] button');
+    assert.match(activity.textContent, /New activity · other-agent/);
+    assert.doesNotMatch(activity.textContent, /Finished in another tab/);
+    if (slowHistory) {
+      assert.equal(delayed.length, 3);
+      await update(() => delayed.forEach(resolve => resolve()));
+      assert.match(pane('third-agent').textContent, /Older saved message/);
+      assert.match(container.querySelector('div[role="status"] button').textContent, /New activity · other-agent/);
+    }
+    await update(() => activity.click());
+    assert.match(pane('other-agent').textContent, /Finished in another tab/);
+    assert.equal(container.querySelector('div[role="status"] button'), null);
+    await update(() => render(false));
+    assert.deepEqual(sockets, [first, second, third]);
+    assert.equal(pane('test-agent').getAttribute('aria-hidden'), 'false');
+    assert.equal(pane('other-agent').getAttribute('aria-hidden'), 'false');
+    assert.equal(pane('third-agent').getAttribute('aria-hidden'), 'true');
+    assert.equal(pane('test-agent').querySelector('textarea').value, 'first draft');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await update(() => root.unmount());
+    container.remove();
+    window.history.replaceState(null, '', '/');
+    timers.clear();
+  }
+}
+
+test('phone Return keeps dictated text editable, and photo handles only go with Send', async () => withAgent(true, async ctx => {
+  await update(() => ctx.wire.receive(ready()));
+  const input = await typeChat(ctx, 'Review this photo');
+  await update(() => input.dispatchEvent(new dom.window.KeyboardEvent('keydown', {
+    key: 'Enter', bubbles: true, cancelable: true,
+  })));
+  assert.equal(sentMessages().length, 0);
+  assert.equal(input.value, 'Review this photo');
+  const photo = ctx.container.querySelector('input[capture="environment"]');
+  assert.equal(photo.accept, 'image/*');
+  await update(() => {
+    Object.defineProperty(photo, 'files', {
+      configurable: true, value: [new File(['fixture'], 'test.jpg', { type: 'image/jpeg' })],
+    });
+    photo.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  assert.equal(requests.filter(r => r.path === '/api/attachments').length, 1);
+  assert.equal(sentMessages().length, 0);
+  await update(() => ctx.container.querySelector('button[aria-label="Send"]').click());
+  assert.deepEqual(sentMessages().at(-1).attachments, ['synthetic-file']);
+}, 'phone'));
+
+test('phone composer sends a scoped attachment while steering and Stop retains the original target', async () => withAgent(true, async ctx => {
+  await update(() => ctx.wire.receive({ ...ready(), capabilities: ['steer'] }));
+  await update(() => ctx.value.sendMessage('original task'));
+  const request = sentMessages().at(-1).request_id;
+  await update(() => ctx.wire.receive({ type: 'turn_ack', request_id: request, turn_id: turnId, status: 'accepted' }));
+  const fileInput = ctx.container.querySelector('input[type="file"]');
+  await update(() => {
+    Object.defineProperty(fileInput, 'files', {
+      configurable: true, value: [new File(['synthetic'], 'note.txt', { type: 'text/plain' })],
+    });
+    fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  const composer = ctx.container.querySelector('.chat-composer');
+  assert.match(composer.querySelector('.chat-attachments').textContent, /note.txt/);
+  await typeChat(ctx, 'Use the attached note');
+  await update(() => composer.querySelector('button[aria-label="Update instructions"]').click());
+  const steer = ctx.wire.sent.at(-1);
+  assert.equal(steer.op, 'steer');
+  assert.equal(steer.parent_request_id, request);
+  assert.equal(steer.turn_id, turnId);
+  assert.deepEqual(steer.attachments, ['synthetic-file']);
+  assert.equal(composer.querySelector('.chat-attachments'), null);
+  await update(() => composer.querySelector('button[aria-label="Stop"]').click());
+  assert.equal(ctx.wire.sent.at(-1).op, 'cancel');
+  assert.equal(ctx.wire.sent.at(-1).request_id, request);
+}, 'phone'));
 
 test('a fresh page resumes the approval turn without resending the instruction', async () => withAgent(true, async ctx => {
   const request = 'a1111111-1111-4111-8111-111111111111';

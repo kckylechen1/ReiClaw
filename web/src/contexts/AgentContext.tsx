@@ -83,6 +83,7 @@ const SIDE_QUERY_TIMEOUT_MS = 65_000;
 
 interface AgentContextValue {
   messages: ChatMessage[];
+  latestReplyId: string | null;
   sendMessage: (content: string, attachments?: string[]) => void;
   sendSideQuery: (question: string, attachments?: string[]) => boolean;
   steerMessage: (content: string, attachments?: string[]) => boolean;
@@ -163,6 +164,8 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     return persisted.length > 0 ? persistedToUiMessages(persisted) : [];
   });
   const [historyReady, setHistoryReady] = useState(false);
+  // Only live replies signal activity. HTTP hydration can finish after a turn.
+  const [latestReplyId, setLatestReplyId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
@@ -298,6 +301,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     if (!pending) return; // Duplicate, retired attachment or unknown broadcast.
     clearTimeout(pending.timer);
     sideQueriesRef.current.delete(requestId);
+    setLatestReplyId(pending.messageId);
     localMessageMutationVersionRef.current += 1;
     setMessages((prev) => prev.map((message) => message.id === pending.messageId
       ? { ...message, content, markdown: !notice, notice }
@@ -752,11 +756,13 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
         const content = raw_content.trim();
         const thinking = capturedThinkingRef.current || pendingThinkingRef.current || undefined;
         if (content) {
+          const id = generateUUID();
+          setLatestReplyId(id);
           localMessageMutationVersionRef.current += 1;
           setMessages((prev) => [
             ...prev,
             {
-              id: generateUUID(),
+              id,
               role: 'agent',
               content,
               thinking,
@@ -942,11 +948,13 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
 
       case 'error':
         const friendlyMessage = friendlyAgentError(msg.message);
+        const errorId = generateUUID();
+        setLatestReplyId(errorId);
         localMessageMutationVersionRef.current += 1;
         setMessages((prev) => [
           ...prev,
           {
-            id: generateUUID(),
+            id: errorId,
             role: 'agent',
             content: `${t('agent.error_prefix')} ${friendlyMessage}`,
             timestamp: new Date(),
@@ -1429,6 +1437,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
 
   const value: AgentContextValue = {
     messages,
+    latestReplyId,
     sendMessage,
     sendSideQuery,
     steerMessage,
