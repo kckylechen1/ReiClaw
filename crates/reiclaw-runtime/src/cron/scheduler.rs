@@ -533,6 +533,9 @@ async fn run_scheduler(
         skip_missed_jobs_on_startup(&config).await;
     }
 
+    // Startup replay is independent of overdue time-based jobs. Coalesce
+    // signed requests into the same bounded scheduler pass.
+    let mut wake = super::hyperion::WakePoll::default();
     loop {
         interval.tick().await;
         // Keep scheduler liveness fresh even when there are no due jobs.
@@ -590,6 +593,18 @@ async fn run_scheduler(
             &task_identities,
         )
         .await;
+        if config.gateway.hyperion_wake.is_some()
+            && super::hyperion::tick(&config, &task_identities, &mut wake)
+                .await
+                .is_err()
+        {
+            ::reiclaw_log::record!(
+                WARN,
+                ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
+                    .with_outcome(::reiclaw_log::EventOutcome::Unknown),
+                "Hyperion catch-up unavailable. Check the binding, cron receipt and MCP ledger."
+            );
+        }
     }
 }
 
@@ -986,7 +1001,7 @@ async fn execute_and_persist_job(
     )
 }
 
-async fn run_agent_job(
+pub(super) async fn run_agent_job(
     config: &Config,
     security: &SecurityPolicy,
     agent_alias: &str,

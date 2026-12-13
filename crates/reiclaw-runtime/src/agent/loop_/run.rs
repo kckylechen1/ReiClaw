@@ -187,7 +187,15 @@ pub async fn run(
             Some(effective_lineage.clone()),
             task_identity,
         );
-        let skills = crate::skills::load_skills_for_agent_from_config(&config, agent_alias);
+        // A tool-free cron turn (including a Hyperion wake) must not gain
+        // skills after the built-in caller allowlist has been applied.
+        let skills = if matches!(origin, TurnOrigin::Cron)
+            && allowed_tools.as_ref().is_some_and(Vec::is_empty)
+        {
+            Vec::new()
+        } else {
+            crate::skills::load_skills_for_agent_from_config(&config, agent_alias)
+        };
         // Route the per-agent tool registry through the one gated seam
         // (built-in filter -> MCP scope+gate -> skills), identical to the
         // behavior this path hand-rolled. `caller_allowed` carries the run()

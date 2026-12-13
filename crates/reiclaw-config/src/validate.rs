@@ -423,6 +423,51 @@ fn is_valid_env_var_name(name: &str) -> bool {
     chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
+impl crate::schema::HyperionWakeConfig {
+    /// Validate the resolved binding at use time as well as during config checks.
+    /// Startup treats configuration validation failures as repairable warnings.
+    pub fn validate(&self) -> Result<()> {
+        let key = self.hmac_secret.as_str();
+        if key.len() > 4096
+            || key.trim() != key
+            || crate::traits::is_unset_display_value(key)
+            || crate::traits::is_masked_secret(key)
+            || matches!(key, "****" | "**** (encrypted)")
+            || crate::secrets::SecretStore::is_encrypted(key)
+        {
+            validation_bail!(
+                InvalidFormat,
+                "gateway.hyperion_wake.hmac_secret",
+                "Hyperion wake requires a resolved HMAC secret of 1 to 4096 bytes without surrounding whitespace"
+            );
+        }
+        for (path, value) in [
+            ("gateway.hyperion_wake.job_id", self.job_id.as_str()),
+            ("gateway.hyperion_wake.mcp_server", self.mcp_server.as_str()),
+        ] {
+            if value.len() > 256
+                || crate::traits::is_unset_display_value(value)
+                || value.trim() != value
+                || value.chars().any(char::is_control)
+            {
+                validation_bail!(
+                    InvalidFormat,
+                    path,
+                    "{path} must be 1 to 256 bytes without surrounding whitespace or control characters"
+                );
+            }
+        }
+        if self.initial_cursor.len() > 4096 {
+            validation_bail!(
+                InvalidFormat,
+                "gateway.hyperion_wake.initial_cursor",
+                "Hyperion wake initial cursor must be at most 4096 bytes"
+            );
+        }
+        Ok(())
+    }
+}
+
 impl ProxyConfig {
     pub fn validate(&self) -> Result<()> {
         for (field, value) in [
@@ -1299,6 +1344,10 @@ impl Config {
                     );
                 }
             }
+        }
+
+        if let Some(wake) = &self.gateway.hyperion_wake {
+            wake.validate()?;
         }
 
         for hash in &self.gateway.operator.token_hashes {

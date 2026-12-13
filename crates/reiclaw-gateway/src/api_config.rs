@@ -405,6 +405,44 @@ fn scoped_validate(
     Ok(Vec::new())
 }
 
+// A parent replacement, changing a server URL or assigning a different
+// owner to the same job must not redirect an operator-authorized wake.
+// Compare typed inputs, including credentials. Never print either projection.
+fn hyperion_binding_changed(
+    current: &reiclaw_config::schema::Config,
+    proposed: &reiclaw_config::schema::Config,
+) -> bool {
+    if current.gateway.hyperion_wake != proposed.gateway.hyperion_wake {
+        return true;
+    }
+    let Some(wake) = current.gateway.hyperion_wake.as_ref() else {
+        return false;
+    };
+    let projection = |cfg: &reiclaw_config::schema::Config| {
+        let owners: std::collections::BTreeMap<_, _> = cfg
+            .agents
+            .iter()
+            .filter(|(_, a)| a.cron_jobs.contains(&wake.job_id))
+            .collect();
+        serde_json::to_value((
+            cfg.cron.get(&wake.job_id),
+            owners,
+            &cfg.cards,
+            &cfg.risk_profiles,
+            &cfg.runtime_profiles,
+            &cfg.providers,
+            &cfg.model_routes,
+            &cfg.mcp,
+            &cfg.mcp_bundles,
+            &cfg.proxy,
+            &cfg.security,
+            &cfg.runtime,
+            &cfg.scheduler,
+        ))
+    };
+    !matches!((projection(current), projection(proposed)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Save `new_config` to disk, then install it as the live config.
 ///
 /// `_guard` is never read — it is a witness reminding the caller to
@@ -428,7 +466,13 @@ async fn persist_and_swap(
     // credentials are owner-authored even on an unpaired gateway.
     // Compare canonical typed values so parent replacement and nested edits
     // cannot bypass a string-prefix path check.
-    let (attention_changed, review_target_changed, reminder_target_changed, operator_changed) = {
+    let (
+        attention_changed,
+        review_target_changed,
+        reminder_target_changed,
+        operator_changed,
+        wake_changed,
+    ) = {
         let current = state.config.read();
         let bridge_credential_changed = |bridge_name: &str| {
             // /ws/bridge authenticates by this hash (case-insensitive).
@@ -462,12 +506,20 @@ async fn persist_and_swap(
                 .flatten()
                 .any(|target| bridge_credential_changed(&target.bridge)),
             current.gateway.operator != new_config.gateway.operator,
+            hyperion_binding_changed(&current, &new_config),
         )
     };
-    if attention_changed || review_target_changed || reminder_target_changed || operator_changed {
+    if attention_changed
+        || review_target_changed
+        || reminder_target_changed
+        || operator_changed
+        || wake_changed
+    {
         let Some((peer, headers)) = operator_request else {
             let code = if operator_changed {
                 "operator_credentials_operator_required"
+            } else if wake_changed {
+                "hyperion_wake_operator_required"
             } else if review_target_changed {
                 "review_notification_operator_required"
             } else if reminder_target_changed {
@@ -2551,6 +2603,106 @@ mod tests {
             bridge_sockets: Default::default(),
             hooks: None,
         }
+    }
+
+    #[tokio::test]
+    async fn hyperion_wake_is_operator_bound_including_its_indirect_inputs() {
+        use reiclaw_config::schema::{HyperionWakeConfig, McpServerConfig};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cfg = temp_config(&tmp);
+        cfg.gateway.operator.token_hashes = vec![PairingGuard::token_hash("operator-fixture")];
+        cfg.save().await.unwrap();
+        let mut state = test_state(cfg);
+        state.pairing = Arc::new(PairingGuard::new(
+            true,
+            &[PairingGuard::token_hash("paired-fixture")],
+        ));
+        let peer: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+        let mut paired = HeaderMap::new();
+        paired.insert("authorization", "Bearer paired-fixture".parse().unwrap());
+        let mut operator = HeaderMap::new();
+        operator.insert("authorization", "Bearer operator-fixture".parse().unwrap());
+        let guard = Arc::clone(&state.config_write_lock).lock_owned().await;
+        let mut working = state.config.read().clone();
+        working.gateway.hyperion_wake = Some(HyperionWakeConfig {
+            hmac_secret: "test-wake-only".into(),
+            job_id: "fixture".into(),
+            mcp_server: "ledger".into(),
+            initial_cursor: String::new(),
+        });
+        working.mark_dirty("gateway");
+        assert_eq!(
+            persist_and_swap(&state, working.clone(), &guard, Some((peer, &paired)))
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        persist_and_swap(&state, working, &guard, Some((peer, &operator)))
+            .await
+            .unwrap();
+
+        let path = "gateway.hyperion_wake.hmac_secret";
+        let (status, body) = response_json(
+            handle_prop_get(
+                State(state.clone()),
+                paired.clone(),
+                Query(PropQuery { path: path.into() }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, serde_json::json!({"path":path, "populated":true}));
+        let original = state.config.read().clone();
+        let before = std::fs::read(&original.config_path).unwrap();
+        for i in 0..6 {
+            let mut proposed = original.clone();
+            match i {
+                0 => proposed.gateway.hyperion_wake = None,
+                1 => proposed.gateway.hyperion_wake.as_mut().unwrap().hmac_secret = "other".into(),
+                2 => proposed.mcp.servers.push(McpServerConfig {
+                    name: "ledger".into(),
+                    url: Some("https://other.invalid".into()),
+                    ..Default::default()
+                }),
+                3 => {
+                    proposed.cron.entry("fixture".into()).or_default().prompt =
+                        Some("alternate".into())
+                }
+                4 => proposed
+                    .agents
+                    .entry("other".into())
+                    .or_default()
+                    .cron_jobs
+                    .push("fixture".into()),
+                _ => proposed.scheduler.enabled = !original.scheduler.enabled,
+            }
+            let response =
+                persist_and_swap(&state, proposed.clone(), &guard, Some((peer, &paired)))
+                    .await
+                    .unwrap_err();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert!(
+                persist_and_swap(&state, proposed, &guard, None)
+                    .await
+                    .is_err()
+            );
+        }
+        let mut unrelated = original.clone();
+        unrelated.gateway.port = 42123;
+        assert!(!hyperion_binding_changed(&original, &unrelated));
+        drop(guard);
+        let result = crate::api::handle_api_cron_settings_patch(
+            ConnectInfo(peer),
+            State(state),
+            paired,
+            axum::Json(serde_json::json!({"enabled":false})),
+        )
+        .await
+        .into_response();
+        assert_eq!(result.status(), StatusCode::FORBIDDEN);
+        assert_eq!(std::fs::read(&original.config_path).unwrap(), before);
     }
 
     #[tokio::test]
@@ -4678,7 +4830,10 @@ mod tests {
 
     #[test]
     fn every_gateway_secret_is_classified() {
-        const OPERATOR_EDITED_GATEWAY_SECRETS: &[&str] = &["gateway.operator.token_hashes"];
+        const OPERATOR_EDITED_GATEWAY_SECRETS: &[&str] = &[
+            "gateway.operator.token_hashes",
+            "gateway.hyperion_wake.hmac_secret",
+        ];
 
         let cfg = reiclaw_config::schema::Config::default();
         let unclassified: Vec<String> = cfg

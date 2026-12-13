@@ -13,6 +13,7 @@ the live surface.
 | Local ops (loopback only) | `POST /admin/shutdown`, `POST /admin/reload`, `GET /admin/paircode`, `POST /admin/paircode/new` |
 | Client pairing | `POST /pair`, `GET /pair/code`, `POST /api/pairing/initiate`, `POST /api/pair`, `GET /api/devices`, `POST /api/devices/me/capabilities`, `DELETE /api/devices/{id}`, `POST /api/devices/{id}/token/rotate` |
 | Chat | `GET /ws/chat` (WebSocket), `POST /webhook` |
+| Hyperion wake | `POST /webhooks/tickerboard_signal` (opt-in, signed) |
 | Channel bridges | `GET /ws/bridge` (WebSocket, bridge token only) |
 | Events | `GET /api/events` (SSE), `GET /api/events/history` |
 | Sessions | `GET /api/sessions`, `GET /api/sessions/running`, `GET/POST /api/sessions/{id}/messages`, `PUT/DELETE /api/sessions/{id}`, `GET /api/sessions/{id}/state`, `POST /api/sessions/{id}/abort` |
@@ -936,6 +937,60 @@ Three producers write to the outbox:
 Cron results are no longer broadcast to every `/ws/chat` socket; they reach
 people only through a bridge (or an in-core channel). The SSE stream at
 `/api/events` still carries them.
+
+## Hyperion wake requests
+
+`POST /webhooks/tickerboard_signal` is off by default (404). It accepts the
+signed JSON envelope from Hyperion's signal router. Configure all four fields
+in `[gateway.hyperion_wake]` on the host and restart the daemon.
+
+| Field | Required value |
+|---|---|
+| `hmac_secret` | The router's shared key, stored as a secret. |
+| `job_id` | Exact ID of an enabled, recurring declarative agent job. |
+| `mcp_server` | Exact name of the dedicated read-only HTTP MCP server. Use HTTPS or loopback HTTP. |
+| `initial_cursor` | Opaque ledger position used once, when Cron first initializes its checkpoint. An explicit empty string starts from the beginning. |
+
+The scheduler must be enabled. Bind exactly one enabled agent to the job via
+`cron_jobs`. Use its supervised `hyperion_trading` risk profile with
+`mcp_discovered_tool_policy = "explicit_only"` and `auto_approve = []`.
+Its MCP bundles must grant just that server. The job and profile must both
+list `<server>__hapi_risk`. The only optional tools in either list are
+`<server>__hapi_market`, `<server>__hapi_scanner` and `tool_search`.
+Require Hyperion to enforce its read-only action policy. Configure the job
+with `uses_memory = false`, `session_target = "isolated"` and no delivery.
+A job model overrides the provider model. The selected model must be nonempty.
+If `always_ask` covers the risk tool or `*`, unattended reads are disabled.
+When the scheduler exhausts the hourly action budget for wake turns, further
+reads wait with the cursor unchanged. The budget is local to the scheduler
+process. Its ordinary time-based schedule remains active. Gateway configuration
+changes to the binding and its dependencies require operator authority.
+
+The router sends `Content-Type: application/json` and
+`X-Hapi-Event: tickerboard_signal`. Both signature headers cover the exact
+request bytes with HMAC-SHA256. `X-Webhook-Signature` contains the lowercase
+hex digest and `X-Hub-Signature-256` prefixes it with `sha256=`. Both
+`Idempotency-Key` and `X-Hapi-Idempotency-Key` contain `hapi-tickerboard-`
+followed by the SHA-256 hex digest of those bytes. The receiver rejects
+incorrect signatures (401), malformed envelopes or keys (400), oversized
+requests (413) and rate-limited clients (429). Legacy-only batches receive
+204. An unavailable binding or checkpoint returns 503.
+
+A 202 records a pending read. It makes no claim about execution or delivery.
+On startup and after an accepted hint, the scheduler reads
+`hapi_risk.events_since` from the selected Go ledger. Only canonical push
+decisions can start a turn, at most one per poll. The model receives the
+operator's prompt and the ledger classification, with tools and memory
+disabled. The HTTP body cannot choose the prompt, urgency or cursor.
+
+Cron owns the single `hyperion_checkpoint` row in its existing
+`cron/jobs.db`. It retains the cursor across repeated batches, job recreation
+and history pruning. A failed read leaves the cursor in place. A transaction
+advances it together with the run receipt before invoking the agent.
+`GET /api/cron/{id}/runs` shows the event reference and outcome. An
+interrupted invocation may remain `unknown` even if the model never started.
+The scheduler never repeats that invocation automatically. Inspect the
+receipt and Hyperion ledger before acting on an uncertain outcome.
 
 ## Discovering the surface
 
