@@ -129,6 +129,39 @@ async function typeChat(ctx, text) {
   return input;
 }
 
+test('the chat view restores the exact caption and attachment indicator without storing upload handles', async () => {
+  const originalFetch = globalThis.fetch;
+  const caption = '[2026-12-13 10:00:00 UTC] My example';
+  let requestedView;
+  globalThis.fetch = async (raw, options) => {
+    const url = new URL(raw, window.location.origin);
+    if (!url.pathname.endsWith('/messages')) return originalFetch(raw, options);
+    requestedView = url.searchParams.get('view');
+    return new Response(JSON.stringify({ session_persistence: true, messages: [
+      { role: 'user', content: caption, has_attachments: true },
+      { role: 'user', content: '', has_attachments: true },
+      { role: 'user', content: '[2026-12-13 11:00:00 UTC] Plain message' },
+    ] }));
+  };
+  try {
+    await withAgent(true, async ctx => {
+      assert.equal(requestedView, 'chat');
+      const bubbles = ctx.container.querySelectorAll('.chat-bubble');
+      assert.ok(bubbles[0].textContent.includes(caption));
+      assert.match(bubbles[1].textContent, /Attachments/);
+      assert(!bubbles[2].textContent.includes('UTC'));
+      assert(!bubbles[2].textContent.includes('Attachments'));
+      assert.equal(persistedMessages()[0].hasAttachments, true);
+      await update(() => ctx.wire.receive(ready()));
+      await update(() => ctx.value.sendMessage('Another file', ['upload-handle']));
+      assert.match([...ctx.container.querySelectorAll('.chat-message')].at(-1).textContent, /Attachments/);
+      assert(!JSON.stringify(persistedMessages()).includes('upload-handle'));
+    }, 'phone');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('a supervised next turn displays every byte and allows a single decision', async () => withAgent(true, async ctx => {
   const summary = JSON.stringify({
     request_id: 'review', continue_at_revision: 7,

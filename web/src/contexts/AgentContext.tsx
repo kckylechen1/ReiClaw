@@ -21,6 +21,7 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'agent';
   content: string;
+  hasAttachments?: boolean;
   thinking?: string;
   markdown?: boolean;
   toolCall?: ToolCallInfo;
@@ -1163,6 +1164,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
           id: generateUUID(),
           role: 'user',
           content,
+          hasAttachments: !!attachments?.length,
           timestamp: new Date(),
           local: true,
         },

@@ -1345,11 +1345,40 @@ fn resolve_session_key(
     }
 }
 
+#[derive(Deserialize)]
+pub struct SessionMessagesQuery {
+    pub view: Option<String>,
+}
+
+// The materialized model input can include whole files. Only compact a row
+// when its atomic operator ingress establishes the exact end of the caption.
+// Never infer authorship from marker text or expose a different source value.
+fn chat_attachment_caption(
+    row: &reiclaw_infra::session_backend::TimestampedMessage,
+) -> Option<&str> {
+    let ingress = row.ingress.as_ref()?;
+    if row.message.role != "user"
+        || ingress.source != reiclaw_api::review::UserMessageSource::Operator
+    {
+        return None;
+    }
+    let (stamp, input) = row.message.content.strip_prefix('[')?.split_once("] ")?;
+    let suffix = input.strip_prefix(&ingress.text)?;
+    if !suffix.starts_with("\n[IMAGE:data:image/")
+        && !suffix.starts_with("\n<user_attachment name=\"")
+    {
+        return None;
+    }
+    reiclaw_api::time::parse_stored_timestamp(stamp).ok()?;
+    input.get(..ingress.text.len())
+}
+
 /// GET /api/sessions/{id}/messages — load persisted gateway WebSocket chat transcript
 pub async fn handle_api_session_messages(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<SessionMessagesQuery>,
 ) -> impl IntoResponse {
     if let Err(e) = require_auth(&state, &headers) {
         return e.into_response();
@@ -1366,14 +1395,24 @@ pub async fn handle_api_session_messages(
 
     let session_key = resolve_session_key(backend.as_ref(), &id);
     let msgs = backend.load_with_timestamps(&session_key);
+    let chat_view = query.view.as_deref() == Some("chat");
     let messages: Vec<serde_json::Value> = msgs
         .into_iter()
         .map(|m| {
-            serde_json::json!({
+            let caption = if chat_view {
+                chat_attachment_caption(&m)
+            } else {
+                None
+            };
+            let mut row = serde_json::json!({
                 "role": m.message.role,
-                "content": m.message.content,
+                "content": caption.unwrap_or(&m.message.content),
                 "created_at": m.created_at.map(reiclaw_api::time::format_rfc3339),
-            })
+            });
+            if caption.is_some() {
+                row["has_attachments"] = serde_json::Value::Bool(true);
+            }
+            row
         })
         .collect();
 
@@ -2631,6 +2670,75 @@ pub(crate) mod tests {
         let mut state = test_state(config);
         state.session_backend = Some(backend);
         state
+    }
+
+    #[tokio::test]
+    async fn chat_history_omits_only_verified_attachment_payloads() {
+        use reiclaw_api::review::{UserMessageIngress, UserMessageSource};
+        use reiclaw_providers::ChatMessage;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let backend = Arc::new(SqliteSessionBackend::new(tmp.path()).unwrap());
+        let key = "gw_attachment-test";
+        let prompt =
+            "Read this example\n<user_attachment name=\"example\">\nkeep\n</user_attachment>";
+        let timestamp = "[2026-12-13 10:02:45 +08:00] ";
+        let image = "\n[IMAGE:data:image/png;base64,iVBORw0KGgo=]";
+        let text = "\n<user_attachment name=\"notes.txt\">\nprivate file\n</user_attachment>";
+        let raw = format!("{timestamp}{prompt}{image}{text}");
+        let operator = |text: &str| UserMessageIngress {
+            source: UserMessageSource::Operator,
+            text: text.into(),
+        };
+        for (content, ingress) in [
+            (raw.clone(), operator(prompt)),
+            (format!("{timestamp}{text}"), operator("")),
+            (format!("{timestamp}{prompt}"), operator(prompt)),
+            (raw.clone(), operator("different original")),
+            (
+                raw.clone(),
+                UserMessageIngress {
+                    source: UserMessageSource::Channel {
+                        sender_id: "channel".into(),
+                    },
+                    text: prompt.into(),
+                },
+            ),
+        ] {
+            backend
+                .append_with_ingress(key, &ChatMessage::user(content), &ingress)
+                .unwrap();
+        }
+        backend.append(key, &ChatMessage::user(&raw)).unwrap();
+        backend.append(key, &ChatMessage::assistant(&raw)).unwrap();
+
+        let state = test_state_with_session_backend(Default::default(), backend.clone());
+        let load = |view| {
+            handle_api_session_messages(
+                State(state.clone()),
+                HeaderMap::new(),
+                Path("attachment-test".into()),
+                Query(SessionMessagesQuery { view }),
+            )
+        };
+        let chat = response_json(load(Some("chat".into())).await.into_response()).await;
+        let rows = chat["messages"].as_array().unwrap();
+        assert_eq!(rows[0]["content"], prompt);
+        assert_eq!(rows[0]["has_attachments"], true);
+        assert_eq!(rows[1]["content"], "");
+        assert_eq!(rows[1]["has_attachments"], true);
+        assert_eq!(rows[2]["content"], format!("{timestamp}{prompt}"));
+        for row in &rows[2..] {
+            assert!(row.get("has_attachments").is_none());
+        }
+        for row in &rows[3..] {
+            assert_eq!(row["content"], raw);
+        }
+        assert!(!chat.to_string().contains("different original"));
+        let original = response_json(load(None).await.into_response()).await;
+        assert_eq!(original["messages"][0]["content"], raw);
+        assert!(original["messages"][0].get("has_attachments").is_none());
+        assert_eq!(backend.load(key)[0].content, raw);
     }
 
     #[tokio::test]

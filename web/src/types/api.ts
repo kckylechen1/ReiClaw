@@ -336,6 +336,8 @@ export interface PendingApproval {
 export interface SessionMessageRow {
   role: string;
   content: string;
+  /** The chat view returned the verbatim caption without the uploaded payloads. */
+  has_attachments?: boolean;
   /** RFC 3339 timestamp recorded when the row was persisted. `null` for
    * backends that don't stamp per-row timestamps (JSONL / in-memory). */
   created_at: string | null;
