@@ -1,6 +1,70 @@
-# Building the web dashboard
+# Building the web client
 
-The web dashboard at `web/` is a Vite + React + TypeScript app. Its API client (`web/src/lib/api.ts`) is hand-written against the gateway routes in `crates/zeroclaw-gateway/src/lib.rs`.
+ReiClaw uses one React client for desktop and phone. The client talks to the
+Gateway over same-origin HTTP and WebSocket routes. Its source and npm lockfile
+are self-contained in `web/`.
+
+## Private standalone client
+
+Run `npm ci && npm run build:client` in `web/` on a build machine. Publish only
+`client-dist/` on a dedicated private HTTPS origin. This build checks
+`/health` for required pairing before opening chat, including on a returning
+device. It hides host reload controls. The existing `npm run build` still emits
+`dist/` for Gateway hosting. Both builds use the same chat and approval code.
+
+Keep `rei gateway` on loopback with `gateway.require_pairing = true`. For
+off-site access, use the host's existing [private network](../ops/network-deployment.md#option-2-host-managed-tunnel-or-vpn).
+The phone must be able to reach the private address and trust its certificate
+on cellular data. No public listener, tunnel or DNS record is created by this
+build. Keep a separate [operator credential](../gateway/api.md) on the owner
+host. Ordinary device pairing does not issue that credential.
+
+### Example for Apache HTTP Server
+
+The [private client include](../../../../web/deploy/private-client.conf) is for
+Apache 2.4.47 or later with TLS, alias, authz_host, headers, mime, rewrite,
+proxy and proxy_http. Adapt these example addresses and paths to a dedicated
+VPN listener. Avoid wildcard listeners and inherited catch-all proxy rules.
+
+```apache
+Define ReiClientDir "/srv/rei/client-dist"
+Define ReiGatewayPort 42617
+Define ReiClientIPs "10.42.0.2 10.42.0.3"
+Listen 10.42.0.1:443
+<VirtualHost 10.42.0.1:443>
+    ServerName rei.internal.example
+    SSLEngine on
+    SSLCertificateFile /etc/rei/fullchain.pem
+    SSLCertificateKeyFile /etc/rei/private-key.pem
+    Include /etc/rei/private-client.conf
+</VirtualHost>
+```
+
+Use a dedicated origin at `/` with no Gateway path prefix for this example.
+The server maps `/_app/` to the build output and serves `index.html` only on
+client routes. It forwards `/api/`, `/health`, `/pair/code` and the `/ws/chat`
+upgrade. Keep SSE unbuffered. Forward the WebSocket subprotocols and exclude
+authentication headers, subprotocols, query strings and request bodies from
+logs. The host sees the proxy as a loopback peer. Keep `/admin/` inaccessible
+and set `gateway.trust_forwarded_headers = true` only with the loopback bind
+and this proxy stripping incoming forwarded addresses.
+
+### Check a rollout
+
+1. Run `httpd -t` for the intended configuration. Verify the private HTTPS
+   origin serves the client even with no Gateway frontend assets. Check
+   `/health` for `require_pairing: true`, `/api/status` for 401 before pairing,
+   `/admin/reload` for 403 and a missing static file for 404.
+2. On the Gateway host, run `rei gateway get-paircode --new`. Specify
+   `--port` for a non-default **Gateway** port. Pair each device separately.
+   Send a message, reload the chat URL and check that the same turn resumes.
+3. Repeat on cellular data with the private connection enabled. Disconnect
+   that connection and check that the private site becomes unreachable.
+
+For rollback, restore the previous client directory and virtual host. Pairing
+is maintained by the Gateway and scoped to the browser origin. Revoke a retired
+installation from the device list. Keep the current Gateway-hosted client
+available until both desktop and real-phone replacement checks pass.
 
 ## Quickstart
 

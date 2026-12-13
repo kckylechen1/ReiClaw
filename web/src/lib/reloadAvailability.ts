@@ -19,6 +19,7 @@
 
 import { useEffect, useState } from 'react';
 import { getPublicHealth } from './api';
+import { standaloneClient } from './basePath';
 
 const LOOPBACK_HOSTNAMES = new Set([
   'localhost',
@@ -71,7 +72,7 @@ export function useReloadAvailable(): boolean {
   );
 
   useEffect(() => {
-    if (loopback) return; // loopback never needs the health value
+    if (standaloneClient || loopback) return;
     let cancelled = false;
     void fetchRequirePairing().then((value) => {
       if (!cancelled) setRequirePairing(value);
@@ -81,6 +82,7 @@ export function useReloadAvailable(): boolean {
     };
   }, [loopback]);
 
+  if (standaloneClient) return false;
   if (loopback) return true;
   // Still loading the health value: treat as available (don't flash-hide).
   if (requirePairing === undefined) return true;
