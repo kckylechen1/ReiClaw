@@ -639,17 +639,10 @@ pub async fn run_gateway(
     });
 
     // ── Hooks ──────────────────────────────────────────────────────
-    let hooks: Option<std::sync::Arc<reiclaw_runtime::hooks::HookRunner>> = if config.hooks.enabled
-    {
-        Some(std::sync::Arc::new(
-            reiclaw_runtime::hooks::HookRunner::try_from_config_with_estop(
-                &config.hooks,
-                gateway_estop.clone(),
-            )?,
-        ))
-    } else {
-        None
-    };
+    let hooks = reiclaw_runtime::hooks::HookRunner::configured_for_runtime(
+        &config.hooks,
+        gateway_estop.clone(),
+    )?;
 
     let addr: SocketAddr = match reiclaw_infra::parse_gateway_bind_socket_addr(host, port) {
         Ok(a) => a,
