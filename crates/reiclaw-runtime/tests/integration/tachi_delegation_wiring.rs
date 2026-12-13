@@ -239,6 +239,121 @@ fn start_args(id: &str) -> Value {
 }
 
 #[tokio::test]
+async fn production_status_recovers_operator_references_without_restarting_work() {
+    use reiclaw_api::delegation_request::{
+        DELEGATION_ORIGIN_CONTEXT, DELEGATION_SOURCE_FILTER, DelegationOrigin,
+        DelegationOriginResolver, DelegationOriginScope, DelegationSourceFilter,
+    };
+    use reiclaw_infra::session_backend::SessionBackend;
+    use reiclaw_infra::session_sqlite::SqliteSessionBackend;
+    let (fake, endpoint) = serve(|tool, args| match (tool, args["action"].as_str()) {
+        (TACHI_STAFF_TOOL, Some("start")) => Reply::Ok(working_receipt("same-dispatch")),
+        (TACHI_STAFF_TOOL, Some("status")) => Reply::Ok(json!({"dispatch_id":"same-dispatch", "state":"TASK_STATE_COMPLETED", "status_revision":4})),
+        _ => Reply::ToolError("unexpected call".into()),
+    }).await;
+    let temp = tempfile::tempdir().unwrap();
+    let cfg = production_config(&temp, &endpoint);
+    let live = Arc::new(parking_lot::RwLock::new(cfg.clone()));
+    let old = DelegationOrigin {
+        session_key: "gw_desktop".into(),
+        scope: DelegationOriginScope::SessionFacts {
+            operator_subject: "a".repeat(64),
+            agent_id: "stable-agent".into(),
+            memory_session_id: None,
+        },
+    };
+    let mut current = old.clone();
+    current.session_key = "gw_phone".into();
+    {
+        let db = SqliteSessionBackend::new(&cfg.data_dir).unwrap();
+        for origin in [&old, &current] {
+            db.set_session_agent_alias(&origin.session_key, "home")
+                .unwrap();
+        }
+        let tools = production_tools(&cfg, live.clone());
+        let resolver: DelegationOriginResolver = Arc::new(move |_| Some(old.clone()));
+        let started = DELEGATION_ORIGIN_CONTEXT
+            .scope(
+                resolver,
+                invoke(&tools, "tachi_start", start_args("review")),
+            )
+            .await;
+        assert!(started.success, "{:?}", started.error);
+        let route = reiclaw_tools::tachi_delegation::route_fingerprint(&cfg.tachi, "home");
+        db.claim_delegation_request_with_origin(
+            "home",
+            "lost-ack",
+            "digest",
+            &route,
+            Some(&current),
+        )
+        .unwrap();
+    }
+    let tools = production_tools(&cfg, live.clone());
+    let status = |args| invoke(&tools, "tachi_status", args);
+    for args in [
+        json!({}),
+        json!({"recent":0}),
+        json!({"recent":21}),
+        json!({"recent":1,"request_id":"review"}),
+        json!({"recent":1, "session_key":"gw_desktop"}),
+    ] {
+        let denied = status(args).await;
+        assert_eq!(denied.output.data().unwrap()["code"], "invalid_arguments");
+    }
+    assert!(!status(json!({"recent":5})).await.success);
+    let before_revoke = current.clone();
+    let checks = AtomicUsize::new(0);
+    let revoke_during_read: DelegationOriginResolver = Arc::new(move |_| {
+        (checks.fetch_add(1, Ordering::SeqCst) == 0).then(|| before_revoke.clone())
+    });
+    let revoked = DELEGATION_ORIGIN_CONTEXT
+        .scope(
+            revoke_during_read,
+            DELEGATION_SOURCE_FILTER.scope(Arc::new(|_| true), status(json!({"recent":5}))),
+        )
+        .await;
+    assert_eq!(revoked.output.data().unwrap()["code"], "source_unavailable");
+    assert!(revoked.output.data().unwrap().get("items").is_none());
+    // Disabling the service does not change the route fingerprint.
+    let route = Arc::clone(&live);
+    let granted = current.clone();
+    let disable: DelegationOriginResolver = Arc::new(move |_| {
+        route.write().tachi.enabled = false;
+        Some(granted.clone())
+    });
+    let disabled = DELEGATION_ORIGIN_CONTEXT
+        .scope(
+            disable,
+            DELEGATION_SOURCE_FILTER.scope(Arc::new(|_| true), status(json!({"recent":5}))),
+        )
+        .await;
+    assert_eq!(
+        disabled.output.data().unwrap()["code"],
+        "source_unavailable"
+    );
+    live.write().tachi.enabled = true;
+    let resolver: DelegationOriginResolver = Arc::new(move |_| Some(current.clone()));
+    let visible: DelegationSourceFilter = Arc::new(|_| true);
+    DELEGATION_ORIGIN_CONTEXT.scope(resolver, async {
+        assert!(!status(json!({"recent":5})).await.success);
+        let page = DELEGATION_SOURCE_FILTER.scope(visible.clone(), status(json!({"recent":1}))).await;
+        assert_eq!(page.output.data().unwrap(), &json!({"items":[{"request_id":"lost-ack","same_session":true,"submission":"unresolved"}],"has_more":true}));
+        let hidden = DELEGATION_SOURCE_FILTER.scope(Arc::new(|key| key == "gw_phone"), status(json!({"recent":5}))).await;
+        assert_eq!(hidden.output.data().unwrap()["items"].as_array().unwrap().len(), 1);
+        let result = DELEGATION_SOURCE_FILTER.scope(visible, status(json!({"recent":5}))).await;
+        let data = result.output.data().unwrap();
+        assert_eq!(data, &json!({"items":[{"request_id":"lost-ack","same_session":true,"submission":"unresolved"},{"request_id":"review","same_session":false,"submission":"bound"}],"has_more":false}));
+        assert_eq!(fake.calls().len(), 1, "discovery is local");
+        let checked = status(json!({"request_id":data["items"][1]["request_id"]})).await;
+        assert_eq!(checked.output.data().unwrap()["status"]["dispatch_id"], "same-dispatch");
+        let missing = status(json!({"request_id":"lost-ack"})).await;
+        assert_eq!(missing.output.data().unwrap()["code"], "submission_unresolved");
+        assert_eq!(fake.calls().len(), 2, "one start, one canonical status");
+    }).await;
+}
+
+#[tokio::test]
 async fn production_owner_source_is_durable_before_send_and_never_serialized_to_staff() {
     use reiclaw_api::delegation_request::{
         DELEGATION_ORIGIN_CONTEXT, DelegationOrigin, DelegationOriginResolver,
