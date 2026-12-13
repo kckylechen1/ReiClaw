@@ -871,6 +871,13 @@ impl Agent {
         &self.channel_handles
     }
 
+    /// The configured provider binding for this session, including its alias.
+    /// The family label used for telemetry cannot select a provider profile.
+    #[must_use]
+    pub fn session_model_provider_ref(&self) -> &str {
+        &self.config.model_provider
+    }
+
     /// Attribution fields for opening a turn span at external call sites
     /// (ACP, gateway WS) so every record inside a streamed turn carries the
     /// same `agent_alias`/`model_provider`/`model` the RPC dispatch path sets.

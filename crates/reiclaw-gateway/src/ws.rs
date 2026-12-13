@@ -3034,7 +3034,8 @@ async fn process_chat_message(
                 if let Some(mem) = ws_memory.clone() {
                     // The agent's provider/model after the turn, not the
                     // gateway-wide boot default (upstream #10637).
-                    let (_, live_provider_ref, live_model) = agent.attribution_fields();
+                    let (_, _, live_model) = agent.attribution_fields();
+                    let live_provider_ref = agent.session_model_provider_ref().to_owned();
                     let live_config = Arc::clone(&state.config);
                     let session_backend = state.session_backend.clone();
                     let alias = turn_alias.clone();
