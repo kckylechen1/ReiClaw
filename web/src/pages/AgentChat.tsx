@@ -469,7 +469,7 @@ export function AgentChatInner({
     const rows: ChatRow[] = messagesRef.current.map((m) => ({
       id: m.id,
       role: m.role,
-      text: m.local || m.ephemeral ? m.content : stripServerTimestamp(m.content),
+      text: messageText(m),
       plain: !m.toolCall && !m.notice && !m.ephemeral,
     }));
     const draft = pinnedExemplarDraft(rows, msgId);
@@ -935,6 +935,12 @@ function stripServerTimestamp(content: string): string {
   return content.replace(SERVER_TIMESTAMP_RE, '');
 }
 
+// A restored attachment caption is the exact submitted text, even if the
+// user quoted a timestamp. Copy and tone examples use the same text.
+function messageText(msg: ChatMessage): string {
+  return msg.local || msg.ephemeral || msg.hasAttachments ? msg.content : stripServerTimestamp(msg.content);
+}
+
 // Each chat message is rendered through this memoized component so that
 // typing into the input does not re-render every existing message (and
 // re-run ReactMarkdown on each one). Keep the prop surface small and pass
@@ -961,11 +967,7 @@ const MessageItem = memo(function MessageItem({
   onDelete,
   onToneExample,
 }: MessageItemProps) {
-  // Locally-composed user input and locally-generated command output are
-  // verbatim and never carry the gateway's `[timestamp]` prefix, so don't strip
-  // them (that would clip a message starting with a bracketed datetime). Only
-  // server-sourced messages can be prefixed.
-  const cleanContent = msg.local || msg.ephemeral ? msg.content : stripServerTimestamp(msg.content);
+  const cleanContent = messageText(msg);
 
   return (
     <div
@@ -1005,6 +1007,11 @@ const MessageItem = memo(function MessageItem({
         >
           {msg.sideQuery && (
             <p className="text-[10px] mb-1 text-pc-text-muted">{t('agent.btw_label')}</p>
+          )}
+          {msg.hasAttachments && (
+            <p className="flex items-center gap-1 text-xs text-pc-text-secondary">
+              <Paperclip size={13} aria-hidden="true" /> Attachments
+            </p>
           )}
           {msg.thinking && (
             <details className="mb-2">

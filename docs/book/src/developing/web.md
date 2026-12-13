@@ -87,6 +87,13 @@ existing files. Both use the same session-scoped upload and file limits
 (2 MiB per supported image, 64 KiB per supported text file). No microphone
 or live camera stream is requested by the page.
 
+The browser requests `GET /api/sessions/{id}/messages?view=chat`. For
+paired messages with a verified original caption, the Gateway returns
+that caption and `has_attachments: true` instead of embedding file data in
+the bubble. A caption can be empty. Older rows without a matching original
+and requests without the chat view retain the stored content. The model's
+input and the stored transcript stay intact.
+
 Tap the chat title to switch agents. Open chats stay connected while the
 workspace is open. An in-page reminder points to a different chat that
 needs approval or has new activity. Open it to see the actual request or

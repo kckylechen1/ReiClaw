@@ -1383,6 +1383,7 @@ function SessionsTab() {
                       className="text-sm whitespace-pre-wrap break-words"
                       style={{ color: "var(--pc-text-primary)" }}
                     >
+                      {m.has_attachments && <span className="block text-xs text-pc-text-secondary">Attachments</span>}
                       {m.content}
                     </p>
                   </div>

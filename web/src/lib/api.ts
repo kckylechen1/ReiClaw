@@ -1731,7 +1731,7 @@ export function getSessionMessages(
   id: string,
 ): Promise<SessionMessagesResponse> {
   return apiFetch<SessionMessagesResponse>(
-    `/api/sessions/${encodeURIComponent(id)}/messages`,
+    `/api/sessions/${encodeURIComponent(id)}/messages?view=chat`,
   );
 }
 

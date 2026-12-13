@@ -8,6 +8,7 @@ export interface PersistedChatBubble {
   id: string;
   role: 'user' | 'agent';
   content: string;
+  hasAttachments?: boolean;
   thinking?: string;
   markdown?: boolean;
   /** Verbatim locally-composed user input — never gateway-prefixed, so the
@@ -56,6 +57,7 @@ export function mapServerMessagesToPersisted(rows: SessionMessageRow[]): Persist
         id: generateUUID(),
         role: 'user',
         content: row.content,
+        hasAttachments: row.has_attachments,
         timestamp: ts,
       });
     } else if (row.role === 'assistant') {
@@ -85,6 +87,7 @@ export function persistedToUiMessages(
   id: string;
   role: 'user' | 'agent';
   content: string;
+  hasAttachments?: boolean;
   thinking?: string;
   markdown?: boolean;
   local?: boolean;
@@ -95,6 +98,7 @@ export function persistedToUiMessages(
     id: m.id,
     role: m.role,
     content: m.content,
+    hasAttachments: m.hasAttachments,
     thinking: m.thinking,
     markdown: m.markdown,
     local: m.local,
@@ -108,6 +112,7 @@ export function uiMessagesToPersisted(
     id: string;
     role: 'user' | 'agent';
     content: string;
+    hasAttachments?: boolean;
     thinking?: string;
     markdown?: boolean;
     local?: boolean;
@@ -125,6 +130,7 @@ export function uiMessagesToPersisted(
       id: m.id,
       role: m.role,
       content: m.content,
+      hasAttachments: m.hasAttachments,
       thinking: m.thinking,
       markdown: m.markdown,
       // Preserve the verbatim-user-input flag so reloaded bubbles still skip
