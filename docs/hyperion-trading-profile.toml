@@ -1,0 +1,17 @@
+# Reference fragment only. Requires a verified quant_qa_read_only server.
+# See hyperion-trading-profile.md before binding an agent or MCP bundle.
+[risk_profiles.hyperion_trading]
+level = "supervised"
+workspace_only = true
+mcp_discovered_tool_policy = "explicit_only"
+allowed_tools = [
+  "hapi-edge__hapi_risk",
+  "hapi-edge__hapi_market",
+  "hapi-edge__hapi_scanner",
+  "tool_search",
+]
+auto_approve = []
+always_ask = ["shell", "file_write", "file_edit"]
+excluded_tools = ["shell", "file_write", "file_edit"]
+block_high_risk_commands = true
+require_approval_for_medium_risk = true
