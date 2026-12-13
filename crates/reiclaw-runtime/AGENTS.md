@@ -19,6 +19,10 @@ crate or a WASM plugin.
   existing loop and conversation owners; peer delivery, continuation, and
   new-work admission have distinct authority and receipts. A peer is not
   automatically a child, and a message does not authorize a detached launcher.
+- [ADR-029](../../docs/book/src/architecture/decisions/ADR-029-personal-controller-and-task-recovery.md)
+  amends ADR-027. Reconcile uncertain work on the original Tachi dispatch.
+  Preserve explicit attention choices and keep approval decisions visible.
+  Routine progress requires no extra supervisor inference.
 - The current execution order and replacement gates live in
   [issue #374](https://github.com/kckylechen1/ReiClaw/issues/374);
   [fork notes](../../docs/book/src/contributing/fork-notes.md) record

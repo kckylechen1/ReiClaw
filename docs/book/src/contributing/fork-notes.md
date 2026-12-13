@@ -1,6 +1,6 @@
 # Fork Notes
 
-This page keeps the fork-specific facts that used to live in `AGENTS.md`. The short rules are in [`AGENTS.md`](https://github.com/kckylechen1/ReiClaw/blob/master/AGENTS.md); product direction is in [ADR-013](../architecture/decisions/ADR-013-channels-as-gateway-clients.md) and [ADR-017](../architecture/decisions/ADR-017-personal-agent-body-edges-and-delegation.md).
+This page keeps the fork-specific facts that used to live in `AGENTS.md`. The short rules are in [`AGENTS.md`](https://github.com/kckylechen1/ReiClaw/blob/master/AGENTS.md). Current priorities are in [ADR-029](../architecture/decisions/ADR-029-personal-controller-and-task-recovery.md). Gateway and delegation boundaries are in [ADR-013](../architecture/decisions/ADR-013-channels-as-gateway-clients.md) and [ADR-017](../architecture/decisions/ADR-017-personal-agent-body-edges-and-delegation.md).
 
 ## Where new types go
 

@@ -1,10 +1,10 @@
 # Testing
 
-ZeroClaw uses a five-level testing taxonomy backed by filesystem layout. Each level has a different boundary and a different cost; pick the lowest level that proves what you need to prove.
+ReiClaw groups tests by the boundary they exercise. Choose the smallest check that proves the behavior.
 
 When a PR claims behavior that a user directly runs, clicks, sends, installs, or observes, use [User-boundary proof](./user-boundary-proof.md) to identify the smallest test or manual check that reaches that boundary.
 
-## The five levels
+## Choosing a test
 
 | Level | What it tests | Boundary | Where it lives |
 |---|---|---|---|
@@ -12,8 +12,9 @@ When a PR claims behavior that a user directly runs, clicks, sends, installs, or
 | **Component** | One subsystem inside its own boundary | Subsystem real, everything else mocked | `tests/component/` |
 | **Integration** | Multiple internal components wired together | Real internals, external APIs mocked | `tests/integration/` |
 | **System** | Full request → response across all internal boundaries | Only external APIs mocked | `tests/system/` |
+| **Architecture** | Workspace invariants such as single ownership of state | Source across crates | `tests/architecture/` |
 
-Plus two non-test directories:
+The manual and support directories serve different purposes.
 
 | Directory | Purpose |
 |---|---|
@@ -33,6 +34,7 @@ scripts/dev/cargo-local.sh test -p reiclaw-gateway --lib --features nodes
 scripts/dev/cargo-local.sh test -p reiclaw --test component
 scripts/dev/cargo-local.sh test -p reiclaw --test integration agent
 scripts/dev/cargo-local.sh test -p reiclaw --test system
+scripts/dev/cargo-local.sh test -p reiclaw --test architecture
 scripts/dev/leg.sh --list                   # CI's package/feature partitions
 scripts/dev/leg.sh app                      # before push: only affected legs
 ./dev/ci.sh test-component                  # component tests in Docker
@@ -42,8 +44,10 @@ scripts/dev/leg.sh app                      # before push: only affected legs
 
 Use a package and `--lib` or `--test <target>` during iteration. A test-name
 filter alone does not narrow the binaries Cargo compiles. Before pushing, run
-the affected legs from `dev/ci/test-partition.json`; CI runs every leg. Do not
-substitute a full-workspace host build for that selection.
+the affected legs from `dev/ci/test-partition.json`. CI uses
+`scripts/ci/select_test_matrix.py` to select affected phases. It falls back to
+the full matrix when it cannot narrow the change safely. Avoid full-workspace
+tests on the host.
 
 ## Local build storage
 
@@ -84,6 +88,13 @@ does not delete existing incremental artifacts. Keep feature/profile choices
 stable; different worktree paths and compilation modes can still leave multiple
 workspace artifacts in a shared target. Serialize checks sharing that target.
 
+When switching between existing worktrees, Cargo can reuse the previous
+checkout's artifact if the selected source files predate the last build.
+Even a successful build can then run old code. Check a behavior that differs
+between the two commits. If it disagrees with the source, preview the
+workspace-only sweep below for the affected profile, confirm the target is
+idle, then sweep and rebuild. Keep third-party dependencies warm.
+
 The two entrypoints hold the same target-specific maintenance lock for the
 entire foreground command. A build waits if another wrapper command holds it;
 a sweep, including `--dry-run`, refuses immediately when it is busy. The parent
@@ -112,12 +123,14 @@ between edit/test cycles; sweeping after every command forces it to rebuild.
 
 ```sh
 scripts/dev/target_sweep.sh --dry-run
-scripts/dev/target_sweep.sh
+# Include the ci profile when it was also used in this batch
+scripts/dev/target_sweep.sh --dry-run --profile debug --profile ci
 # For a target explicitly selected during the build, use that same path:
 CARGO_TARGET_DIR=../batch-target scripts/dev/target_sweep.sh --dry-run
 ```
 
-Run the mutating sweep only when no build or executable uses the target. It
+After verifying that no build or executable uses the target, repeat the
+chosen preview command without `--dry-run` to apply it. The sweep
 removes workspace artifacts and retains third-party dependencies, including
 dependency names containing `zeroclaw` and names colliding with test targets.
 Cleanup stays an explicit maintenance operation, never a build exit hook.
@@ -134,11 +147,11 @@ outside the target.
 3. Testing full message flow end to end? → `tests/system/`
 4. Needs a real provider or API key? → don't add it to the suite. Mock the provider with `tests/support/`, and note any manual check against the real service in the PR's testing section.
 
-After creating the file, add it to the level's `mod.rs` and use shared infrastructure from `tests/support/`.
+Register component, integration and system tests in the corresponding `mod.rs`. For cross-crate invariants, place the check in `tests/architecture/` and register it in `tests/test_architecture.rs`.
 
 ## Shared infrastructure
 
-Every test binary includes `mod support;`, making the shared mocks available as `crate::support::*`.
+The component, integration and system binaries include `mod support;`, making the shared mocks available as `crate::support::*`.
 
 | Module | Contents |
 |---|---|
