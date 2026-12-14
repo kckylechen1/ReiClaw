@@ -27,6 +27,7 @@ tokio = { version = "1.50", default-features = false, features = ["fs", "io-util
 uuid = { version = "1.22", default-features = false, features = ["v4", "std"] }
 # Typed records / v44 schema adoption on SQLite 3.54.1 / portable-kernel 1.9.0 baseline.
 portable_kernel = { package = "portable-kernel", version = "1.9.0", git = "https://github.com/kckylechen1/Tachi.git", rev = "b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea", default-features = false, optional = true }
+reiclaw-workspace-hack = { version = "0.8", path = "../reiclaw-workspace-hack" }
 
 [features]
 voice-surface = ["reiclaw-api/voice-surface"]

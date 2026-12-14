@@ -39,6 +39,7 @@ tokio-util = { version = "0.7", default-features = false }
 urlencoding = "2.1"
 uuid = { version = "1.22", default-features = false, features = ["v4", "std"] }
 which = "8.0"
+reiclaw-workspace-hack = { version = "0.8", path = "../reiclaw-workspace-hack" }
 
 
 [features]

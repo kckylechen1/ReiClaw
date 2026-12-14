@@ -1,0 +1,54 @@
+# Settings for `cargo hakari`, which keeps crates/reiclaw-workspace-hack in sync.
+# See https://docs.rs/cargo-hakari/latest/cargo_hakari/config for every option.
+#
+# Cargo unifies third-party features per invocation, so each leg, `-p` check
+# and clippy run built its own copy of tokio, hyper, reqwest and their
+# dependents. The workspace-hack crate requests the union once for the
+# runtime-side members (exclusions below).
+# After a dependency change run `cargo hakari generate` and
+# `cargo hakari manage-deps`; CI fails while either would change a file.
+
+hakari-package = "reiclaw-workspace-hack"
+dep-format-version = "4"
+resolver = "2"
+
+# Unify only target dependencies. Replicating them on the host made every
+# check also compile the runtime dependency set for build scripts and macros.
+unify-target-host = "none"
+
+# Developer macOS hosts and the Linux CI runners.
+platforms = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+]
+
+# Members outside the union neither contribute features nor depend on the hack.
+# - xtask: its cargo_metadata enables serde_json/unbounded_depth, which would
+#   lift the JSON recursion limit for the Gateway.
+# - reiclaw-api, reiclaw-config, reiclaw-gateway-client, reiclaw-tool-call-parser
+#   and the bridges keep their documented small dependency footprint (no HTTP
+#   client, TLS, SQLite or runtime in their graphs). reiclaw-log and
+#   reiclaw-http sit beneath them, so they stay outside too; otherwise the hack
+#   would return transitively.
+# - reiclaw-macros is a proc-macro; depending on the hack would compile the
+#   whole runtime dependency set for the host as well.
+[traversal-excludes]
+workspace-members = [
+    "xtask",
+    "reiclaw-api",
+    "reiclaw-config",
+    "reiclaw-gateway-client",
+    "reiclaw-tool-call-parser",
+    "reiclaw-log",
+    "reiclaw-http",
+    "reiclaw-macros",
+    "reiclaw-bridge-acp",
+    "reiclaw-bridge-telegram",
+]
+
+# cargo-deny rejects the hack's unversioned entry for the git-patched
+# tungstenite (`wildcards = "deny"`); leave that crate's features per build.
+[final-excludes]
+third-party = [
+    { name = "tungstenite", git = "https://github.com/snapview/tungstenite-rs", rev = "b40760374c31d43253989c4b30132eeeb5f74e71" },
+]

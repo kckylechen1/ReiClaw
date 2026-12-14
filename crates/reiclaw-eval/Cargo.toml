@@ -19,6 +19,7 @@ serde_json = { version = "1.0", default-features = false, features = ["std"] }
 regex = "1.10"
 tempfile = "3.26"
 tokio = { version = "1.50", default-features = false, features = ["rt", "macros", "sync"] }
+reiclaw-workspace-hack = { version = "0.8", path = "../reiclaw-workspace-hack" }
 
 [dev-dependencies]
 tokio = { version = "1.50", default-features = false, features = ["rt-multi-thread", "macros"] }

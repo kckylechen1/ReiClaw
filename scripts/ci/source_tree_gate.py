@@ -55,6 +55,10 @@ APPROVED_CRATES = frozenset(
         "crates/reiclaw-runtime",
         "crates/reiclaw-tool-call-parser",
         "crates/reiclaw-tools",
+        # Build-only, no code: requests one third-party feature set for the
+        # runtime-side members so legs and `-p` runs share artifacts
+        # (.config/hakari.toml).
+        "crates/reiclaw-workspace-hack",
         "xtask",
     }
 )
