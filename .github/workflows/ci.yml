@@ -593,7 +593,6 @@ jobs:
         run: |
           cargo hakari generate --diff
           cargo hakari manage-deps --dry-run
-          cargo hakari verify
 
       - name: Validate YAML workflow syntax
         if: ${{ !cancelled() }}

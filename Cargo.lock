@@ -2568,7 +2568,6 @@ dependencies = [
  "futures-util",
  "jiff",
  "parking_lot",
- "reiclaw-workspace-hack",
  "serde",
  "serde_json",
  "sha2",
@@ -2587,7 +2586,6 @@ dependencies = [
  "futures-util",
  "libc",
  "reiclaw-log",
- "reiclaw-workspace-hack",
  "serde",
  "serde_json",
  "tempfile",
@@ -2608,7 +2606,6 @@ dependencies = [
  "reiclaw-gateway-client",
  "reiclaw-http",
  "reiclaw-log",
- "reiclaw-workspace-hack",
  "reqwest",
  "serde",
  "serde_json",
@@ -2629,7 +2626,6 @@ dependencies = [
  "reiclaw-api",
  "reiclaw-log",
  "reiclaw-macros",
- "reiclaw-workspace-hack",
  "schemars",
  "serde",
  "serde_json",
@@ -2722,7 +2718,6 @@ version = "0.8.3"
 dependencies = [
  "anyhow",
  "futures-util",
- "reiclaw-workspace-hack",
  "serde",
  "serde_json",
  "tokio",
@@ -2789,7 +2784,6 @@ version = "0.8.3"
 dependencies = [
  "proc-macro2",
  "quote",
- "reiclaw-workspace-hack",
  "syn 2.0.119",
 ]
 
@@ -2946,7 +2940,6 @@ version = "0.8.3"
 dependencies = [
  "regex",
  "reiclaw-log",
- "reiclaw-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3002,12 +2995,10 @@ dependencies = [
  "axum",
  "bitflags",
  "cc",
- "clap",
- "clap_builder",
  "crypto-common",
  "digest",
  "either",
- "form_urlencoded",
+ "errno",
  "futures-channel",
  "futures-core",
  "futures-sink",
@@ -3021,8 +3012,9 @@ dependencies = [
  "memchr",
  "mime_guess",
  "num-traits",
- "once_cell",
  "percent-encoding",
+ "proc-macro2",
+ "quote",
  "regex-automata",
  "regex-syntax",
  "reqwest",
@@ -3033,6 +3025,7 @@ dependencies = [
  "serde",
  "serde_core",
  "serde_json",
+ "sha2",
  "slab",
  "smallvec",
  "strum",
@@ -3049,11 +3042,9 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
- "tungstenite",
  "uuid",
  "winnow",
  "zerocopy",
- "zeroize",
 ]
 
 [[package]]
