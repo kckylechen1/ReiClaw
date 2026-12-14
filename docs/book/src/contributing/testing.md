@@ -88,6 +88,20 @@ does not delete existing incremental artifacts. Keep feature/profile choices
 stable; different worktree paths and compilation modes can still leave multiple
 workspace artifacts in a shared target. Serialize checks sharing that target.
 
+A separate target, for a cold build or a sandbox that cannot write the shared
+one, starts from the main checkout's target as an APFS clone on macOS. Take it
+while no build writes the source. The clone shares unchanged blocks; Cargo
+reuses the third-party artifacts and rebuilds only crates whose source path
+changed. On 2026-12-14 a 3.0G target cloned in under a second, and the tail
+leg in another worktree rebuilt 17 workspace crates in 45 seconds while adding
+1.2G.
+
+```sh
+CARGO_TARGET_DIR="$(mktemp -d /private/tmp/target-<id>.XXXXXX)"
+cp -c -R "$(git rev-parse --path-format=absolute --git-common-dir)/../target/." "$CARGO_TARGET_DIR"
+scripts/dev/cargo-local.sh check --target-dir "$CARGO_TARGET_DIR"
+```
+
 When switching between existing worktrees, Cargo can reuse the previous
 checkout's artifact if the selected source files predate the last build.
 Even a successful build can then run old code. Check a behavior that differs
