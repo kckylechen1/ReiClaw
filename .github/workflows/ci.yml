@@ -254,13 +254,19 @@ jobs:
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
           # Gateway's build script runs npm ci from web/. Only share
           # content-addressed bytes, excluding request metadata and logs.
-          echo "npm_config_cache=$PWD/.ci-npm" >> "$GITHUB_ENV"
+          # The PR VM skips the shared cache below and keeps its own npm cache.
+          if [[ "$RUNNER_ENVIRONMENT" != self-hosted ]]; then
+            echo "npm_config_cache=$PWD/.ci-npm" >> "$GITHUB_ENV"
+          fi
 
           # Hash the active compiler, not other toolchains in the image.
           compiler="$(rustc -vV | shasum -a 256 | cut -d ' ' -f 1)"
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
+      # Downloading the shared archive to the local PR VM took about four
+      # minutes, while its cold check with local sources took under three.
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         id: rust-cache
+        if: runner.environment != 'self-hosted'
         with:
           cache-on-failure: true
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
