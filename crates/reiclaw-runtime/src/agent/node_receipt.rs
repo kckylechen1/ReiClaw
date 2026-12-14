@@ -20,7 +20,7 @@ tokio::task_local! {
     static CALL: RefCell<Receipt>;
 }
 
-pub fn digest(id: &str) -> String {
+fn digest(id: &str) -> String {
     hex::encode(Sha256::digest(id.as_bytes()))
 }
 

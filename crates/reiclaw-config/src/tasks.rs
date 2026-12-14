@@ -22,24 +22,12 @@ pub struct ReminderTargetConfig {
 impl ReminderTargetConfig {
     /// Mirrors the review-notification target's field rules.
     pub fn validate(&self) -> Result<(), String> {
-        for (field, value) in [
-            ("bridge", self.bridge.as_str()),
-            ("recipient", self.recipient.as_str()),
-        ]
-        .into_iter()
-        .chain(self.thread_id.as_deref().map(|v| ("thread_id", v)))
-        {
-            if value.is_empty()
-                || value.trim() != value
-                || value.len() > 256
-                || value.chars().any(char::is_control)
-            {
-                return Err(format!(
-                    "tasks.reminder_target.{field} must be nonempty, trimmed, at most 256 bytes and free of control characters"
-                ));
-            }
-        }
-        Ok(())
+        crate::companion::validate_bridge_target(
+            "tasks.reminder_target",
+            &self.bridge,
+            &self.recipient,
+            self.thread_id.as_deref(),
+        )
     }
 }
 
