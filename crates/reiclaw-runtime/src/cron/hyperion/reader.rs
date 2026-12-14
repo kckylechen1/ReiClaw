@@ -10,7 +10,7 @@ use reiclaw_policy::estop::EstopHandle;
 use reiclaw_tools::mcp_client::{McpRegistry, McpServer};
 use serde::Deserialize;
 use serde_json::json;
-use url::{Host, Url};
+use url::Url;
 
 const LIMIT: usize = 20;
 const MAX_CURSOR_BYTES: usize = 4096;
@@ -31,11 +31,7 @@ pub(super) struct Event {
 }
 
 pub(super) fn server(config: &Config) -> Result<&McpServerConfig> {
-    let wake = config
-        .gateway
-        .hyperion_wake
-        .as_ref()
-        .context("Hyperion wake is off")?;
+    let wake = super::wake(config)?;
     wake.validate()?;
     ensure!(config.mcp.enabled, "Hyperion wake requires MCP");
     // Match the config validator's duplicate check, but never silently
@@ -56,12 +52,9 @@ pub(super) fn server(config: &Config) -> Result<&McpServerConfig> {
     );
     let url = Url::parse(bound.url.as_deref().unwrap_or_default())
         .map_err(|_| anyhow::Error::msg("Invalid Hyperion MCP URL"))?;
-    let loopback = match url.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        _ => false,
-    };
+    let loopback = url
+        .host()
+        .is_some_and(|host| reiclaw_config::tachi::is_loopback_host(&host));
     ensure!(
         (url.scheme() == "https" || (url.scheme() == "http" && loopback))
             && url.username().is_empty()

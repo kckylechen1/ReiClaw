@@ -113,24 +113,12 @@ pub struct DelegationNotificationConfig {
 impl DelegationNotificationConfig {
     /// Mirrors the review-notification target's field rules.
     pub fn validate(&self) -> Result<(), String> {
-        for (field, value) in [
-            ("bridge", self.bridge.as_str()),
-            ("recipient", self.recipient.as_str()),
-        ]
-        .into_iter()
-        .chain(self.thread_id.as_deref().map(|v| ("thread_id", v)))
-        {
-            if value.is_empty()
-                || value.trim() != value
-                || value.len() > 256
-                || value.chars().any(char::is_control)
-            {
-                return Err(format!(
-                    "tachi.result_notification.{field} must be nonempty, trimmed, at most 256 bytes and free of control characters"
-                ));
-            }
-        }
-        Ok(())
+        crate::companion::validate_bridge_target(
+            "tachi.result_notification",
+            &self.bridge,
+            &self.recipient,
+            self.thread_id.as_deref(),
+        )
     }
 }
 
@@ -146,7 +134,8 @@ pub fn is_valid_tachi_agent_identity(value: &str) -> bool {
 }
 
 /// True when `host` names the local machine.
-fn is_loopback_host(host: &url::Host<&str>) -> bool {
+#[must_use]
+pub fn is_loopback_host(host: &url::Host<&str>) -> bool {
     match host {
         url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
         url::Host::Ipv4(ip) => ip.is_loopback(),

@@ -326,14 +326,6 @@ pub(super) fn admit_read(
     Ok(tool)
 }
 
-fn admit_sources(spawn: &ScoutSpawn<'_>) -> Result<Arc<dyn Tool>, String> {
-    let tool = admit_read(&spawn.grant, &spawn.security, SCOUT_READ_TOOL)?;
-    if spawn.sources.is_empty() {
-        return Err("no sources designated".into());
-    }
-    Ok(tool)
-}
-
 struct ScoutReadTool {
     inner: Arc<dyn Tool>,
     sources: Arc<[PinnedFileTarget]>,
@@ -410,37 +402,33 @@ impl Tool for ScoutReadTool {
                 "{name} is no longer explicitly approval-free"
             )));
         }
-        {
-            let Some(requested) = args
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-            else {
-                return Ok(refusal("missing path"));
-            };
-            let security = Arc::clone(&self.security);
-            let sources = Arc::clone(&self.sources);
-            let verified = tokio::task::spawn_blocking(move || {
-                let undesignated = || format!("{requested:?} is not a designated source file");
-                let canonical = std::fs::canonicalize(security.resolve_tool_path(&requested))
-                    .map_err(|_| undesignated())?;
-                let target = sources
-                    .iter()
-                    .find(|entry| entry.canonical == canonical)
-                    .ok_or_else(undesignated)?;
-                let (_, meta) = open_source(&canonical, &requested)?;
-                if !target.matches_inode(&meta) {
-                    return Err(format!("{requested:?} changed after admission"));
-                }
-                Ok(())
-            })
-            .await
-            .map_err(|error| {
-                anyhow::Error::msg(format!("source verification join failed: {error}"))
-            })?;
-            if let Err(reason) = verified {
-                return Ok(refusal(reason));
+        let Some(requested) = args
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+        else {
+            return Ok(refusal("missing path"));
+        };
+        let security = Arc::clone(&self.security);
+        let sources = Arc::clone(&self.sources);
+        let verified = tokio::task::spawn_blocking(move || {
+            let undesignated = || format!("{requested:?} is not a designated source file");
+            let canonical = std::fs::canonicalize(security.resolve_tool_path(&requested))
+                .map_err(|_| undesignated())?;
+            let target = sources
+                .iter()
+                .find(|entry| entry.canonical == canonical)
+                .ok_or_else(undesignated)?;
+            let (_, meta) = open_source(&canonical, &requested)?;
+            if !target.matches_inode(&meta) {
+                return Err(format!("{requested:?} changed after admission"));
             }
+            Ok(())
+        })
+        .await
+        .map_err(|error| anyhow::Error::msg(format!("source verification join failed: {error}")))?;
+        if let Err(reason) = verified {
+            return Ok(refusal(reason));
         }
         if super::control::parent_steering_pending().await {
             return Ok(refusal("the parent turn received user steering"));
@@ -1096,7 +1084,10 @@ pub(crate) async fn run_scout(spawn: ScoutSpawn<'_>) -> Result<SubAgentReportV1,
     let meter = Arc::new(ChildMeter::admit(spawn.budget).ok_or_else(|| {
         format!("scout budget used — this turn already started {SPAWNS_PER_TURN} read-only operations or has no turn scope")
     })?);
-    let tool = admit_sources(&spawn)?;
+    let tool = admit_read(&spawn.grant, &spawn.security, SCOUT_READ_TOOL)?;
+    if spawn.sources.is_empty() {
+        return Err("no sources designated".into());
+    }
     let access = spawn
         .binding
         .scout_access()

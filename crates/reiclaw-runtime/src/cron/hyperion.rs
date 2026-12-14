@@ -8,7 +8,7 @@ use crate::agent::tool_filter::{eager_mcp_tool_allowed, mcp_tool_access_policy};
 use crate::tools::task_context::TaskIdentity;
 use anyhow::{Context, Result, ensure};
 use reiclaw_config::autonomy::{AutonomyLevel, McpDiscoveredToolPolicy};
-use reiclaw_config::schema::{Config, CronScheduleDecl};
+use reiclaw_config::schema::{Config, CronScheduleDecl, HyperionWakeConfig};
 use reiclaw_policy::{PerSenderTracker, SecurityPolicy};
 
 /// The policy is revalidated for every read. Keep the action window for
@@ -19,13 +19,17 @@ pub(super) struct WakePoll {
     budget: PerSenderTracker,
 }
 
-fn binding(config: &Config) -> Result<(CronJob, SecurityPolicy)> {
-    let server = reader::server(config)?;
-    let wake = config
+fn wake(config: &Config) -> Result<&HyperionWakeConfig> {
+    config
         .gateway
         .hyperion_wake
         .as_ref()
-        .context("Hyperion wake is off")?;
+        .context("Hyperion wake is off")
+}
+
+fn binding(config: &Config) -> Result<(CronJob, SecurityPolicy)> {
+    let server = reader::server(config)?;
+    let wake = wake(config)?;
     let id = &wake.job_id;
     let decl = config.cron.get(id).context("Missing Hyperion job")?;
     let delivery = decl
@@ -125,12 +129,7 @@ fn binding(config: &Config) -> Result<(CronJob, SecurityPolicy)> {
 /// Accept only work the configured job is eligible to process.
 pub fn request_catch_up(config: &Config) -> Result<()> {
     binding(config)?;
-    let wake = config
-        .gateway
-        .hyperion_wake
-        .as_ref()
-        .context("Hyperion wake is off")?;
-    checkpoint::request(config, &wake.initial_cursor)
+    checkpoint::request(config, &wake(config)?.initial_cursor)
 }
 
 pub(super) async fn tick(
