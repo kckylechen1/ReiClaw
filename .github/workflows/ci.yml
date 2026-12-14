@@ -577,6 +577,23 @@ jobs:
       - name: Lockfile integrity
         if: ${{ !cancelled() }}
         run: cargo verify-project && cargo fetch --locked
+      - name: Install cargo-hakari
+        if: ${{ !cancelled() }}
+        run: |
+          download_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$download_dir"' EXIT
+          bash scripts/ci/download_tool.sh \
+            https://github.com/guppy-rs/guppy/releases/download/cargo-hakari-0.9.39/cargo-hakari-0.9.39-x86_64-unknown-linux-gnu.tar.gz \
+            "$download_dir/cargo-hakari.tar.gz"
+          tar zxf "$download_dir/cargo-hakari.tar.gz" -C ~/.cargo/bin
+      # A stale workspace-hack splits third-party features again. After a
+      # dependency change run `cargo hakari generate && cargo hakari manage-deps`.
+      - name: Check unified dependency features
+        if: ${{ !cancelled() }}
+        run: |
+          cargo hakari generate --diff
+          cargo hakari manage-deps --dry-run
+          cargo hakari verify
 
       - name: Validate YAML workflow syntax
         if: ${{ !cancelled() }}

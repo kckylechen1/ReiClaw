@@ -1,0 +1,23 @@
+# Settings for `cargo hakari`, which keeps crates/reiclaw-workspace-hack in sync.
+# See https://docs.rs/cargo-hakari/latest/cargo_hakari/config for every option.
+#
+# Cargo unifies third-party features per invocation, so each leg, `-p` check
+# and clippy run built its own copy of tokio, hyper, reqwest and their
+# dependents. The workspace-hack crate requests the union once for every member.
+# After a dependency change run `cargo hakari generate` and
+# `cargo hakari manage-deps`; CI fails while either would change a file.
+
+hakari-package = "reiclaw-workspace-hack"
+dep-format-version = "4"
+resolver = "2"
+
+# Developer macOS hosts and the Linux CI runners.
+platforms = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+]
+
+# xtask's cargo_metadata enables serde_json/unbounded_depth, which would lift
+# the JSON recursion limit for the Gateway. Keep tool-only features out.
+[traversal-excludes]
+workspace-members = ["xtask"]

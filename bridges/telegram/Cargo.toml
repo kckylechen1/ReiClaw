@@ -25,6 +25,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
 tokio = { version = "1.50", default-features = false, features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
+reiclaw-workspace-hack = { version = "0.8", path = "../../crates/reiclaw-workspace-hack" }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws", "query"] }

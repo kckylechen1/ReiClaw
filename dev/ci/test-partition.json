@@ -68,5 +68,7 @@
       }
     ]
   },
-  "excluded": []
+  "excluded": [
+    "reiclaw-workspace-hack"
+  ]
 }

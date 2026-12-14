@@ -68,6 +68,7 @@ parking_lot = "0.12"
 toml = "1.0"
 toml_edit = "0.25"
 uuid = { version = "1.22", default-features = false, features = ["v4", "std"] }
+reiclaw-workspace-hack = { version = "0.8", path = "../reiclaw-workspace-hack" }
 
 # Unix-only: self-signal SIGTERM to trigger the daemon's graceful shutdown for
 # supervised post-upgrade restart (version.rs).

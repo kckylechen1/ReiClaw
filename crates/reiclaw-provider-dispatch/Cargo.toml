@@ -12,6 +12,7 @@ reiclaw-log.workspace = true
 anyhow = "1.0"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
+reiclaw-workspace-hack = { version = "0.8", path = "../reiclaw-workspace-hack" }
 
 [dev-dependencies]
 async-trait = "0.1"
