@@ -27,7 +27,9 @@ platforms = [
 #   lift the JSON recursion limit for the Gateway.
 # - reiclaw-api, reiclaw-config, reiclaw-gateway-client, reiclaw-tool-call-parser
 #   and the bridges keep their documented small dependency footprint (no HTTP
-#   client, TLS, SQLite or runtime in their graphs).
+#   client, TLS, SQLite or runtime in their graphs). reiclaw-log and
+#   reiclaw-http sit beneath them, so they stay outside too; otherwise the hack
+#   would return transitively.
 # - reiclaw-macros is a proc-macro; depending on the hack would compile the
 #   whole runtime dependency set for the host as well.
 [traversal-excludes]
@@ -37,6 +39,8 @@ workspace-members = [
     "reiclaw-config",
     "reiclaw-gateway-client",
     "reiclaw-tool-call-parser",
+    "reiclaw-log",
+    "reiclaw-http",
     "reiclaw-macros",
     "reiclaw-bridge-acp",
     "reiclaw-bridge-telegram",
