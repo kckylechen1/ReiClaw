@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { LogOut, Settings, ChevronDown, Menu, Globe, Search } from 'lucide-react';
 import { t, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useLocaleContext } from '@/App';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui';
+import { useOutsideDismiss } from '@/hooks/useOutsideDismiss';
 
 // Exact-path titles. The dashboard ('/') must stay exact so it doesn't
 // swallow every other route as a prefix.
@@ -65,15 +66,7 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
   };
 
   // Close dropdown when clicking outside
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (langRef.current && !langRef.current.contains(e.target as Node)) {
-        setLangOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
+  useOutsideDismiss(langRef, true, () => setLangOpen(false));
 
   return (
     <>

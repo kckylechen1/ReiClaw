@@ -2,20 +2,9 @@
 // network and timer clock are controlled; React hooks and event handlers run as-is.
 const assert = require('node:assert/strict');
 const { test, after } = require('node:test');
-const path = require('node:path');
-const { JSDOM } = require('jsdom');
-const { createJiti } = require('jiti');
 const React = require('react');
 const { act } = React;
-const dom = new JSDOM('<body></body>', { url: 'https://reiclaw.test', pretendToBeVisual: true });
-Object.assign(globalThis, {
-  window: dom.window, document: dom.window.document,
-  localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
-});
-const { createRoot } = require('react-dom/client');
-const jiti = createJiti(__filename, {
-  jsx: { runtime: 'automatic' }, alias: { '@': path.resolve(__dirname, '../src') },
-});
+const { dom, createRoot, jiti } = require('./dom-harness.cjs')();
 const { AgentProvider, useAgent } = jiti('../src/contexts/AgentContext.tsx');
 const { DraftContext, useDraftStore } = jiti('../src/hooks/useDraft.ts');
 function Drafts({ children }) {
@@ -82,6 +71,12 @@ globalThis.fetch = async (raw, options = {}) => {
 };
 async function update(action) {
   await act(async () => { await action(); await new Promise(resolve => setImmediate(resolve)); });
+}
+function chooseFile(input, body, name, type) {
+  return update(() => {
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([body], name, { type })] });
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
 }
 async function withAgent(token, run, renderChat = false, reload = false) {
   if (!reload) localStorage.clear();
@@ -320,12 +315,7 @@ test('phone Return keeps dictated text editable, and photo handles only go with 
   assert.equal(input.value, 'Review this photo');
   const photo = ctx.container.querySelector('input[capture="environment"]');
   assert.equal(photo.accept, 'image/*');
-  await update(() => {
-    Object.defineProperty(photo, 'files', {
-      configurable: true, value: [new File(['fixture'], 'test.jpg', { type: 'image/jpeg' })],
-    });
-    photo.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-  });
+  await chooseFile(photo, 'fixture', 'test.jpg', 'image/jpeg');
   assert.equal(requests.filter(r => r.path === '/api/attachments').length, 1);
   assert.equal(sentMessages().length, 0);
   await update(() => ctx.container.querySelector('button[aria-label="Send"]').click());
@@ -338,12 +328,7 @@ test('phone composer sends a scoped attachment while steering and Stop retains t
   const request = sentMessages().at(-1).request_id;
   await update(() => ctx.wire.receive({ type: 'turn_ack', request_id: request, turn_id: turnId, status: 'accepted' }));
   const fileInput = ctx.container.querySelector('input[type="file"]');
-  await update(() => {
-    Object.defineProperty(fileInput, 'files', {
-      configurable: true, value: [new File(['synthetic'], 'note.txt', { type: 'text/plain' })],
-    });
-    fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-  });
+  await chooseFile(fileInput, 'synthetic', 'note.txt', 'text/plain');
   const composer = ctx.container.querySelector('.chat-composer');
   assert.match(composer.querySelector('.chat-attachments').textContent, /note.txt/);
   await typeChat(ctx, 'Use the attached note');
@@ -1000,10 +985,7 @@ for (const steering of [false, true]) {
 test('chat composer keeps attachments and text when /btw rejects them, then sends after removal', async () => withAgent(true, async ctx => {
   await update(() => ctx.wire.receive(ready()));
   const fileInput = ctx.container.querySelector('input[type="file"]');
-  await update(() => {
-    Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['synthetic'], 'note.txt', { type: 'text/plain' })] });
-    fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-  });
+  await chooseFile(fileInput, 'synthetic', 'note.txt', 'text/plain');
   assert.ok(ctx.container.textContent.includes('note.txt'));
   await typeChat(ctx, '/btw with attachment');
   await update(() => ctx.container.querySelector('button[aria-label="Ask aside"]').click());
@@ -1546,10 +1528,7 @@ test('another tab changing its selection does not retarget a reconnect, upload o
       assert.equal(socketSession(sockets.at(-1)), id);
       await update(() => sockets.at(-1).open());
       const file = ctx.container.querySelector('input[type="file"]');
-      await update(() => {
-        Object.defineProperty(file, 'files', { value: [new File(['ok'], 'a.txt', { type: 'text/plain' })] });
-        file.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-      });
+      await chooseFile(file, 'ok', 'a.txt', 'text/plain');
       assert.equal(upload, id);
       await clickChat(ctx, 'Conversations');
       assert.ok(chatButton(ctx, 'New conversation').disabled);

@@ -5,6 +5,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
 import { useDraft } from '@/hooks/useDraft';
+import { useOutsideDismiss } from '@/hooks/useOutsideDismiss';
 import { t } from '@/lib/i18n';
 import {
   ATTACHMENT_ACCEPTED_MIME,
@@ -285,26 +286,12 @@ export function AgentChatInner({
     return () => observer.disconnect();
   }, [phone, visible]);
 
-  useEffect(() => {
-    if (!phone || !visible) return;
-    const closeOutside = (e: PointerEvent) => {
-      const tools = toolsRef.current;
-      if (tools?.open && !tools.contains(e.target as Node)) tools.open = false;
-    };
-    document.addEventListener('pointerdown', closeOutside);
-    return () => document.removeEventListener('pointerdown', closeOutside);
-  }, [phone, visible]);
+  useOutsideDismiss(toolsRef, phone && visible, () => {
+    if (toolsRef.current?.open) toolsRef.current.open = false;
+  }, 'pointerdown');
 
   // Close model dropdown when clicking outside
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (modelDropdownRef.current && !modelDropdownRef.current.contains(e.target as Node)) {
-        setShowModelDropdown(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  useOutsideDismiss(modelDropdownRef, true, () => setShowModelDropdown(false));
 
   /**
    * Slash-command dispatcher (#7137). Returns true when `trimmed` was handled
@@ -390,10 +377,12 @@ export function AgentChatInner({
     // reconnect paths inside the context. #7137
     // Side queries remain available while a turn runs, even when steering is
     // unavailable or awaiting a receipt. They must never enter the steer path.
+    const attachmentIds = attachments.map((attachment) => attachment.id);
+    const captionIds = attachmentIds.length > 0 ? attachmentIds : undefined;
     if (sideQuestion !== null) {
-      if (!sendSideQuery(sideQuestion, attachments.map((attachment) => attachment.id))) return;
+      if (!sendSideQuery(sideQuestion, attachmentIds)) return;
     } else if (typing && !/^\/(new|clear)(?:\s|$)/i.test(trimmed)) {
-      if (!steerMessage(trimmed, attachments.length > 0 ? attachments.map((a) => a.id) : undefined)) return;
+      if (!steerMessage(trimmed, captionIds)) return;
     } else if (isSlashCommand(trimmed)) {
       if (!runCommand(trimmed)) return;
     } else {
@@ -404,7 +393,7 @@ export function AgentChatInner({
       // agent reads first.
       sendMessage(
         trimmed.startsWith('//') ? trimmed.slice(1) : trimmed,
-        attachments.length > 0 ? attachments.map((a) => a.id) : undefined,
+        captionIds,
       );
     }
     setShowCommandHint(false);
