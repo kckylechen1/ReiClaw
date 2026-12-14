@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Plus, X, Columns2, Square, Bot, Loader2, ChevronDown } from 'lucide-react';
 import { t } from '@/lib/i18n';
 import { Button } from '@/components/ui';
 import { getMapKeys } from '@/lib/api';
+import { useOutsideDismiss } from '@/hooks/useOutsideDismiss';
 
 /** Per-alias indicator state surfaced in the tab bar. */
 export interface TabIndicator {
@@ -65,25 +66,8 @@ export function ChatTabBar({
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   // Close the agent picker on outside click.
-  useEffect(() => {
-    if (!pickerOpen) return;
-    function handle(e: MouseEvent) {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
-        setPickerOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handle);
-    return () => document.removeEventListener('mousedown', handle);
-  }, [pickerOpen]);
-
-  useEffect(() => {
-    if (!switcherOpen) return;
-    const closeOutside = (e: PointerEvent) => {
-      if (!switcherRef.current?.contains(e.target as Node)) closeSwitcher();
-    };
-    document.addEventListener('pointerdown', closeOutside);
-    return () => document.removeEventListener('pointerdown', closeOutside);
-  }, [switcherOpen]);
+  useOutsideDismiss(pickerRef, pickerOpen, () => setPickerOpen(false));
+  useOutsideDismiss(switcherRef, switcherOpen, closeSwitcher, 'pointerdown');
 
   function closeSwitcher() {
     setSwitcherOpen(false);

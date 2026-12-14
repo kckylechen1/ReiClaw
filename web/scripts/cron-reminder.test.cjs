@@ -1,18 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const path = require('node:path');
-const { JSDOM } = require('jsdom');
-const { createJiti } = require('jiti');
 const React = require('react');
-const dom = new JSDOM('<body></body>', { url: 'https://reiclaw.test', pretendToBeVisual: true });
-Object.assign(globalThis, {
-  window: dom.window, document: dom.window.document,
-  localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
-});
-const { createRoot } = require('react-dom/client');
-const jiti = createJiti(__filename, {
-  jsx: { runtime: 'automatic' }, alias: { '@': path.resolve(__dirname, '../src') },
-});
+const { createRoot, jiti } = require('./dom-harness.cjs')();
 const Reminder = jiti('../src/components/CronReminder.tsx').default;
 const scope = { bridge: 'local', recipient: 'phone', jobId: 'first' };
 const item = {

@@ -1,19 +1,8 @@
 // Mount the production page; only the network and polling clock are controlled.
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { JSDOM } = require('jsdom');
-const { createJiti } = require('jiti');
 const React = require('react');
 const { act } = React;
-const dom = new JSDOM('<div id="root"></div>', { url: 'https://reiclaw.test', pretendToBeVisual: true });
-Object.assign(globalThis, {
-  window: dom.window, document: dom.window.document,
-  localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
-});
-const { createRoot } = require('react-dom/client');
-const jiti = createJiti(__filename, {
-  jsx: { runtime: 'automatic' }, alias: { '@': path.resolve(__dirname, '../src') },
-});
+const { dom, createRoot, jiti } = require('./dom-harness.cjs')('<div id="root"></div>');
 const Monitor = jiti('../src/pages/Monitor.tsx').default;
 const categories = ['session', 'tool', 'agent'];
 const firstStart = '2026-01-01T10:00:00Z';
