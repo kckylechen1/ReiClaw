@@ -133,31 +133,54 @@ fn runtime_proxy_cache_key(
     )
 }
 
-/// Build from one config snapshot without holding the runtime lock during client
-/// construction. A reload invalidates both the cache and any pending insertion.
-/// Adapted from upstream cda933e6b9937deacbcc0d4d2cd7f1ae5bb4500e; this fork keeps
-/// config, generation and cache together in its HTTP runtime owner.
-fn build_cached_proxy_client(
-    cache_key: String,
-    build: impl FnOnce(&ProxyConfig) -> reqwest::Client,
-) -> reqwest::Client {
-    let (generation, config) = {
-        let state = runtime_proxy_state()
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(client) = state.clients.get(&cache_key) {
-            return client.clone();
-        }
-        (state.generation, state.config.clone())
-    };
+/// A cached client, or the generation and config snapshot to build one from.
+enum ProxyClientLookup {
+    Hit(reqwest::Client),
+    Miss {
+        generation: u64,
+        config: ProxyConfig,
+    },
+}
 
-    let client = build(&config);
+/// Read from one config snapshot without holding the runtime lock during
+/// client construction. A reload invalidates both the cache and any pending
+/// insertion. Adapted from upstream cda933e6b9937deacbcc0d4d2cd7f1ae5bb4500e;
+/// this fork keeps config, generation and cache together in its HTTP runtime
+/// owner.
+fn lookup_proxy_client(cache_key: &str) -> ProxyClientLookup {
+    let state = runtime_proxy_state()
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(client) = state.clients.get(cache_key) {
+        return ProxyClientLookup::Hit(client.clone());
+    }
+    ProxyClientLookup::Miss {
+        generation: state.generation,
+        config: state.config.clone(),
+    }
+}
+
+/// Keep a client built for `generation`. A reload during the build leaves it
+/// untagged, so the next call rebuilds instead of keeping stale proxy settings.
+fn store_proxy_client(cache_key: String, generation: u64, client: &reqwest::Client) {
     let mut state = runtime_proxy_state()
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if state.generation == generation {
         state.clients.insert(cache_key, client.clone());
     }
+}
+
+fn build_cached_proxy_client(
+    cache_key: String,
+    build: impl FnOnce(&ProxyConfig) -> reqwest::Client,
+) -> reqwest::Client {
+    let (generation, config) = match lookup_proxy_client(&cache_key) {
+        ProxyClientLookup::Hit(client) => return client,
+        ProxyClientLookup::Miss { generation, config } => (generation, config),
+    };
+    let client = build(&config);
+    store_proxy_client(cache_key, generation, &client);
     client
 }
 
@@ -307,6 +330,33 @@ pub fn build_client_configured(
     configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
 ) -> Result<reqwest::Client, reqwest::Error> {
     configure(reqwest::Client::builder()).build()
+}
+
+/// Build like [`build_runtime_proxy_client_configured`] and keep the client
+/// under `cache_key` until the next runtime proxy reload.
+///
+/// For an owner that is rebuilt often while its builder recipe never changes,
+/// such as a per-session model provider: a fresh client reloads the trust store
+/// and drops its pooled connections. `cache_key` must change whenever the
+/// builder would (headers, CA, timeouts), so two recipes never share a client.
+/// A failed build is not cached.
+pub fn build_cached_runtime_proxy_client_configured(
+    cache_key: String,
+    service_key: &str,
+    configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+) -> Result<reqwest::Client, reqwest::Error> {
+    let (generation, config) = match lookup_proxy_client(&cache_key) {
+        ProxyClientLookup::Hit(client) => return Ok(client),
+        ProxyClientLookup::Miss { generation, config } => (generation, config),
+    };
+    let builder = configure(apply_proxy_to_builder(
+        &config,
+        reqwest::Client::builder(),
+        service_key,
+    ));
+    let client = builder.build()?;
+    store_proxy_client(cache_key, generation, &client);
+    Ok(client)
 }
 
 pub fn build_runtime_proxy_client(service_key: &str) -> reqwest::Client {

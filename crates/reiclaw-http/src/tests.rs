@@ -511,3 +511,54 @@ async fn client_slot_does_not_cache_a_failed_build() {
     .unwrap();
     assert_eq!(builds.get(), 1, "a failed build must not be cached");
 }
+
+#[tokio::test]
+async fn cached_configured_client_stays_until_proxy_reload() {
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+    let cache_key = "model_provider.cache_test.configured|headers=1".to_string();
+    assert!(!runtime_proxy_cache_contains(&cache_key));
+
+    build_cached_runtime_proxy_client_configured(
+        cache_key.clone(),
+        "model_provider.openai",
+        |builder| builder,
+    )
+    .unwrap();
+    assert!(runtime_proxy_cache_contains(&cache_key));
+
+    set_runtime_proxy_config(ProxyConfig::default());
+    assert!(
+        !runtime_proxy_cache_contains(&cache_key),
+        "a proxy reload must drop the client"
+    );
+}
+
+#[tokio::test]
+async fn cached_configured_client_does_not_keep_a_failed_build() {
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+    let cache_key = "model_provider.cache_test.failed|headers=1".to_string();
+
+    // An unknown preconfigured TLS backend makes `build()` fail.
+    assert!(
+        build_cached_runtime_proxy_client_configured(
+            cache_key.clone(),
+            "model_provider.openai",
+            |builder| builder.use_preconfigured_tls(0_u8)
+        )
+        .is_err()
+    );
+    assert!(
+        !runtime_proxy_cache_contains(&cache_key),
+        "a failed build must not be cached"
+    );
+
+    build_cached_runtime_proxy_client_configured(
+        cache_key.clone(),
+        "model_provider.openai",
+        |builder| builder,
+    )
+    .unwrap();
+    assert!(runtime_proxy_cache_contains(&cache_key));
+}
