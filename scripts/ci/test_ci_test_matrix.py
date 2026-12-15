@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -353,6 +354,53 @@ class TestMatrixSelectionTests(unittest.TestCase):
         bad = Path(self.temp.name) / "bad.json"
         bad.write_text("{not-json", encoding="utf-8")
         self.assertEqual(self.select(metadata_file=bad), ALL_MATRIX)
+
+    def test_pre_push_uses_the_ci_matrix_and_runs_each_affected_leg_once(self):
+        source = Path(__file__).resolve().parents[2]
+        for script in ("dev/pre-push.sh", "dev/leg.sh", "ci/select_test_matrix.py", "ci/change_scope.py"):
+            dest = self.root / "scripts" / script
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source / "scripts" / script, dest)
+        self.write("dev/ci/test-partition.json", json.dumps({
+            **PARTITION,
+            "extra_runs": {"runtime": [{"name": "landlock", "features": [], "filter": "landlock"}]},
+        }))
+        for gate in ("provider_dispatch_gate.sh", "source_tree_gate.py", "docs_quality_gate.sh", "docs_links_gate.sh"):
+            self.write(f"scripts/ci/{gate}", "")
+        self.write("scripts/dev/cargo-local.sh", """#!/usr/bin/env bash
+case "$1" in
+  metadata) cat "$METADATA" ;;
+  test) echo "executed $*" ;;
+esac
+""")
+        (self.root / "scripts/dev/cargo-local.sh").chmod(0o755)
+        base = self.commit()
+        self.write("crates/reiclaw-eval/src/lib.rs", "pub fn changed() {}")
+        self.commit()
+
+        def run(*options, expected=0):
+            result = subprocess.run(
+                ["bash", "scripts/dev/pre-push.sh", "--base", base, *options],
+                env=dict(os.environ, METADATA=str(self.metadata_file), LEG_RUNNER="test",
+                         PYTHONDONTWRITEBYTECODE="1"),
+                cwd=self.root, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+            return [line for line in result.stdout.splitlines() if line.startswith("executed ")]
+
+        selected = run("--affected")
+        self.assertEqual(selected, run("--leg", "app", "--leg", "runtime"))
+        self.assertEqual(len(selected), 3)
+        self.assertIn("-- landlock", selected[-1])
+        run("--affected", "--docs-only", expected=2)
+        run("--affected", "--leg", "tail", expected=2)
+        self.write("new-file", "untracked")
+        full = run("--leg", "app", "--leg", "channels", "--leg", "runtime", "--leg", "tail")
+        self.assertEqual(run("--affected"), full)
+        self.git("add", "new-file")
+        self.assertEqual(run("--affected"), full)
+        self.commit()
+        self.assertEqual(run("--affected"), full)
 
     def test_cli_reads_at_matrix_and_writes_github_output(self):
         self.write("crates/reiclaw-eval/src/lib.rs", "pub fn eval_only() {}\n")

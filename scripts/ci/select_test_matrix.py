@@ -35,11 +35,12 @@ def load_all_matrix(value: str) -> list[dict]:
     return data
 
 
-def load_metadata(cwd: Path, metadata_file: Path | None) -> dict:
+def load_metadata(cwd: Path, metadata_file: Path | None, *, local: bool) -> dict:
     if metadata_file is not None:
         return json.loads(metadata_file.read_text(encoding="utf-8"))
+    cargo = "scripts/dev/cargo-local.sh" if local else "cargo"
     proc = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+        [cargo, "metadata", "--no-deps", "--format-version", "1", "--locked"],
         cwd=cwd,
         check=True,
         capture_output=True,
@@ -106,7 +107,11 @@ def select_matrix(
     metadata_file: Path | None = None,
 ) -> list[dict]:
     try:
-        if event_name != "pull_request":
+        local = event_name == "pre_push"
+        if local:
+            if git("status", "--porcelain=v1", "--untracked-files=normal", cwd=cwd):
+                raise ValueError("local changes outside HEAD")
+        elif event_name != "pull_request":
             raise ValueError(f"non-PR event: {event_name}")
         if not isinstance(base_sha, str) or not SHA.fullmatch(base_sha) or base_sha == "0" * 40:
             raise ValueError("missing or invalid base SHA")
@@ -129,7 +134,7 @@ def select_matrix(
         if not isinstance(legs, dict) or not legs:
             raise ValueError("invalid test-partition.json legs")
 
-        metadata = load_metadata(cwd, metadata_file)
+        metadata = load_metadata(cwd, metadata_file, local=local)
         member_dirs, reverse_deps = workspace_graph(metadata, cwd)
         if not member_dirs:
             raise ValueError("no non-root workspace members found")
