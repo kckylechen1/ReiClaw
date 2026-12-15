@@ -489,6 +489,12 @@ jobs:
         # failures in the same run (observed on master: one bridge e2e flake
         # cancelled ~8.6k queued tests).
         run: |
+          # The tail cache retains optimized third-party dependencies, but
+          # every job rebuilds the workspace crates. Skip LLVM optimization
+          # for those test builds only, keeping debug assertions and symbols.
+          if [[ "$LEG" == tail ]]; then
+            export CARGO_PROFILE_TEST_OPT_LEVEL=0
+          fi
           bash scripts/dev/leg.sh --no-fail-fast --phase "$PHASE" "$LEG"
 
   # ── Policy and web checks ─────────────────────────────────────────────────

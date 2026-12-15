@@ -13,6 +13,9 @@ cat > "$fixture/scripts/dev/cargo-local.sh" <<'CARGO'
 set -euo pipefail
 event="$(printf '%q ' "$@")"
 event="${event% }"
+if [[ -n "${CARGO_PROFILE_TEST_OPT_LEVEL:-}" ]]; then
+  event="opt=$CARGO_PROFILE_TEST_OPT_LEVEL $event"
+fi
 printf '%s\n' "$event" >> "$TEST_LEG_TRACE"
 # A child must not consume the extra-run loop's next record.
 cat >/dev/null
@@ -21,6 +24,7 @@ CARGO
 chmod +x "$fixture/scripts/dev/cargo-local.sh"
 cp "$fixture/scripts/dev/cargo-local.sh" "$fixture/bin/cargo"
 export PATH="$fixture/bin:$PATH" TEST_LEG_TRACE="$fixture/trace"
+unset CARGO_PROFILE_TEST_OPT_LEVEL
 export LEG_RUNNER=test TEST_LEG_FAIL_EVENT=
 cd "$fixture"
 
@@ -121,6 +125,15 @@ TEST_LEG_FAIL_EVENT="$main" PHASE=main run bash -e -o pipefail "$fixture/ci-run.
 check 7 "$main"
 TEST_LEG_FAIL_EVENT="$extra" PHASE=landlock run bash -e -o pipefail "$fixture/ci-run.sh"
 check 7 "$extra"
+
+# Only hosted tail uses the reduced test optimization. Exercise the same
+# package and feature arguments through both entry points.
+LEG_RUNNER=nextest run bash scripts/dev/leg.sh --no-fail-fast --phase main tail
+[[ "$status" == 0 ]]
+tail_command="$(cat "$TEST_LEG_TRACE")"
+[[ "$tail_command" == "nextest run --locked --no-fail-fast -p "* ]]
+LEG=tail PHASE=main run bash -e -o pipefail "$fixture/ci-run.sh"
+check 0 "opt=0 $tail_command"
 
 # The CI matrix is exactly every leg's main phase plus every extra run, so the
 # union of matrix jobs runs what a full local leg run does.

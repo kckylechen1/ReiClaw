@@ -3,7 +3,7 @@
 # Replaces the manual multi-command checklist in AGENTS.md.
 #
 # Usage:
-#   scripts/dev/pre-push.sh --base <PR_BASE_SHA> [--leg <name>]... [--protected] [--web] [--docs-only]
+#   scripts/dev/pre-push.sh --base <PR_BASE_SHA> [--affected | --leg <name> ...] [--protected] [--web] [--docs-only]
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -11,16 +11,18 @@ cd "$REPO_ROOT"
 
 BASE_SHA="${PR_BASE_SHA:-}"
 LEGS=()
+AFFECTED=0
 PROTECTED=0
 WEB=0
 DOCS_ONLY=0
 
 usage() {
   cat >&2 <<'EOF'
-Usage: scripts/dev/pre-push.sh --base <PR_BASE_SHA> [--leg <name>]... [--protected] [--web] [--docs-only]
+Usage: scripts/dev/pre-push.sh --base <PR_BASE_SHA> [--affected | --leg <name> ...] [--protected] [--web] [--docs-only]
 
 Options:
   --base <sha>   PR base commit SHA for docs quality/links gates (or set PR_BASE_SHA)
+  --affected     Select legs like CI from base to HEAD (dirty or uncertain diff runs all)
   --leg <name>   Run scripts/dev/leg.sh <name> (repeatable; list via scripts/dev/leg.sh --list)
   --protected    Also run scripts/dev/cargo-local.sh lint-ci (required for Protected-surface slices)
   --web          Run CI's web regressions and both builds for web/ or Gateway route changes
@@ -34,6 +36,10 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "error: --base requires a commit SHA" >&2; usage; exit 2; }
       BASE_SHA="$2"
       shift 2
+      ;;
+    --affected)
+      AFFECTED=1
+      shift
       ;;
     --leg)
       [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "error: --leg requires a leg name" >&2; usage; exit 2; }
@@ -68,9 +74,14 @@ if [[ ! "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || ! git cat-file -e "$BASE_SHA^{com
   echo "error: provide the local PR base commit SHA with --base or PR_BASE_SHA" >&2
   exit 2
 fi
-if (( DOCS_ONLY && (PROTECTED || WEB || ${#LEGS[@]}) )); then
+if (( DOCS_ONLY && (AFFECTED || PROTECTED || WEB || ${#LEGS[@]}) )); then
   echo "error: --docs-only cannot skip requested code checks" >&2
   usage
+  exit 2
+fi
+
+if (( AFFECTED && ${#LEGS[@]} )); then
+  echo "error: use either --affected or explicit --leg selections" >&2
   exit 2
 fi
 
@@ -81,6 +92,15 @@ run() {
 
 if [[ "$DOCS_ONLY" -eq 0 ]]; then
   run scripts/dev/cargo-local.sh fmt --all -- --check
+  if (( AFFECTED )); then
+    matrix="$(scripts/dev/leg.sh --matrix)"
+    selected="$(python3 scripts/ci/select_test_matrix.py --event pre_push \
+      --base-sha "$BASE_SHA" --all-matrix "$matrix")"
+    # A leg runs every phase locally. Check the pipeline before reading its
+    # output so an empty selection or a failed selector cannot skip tests.
+    names="$(jq -er 'map(.leg) | unique[]' <<<"$selected")"
+    mapfile -t LEGS <<<"$names"
+  fi
   if (( ${#LEGS[@]} )); then
     for leg in "${LEGS[@]}"; do
       run scripts/dev/leg.sh "$leg"
