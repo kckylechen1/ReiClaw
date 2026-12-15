@@ -61,6 +61,17 @@ impl PolicyEnforcer {
         Ok(())
     }
 
+    /// Whether [`Self::check_namespace_limit`] can reject. Zero disables the
+    /// quota, so no count is needed to decide a write.
+    pub fn namespace_limit_enabled(&self) -> bool {
+        self.config.max_entries_per_namespace > 0
+    }
+
+    /// Whether [`Self::check_category_limit`] can reject.
+    pub fn category_limit_enabled(&self) -> bool {
+        self.config.max_entries_per_category > 0
+    }
+
     /// Get the retention days for a specific category, falling back to the
     /// provided default if no per-category override exists.
     pub fn retention_days_for_category(&self, category: &MemoryCategory, default_days: u32) -> u32 {
