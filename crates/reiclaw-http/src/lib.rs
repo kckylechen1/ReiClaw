@@ -14,8 +14,12 @@
 )]
 
 use reiclaw_config::schema::{ProxyConfig, ProxyScope, normalize_proxy_url_option};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{OnceLock, RwLock};
+
+/// Callers that supply a recipe keep at most this many clients between proxy
+/// reloads; the oldest recipe is dropped first.
+const CACHED_RECIPE_CLIENTS: usize = 32;
 
 static RUNTIME_PROXY_STATE: OnceLock<RwLock<RuntimeProxyState>> = OnceLock::new();
 
@@ -24,6 +28,35 @@ struct RuntimeProxyState {
     config: ProxyConfig,
     generation: u64,
     clients: HashMap<String, reqwest::Client>,
+    recipe_clients: RecipeClients,
+}
+
+/// Clients kept for caller recipes, in publication order, oldest first. The
+/// service-key cache above holds one client per service profile, but a recipe
+/// arrives once per distinct builder configuration, so this one is bounded.
+#[derive(Default)]
+struct RecipeClients(VecDeque<(String, reqwest::Client)>);
+
+impl RecipeClients {
+    fn get(&self, cache_key: &str) -> Option<reqwest::Client> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == cache_key)
+            .map(|(_, client)| client.clone())
+    }
+
+    /// Keep `client` for `cache_key` unless one is kept already, and return
+    /// the kept client.
+    fn keep(&mut self, cache_key: String, client: &reqwest::Client) -> reqwest::Client {
+        if let Some(kept) = self.get(&cache_key) {
+            return kept;
+        }
+        self.0.push_back((cache_key, client.clone()));
+        while self.0.len() > CACHED_RECIPE_CLIENTS {
+            self.0.pop_front();
+        }
+        client.clone()
+    }
 }
 
 fn apply_proxy_to_builder(
@@ -143,16 +176,25 @@ enum ProxyClientLookup {
 }
 
 /// Read from one config snapshot without holding the runtime lock during
-/// client construction. A reload invalidates both the cache and any pending
+/// client construction. A reload invalidates both caches and any pending
 /// insertion. Adapted from upstream cda933e6b9937deacbcc0d4d2cd7f1ae5bb4500e;
 /// this fork keeps config, generation and cache together in its HTTP runtime
 /// owner.
 fn lookup_proxy_client(cache_key: &str) -> ProxyClientLookup {
+    snapshot(|state| state.clients.get(cache_key).cloned())
+}
+
+/// [`lookup_proxy_client`] for a client kept for a caller recipe.
+fn lookup_recipe_client(cache_key: &str) -> ProxyClientLookup {
+    snapshot(|state| state.recipe_clients.get(cache_key))
+}
+
+fn snapshot(find: impl FnOnce(&RuntimeProxyState) -> Option<reqwest::Client>) -> ProxyClientLookup {
     let state = runtime_proxy_state()
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(client) = state.clients.get(cache_key) {
-        return ProxyClientLookup::Hit(client.clone());
+    if let Some(client) = find(&state) {
+        return ProxyClientLookup::Hit(client);
     }
     ProxyClientLookup::Miss {
         generation: state.generation,
@@ -160,15 +202,41 @@ fn lookup_proxy_client(cache_key: &str) -> ProxyClientLookup {
     }
 }
 
-/// Keep a client built for `generation`. A reload during the build leaves it
-/// untagged, so the next call rebuilds instead of keeping stale proxy settings.
-fn store_proxy_client(cache_key: String, generation: u64, client: &reqwest::Client) {
+/// Keep a client built for `generation` and return the client to use. A reload
+/// during the build leaves it untagged, so the next call rebuilds instead of
+/// keeping stale proxy settings. Builders of one key that raced converge on
+/// the first published client, so a pool in use is never replaced.
+fn publish_proxy_client(
+    cache_key: String,
+    generation: u64,
+    client: &reqwest::Client,
+) -> reqwest::Client {
     let mut state = runtime_proxy_state()
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if state.generation == generation {
-        state.clients.insert(cache_key, client.clone());
+    if state.generation != generation {
+        return client.clone();
     }
+    state
+        .clients
+        .entry(cache_key)
+        .or_insert_with(|| client.clone())
+        .clone()
+}
+
+/// [`publish_proxy_client`] for a client kept for a caller recipe.
+fn publish_recipe_client(
+    cache_key: String,
+    generation: u64,
+    client: &reqwest::Client,
+) -> reqwest::Client {
+    let mut state = runtime_proxy_state()
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.generation != generation {
+        return client.clone();
+    }
+    state.recipe_clients.keep(cache_key, client)
 }
 
 fn build_cached_proxy_client(
@@ -180,8 +248,7 @@ fn build_cached_proxy_client(
         ProxyClientLookup::Miss { generation, config } => (generation, config),
     };
     let client = build(&config);
-    store_proxy_client(cache_key, generation, &client);
-    client
+    publish_proxy_client(cache_key, generation, &client)
 }
 
 /// One reusable client for a caller whose builder recipe (headers, CA, timeouts)
@@ -257,6 +324,7 @@ pub fn set_runtime_proxy_config(config: ProxyConfig) {
     state.config = config;
     state.generation = state.generation.wrapping_add(1);
     state.clients.clear();
+    state.recipe_clients = RecipeClients::default();
 }
 
 pub fn runtime_proxy_config() -> ProxyConfig {
@@ -333,30 +401,36 @@ pub fn build_client_configured(
 }
 
 /// Build like [`build_runtime_proxy_client_configured`] and keep the client
-/// under `cache_key` until the next runtime proxy reload.
+/// for `service_key` and `recipe` until the next runtime proxy reload.
 ///
 /// For an owner that is rebuilt often while its builder recipe never changes,
 /// such as a per-session model provider: a fresh client reloads the trust store
-/// and drops its pooled connections. `cache_key` must change whenever the
-/// builder would (headers, CA, timeouts), so two recipes never share a client.
-/// A failed build is not cached.
+/// and drops its pooled connections. `recipe` must change whenever the builder
+/// would (headers, CA, timeouts), so two recipes never share a client; it is
+/// keyed under the normalized `service_key`, so services never share one
+/// either. At most `CACHED_RECIPE_CLIENTS` recipes are kept. A failed build
+/// is not cached.
 pub fn build_cached_runtime_proxy_client_configured(
-    cache_key: String,
     service_key: &str,
+    recipe: &str,
     configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
 ) -> Result<reqwest::Client, reqwest::Error> {
-    let (generation, config) = match lookup_proxy_client(&cache_key) {
+    let cache_key = recipe_cache_key(service_key, recipe);
+    let (generation, config) = match lookup_recipe_client(&cache_key) {
         ProxyClientLookup::Hit(client) => return Ok(client),
         ProxyClientLookup::Miss { generation, config } => (generation, config),
     };
-    let builder = configure(apply_proxy_to_builder(
-        &config,
-        reqwest::Client::builder(),
-        service_key,
-    ));
-    let client = builder.build()?;
-    store_proxy_client(cache_key, generation, &client);
-    Ok(client)
+    let client =
+        apply_proxy_to_builder(&config, configure(reqwest::Client::builder()), service_key)
+            .build()?;
+    Ok(publish_recipe_client(cache_key, generation, &client))
+}
+
+fn recipe_cache_key(service_key: &str, recipe: &str) -> String {
+    format!(
+        "{}|recipe={recipe}",
+        runtime_proxy_cache_key(service_key, None, None)
+    )
 }
 
 pub fn build_runtime_proxy_client(service_key: &str) -> reqwest::Client {

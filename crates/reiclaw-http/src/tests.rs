@@ -6,11 +6,10 @@ async fn env_override_lock() -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 fn runtime_proxy_cache_contains(cache_key: &str) -> bool {
-    runtime_proxy_state()
+    let state = runtime_proxy_state()
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clients
-        .contains_key(cache_key)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.clients.contains_key(cache_key) || state.recipe_clients.get(cache_key).is_some()
 }
 
 #[tokio::test]
@@ -512,19 +511,57 @@ async fn client_slot_does_not_cache_a_failed_build() {
     assert_eq!(builds.get(), 1, "a failed build must not be cached");
 }
 
+/// Serve plain keep-alive HTTP/1.1 and record each request head, lowercased.
+async fn capture_server() -> (
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = heads.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let recorded = recorded.clone();
+            tokio::spawn(async move {
+                let mut buf = [0_u8; 4096];
+                while let Ok(n) = socket.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase());
+                    let reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+                    if socket.write_all(reply.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (addr, heads)
+}
+
+fn current_generation() -> u64 {
+    runtime_proxy_state()
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .generation
+}
+
 #[tokio::test]
 async fn cached_configured_client_stays_until_proxy_reload() {
     let _guard = env_override_lock().await;
     set_runtime_proxy_config(ProxyConfig::default());
-    let cache_key = "model_provider.cache_test.configured|headers=1".to_string();
+    let service_key = "model_provider.cache_test.reload";
+    let cache_key = recipe_cache_key(service_key, "headers=1");
     assert!(!runtime_proxy_cache_contains(&cache_key));
 
-    build_cached_runtime_proxy_client_configured(
-        cache_key.clone(),
-        "model_provider.openai",
-        |builder| builder,
-    )
-    .unwrap();
+    build_cached_runtime_proxy_client_configured(service_key, "headers=1", |builder| builder)
+        .unwrap();
     assert!(runtime_proxy_cache_contains(&cache_key));
 
     set_runtime_proxy_config(ProxyConfig::default());
@@ -538,15 +575,14 @@ async fn cached_configured_client_stays_until_proxy_reload() {
 async fn cached_configured_client_does_not_keep_a_failed_build() {
     let _guard = env_override_lock().await;
     set_runtime_proxy_config(ProxyConfig::default());
-    let cache_key = "model_provider.cache_test.failed|headers=1".to_string();
+    let service_key = "model_provider.cache_test.failed";
+    let cache_key = recipe_cache_key(service_key, "headers=1");
 
     // An unknown preconfigured TLS backend makes `build()` fail.
     assert!(
-        build_cached_runtime_proxy_client_configured(
-            cache_key.clone(),
-            "model_provider.openai",
-            |builder| builder.use_preconfigured_tls(0_u8)
-        )
+        build_cached_runtime_proxy_client_configured(service_key, "headers=1", |builder| {
+            builder.use_preconfigured_tls(0_u8)
+        })
         .is_err()
     );
     assert!(
@@ -554,11 +590,173 @@ async fn cached_configured_client_does_not_keep_a_failed_build() {
         "a failed build must not be cached"
     );
 
+    build_cached_runtime_proxy_client_configured(service_key, "headers=1", |builder| builder)
+        .unwrap();
+    assert!(runtime_proxy_cache_contains(&cache_key));
+}
+
+#[tokio::test]
+async fn in_flight_recipe_build_is_not_kept_after_reload() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+    let service_key = "model_provider.cache_test.inflight";
+    let cache_key = recipe_cache_key(service_key, "1");
+
+    let (built_tx, built_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+    let pending = std::thread::spawn(move || {
+        build_cached_runtime_proxy_client_configured(service_key, "1", |builder| {
+            // Rendezvous inside the build, before the client is published.
+            built_tx.send(()).unwrap();
+            resume_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("reload should release the pending build");
+            builder
+        })
+        .unwrap()
+    });
+    built_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the build should start before the reload");
+
+    set_runtime_proxy_config(ProxyConfig::default());
+    resume_tx.send(()).unwrap();
+    pending.join().unwrap();
+    assert!(
+        !runtime_proxy_cache_contains(&cache_key),
+        "a build that spans a reload must not be kept"
+    );
+}
+
+#[tokio::test]
+async fn cached_configured_client_is_keyed_by_normalized_service() {
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+
     build_cached_runtime_proxy_client_configured(
-        cache_key.clone(),
-        "model_provider.openai",
+        "model_provider.cache_test.service_a",
+        "shared",
         |builder| builder,
     )
     .unwrap();
-    assert!(runtime_proxy_cache_contains(&cache_key));
+    assert!(runtime_proxy_cache_contains(&recipe_cache_key(
+        "model_provider.cache_test.service_a",
+        "shared"
+    )));
+    assert!(
+        !runtime_proxy_cache_contains(&recipe_cache_key(
+            "model_provider.cache_test.service_b",
+            "shared"
+        )),
+        "one service's recipe must not serve another service"
+    );
+
+    build_cached_runtime_proxy_client_configured(
+        "Model_Provider.Cache_Test.Service_B",
+        "shared",
+        |builder| builder,
+    )
+    .unwrap();
+    assert!(runtime_proxy_cache_contains(&recipe_cache_key(
+        "model_provider.cache_test.service_b",
+        "shared"
+    )));
+
+    // The lookup normalizes the same way, so the other spelling is a hit.
+    build_cached_runtime_proxy_client_configured(
+        "model_provider.cache_test.service_b",
+        "shared",
+        |_| panic!("a hit under the normalized key must not build"),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn racing_builders_of_one_recipe_converge_on_the_first_published_client() {
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+    let (addr, heads) = capture_server().await;
+    let service_key = "model_provider.cache_test.race";
+    // Each builder reaches its build only once both have looked the key up,
+    // so both miss before either can publish.
+    let both_building = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let build = |value: &'static str| {
+        let both_building = both_building.clone();
+        std::thread::spawn(move || {
+            build_cached_runtime_proxy_client_configured(service_key, "1", move |builder| {
+                let mut headers = reqwest::header::HeaderMap::new();
+                headers.insert("x-identity", value.parse().unwrap());
+                both_building.wait();
+                builder.default_headers(headers)
+            })
+            .unwrap()
+        })
+    };
+    let first = build("first");
+    let late = build("second");
+    for client in [first.join().unwrap(), late.join().unwrap()] {
+        let response = client
+            .post(format!("http://{addr}"))
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        response.bytes().await.unwrap();
+    }
+    let heads = heads.lock().unwrap();
+    assert_eq!(heads.len(), 2);
+    let identities: Vec<&str> = heads
+        .iter()
+        .map(|head| {
+            match (
+                head.contains("x-identity: first"),
+                head.contains("x-identity: second"),
+            ) {
+                (true, false) => "first",
+                (false, true) => "second",
+                _ => panic!("a request must carry exactly one builder's identity: {head:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(
+        identities[0], identities[1],
+        "a late builder must use the client already in the pool: {heads:?}"
+    );
+}
+
+#[tokio::test]
+async fn recipe_clients_are_bounded_between_reloads() {
+    let _guard = env_override_lock().await;
+    set_runtime_proxy_config(ProxyConfig::default());
+    let generation = current_generation();
+    let client = reqwest::Client::builder().build().unwrap();
+    for index in 0..=CACHED_RECIPE_CLIENTS {
+        publish_recipe_client(
+            recipe_cache_key("model_provider.cache_test.bound", &index.to_string()),
+            generation,
+            &client,
+        );
+    }
+    let key =
+        |recipe: usize| recipe_cache_key("model_provider.cache_test.bound", &recipe.to_string());
+    assert!(
+        !runtime_proxy_cache_contains(&key(0)),
+        "the oldest recipe must be dropped first"
+    );
+    assert!(runtime_proxy_cache_contains(&key(CACHED_RECIPE_CLIENTS)));
+
+    build_cached_runtime_proxy_client_configured(
+        "model_provider.cache_test.bound",
+        "0",
+        |builder| builder,
+    )
+    .unwrap();
+    assert!(
+        runtime_proxy_cache_contains(&key(0)),
+        "a dropped recipe is kept again on its next use"
+    );
+    assert!(!runtime_proxy_cache_contains(&key(1)));
 }
