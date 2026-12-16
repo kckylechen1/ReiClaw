@@ -38,9 +38,12 @@ mod tests {
     use reiclaw_config::schema::MemoryPolicyConfig;
     use std::sync::{Arc, Mutex};
 
+    /// A counted scope, as the `(namespace, category)` pair requested.
+    type CountedScope = (Option<String>, Option<String>);
+
     /// Records every scope count.
     #[derive(Clone, Default)]
-    struct ScopeCounts(Arc<Mutex<Vec<(Option<String>, Option<String>)>>>);
+    struct ScopeCounts(Arc<Mutex<Vec<CountedScope>>>);
 
     /// Reports `count` for every scope, or fails when it is an error.
     struct CountingMemory {
