@@ -962,6 +962,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn enabled_namespace_quota_rejects_the_next_store() {
+        let tmp = TempDir::new().unwrap();
+        let policy = MemoryPolicyConfig {
+            max_entries_per_namespace: 1,
+            threat_scan: "off".into(),
+            ..MemoryPolicyConfig::default()
+        };
+        let mem = scanned(&tmp, &policy);
+
+        mem.store("first", "first note", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let error = mem
+            .store("second", "second note", MemoryCategory::Core, None)
+            .await
+            .unwrap_err();
+
+        assert!(error.to_string().contains("quota"), "{error}");
+        assert!(mem.get("second").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn store_procedural_is_scanned() {
         let tmp = TempDir::new().unwrap();
         let mem = scanned(&tmp, &MemoryPolicyConfig::default());
