@@ -216,11 +216,57 @@ pub struct OpenAiResponsesModelProvider {
     timeout_secs: u64,
     tls_ca: Option<reqwest::Certificate>,
     extra_headers: std::collections::HashMap<String, String>,
-    /// Clients are fixed by the fields above, so each is built once and reused
-    /// until a proxy reload. A new client costs about 70 ms of root-certificate
-    /// loading and drops pooled connections.
-    http_client: reiclaw_http::RuntimeProxyClientSlot,
-    streaming_client: reiclaw_http::RuntimeProxyClientSlot,
+    /// Client recipes for the two clients, derived from the default headers
+    /// the clients send, the CA and the timeouts. A provider rebuilt with the
+    /// same recipe, as a per-session agent does on every attach, reuses the
+    /// cached client until a proxy reload. A new client costs about 70 ms of
+    /// root-certificate loading and drops pooled connections.
+    http_client_recipe: String,
+    streaming_client_recipe: String,
+}
+
+/// Everything a built client keeps beyond the runtime proxy: the default
+/// headers as the client sends them, and the CA.
+struct ClientRecipe {
+    headers: [u64; 2],
+    tls_ca: Option<[u64; 2]>,
+}
+
+impl ClientRecipe {
+    /// `default_headers` is one entry per name, so equal sets render equal.
+    fn new(default_headers: &HeaderMap, tls_ca: Option<[u64; 2]>) -> Self {
+        let mut entries: Vec<(&str, &[u8])> = default_headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        entries.sort_unstable();
+        Self {
+            headers: fingerprint(&entries),
+            tls_ca,
+        }
+    }
+
+    fn recipe(&self, kind: &str, settings: &str) -> String {
+        let [high, low] = self.headers;
+        let tls_ca = self.tls_ca.map_or_else(
+            || "none".to_string(),
+            |[high, low]| format!("{high:016x}{low:016x}"),
+        );
+        format!("model_provider.openai.{kind}|{settings}|headers={high:016x}{low:016x}|ca={tls_ca}")
+    }
+}
+
+/// Identity of a recipe input within one process, from two passes of the
+/// randomly keyed standard hasher. The keys stop a crafted collision, which
+/// would hand one provider the headers of another, and keep a cache key from
+/// being checked against guessed header values. Header values can be secret, so
+/// a cache key carries this and never the value.
+fn fingerprint(parts: impl std::hash::Hash) -> [u64; 2] {
+    use std::hash::{BuildHasher, RandomState};
+
+    static KEYS: std::sync::OnceLock<RandomState> = std::sync::OnceLock::new();
+    let keys = KEYS.get_or_init(RandomState::new);
+    [keys.hash_one((&parts, 0_u8)), keys.hash_one((&parts, 1_u8))]
 }
 
 /// Typed builder for [`OpenAiResponsesModelProvider`].
@@ -241,6 +287,7 @@ pub struct OpenAiResponsesBuilder {
     reasoning_effort: Option<String>,
     timeout_secs: Option<u64>,
     tls_ca: Option<reqwest::Certificate>,
+    tls_ca_fingerprint: Option<[u64; 2]>,
     extra_headers: std::collections::HashMap<String, String>,
 }
 
@@ -296,6 +343,7 @@ impl OpenAiResponsesBuilder {
             "OpenAI Responses tls_ca_cert_path must be absolute"
         );
         let pem = std::fs::read(path).context("Read OpenAI Responses TLS CA certificate")?;
+        self.tls_ca_fingerprint = Some(fingerprint(&pem));
         self.tls_ca = Some(
             reqwest::Certificate::from_pem(&pem)
                 .context("Parse OpenAI Responses TLS CA certificate")?,
@@ -304,6 +352,20 @@ impl OpenAiResponsesBuilder {
     }
 
     pub fn build(self) -> OpenAiResponsesModelProvider {
+        let timeout_secs = self.timeout_secs.unwrap_or(120);
+        let default_headers =
+            OpenAiResponsesModelProvider::default_headers_from(&self.extra_headers);
+        let recipe = ClientRecipe::new(&default_headers, self.tls_ca_fingerprint);
+        let http_client_recipe = recipe.recipe(
+            "ordinary",
+            &format!("timeout={timeout_secs}|connect_timeout=10|redirect=none"),
+        );
+        let streaming_client_recipe = recipe.recipe(
+            "streaming",
+            &format!(
+                "timeout=none|connect_timeout=10|read_timeout={STREAM_IDLE_TIMEOUT:?}|redirect=none"
+            ),
+        );
         let responses_url = self
             .api_url
             .as_deref()
@@ -326,11 +388,11 @@ impl OpenAiResponsesBuilder {
             credential: self.credential,
             max_tokens: self.max_tokens,
             reasoning_effort: self.reasoning_effort,
-            timeout_secs: self.timeout_secs.unwrap_or(120),
+            timeout_secs,
             tls_ca: self.tls_ca,
             extra_headers: self.extra_headers,
-            http_client: reiclaw_http::RuntimeProxyClientSlot::default(),
-            streaming_client: reiclaw_http::RuntimeProxyClientSlot::default(),
+            http_client_recipe,
+            streaming_client_recipe,
         }
     }
 }
@@ -347,6 +409,7 @@ impl OpenAiResponsesModelProvider {
             reasoning_effort: None,
             timeout_secs: None,
             tls_ca: None,
+            tls_ca_fingerprint: None,
             extra_headers: std::collections::HashMap::new(),
         }
     }
@@ -438,8 +501,23 @@ impl OpenAiResponsesModelProvider {
     }
 
     fn build_default_headers(&self) -> HeaderMap {
+        Self::default_headers_from(&self.extra_headers)
+    }
+
+    /// The headers a client sends for `extra_headers`. Entries are visited in
+    /// sorted order, so names that differ only by case resolve to one value on
+    /// every build instead of following hash iteration order. The client recipe
+    /// and the client come from here, so they cannot differ.
+    fn default_headers_from(
+        extra_headers: &std::collections::HashMap<String, String>,
+    ) -> HeaderMap {
+        let mut entries: Vec<(&str, &str)> = extra_headers
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        entries.sort_unstable();
         let mut headers = HeaderMap::new();
-        for (key, value) in &self.extra_headers {
+        for (key, value) in entries {
             if key.eq_ignore_ascii_case("authorization") {
                 ::reiclaw_log::record!(
                     WARN,
@@ -475,14 +553,15 @@ impl OpenAiResponsesModelProvider {
     }
 
     fn http_client(&self) -> anyhow::Result<Client> {
-        Ok(self
-            .http_client
-            .get_or_build_proxied("model_provider.openai", |mut builder| {
-                let default_headers = self.build_default_headers();
+        Ok(reiclaw_http::build_cached_runtime_proxy_client_configured(
+            "model_provider.openai",
+            &self.http_client_recipe,
+            |mut builder| {
                 builder = builder
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(std::time::Duration::from_secs(self.timeout_secs))
                     .connect_timeout(std::time::Duration::from_secs(10));
+                let default_headers = self.build_default_headers();
                 if !default_headers.is_empty() {
                     builder = builder.default_headers(default_headers);
                 }
@@ -490,18 +569,20 @@ impl OpenAiResponsesModelProvider {
                     builder = builder.add_root_certificate(ca.clone());
                 }
                 builder
-            })?)
+            },
+        )?)
     }
 
     fn streaming_client(&self) -> anyhow::Result<Client> {
-        Ok(self
-            .streaming_client
-            .get_or_build_proxied("model_provider.openai", |mut builder| {
-                let default_headers = self.build_default_headers();
+        Ok(reiclaw_http::build_cached_runtime_proxy_client_configured(
+            "model_provider.openai",
+            &self.streaming_client_recipe,
+            |mut builder| {
                 builder = builder
                     .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(std::time::Duration::from_secs(10))
                     .read_timeout(STREAM_IDLE_TIMEOUT);
+                let default_headers = self.build_default_headers();
                 if !default_headers.is_empty() {
                     builder = builder.default_headers(default_headers);
                 }
@@ -509,7 +590,8 @@ impl OpenAiResponsesModelProvider {
                     builder = builder.add_root_certificate(ca.clone());
                 }
                 builder
-            })?)
+            },
+        )?)
     }
 }
 
@@ -831,6 +913,245 @@ mod tests {
             heads
                 .iter()
                 .all(|head| head.contains("x-reuse-check: kept"))
+        );
+    }
+
+    #[tokio::test]
+    async fn rebuilt_providers_share_one_pooled_connection_per_client_kind() {
+        use std::sync::atomic::Ordering;
+        let (addr, accepts, _) = keep_alive_server().await;
+        for kind in ["ordinary", "streaming"] {
+            let before = accepts.load(Ordering::SeqCst);
+            for _ in 0..3 {
+                // A fresh provider each time: a per-session agent builds one.
+                let provider = OpenAiResponsesModelProvider::builder("test")
+                    .api_url(&format!("http://{addr}"))
+                    .build();
+                let client = if kind == "ordinary" {
+                    provider.http_client().unwrap()
+                } else {
+                    provider.streaming_client().unwrap()
+                };
+                let response = client
+                    .post(&provider.responses_url)
+                    .body("{}")
+                    .send()
+                    .await
+                    .unwrap();
+                response.bytes().await.unwrap();
+            }
+            assert_eq!(
+                accepts.load(Ordering::SeqCst) - before,
+                1,
+                "{kind} requests from rebuilt providers must share one pooled connection"
+            );
+        }
+    }
+
+    /// The client a provider uses for `kind`: `ordinary` or `streaming`.
+    fn client_for(provider: &OpenAiResponsesModelProvider, kind: &str) -> Client {
+        match kind {
+            "streaming" => provider.streaming_client(),
+            _ => provider.http_client(),
+        }
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn rebuilt_providers_keep_their_own_extra_headers() {
+        let (addr, _, heads) = keep_alive_server().await;
+        for kind in ["ordinary", "streaming"] {
+            heads.lock().unwrap().clear();
+            for value in ["first", "second", "first"] {
+                let mut headers = std::collections::HashMap::new();
+                headers.insert("x-provider-check".to_string(), value.to_string());
+                let provider = OpenAiResponsesModelProvider::builder("test")
+                    .api_url(&format!("http://{addr}"))
+                    .extra_headers(headers)
+                    .build();
+                let response = client_for(&provider, kind)
+                    .post(&provider.responses_url)
+                    .body("{}")
+                    .send()
+                    .await
+                    .unwrap();
+                response.bytes().await.unwrap();
+            }
+            let heads = heads.lock().unwrap();
+            assert_eq!(heads.len(), 3, "{kind}");
+            for (head, expected, other) in [
+                (&heads[0], "first", "second"),
+                (&heads[1], "second", "first"),
+                (&heads[2], "first", "second"),
+            ] {
+                assert!(
+                    head.contains(&format!("x-provider-check: {expected}"))
+                        && !head.contains(other),
+                    "{kind} request must carry its own provider's header: {head:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn rebuilt_providers_send_the_headers_they_resolved() {
+        let (addr, _, heads) = keep_alive_server().await;
+        // Two entries for one name: which one wins must not follow hash
+        // iteration order, or a rebuilt provider inherits the winner of
+        // whichever build published the shared client.
+        let mut resolved = Vec::new();
+        for _ in 0..16 {
+            let headers = [("X-Check", "upper"), ("x-check", "lower")]
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            let provider = OpenAiResponsesModelProvider::builder("test")
+                .api_url(&format!("http://{addr}"))
+                .extra_headers(headers)
+                .build();
+            let expected = provider.build_default_headers()["x-check"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            let response = provider
+                .http_client()
+                .unwrap()
+                .post(&provider.responses_url)
+                .body("{}")
+                .send()
+                .await
+                .unwrap();
+            response.bytes().await.unwrap();
+            resolved.push(expected);
+        }
+        assert!(
+            resolved.windows(2).all(|pair| pair[0] == pair[1]),
+            "every build must resolve the same value: {resolved:?}"
+        );
+        let heads = heads.lock().unwrap();
+        assert_eq!(heads.len(), resolved.len());
+        for (head, expected) in heads.iter().zip(&resolved) {
+            let other = if expected == "upper" {
+                "lower"
+            } else {
+                "upper"
+            };
+            assert!(
+                head.contains(&format!("x-check: {expected}")) && !head.contains(other),
+                "a request must carry the header its own provider resolved: {head:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn client_recipes_follow_everything_the_client_builder_reads() {
+        let headers = |value: &str| {
+            [("x-check".to_string(), value.to_string())]
+                .into_iter()
+                .collect()
+        };
+        let base = OpenAiResponsesModelProvider::builder("test").build();
+        assert_ne!(
+            base.http_client_recipe, base.streaming_client_recipe,
+            "the two clients are built with different timeouts"
+        );
+        for elsewhere in [
+            OpenAiResponsesModelProvider::builder("other-alias").build(),
+            OpenAiResponsesModelProvider::builder("test")
+                .api_url("http://127.0.0.1:1")
+                .credential(Some("sk-test"))
+                .build(),
+        ] {
+            assert_eq!(base.http_client_recipe, elsewhere.http_client_recipe);
+            assert_eq!(
+                base.streaming_client_recipe,
+                elsewhere.streaming_client_recipe
+            );
+        }
+
+        let slower = OpenAiResponsesModelProvider::builder("test")
+            .timeout_secs(240)
+            .build();
+        assert_ne!(base.http_client_recipe, slower.http_client_recipe);
+        assert_eq!(
+            base.streaming_client_recipe, slower.streaming_client_recipe,
+            "the streaming client sets no total timeout"
+        );
+
+        let tagged = OpenAiResponsesModelProvider::builder("test")
+            .extra_headers(headers("a"))
+            .build();
+        let mut with_reserved = headers("a");
+        with_reserved.insert("Authorization".to_string(), "Bearer x".to_string());
+        with_reserved.insert("X Not Valid".to_string(), "x".to_string());
+        let dropped_entries = OpenAiResponsesModelProvider::builder("test")
+            .extra_headers(with_reserved)
+            .build();
+        let retagged = OpenAiResponsesModelProvider::builder("test")
+            .extra_headers(headers("b"))
+            .build();
+        let ordinary = |p: &OpenAiResponsesModelProvider| p.http_client_recipe.clone();
+        let streaming = |p: &OpenAiResponsesModelProvider| p.streaming_client_recipe.clone();
+        for recipe in [ordinary, streaming] {
+            assert_ne!(
+                recipe(&base),
+                recipe(&tagged),
+                "default headers are identity"
+            );
+            assert_eq!(
+                recipe(&tagged),
+                recipe(&dropped_entries),
+                "a reserved or invalid entry never reaches a client, so it is not identity"
+            );
+            assert_ne!(recipe(&tagged), recipe(&retagged));
+        }
+
+        let recipe = |tls_ca: Option<[u64; 2]>| {
+            ClientRecipe {
+                headers: [7, 11],
+                tls_ca,
+            }
+            .recipe("ordinary", "timeout=120")
+        };
+        assert_eq!(recipe(None), recipe(None));
+        assert_ne!(recipe(None), recipe(Some([1, 2])), "the CA is identity");
+        assert_ne!(recipe(Some([1, 2])), recipe(Some([1, 3])));
+    }
+
+    #[test]
+    fn default_headers_resolve_one_value_per_name_on_every_build() {
+        let variants = || {
+            [
+                ("X-Check", "upper"),
+                ("x-check", "lower"),
+                ("x-other", "kept"),
+            ]
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect::<std::collections::HashMap<_, _>>()
+        };
+        let first = OpenAiResponsesModelProvider::builder("test")
+            .extra_headers(variants())
+            .build();
+        let second = OpenAiResponsesModelProvider::builder("test")
+            .extra_headers(variants())
+            .build();
+        let (first, second) = (
+            first.build_default_headers(),
+            second.build_default_headers(),
+        );
+        assert_eq!(first.len(), 2);
+        assert_eq!(first["x-check"], second["x-check"]);
+        assert_eq!(first["x-other"], "kept");
+        assert_eq!(
+            OpenAiResponsesModelProvider::builder("test")
+                .extra_headers(variants())
+                .build()
+                .http_client_recipe,
+            OpenAiResponsesModelProvider::builder("test")
+                .extra_headers(variants())
+                .build()
+                .http_client_recipe
         );
     }
 
