@@ -104,13 +104,20 @@ Each slice maps to an existing #374 child issue; no parallel project is created.
 
 Slices 0–3 become the leading milestone in #374. Voice-only work does not depend on T7.
 
-## Open decisions
+## Resolved decisions
 
-1. Slice 0 depends on the unresolved choice between keeping the phone PWA in `web/` and
-   ADR-026 S10; the LAN HTTPS approach is decided together with it.
-2. Inference model selection stays under #388 §5.2 and is not fixed here.
-3. Whether the robot away-mode work in Zeroclaw-Robotic is scheduled as a safety
-   prerequisite for slice 2.
+1. **Slice 0 (`#379`, `#519`):** Keep `web/` frozen under ADR-026 until an external
+   client passes replacement checks; defer S10 deletion. Provide private LAN HTTPS on the
+   desktop host via Tailscale Serve (or a host reverse proxy such as Caddy) with no
+   in-process tunnel or certificate code, and activate operator credential separation
+   (`gateway.operator.token_hashes`) for `#519`.
+2. **Inference model selection:** Keep model selection configurable under #388 §5.2
+   without locking ADR-030 to a single provider or blocking on ADR-024 S11. `gpt-realtime`
+   stays the L0 voice carrier, the body uses the owner's configured primary reasoning model
+   for L0/L1 orchestration, and Tachi-managed agents keep their native models for L2 work.
+3. **Slice 2 prerequisite (`#535`):** Schedule the `Zeroclaw-Robotic` away-mode work
+   (`feat/away-mode`) as a safety prerequisite before moving the resident voice client onto
+   the robot, deploying it on the robot's next power-on.
 
 ## Not in scope
 
