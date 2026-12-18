@@ -27,6 +27,7 @@ Accepted ADRs are immutable. If the architecture changes, write a new ADR and ma
 | [ADR-026](./ADR-026-headless-rust-kernel-external-workbenches-and-complexity-budget.md) | accepted (Amendment 1 via [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md)) | Headless Rust kernel with external workbenches and file-first configuration. Remove redundant implementation while preserving peer communication, personal commitments/reminders, scheduling, and scoped skill use; workbench/broker cutovers retain their own replacement gates. |
 | [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md) | accepted (amended by [ADR-029](./ADR-029-personal-controller-and-task-recovery.md)) | Owner workflow closure, bounded L1 communication, independent peers, Tachi delegation, scoped services and explicit attention controls. |
 | [ADR-029](./ADR-029-personal-controller-and-task-recovery.md) | accepted | Personal controller scope, recovery of the same task across devices and retirement of redundant inference and collection. |
+| [ADR-030](./ADR-030-body-brain-dispatcher-and-node-entry-points.md) | accepted | The body routes every node request with identity, memory and approvals; nodes are also conversation entry points; realtime voice stays a carrier; the first milestone is talking to the body through the robot without motors. |
 
 ## Soul and Character Governance
 
