@@ -1176,7 +1176,14 @@ mod tests {
         // A corrupt non-head Story body breaks drift computation but not the
         // heads the reflection itself reads: drift reads every revision, the
         // reflection only the current head.
-        store.insert_corrupt_revision_for_test(AGENT, "growth", 1, 1);
+        rusqlite::Connection::open(_dir.path().join("soul.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO soul_revisions (agent, layer, revision, source, body, created_at_unix)
+             VALUES (?1, 'growth', 1, 'owner', 'not-json', 1)",
+                [AGENT],
+            )
+            .unwrap();
         store
             .set_story(
                 AGENT,

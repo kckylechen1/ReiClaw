@@ -2624,6 +2624,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "reiclaw-character-mcp"
+version = "0.8.3"
+dependencies = [
+ "reiclaw-character",
+ "reiclaw-character-service",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reiclaw-character-server"
+version = "0.8.3"
+dependencies = [
+ "clap",
+ "reiclaw-character",
+ "reiclaw-character-mcp",
+ "reiclaw-character-service",
+ "reiclaw-character-store",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "reiclaw-character-service"
+version = "0.8.3"
+dependencies = [
+ "reiclaw-character",
+ "reiclaw-character-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "reiclaw-character-store"
+version = "0.8.3"
+dependencies = [
+ "parking_lot",
+ "reiclaw-character",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "reiclaw-config"
 version = "0.8.3"
 dependencies = [
@@ -2809,6 +2859,7 @@ dependencies = [
  "regex",
  "reiclaw-api",
  "reiclaw-character",
+ "reiclaw-character-store",
  "reiclaw-config",
  "reiclaw-http",
  "reiclaw-infra",
