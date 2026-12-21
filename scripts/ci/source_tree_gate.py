@@ -40,6 +40,7 @@ APPROVED_CRATES = frozenset(
         "bridges/acp",
         "bridges/telegram",
         "crates/reiclaw-api",
+        "crates/reiclaw-character",
         "crates/reiclaw-config",
         "crates/reiclaw-eval",
         "crates/reiclaw-gateway",

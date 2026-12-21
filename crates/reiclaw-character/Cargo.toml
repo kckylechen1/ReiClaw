@@ -1,0 +1,17 @@
+[package]
+name = "reiclaw-character"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "1.2", optional = true }
+
+[features]
+schema-export = ["dep:schemars"]
+
+[lints]
+workspace = true

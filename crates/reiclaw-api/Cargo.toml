@@ -7,6 +7,7 @@ description = "Trait definitions and shared types for ZeroClaw — the API layer
 publish = false
 
 [dependencies]
+reiclaw-character.workspace = true
 anyhow = "1.0"
 async-trait = "0.1"
 jiff.workspace = true

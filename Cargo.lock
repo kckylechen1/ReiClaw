@@ -2568,6 +2568,7 @@ dependencies = [
  "futures-util",
  "jiff",
  "parking_lot",
+ "reiclaw-character",
  "serde",
  "serde_json",
  "sha2",
@@ -2614,6 +2615,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "reiclaw-character"
+version = "0.8.3"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "reiclaw-config"
 version = "0.8.3"
 dependencies = [
@@ -2624,6 +2634,7 @@ dependencies = [
  "hex",
  "jiff",
  "reiclaw-api",
+ "reiclaw-character",
  "reiclaw-log",
  "reiclaw-macros",
  "schemars",
@@ -2797,6 +2808,7 @@ dependencies = [
  "portable-kernel",
  "regex",
  "reiclaw-api",
+ "reiclaw-character",
  "reiclaw-config",
  "reiclaw-http",
  "reiclaw-infra",
@@ -2898,6 +2910,7 @@ dependencies = [
  "rcgen",
  "regex",
  "reiclaw-api",
+ "reiclaw-character",
  "reiclaw-config",
  "reiclaw-http",
  "reiclaw-infra",

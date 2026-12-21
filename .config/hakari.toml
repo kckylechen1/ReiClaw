@@ -36,6 +36,7 @@ platforms = [
 workspace-members = [
     "xtask",
     "reiclaw-api",
+    "reiclaw-character",
     "reiclaw-config",
     "reiclaw-gateway-client",
     "reiclaw-tool-call-parser",

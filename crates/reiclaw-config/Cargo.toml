@@ -7,6 +7,7 @@ description = "Configuration schema, secrets, and related types for ZeroClaw."
 publish = false
 
 [dependencies]
+reiclaw-character.workspace = true
 reiclaw-log.workspace = true
 reiclaw-api.workspace = true
 reiclaw-macros.workspace = true
@@ -36,7 +37,7 @@ tokio = { version = "1.50", features = ["rt-multi-thread", "macros", "time"] }
 # schema-export and clap are the only defaults. All channel schema types
 # compile unconditionally; channel feature flags live in zeroclaw-channels only.
 default = ["schema-export", "clap"]
-schema-export = ["dep:schemars"]
+schema-export = ["dep:schemars", "reiclaw-character/schema-export"]
 clap = ["dep:clap"]
 
 [lints]
