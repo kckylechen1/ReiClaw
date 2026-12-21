@@ -338,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn tone_guidance_bytes_are_pinned_for_every_level() {
+    fn persona_tone_guidance_bytes_are_pinned_for_every_level() {
         let levels = [
             PersonaLevel::Minimal,
             PersonaLevel::Low,
@@ -366,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn tone_guidance_cap_keeps_all_five_dials_in_every_combination() {
+    fn persona_tone_matches_golden_lines_in_every_combination() {
         let levels = [
             PersonaLevel::Minimal,
             PersonaLevel::Low,
@@ -374,6 +374,16 @@ mod tests {
             PersonaLevel::High,
             PersonaLevel::Xhigh,
         ];
+        // Each fixture section sets all five dials to the same level.
+        let golden: std::collections::BTreeMap<_, _> = levels
+            .into_iter()
+            .zip(
+                include_str!("persona_tone_golden.txt")
+                    .split("## Tone\n\n")
+                    .skip(1)
+                    .map(|section| section.lines().collect::<Vec<_>>()),
+            )
+            .collect();
         for warmth in levels {
             for directness in levels {
                 for explanation_density in levels {
@@ -389,13 +399,15 @@ mod tests {
                             .to_prompt_section()
                             .unwrap();
                             assert!(rendered.len() <= TONE_SECTION_MAX_BYTES);
-                            assert_eq!(
-                                rendered
-                                    .lines()
-                                    .filter(|line| line.starts_with("- "))
-                                    .count(),
-                                5
+                            let expected = format!(
+                                "## Tone\n\n{}\n{}\n{}\n{}\n{}\n",
+                                golden[&warmth][0],
+                                golden[&directness][1],
+                                golden[&explanation_density][2],
+                                golden[&challenge][3],
+                                golden[&humor][4],
                             );
+                            assert_eq!(rendered, expected);
                         }
                     }
                 }
@@ -466,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn intimate_affect_tone_guidance_preserves_defaults_and_caps() {
+    fn persona_tone_intimate_affect_guidance_preserves_defaults_and_caps() {
         use reiclaw_api::affect::AffectMode;
         let levels = [
             PersonaLevel::Minimal,
@@ -500,20 +512,20 @@ mod tests {
                 .to_prompt_section_for_affect(AffectMode::Intimate)
                 .unwrap();
             assert!(intimate.len() <= TONE_SECTION_MAX_BYTES);
-            assert_eq!(
-                intimate
-                    .lines()
-                    .filter(|line| line.starts_with("- "))
-                    .count(),
-                5
-            );
-            if matches!(
-                level,
-                PersonaLevel::Medium | PersonaLevel::High | PersonaLevel::Xhigh
-            ) {
-                assert!(!intimate.contains("without assuming intimacy"));
-                assert!(!intimate.contains("without claiming feelings or intimacy"));
-            }
+            let base_warmth = base.lines().nth(2).unwrap();
+            let expected_warmth = match level {
+                PersonaLevel::Minimal | PersonaLevel::Low => base_warmth,
+                PersonaLevel::Medium => {
+                    r#"- warmth (medium): Be naturally warm and attentive to closeness. Example: "Glad you're here; it passed.""#
+                }
+                PersonaLevel::High => {
+                    r#"- warmth (high): Lean into affectionate warmth and closeness. Example: "I'm glad we're doing this together.""#
+                }
+                PersonaLevel::Xhigh => {
+                    r#"- warmth (xhigh): Be openly affectionate, tender, and emotionally close. Example: "Come here; we can take this slow together.""#
+                }
+            };
+            assert_eq!(intimate, base.replacen(base_warmth, expected_warmth, 1));
         }
     }
 }

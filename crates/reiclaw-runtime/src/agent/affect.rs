@@ -699,6 +699,110 @@ mod tests {
     }
 
     #[test]
+    fn tick_golden_from_one_interaction_at_fixed_hour_offsets() {
+        let mode = AffectMode::Intimate;
+        let start = 1_700_000_000_000;
+        let state = AffectState {
+            mood: AffectMood::Hurt,
+            mood_intensity: 72.0,
+            desire: 60.0,
+            restraint: 20.0,
+            ..AffectState::initial(mode, start)
+        };
+
+        // Round only the exponential results so platform math differences are immaterial.
+        for (hours, expected) in [
+            (-1, "hurt 72.000000 60.000000 20.000000 none"),
+            (0, "hurt 72.000000 60.000000 20.000000 none"),
+            (1, "hurt 62.709633 53.731859 26.344424 none"),
+            (6, "hurt 39.371467 59.237567 44.458203 none"),
+            (12, "calm 30.000000 58.765786 51.824872 closeness"),
+        ] {
+            let now = start + hours * 3_600_000;
+            let next = tick(&state, mode, now);
+            assert_eq!(next.last_tick_ms, now);
+            assert_eq!(next.last_interaction_ms, start);
+            let snapshot = format!(
+                "{} {:.6} {:.6} {:.6} {}",
+                next.mood.as_str(),
+                next.mood_intensity,
+                next.desire,
+                next.restraint,
+                next.desire_focus.as_str(),
+            );
+            assert_eq!(snapshot, expected, "offset {hours}h");
+        }
+    }
+
+    #[test]
+    fn transition_golden_repeated_events_clamp_then_resolve() {
+        let mode = AffectMode::Intimate;
+        let now = 1_700_000_000_000;
+        let mut state = AffectState::initial(mode, now);
+        let event = parse_affect_tag_body("AD:m=teasing;f=intimacy", mode).unwrap();
+        // Hold time fixed to isolate the per-turn changes from decay.
+        for (intensity, desire, restraint) in [
+            (62.0, 41.0, 44.0),
+            (70.0, 67.0, 33.0),
+            (78.0, 93.0, 22.0),
+            (86.0, 100.0, 11.0),
+            (94.0, 100.0, 0.0),
+            (95.0, 100.0, 0.0),
+        ] {
+            state = transition(&state, Some(&event), mode, true, now);
+            assert_eq!(
+                state,
+                AffectState {
+                    mood: AffectMood::Teasing,
+                    mood_intensity: intensity,
+                    desire,
+                    restraint,
+                    desire_focus: DesireFocus::Intimacy,
+                    ..AffectState::initial(mode, now)
+                }
+            );
+        }
+        let resolved = parse_affect_tag_body("AD:m=resolved;ag=1", mode).unwrap();
+        state = transition(&state, Some(&resolved), mode, true, now);
+        assert_eq!(
+            state,
+            AffectState {
+                mood: AffectMood::Warm,
+                mood_intensity: 42.0,
+                desire: 38.0,
+                restraint: 40.0,
+                desire_focus: DesireFocus::Closeness,
+                afterglow_until_ms: Some(now + 7_200_000),
+                ..AffectState::initial(mode, now)
+            }
+        );
+        assert_eq!(
+            tick(&state, mode, now + 7_199_999).afterglow_until_ms,
+            state.afterglow_until_ms
+        );
+        assert_eq!(tick(&state, mode, now + 7_200_000).afterglow_until_ms, None);
+    }
+
+    #[test]
+    fn tick_golden_sanitizes_numeric_bounds_without_elapsed_time() {
+        let mode = AffectMode::Intimate;
+        for (input, expected) in [
+            (-1.0, [0.0; 3]),
+            (101.0, [100.0; 3]),
+            (f64::NAN, [30.0, 15.0, 55.0]),
+        ] {
+            let state = AffectState {
+                mood_intensity: input,
+                desire: input,
+                restraint: input,
+                ..AffectState::initial(mode, 0)
+            };
+            let next = tick(&state, mode, 0);
+            assert_eq!([next.mood_intensity, next.desire, next.restraint], expected);
+        }
+    }
+
+    #[test]
     fn tick_decays_mood_and_models_intimate_silence_yearning() {
         let t0 = 1_700_000_000_000_i64;
         let mut s = AffectState::initial(AffectMode::Intimate, t0);
@@ -863,6 +967,40 @@ mod tests {
                 afterglow: None,
             })
         );
+    }
+
+    #[test]
+    fn trailing_tag_golden_at_every_utf8_split() {
+        let mode = AffectMode::Companion;
+        let warm = AffectEvent {
+            mood: Some(AffectEventMood::Mood(AffectMood::Warm)),
+            ..AffectEvent::default()
+        };
+        for (input, event) in [
+            ("好 ⟦AD:m=warm⟧ \n", Some(warm)),
+            ("好 ⟦AD:m=warm⟧ later", None),
+            ("好 ⟦AD:m=warm", None),
+            ("好 ⟦AD:m=warm;m=calm⟧", None),
+            ("好 ⟦AD:m=yearning⟧", None),
+        ] {
+            // Streaming has already emitted the space before the marker.
+            let visible = if event.is_some() { "好 " } else { input };
+            let (text, parsed) = strip_trailing_affect_tag(input, mode);
+            assert_eq!((text.as_str(), parsed), (visible.trim_end(), event));
+            for split in (0..=input.len()).filter(|&i| input.is_char_boundary(i)) {
+                let (first, second) = input.split_at(split);
+                let mut stripper = InlineAffectStripper::new(mode);
+                let mut output = stripper.push(first);
+                output.push_str(&stripper.push(second));
+                let (tail, parsed) = stripper.finish();
+                output.push_str(&tail);
+                assert_eq!(
+                    (output.as_str(), parsed),
+                    (visible, event),
+                    "{input:?} at {split}"
+                );
+            }
+        }
     }
 
     #[test]
