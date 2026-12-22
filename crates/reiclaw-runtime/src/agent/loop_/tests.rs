@@ -350,6 +350,7 @@ async fn a_round_runs_an_activated_tool_only_under_the_name_that_was_approved() 
         channel_name: "test",
     };
     for (name, runs) in [("extract_text", 0), ("docker-mcp__extract_text", 1)] {
+        let (events, mut shown) = tokio::sync::mpsc::channel(4);
         let results = crate::agent::tool_execution::execute_tools(
             &[ParsedToolCall {
                 name: name.into(),
@@ -368,7 +369,7 @@ async fn a_round_runs_an_activated_tool_only_under_the_name_that_was_approved() 
             &NoopObserver,
             None,
             None,
-            None,
+            Some(&events),
         )
         .await
         .unwrap();
@@ -376,6 +377,20 @@ async fn a_round_runs_an_activated_tool_only_under_the_name_that_was_approved() 
         assert_eq!(outcome.success, runs == 1, "{}", outcome.output);
         assert!(runs == 1 || outcome.output.contains("Call `docker-mcp__extract_text`"));
         assert_eq!(invocations.load(Ordering::SeqCst), runs);
+        // A client sees the refusal as one call with its result.
+        for expected in ["call", "result"] {
+            let seen = match shown.try_recv().unwrap() {
+                reiclaw_api::agent::TurnEvent::ToolCall { name: seen, .. } if seen == name => {
+                    "call"
+                }
+                reiclaw_api::agent::TurnEvent::ToolResult { name: seen, .. } if seen == name => {
+                    "result"
+                }
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(seen, expected);
+        }
+        assert!(shown.try_recv().is_err());
     }
 }
 

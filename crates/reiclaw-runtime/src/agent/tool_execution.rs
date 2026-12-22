@@ -716,20 +716,34 @@ pub(crate) async fn execute_tools(
         if let Some(name) =
             dispatch_tool_name(&call.name, dispatch).filter(|name| *name != call.name)
         {
+            let full_args = scrub_credentials_json(&call.arguments);
+            observer.record_event(&ObserverEvent::ToolCallStart {
+                tool: call.name.clone(),
+                tool_call_id: call.tool_call_id.clone(),
+                arguments: Some(full_args.clone()),
+                channel: Some(meta.channel_name.to_string()),
+                agent_alias: meta.agent_alias.map(str::to_string),
+                parent_agent_alias: meta.parent_agent_alias.map(str::to_string),
+                turn_id: Some(meta.turn_id.to_string()),
+            });
+            let outcome = refused_tool_outcome(
+                format!(
+                    "`{}` is now available as `{name}`. Call `{name}`.",
+                    call.name
+                ),
+                &call.name,
+                call.tool_call_id.clone(),
+                &full_args,
+                meta,
+                observer,
+                Duration::ZERO,
+            );
+            if let Some(tx) = event_tx {
+                super::turn::events::emit_tool_call_pair(tx, call, &outcome).await;
+            }
             return Ok(CompletedToolExecution {
                 executed_tool_name: None,
-                outcome: refused_tool_outcome(
-                    format!(
-                        "`{}` is now available as `{name}`. Call `{name}`.",
-                        call.name
-                    ),
-                    &call.name,
-                    call.tool_call_id.clone(),
-                    &scrub_credentials_json(&call.arguments),
-                    meta,
-                    observer,
-                    Duration::ZERO,
-                ),
+                outcome,
             });
         }
         execute_one_tool_with_provenance(
