@@ -213,6 +213,23 @@ impl ApprovalManager {
         self.always_ask.contains("*") || self.always_ask.contains(tool_name)
     }
 
+    /// The requirement for one call. `asks_owner` outranks the approvals that
+    /// name only the tool: `auto_approve` and an earlier "always" answer.
+    pub(crate) fn call_requirement(
+        &self,
+        tool_name: &str,
+        asks_owner: bool,
+    ) -> ApprovalRequirement {
+        match self.approval_requirement(tool_name) {
+            ApprovalRequirement::Approved
+                if asks_owner && self.autonomy_level != AutonomyLevel::Full =>
+            {
+                ApprovalRequirement::Prompt
+            }
+            requirement => requirement,
+        }
+    }
+
     pub fn approval_requirement(&self, tool_name: &str) -> ApprovalRequirement {
         let always_ask = self.always_asks(tool_name);
 

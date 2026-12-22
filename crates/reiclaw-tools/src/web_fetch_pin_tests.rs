@@ -37,7 +37,7 @@ async fn cross_host_redirect_cannot_open_an_unpinned_connection() {
         .mount(&server)
         .await;
     let result = tool()
-        .execute(json!({"url": format!("{}/start", server.uri())}))
+        .execute(json!({"approved": true, "url": format!("{}/start", server.uri())}))
         .await
         .unwrap();
     assert!(
@@ -282,7 +282,7 @@ async fn redirect_rejection_suppresses_firecrawl_but_normal_fallback_still_works
         ..Default::default()
     };
     let rejected = tool
-        .execute(json!({"url": format!("{}/redirect", origin.uri())}))
+        .execute(json!({"approved": true, "url": format!("{}/redirect", origin.uri())}))
         .await
         .unwrap();
     assert!(
@@ -291,7 +291,7 @@ async fn redirect_rejection_suppresses_firecrawl_but_normal_fallback_still_works
     );
     assert!(firecrawl.received_requests().await.unwrap().is_empty());
     let fallback = tool
-        .execute(json!({"url": format!("{}/short", origin.uri())}))
+        .execute(json!({"approved": true, "url": format!("{}/short", origin.uri())}))
         .await
         .unwrap();
     assert!(

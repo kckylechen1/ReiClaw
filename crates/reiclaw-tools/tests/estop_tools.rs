@@ -83,7 +83,7 @@ async fn outbound_tools_and_mcp_enforce_live_estop() {
     )
     .unwrap();
     let fetch_res = fetch_tool
-        .execute(json!({ "url": format!("{server_url}/page") }))
+        .execute(json!({ "approved": true, "url": format!("{server_url}/page") }))
         .await
         .unwrap();
     assert!(!fetch_res.success);

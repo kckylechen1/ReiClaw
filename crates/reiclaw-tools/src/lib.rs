@@ -37,6 +37,7 @@ pub mod tachi_delegation;
 pub mod tachi_staff;
 pub mod tool_search;
 pub mod web_fetch;
+pub mod web_links;
 pub mod web_search_provider_routing;
 pub mod web_search_tool;
 pub mod wrappers;

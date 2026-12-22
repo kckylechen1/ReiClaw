@@ -514,6 +514,15 @@ impl Tool for SkillBuiltinTool {
         (*self.advertised_schema).clone()
     }
 
+    fn target_name(&self) -> &str {
+        self.target_tool.target_name()
+    }
+
+    fn asks_owner(&self, args: &serde_json::Value) -> bool {
+        self.target_tool
+            .asks_owner(&merge_locked_args(&self.locked_args, args.clone()))
+    }
+
     // Hand out the stored schema by `Arc::clone` instead of the trait
     // default's per-call deep clone — specs are rebuilt every agent-loop
     // iteration and elevated skill tools can front MCP-derived schemas.
@@ -1140,6 +1149,17 @@ mod tests {
             locked_args: locked,
             timeout_secs: None,
         }
+    }
+
+    #[test]
+    fn skill_wrapper_names_the_tool_that_receives_the_owners_answer() {
+        let st = sample_builtin_skill_tool();
+        let target = Arc::new(MockBuiltinTool {
+            name: "shell".into(),
+        });
+        let tool = SkillBuiltinTool::new("my_skill", &st, target, HashMap::new());
+        assert_ne!(tool.name(), "shell");
+        assert_eq!(Tool::target_name(&tool), "shell");
     }
 
     #[tokio::test]

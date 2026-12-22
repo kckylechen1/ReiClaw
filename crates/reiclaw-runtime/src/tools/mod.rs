@@ -137,6 +137,14 @@ impl Tool for ArcToolRef {
         self.0.param_domains()
     }
 
+    fn target_name(&self) -> &str {
+        self.0.target_name()
+    }
+
+    fn asks_owner(&self, args: &serde_json::Value) -> bool {
+        self.0.asks_owner(args)
+    }
+
     // Forward `spec()` so inner overrides keep their `Arc`-shared parameter
     // schemas; the trait default would rebuild the spec from
     // `parameters_schema()`, deep-cloning MCP schemas every loop iteration.
@@ -197,6 +205,14 @@ impl Tool for ArcDelegatingTool {
 
     fn param_domains(&self) -> Vec<(&'static str, ::reiclaw_api::tool::OptionDomain)> {
         self.inner.param_domains()
+    }
+
+    fn target_name(&self) -> &str {
+        self.inner.target_name()
+    }
+
+    fn asks_owner(&self, args: &serde_json::Value) -> bool {
+        self.inner.asks_owner(args)
     }
 
     // Forward `spec()` so inner overrides keep their `Arc`-shared parameter
@@ -863,6 +879,7 @@ pub fn all_tools_with_runtime(
         }
     }
 
+    let seen_links = reiclaw_tools::web_links::SeenLinks::default();
     if web_fetch_config.enabled {
         match WebFetchTool::new(
             security.clone(),
@@ -874,6 +891,7 @@ pub fn all_tools_with_runtime(
             web_fetch_config.allowed_private_hosts.clone(),
         ) {
             Ok(tool) => {
+                let tool = tool.with_seen_links(seen_links.clone());
                 tool_arcs.push(Arc::new(RateLimitedTool::new(tool, security.clone())));
             }
             Err(e) => {
@@ -907,7 +925,8 @@ pub fn all_tools_with_runtime(
                 root_config.config_path.clone(),
                 root_config.secrets.encrypt,
             )
-            .with_security(security.clone()),
+            .with_security(security.clone())
+            .with_seen_links(seen_links),
         ));
     }
 
