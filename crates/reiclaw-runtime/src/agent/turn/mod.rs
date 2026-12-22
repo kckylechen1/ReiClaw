@@ -616,17 +616,16 @@ async fn run_tool_call_loop_turn(
     }
 
     let device_bound = execution::current_turn_device_bound();
-    let (turn_affect_mode, turn_affect_explicit) = match (config, agent_alias) {
-        (Some(cfg), Some(alias)) => {
-            let mode = cfg.affect_mode_for_agent(alias);
-            if crate::agent::affect::turn_allows_affect(mode, ingress.origin, device_bound) {
-                (mode, cfg.affect_explicit_desire_for_agent(alias))
-            } else {
-                (reiclaw_api::affect::AffectMode::Disabled, false)
-            }
-        }
-        _ => (reiclaw_api::affect::AffectMode::Disabled, false),
+    let affect = match (config, agent_alias) {
+        (Some(cfg), Some(alias)) => crate::agent::affect::turn_context(
+            cfg.affect_mode_for_agent(alias),
+            ingress.origin,
+            device_bound,
+            cfg.affect_explicit_desire_for_agent(alias),
+        ),
+        _ => Default::default(),
     };
+    let turn_affect_mode = affect.effective_mode();
     let (loaded_affect_state, affect_context_block) = if turn_affect_mode.is_enabled() {
         if let (Some(cfg), Some(alias), Some(sess_key)) =
             (config, agent_alias, affect_session_key.as_deref())
@@ -640,12 +639,7 @@ async fn run_tool_call_loop_turn(
                 now_ms,
             )
             .await;
-            let block = crate::agent::affect::render_affect_context(
-                &state,
-                turn_affect_mode,
-                turn_affect_explicit,
-                now_ms,
-            );
+            let block = affect.render(&state, now_ms);
             (Some(state), block)
         } else {
             (None, None)

@@ -1,0 +1,23 @@
+[package]
+name = "reiclaw-character-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+reiclaw-character.workspace = true
+uuid = { version = "1.22", default-features = false, features = ["v4", "std"] }
+reiclaw-character-store = { workspace = true, optional = true }
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:reiclaw-character-store"]
+
+[dev-dependencies]
+tempfile = "3.26"
+
+[lints]
+workspace = true

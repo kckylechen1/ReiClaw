@@ -7,6 +7,8 @@ description = "Memory backends, embeddings, consolidation, and retrieval for Zer
 publish = false
 
 [dependencies]
+reiclaw-character.workspace = true
+reiclaw-character-store.workspace = true
 reiclaw-http.workspace = true
 reiclaw-log.workspace = true
 reiclaw-api.workspace = true
