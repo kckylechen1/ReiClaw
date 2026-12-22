@@ -12,6 +12,7 @@ interface ApprovalBannerProps {
 export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerProps) {
   const titleId = useId();
   const argumentsId = useId();
+  const fullId = useId();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -21,6 +22,13 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
 
   const elapsedMs = now - pending.receivedAt;
   const remainingSec = Math.max(0, Math.ceil(pending.timeoutSecs - elapsedMs / 1000));
+
+  // Masking can hide an instruction, and a shortened one can hide its end.
+  const note = pending.argumentsFull?.includes('[REDACTED')
+    ? t('agent.approval_masked')
+    : !pending.argumentsFull && pending.argumentsSummary.includes('…')
+      ? t('agent.approval_shortened')
+      : '';
 
   return (
     <div
@@ -65,6 +73,21 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
                   aria-labelledby={argumentsId}
                 >
                   {pending.argumentsSummary}
+                </pre>
+              </>
+            )}
+            {note && <p className="text-xs mt-1 text-status-warning">{note}</p>}
+            {pending.argumentsFull && (
+              <>
+                <p className="text-xs mt-1 text-pc-text-muted" id={fullId}>
+                  {t('agent.approval_full')}:
+                </p>
+                <pre
+                  className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed p-2 rounded-[var(--radius-md)] max-h-60 overflow-auto bg-pc-code text-pc-text-secondary border border-pc-border"
+                  tabIndex={0}
+                  aria-labelledby={fullId}
+                >
+                  {pending.argumentsFull}
                 </pre>
               </>
             )}

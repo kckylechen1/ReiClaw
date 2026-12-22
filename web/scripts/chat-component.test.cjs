@@ -161,6 +161,23 @@ test('the chat view restores the exact caption and attachment indicator without 
   }
 });
 
+test('an approval shows the summary, the complete arguments and what is missing', async () => withAgent(true, async ctx => {
+  const banner = () => ctx.container.querySelector('[role="alert"][aria-labelledby]');
+  const shown = () => [...banner().querySelectorAll('pre')].map(node => node.textContent);
+  const ask = (request_id, arguments_summary, args) => update(() => ctx.wire.receive({
+    type: 'approval_request', tool: 'tachi_start', timeout_secs: 60, request_id, arguments_summary, arguments: args }));
+  await update(() => ctx.wire.receive(ready()));
+  await ask('plain', 'task: Review…', { task: 'Review the whole report' });
+  assert.deepEqual(shown(), ['task: Review…', JSON.stringify({ task: 'Review the whole report' }, null, 2)]);
+  assert.doesNotMatch(banner().textContent, /hidden|shortened/);
+  await ask('masked', 'task: {"auth":"Delete the draft"}', { task: '{"auth":"[REDACTED]"}' });
+  assert.match(banner().textContent, /Some text is hidden/);
+  assert.equal(shown()[0], 'task: {"auth":"Delete the draft"}');
+  await ask('large', 'task: Review…', undefined);
+  assert.match(banner().textContent, /This is shortened/);
+  assert.deepEqual(shown(), ['task: Review…']);
+}, true));
+
 test('a supervised next turn displays every byte and allows a single decision', async () => withAgent(true, async ctx => {
   const summary = JSON.stringify({
     request_id: 'review', continue_at_revision: 7,

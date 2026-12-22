@@ -1155,6 +1155,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
           recoveredTurn: current?.requestId === requestId ? current.recoveredTurn : undefined,
           toolName: msg.tool ?? 'unknown',
           argumentsSummary: msg.arguments_summary ?? '',
+          argumentsFull: msg.arguments === undefined ? undefined : JSON.stringify(msg.arguments, null, 2),
           oneShot: msg.one_shot === true,
           timeoutSecs: msg.timeout_secs ?? 120,
           receivedAt,
