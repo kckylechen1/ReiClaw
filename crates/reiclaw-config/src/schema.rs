@@ -5571,6 +5571,7 @@ pub struct RuntimeProfileConfig {
     /// per-sender rate tracker treats a max of 0 as always exhausted
     /// (`PerSenderTracker::is_exhausted`), blocking every action. For an
     /// effectively-unlimited budget use a high value (e.g. `u32::MAX`), not 0.
+    /// Saving a memory and asking the owner do not spend it.
     /// `SecurityPolicy::ensure_no_escalation_beyond` rejects subagents
     /// that try to raise this above the parent's value.
     pub max_actions_per_hour: u32,
