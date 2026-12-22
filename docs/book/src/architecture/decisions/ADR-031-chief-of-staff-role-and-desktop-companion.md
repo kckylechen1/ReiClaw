@@ -32,6 +32,9 @@ This amends:
 [#388](https://github.com/kckylechen1/ReiClaw/issues/388) remains the direction baseline and
 [#374](https://github.com/kckylechen1/ReiClaw/issues/374) the only execution index.
 
+Corrected on 2026-12-22: the first version said that no code reads harness sessions started outside
+Tachi. `tachi history` already did. The decision is unchanged, and slice 3 reuses those readers.
+
 ## Context
 
 ADR-030 calls the body a brain and dispatcher. "Brain" sets no limit on what belongs in it. A chief
@@ -48,8 +51,9 @@ Findings on 2026-12-22, from source at `b3942f33de` and local records:
   first milestone, delegating by voice, cannot pass under that tier.
 - The L1 Scout reads up to eight designated files within 30 seconds. It cannot search the web or
   outlive the turn, so it cannot carry deep research.
-- No code was found in ReiClaw or Tachi that reads harness sessions started outside Tachi. Asked how
-  yesterday's Codex work went, the body cannot see work the owner started in Codex.
+- Tachi's `tachi history` command already searches local Codex, Claude Code, Antigravity and OpenCode
+  sessions. It is an owner-run command for one exact workspace at a time and returns conversation
+  steps. ReiClaw does not call it, so the body still cannot say how yesterday's Codex work went.
 - `/ws/bridge` already delivers queued notices with quiet hours, deduplication and receipts.
   [#63](https://github.com/kckylechen1/ReiClaw/issues/63) lacks a chosen real channel.
 
@@ -142,7 +146,9 @@ separates sessions, tasks and permissions.
 ### 4. The body can see work it did not start
 
 The owner opens many tasks directly in a harness. A chief of staff that sees only its own dispatches
-gives a wrong picture. Tachi, which already owns harness adapters, provides a read-only activity view.
+gives a wrong picture. Tachi provides a read-only activity view for the body. Reuse the session
+readers behind `tachi history`. What is new is listing sessions across workspaces, returning metadata
+without conversation text, and an admitted interface that the body can call.
 
 - **Fields:** harness, title, project, start and last activity times, an observed state and a
   reference for opening the original. No transcript, prompt, tool output or credential by default.
@@ -205,7 +211,8 @@ Until slices 1–4 pass, new characters, harness costumes and screen understandi
 - The product gets a surface the owner already uses, and existing chat, delegation and outbox
   contracts gain their first daily consumer.
 - The robot, phone and voice milestones move later.
-- The activity view adds a privacy-sensitive reader to Tachi and needs its own reviewed change there.
+- The activity view exposes existing privacy-sensitive readers to the body and needs its own reviewed
+  change in Tachi.
 - Harness session formats are not stable contracts. A reader that cannot parse one reports it as
   unavailable instead of guessing.
 - Research quality depends on the body's configured model and on opening sources, which costs time.
