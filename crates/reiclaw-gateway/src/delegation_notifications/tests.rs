@@ -1347,6 +1347,7 @@ async fn continuation_pass(
         fetch_status: &fetch_status,
         fetch_result: None,
         send_continue: Some(send_continue),
+        send_finish: None,
         continuation_resolver: Some(resolver),
         authorize_source: Some(&|_, _| true),
         memory: None,
@@ -1627,6 +1628,7 @@ async fn legacy_input_is_attributed_before_auto_continue_and_never_hides_next_au
             fetch_status: &fetch,
             fetch_result: None,
             send_continue: Some(&send),
+            send_finish: None,
             continuation_resolver: Some(&resolver),
             authorize_source: Some(&|_, _| true),
             memory: None,
@@ -1822,6 +1824,7 @@ async fn input_required_auth_required_hard_escalates_once_without_calling_resolv
         fetch_status: &fetch_status,
         fetch_result: None,
         send_continue: Some(&send_continue),
+        send_finish: None,
         continuation_resolver: Some(&resolver),
         authorize_source: Some(&|_, _| true),
         memory: None,
@@ -1927,6 +1930,7 @@ async fn grounded_proxy_continuation_tracks_three_rounds_prevents_same_revision_
         fetch_status: &fetch_status,
         fetch_result: None,
         send_continue: Some(&send_continue),
+        send_finish: None,
         continuation_resolver: Some(&resolver),
         authorize_source: Some(&|_, _| true),
         memory: None,
@@ -2051,6 +2055,7 @@ async fn grounded_proxy_continuation_tracks_three_rounds_prevents_same_revision_
         fetch_status: &fetch_same,
         fetch_result: None,
         send_continue: Some(&send_continue),
+        send_finish: None,
         continuation_resolver: Some(&resolver),
         authorize_source: Some(&|_, _| true),
         memory: None,
@@ -2685,6 +2690,7 @@ async fn unknown_continuation_still_allows_canonical_terminal_notice_and_digesti
         fetch_status: &fetch_status,
         fetch_result: Some(&fetch_result),
         send_continue: Some(&send_continue),
+        send_finish: None,
         continuation_resolver: Some(&resolver),
         authorize_source: Some(&|_, _| true),
         memory: Some(&memory),
@@ -3089,6 +3095,7 @@ async fn source_revoked_during_status_await_stops_before_resolver() {
         fetch_status: &fetch,
         fetch_result: None,
         send_continue: Some(&send),
+        send_finish: None,
         continuation_resolver: Some(&UnexpectedResolver),
         authorize_source: Some(&|_, _| true),
         memory: None,
@@ -3161,6 +3168,7 @@ async fn live_revocation_at_each_await_stops_further_grounding_and_never_sends()
             fetch_status: &fetch,
             fetch_result: None,
             send_continue: Some(&send),
+            send_finish: None,
             continuation_resolver: Some(&resolver),
             authorize_source: Some(&authorize),
             memory: None,
@@ -3381,6 +3389,7 @@ async fn terminal_result_digests_episode_and_remains_fail_soft_on_result_or_comm
         fetch_status: &fetch_status,
         fetch_result: Some(&fetch_result),
         send_continue: None,
+        send_finish: None,
         continuation_resolver: None,
         authorize_source: Some(&|_, _| true),
         memory: Some(mem.as_ref()),
@@ -3420,6 +3429,7 @@ async fn terminal_result_digests_episode_and_remains_fail_soft_on_result_or_comm
         fetch_status: &fetch_status,
         fetch_result: Some(&fetch_result),
         send_continue: None,
+        send_finish: None,
         continuation_resolver: None,
         authorize_source: Some(&|_, _| true),
         memory: Some(&failing_mem),
@@ -3591,6 +3601,7 @@ async fn managed_native_wait_notifies_only_when_controllable_and_never_sends() {
             fetch_status: &fetch,
             fetch_result: None,
             send_continue: Some(&send),
+            send_finish: None,
             continuation_resolver: Some(&resolver),
             authorize_source: Some(&|_, _| true),
             memory: None,
@@ -3623,6 +3634,7 @@ async fn managed_native_wait_notifies_only_when_controllable_and_never_sends() {
             fetch_status: &fetch,
             fetch_result: None,
             send_continue: Some(&send),
+            send_finish: None,
             continuation_resolver: Some(&resolver),
             authorize_source: Some(&|_, _| true),
             memory: None,
@@ -3658,6 +3670,100 @@ async fn managed_native_wait_notifies_only_when_controllable_and_never_sends() {
         (0, None, "idle".into()),
         "an observational wait does not reserve an attempt"
     );
+}
+
+/// A read-only worker that delivered its report is closed once, at the observed
+/// revision. Anything that can change files, or did not end cleanly, waits.
+#[tokio::test]
+async fn a_finished_read_only_run_is_closed_and_a_writing_run_waits() {
+    let (tmp, config) = fixture_config();
+    let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
+    seed_binding(&backend, &config, "butler", "req-read", "disp-read", None);
+    let shared = RwLock::new(config);
+    let stop = tokio_util::sync::CancellationToken::new();
+    let report = serde_json::json!({
+        "dispatch_id": "disp-read",
+        "state": "TASK_STATE_WORKING",
+        "status_revision": 10,
+        "execution_classification": "managed_native_acp",
+        "native_session": {
+            "phase": "awaiting_instruction",
+            "supervised": true,
+            "turn": 1,
+            "stop_reason": "completed",
+            "sandbox": {"writable": false}
+        },
+        "read_projection": {"execution_state": "running", "control_state": "available"}
+    });
+    let mut writing = report.clone();
+    writing["native_session"]["sandbox"]["writable"] = true.into();
+    let mut unknown_grant = report.clone();
+    unknown_grant["native_session"]["sandbox"] = serde_json::Value::Null;
+    unknown_grant["native_session"]["turn"] = 2.into();
+    let mut cut_short = report.clone();
+    cut_short["native_session"]["stop_reason"] = "max_tokens".into();
+    cut_short["native_session"]["turn"] = 3.into();
+    let mut owner_needed = report.clone();
+    owner_needed["read_projection"]["auth_required"] = true.into();
+    let mut acp = report.clone();
+    acp["native_session"]["stop_reason"] = "end_turn".into();
+    let mut refused = report.clone();
+    refused["native_session"]["turn"] = 4.into();
+    for (label, wire, accept, closes, notices) in [
+        ("writing run", writing, true, 0, 1),
+        ("unknown grant", unknown_grant, true, 0, 1),
+        ("turn cut short", cut_short, true, 0, 1),
+        ("owner decision", owner_needed, true, 0, 1),
+        ("codex report", report, true, 1, 0),
+        ("acp report", acp, true, 1, 0),
+        ("refused close still tells the owner", refused, false, 1, 1),
+    ] {
+        let status: RunStatus = serde_json::from_value(wire).unwrap();
+        let fetch = |_: &str, _: &str, _: &reiclaw_config::tachi::TachiConfig| {
+            let status = status.clone();
+            async move { Ok(status) }.boxed()
+        };
+        let closed = std::sync::Mutex::new(Vec::new());
+        let finish = |row: &DispatchBindingRow,
+                      _: &reiclaw_config::tachi::TachiConfig,
+                      revision: u64|
+         -> BoxFuture<'static, Result<FinishReceipt, TachiStaffError>> {
+            closed
+                .lock()
+                .unwrap()
+                .push((row.dispatch_id.clone(), revision));
+            async move {
+                if accept {
+                    Ok(FinishReceipt {
+                        dispatch_id: "disp-read".into(),
+                        state: RunState::Working,
+                        status_revision: Some(revision + 1),
+                    })
+                } else {
+                    Err(TachiStaffError::Refused("fixture".into()))
+                }
+            }
+            .boxed()
+        };
+        let deps = SweepDeps {
+            fetch_status: &fetch,
+            fetch_result: None,
+            send_continue: None,
+            send_finish: Some(&finish),
+            continuation_resolver: None,
+            authorize_source: None,
+            memory: None,
+        };
+        let sent = reconcile_with_deps(&shared, tmp.path(), &stop, &mut Rotation::default(), &deps)
+            .await
+            .unwrap();
+        assert_eq!(sent, notices, "{label}");
+        assert_eq!(
+            *closed.lock().unwrap(),
+            vec![("disp-read".to_string(), 10); closes],
+            "{label}"
+        );
+    }
 }
 
 /// A delivered terminal notice must not consume the independent Episode retry.
@@ -3715,6 +3821,7 @@ async fn terminal_digest_recovers_after_notice_without_replaying_success() {
             fetch_status: &fetch_status,
             fetch_result: Some(&fetch_result),
             send_continue: None,
+            send_finish: None,
             continuation_resolver: None,
             authorize_source: None,
             memory: Some(&memory),
@@ -3877,6 +3984,7 @@ async fn terminal_digest_legacy_receipts_and_ineligible_results_are_scoped() {
             fetch_status: &fetch_status,
             fetch_result: Some(&fetch_result),
             send_continue: None,
+            send_finish: None,
             continuation_resolver: None,
             authorize_source: None,
             memory: Some(&memory),

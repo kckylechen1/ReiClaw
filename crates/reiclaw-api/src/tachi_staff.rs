@@ -186,6 +186,12 @@ struct NativeStaffSession {
     phase: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     turn: Option<u64>,
+    /// Server-enforced filesystem grant and how the last turn ended. Used only
+    /// by [`RunStatus::finished_read_only_report`], so callers do not see them.
+    #[serde(skip)]
+    writable: Option<bool>,
+    #[serde(skip)]
+    stop_reason: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for NativeStaffStatus {
@@ -214,6 +220,14 @@ impl<'de> Deserialize<'de> for NativeStaffStatus {
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     turn: session.get("turn").and_then(Value::as_u64),
+                    writable: session
+                        .get("sandbox")
+                        .and_then(|sandbox| sandbox.get("writable"))
+                        .and_then(Value::as_bool),
+                    stop_reason: session
+                        .get("stop_reason")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                 })
         };
         Ok(Self {
@@ -248,6 +262,24 @@ impl RunStatus {
             return None;
         }
         session.turn.filter(|turn| *turn > 0)
+    }
+
+    /// The revision at which a run that cannot change files has delivered its
+    /// report and only waits to be closed. Tachi counts that wait against the
+    /// run's lifetime, so an unclosed run ends as failed. `None` unless every
+    /// fact is explicit.
+    #[must_use]
+    pub fn finished_read_only_report(&self) -> Option<u64> {
+        self.supervised_native_waiting_turn()?;
+        let session = self.native.native_session.as_ref()?;
+        // Codex reports `completed`, ACP harnesses report `end_turn`.
+        let ended = matches!(
+            session.stop_reason.as_deref(),
+            Some("completed" | "end_turn")
+        );
+        (session.writable == Some(false) && ended)
+            .then_some(self.revision)
+            .flatten()
     }
 
     /// True when Tachi will not move this run any further: completed,
