@@ -1,9 +1,9 @@
 //! Which links the agent was shown, as opposed to links it composed.
 //!
 //! A page can tell the agent to open `https://host/?note=<something private>`.
-//! That request leaks by itself, whatever the reply says. A link the owner sent,
-//! or one a search result or an opened page contained, was written before the
-//! agent could add anything to it. Any other link needs the owner's approval.
+//! That request leaks by itself, whatever the reply says. A link in the message
+//! that started the turn, a search result or an opened page was written before
+//! the agent could add anything to it. Any other link needs the owner's approval.
 
 use parking_lot::Mutex;
 use regex::Regex;
@@ -72,15 +72,17 @@ impl SeenLinks {
     }
 }
 
-/// True when the owner's own message names `url`, with or without a scheme.
-pub(crate) fn owner_sent(message: &str, url: &str) -> bool {
+/// True when `message` names `url`, with or without a scheme.
+pub(crate) fn message_names(message: &str, url: &str) -> bool {
     let Some(wanted) = normalize(url) else {
         return false;
     };
     links_in(message).any(|link| link == wanted)
-        || tokens(message)
-            .filter(|token| token.contains('.') && !token.contains("://"))
-            .filter_map(|token| normalize(&format!("https://{token}")))
+        || chunks(message)
+            .flat_map(ascii_runs)
+            .map(trim_prose)
+            .filter(|run| run.contains('.') && !run.contains("://"))
+            .filter_map(|run| normalize(&format!("https://{run}")))
             .any(|link| link == wanted)
 }
 
@@ -98,19 +100,47 @@ fn normalize(raw: &str) -> Option<String> {
     Some(url.into())
 }
 
-/// Runs of address characters. Prose around a link, such as Chinese text or
-/// punctuation written without spaces, ends it.
-fn tokens(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !c.is_ascii_graphic() || matches!(c, '<' | '>' | '"' | '`' | '\\'))
-        .map(|token| token.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', ')', ']', '*']))
-        .filter(|token| !token.is_empty())
+/// Text between spaces, quotes and Chinese punctuation.
+fn chunks(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || "<>\"`\\，。、；：！？（）《》「」『』【】“”‘’".contains(c)
+    })
 }
 
+fn ascii_runs(chunk: &str) -> impl Iterator<Item = &str> {
+    chunk.split(|c: char| !c.is_ascii())
+}
+
+/// Drop punctuation that belongs to the sentence, but keep a closing bracket
+/// that the address itself opened.
+fn trim_prose(mut run: &str) -> &str {
+    loop {
+        let shorter = run.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*']);
+        let shorter = [('(', ')'), ('[', ']')]
+            .into_iter()
+            .find(|(open, close)| {
+                shorter.ends_with(*close)
+                    && shorter.matches(*close).count() > shorter.matches(*open).count()
+            })
+            .map_or(shorter, |_| &shorter[..shorter.len() - 1]);
+        if shorter.len() == run.len() {
+            return run;
+        }
+        run = shorter;
+    }
+}
+
+/// Chinese next to a link may be prose or part of the path, so both readings
+/// count. The agent wrote neither.
 fn links_in(text: &str) -> impl Iterator<Item = String> + '_ {
-    tokens(text).filter_map(|token| {
-        let start = token.find("https://").or_else(|| token.find("http://"))?;
-        normalize(&token[start..])
-    })
+    chunks(text)
+        .flat_map(|chunk| ascii_runs(chunk).chain((!chunk.is_ascii()).then_some(chunk)))
+        .filter_map(|run| {
+            let start = run.find("https://").or_else(|| run.find("http://"))?;
+            normalize(trim_prose(&run[start..]))
+        })
 }
 
 #[cfg(test)]
@@ -127,9 +157,21 @@ mod tests {
             "https://example.com/a?b=1#part",
         ] {
             assert!(
-                owner_sent(message, "https://example.com/a?b=1"),
+                message_names(message, "https://example.com/a?b=1"),
                 "{message}"
             );
+        }
+        for (message, url) in [
+            (
+                "[Foo](https://example.com/wiki/Foo_(bar)).",
+                "https://example.com/wiki/Foo_(bar)",
+            ),
+            (
+                "读https://example.com/wiki/中文，谢谢",
+                "https://example.com/wiki/%E4%B8%AD%E6%96%87",
+            ),
+        ] {
+            assert!(message_names(message, url), "{message}");
         }
         for (message, url) in [
             (
@@ -147,7 +189,7 @@ mod tests {
             ),
             ("没有链接", "https://example.com/a"),
         ] {
-            assert!(!owner_sent(message, url), "{message} {url}");
+            assert!(!message_names(message, url), "{message} {url}");
         }
     }
 

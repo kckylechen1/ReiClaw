@@ -55,6 +55,10 @@ tokio::task_local! {
     /// independently constrained by TOOL_LOOP_MEMORY_SESSIONS.
     pub static TOOL_LOOP_MEMORY_READ_POLICY: crate::memory_traits::MemoryReadPolicy;
 
+    /// The message that started this turn, in words the agent did not write.
+    /// A nested turn keeps its parent's; a heartbeat or peer turn has none.
+    pub static TURN_MESSAGE: Option<String>;
+
     /// Native extended thinking parameters, set by the outer orchestration
     /// functions and read by `run_tool_call_loop` when building `ChatRequest`.
     pub static NATIVE_THINKING_OVERRIDE: Option<crate::model_provider::NativeThinkingParams>;

@@ -2,7 +2,6 @@ use crate::helpers::domain_guard;
 use crate::web_links::SeenLinks;
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use reiclaw_api::review::OWNER_CORRECTION_CONTEXT;
 use reiclaw_api::tool::{Tool, ToolOutput, ToolResult};
 use reiclaw_config::schema::{FirecrawlConfig, ProxyConfig, ProxyScope};
 use reiclaw_policy::SecurityPolicy;
@@ -68,11 +67,13 @@ impl WebFetchTool {
     /// The agent did not compose this link: see [`crate::web_links`].
     fn was_shown(&self, url: &str) -> bool {
         self.seen_links.contains(url)
-            || OWNER_CORRECTION_CONTEXT
-                .try_with(|current| current())
-                .ok()
-                .flatten()
-                .is_some_and(|owner| crate::web_links::owner_sent(&owner.ingress.text, url))
+            || reiclaw_api::TURN_MESSAGE
+                .try_with(|message| {
+                    message
+                        .as_deref()
+                        .is_some_and(|message| crate::web_links::message_names(message, url))
+                })
+                .unwrap_or(false)
     }
 
     #[cfg(test)]
@@ -450,6 +451,9 @@ impl WebFetchTool {
             };
         }
 
+        // A redirect may have changed the address that relative links start from.
+        let page_url = response.url().to_string();
+
         // Determine content type for processing strategy
         let content_type = response
             .headers()
@@ -487,7 +491,7 @@ impl WebFetchTool {
             }
         };
 
-        self.seen_links.add_page(url, &body);
+        self.seen_links.add_page(&page_url, &body);
         let text = if body_mode == "html" {
             nanohtml2text::html2text(&body)
         } else {
@@ -573,6 +577,9 @@ impl Tool for WebFetchTool {
                 ),
             });
         }
+
+        // The check above ignores the fragment, so it must not reach Firecrawl.
+        let url = url.split_once('#').map_or(url, |(address, _)| address);
 
         // Rate limiting is applied by the RateLimitedTool wrapper at
         // registration time (see zeroclaw-runtime::tools::mod).
@@ -1255,23 +1262,11 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_link_shown_to_the_agent_opens_without_the_owner() {
-        use reiclaw_api::review::{
-            OwnerCorrectionContext, OwnerCorrectionResolver, UserMessageIngress, UserMessageSource,
-        };
         let links = SeenLinks::default();
         links.add("https://127.0.0.1/found");
         // Loopback is refused after the link check, so nothing leaves the test.
         let tool = test_tool(vec!["*"]).with_seen_links(links);
-        let owner: OwnerCorrectionResolver = Arc::new(|| {
-            Some(OwnerCorrectionContext {
-                agent_alias: "ani".into(),
-                session_key: "chat".into(),
-                ingress: UserMessageIngress {
-                    source: UserMessageSource::Operator,
-                    text: "看看https://127.0.0.1/sent".into(),
-                },
-            })
-        });
+        let message = Some("看看https://127.0.0.1/sent".to_string());
         for (path, approved, needs_owner) in [
             ("found", false, false),
             ("sent", false, false),
@@ -1280,8 +1275,8 @@ mod tests {
             ("composed?note=secret", true, false),
         ] {
             let args = json!({"url": format!("https://127.0.0.1/{path}"), "approved": approved});
-            let (asks, result) = OWNER_CORRECTION_CONTEXT
-                .scope(owner.clone(), async {
+            let (asks, result) = reiclaw_api::TURN_MESSAGE
+                .scope(message.clone(), async {
                     (tool.asks_owner(&args), tool.execute(args.clone()).await)
                 })
                 .await;

@@ -213,6 +213,12 @@ impl ApprovalManager {
         self.always_ask.contains("*") || self.always_ask.contains(tool_name)
     }
 
+    /// Whether the owner must see this call although its tool is approved: the
+    /// call itself asks, or `always_ask` names the tool behind a wrapper.
+    pub(crate) fn asks_owner(&self, target_name: &str, call_asks: bool) -> bool {
+        self.always_asks(target_name) || (call_asks && self.autonomy_level != AutonomyLevel::Full)
+    }
+
     /// The requirement for one call. `asks_owner` outranks the approvals that
     /// name only the tool: `auto_approve` and an earlier "always" answer.
     pub(crate) fn call_requirement(
@@ -221,11 +227,7 @@ impl ApprovalManager {
         asks_owner: bool,
     ) -> ApprovalRequirement {
         match self.approval_requirement(tool_name) {
-            ApprovalRequirement::Approved
-                if asks_owner && self.autonomy_level != AutonomyLevel::Full =>
-            {
-                ApprovalRequirement::Prompt
-            }
+            ApprovalRequirement::Approved if asks_owner => ApprovalRequirement::Prompt,
             requirement => requirement,
         }
     }
@@ -1459,6 +1461,38 @@ mod tests {
         assert!(!mgr.needs_approval("shell"));
         assert!(!mgr.needs_approval("file_write"));
         assert!(!mgr.needs_approval("anything"));
+    }
+
+    #[test]
+    fn a_wrapper_does_not_hide_an_always_ask_tool() {
+        for level in [AutonomyLevel::Supervised, AutonomyLevel::Full] {
+            let mgr = ApprovalManager::from_risk_profile(&RiskProfileConfig {
+                level,
+                auto_approve: vec!["research__run".into()],
+                always_ask: vec!["shell".into()],
+                ..RiskProfileConfig::default()
+            });
+            for (target, call_asks, expected) in [
+                ("file_read", false, ApprovalRequirement::Approved),
+                ("shell", false, ApprovalRequirement::Prompt),
+                (
+                    "web_fetch",
+                    true,
+                    if level == AutonomyLevel::Full {
+                        ApprovalRequirement::Approved
+                    } else {
+                        ApprovalRequirement::Prompt
+                    },
+                ),
+            ] {
+                let asks = mgr.asks_owner(target, call_asks);
+                assert_eq!(
+                    mgr.call_requirement("research__run", asks),
+                    expected,
+                    "{level:?} {target}"
+                );
+            }
+        }
     }
 
     #[test]

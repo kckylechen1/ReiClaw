@@ -401,6 +401,7 @@ pub(crate) async fn run_tool_call_loop_with_options(
         p.ingress.origin,
         !memory_sessions.is_empty(),
     );
+    let turn_message = turn_message(&p.ingress, p.memory.as_ref().map(|m| m.query.as_str()));
     // A nested/scheduled invocation cannot reuse an outer socket's task source.
     // Keep an absent context absent for existing non-Gateway callers; a present
     // but denied resolver explicitly prevents admission with borrowed authority.
@@ -463,10 +464,13 @@ pub(crate) async fn run_tool_call_loop_with_options(
                 memory_sessions,
                 reiclaw_api::TOOL_LOOP_MEMORY_READ_POLICY.scope(
                     read_policy,
-                    crate::subagent_v1::scope_parent_turn_grant(
-                        Arc::clone(&parent_turn_grant),
-                        crate::subagent_v1::scope_scout_turn(
-                            crate::subagent_v1::scope_advisor_turn(loop_future),
+                    reiclaw_api::TURN_MESSAGE.scope(
+                        turn_message,
+                        crate::subagent_v1::scope_parent_turn_grant(
+                            Arc::clone(&parent_turn_grant),
+                            crate::subagent_v1::scope_scout_turn(
+                                crate::subagent_v1::scope_advisor_turn(loop_future),
+                            ),
                         ),
                     ),
                 ),
@@ -480,6 +484,30 @@ pub(crate) async fn run_tool_call_loop_with_options(
                 .await
         }
         None => turn.await,
+    }
+}
+
+/// See [`reiclaw_api::TURN_MESSAGE`]. A scheduled prompt counts: creating or
+/// changing a job needs approval of its text.
+fn turn_message(
+    ingress: &reiclaw_api::ingress::IngressContext,
+    message: Option<&str>,
+) -> Option<String> {
+    use reiclaw_api::ingress::{TrustClass, TurnOrigin};
+    match ingress.origin {
+        TurnOrigin::Interactive
+        | TurnOrigin::Channel
+        | TurnOrigin::AgentDirect
+        | TurnOrigin::Cron
+            if ingress.trust == TrustClass::Trusted =>
+        {
+            message.map(str::to_owned)
+        }
+        TurnOrigin::SubTurn => reiclaw_api::TURN_MESSAGE
+            .try_with(Clone::clone)
+            .ok()
+            .flatten(),
+        _ => None,
     }
 }
 
@@ -2173,5 +2201,33 @@ mod context_stack_tests {
         assert!(reqs[0][3].content.contains("session_search"));
         assert!(reqs[0][3].content.contains("episode_read"));
         assert_eq!(reqs[0][4].content, "Thoughts: old reasoning preserved");
+    }
+
+    #[tokio::test]
+    async fn only_words_the_agent_did_not_write_become_the_turn_message() {
+        use reiclaw_api::ingress::{IngressContext, TrustClass};
+        let text = Some("open https://example.com/a");
+        for ingress in [
+            IngressContext::interactive(),
+            IngressContext::channel(),
+            IngressContext::agent_direct(),
+            IngressContext::cron(),
+        ] {
+            assert_eq!(super::turn_message(&ingress, text).as_deref(), text);
+            let peer = IngressContext {
+                trust: TrustClass::Untrusted,
+                ..ingress
+            };
+            assert_eq!(super::turn_message(&peer, text), None);
+        }
+        assert_eq!(super::turn_message(&IngressContext::daemon(), text), None);
+        let nested = IngressContext::sub_turn();
+        assert_eq!(super::turn_message(&nested, text), None);
+        let inherited = reiclaw_api::TURN_MESSAGE
+            .scope(Some("from the owner".into()), async {
+                super::turn_message(&nested, text)
+            })
+            .await;
+        assert_eq!(inherited.as_deref(), Some("from the owner"));
     }
 }

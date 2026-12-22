@@ -268,9 +268,13 @@ pub(crate) async fn prepare_tool_calls(
 
         // Judge the call itself, not only the tool: a link the agent composed, or
         // a search that carries a credential, can disclose what it knows.
-        let (target_name, mut asks_owner) = approval_target(dispatch, &tool_name, &tool_args);
-        asks_owner |= target_name == "web_search_tool"
+        let (target_name, mut call_asks) = approval_target(dispatch, &tool_name, &tool_args);
+        call_asks |= target_name == "web_search_tool"
             && super::redact::scrub_credentials_value(tool_args.clone()) != tool_args;
+        let asks_owner = ctx
+            .exec
+            .approval
+            .is_some_and(|mgr| mgr.asks_owner(&target_name, call_asks));
         crate::agent::set_runtime_approved_arg(&target_name, &mut tool_args, false);
 
         let requires_prompt = ctx.exec.approval.is_some_and(|mgr| {
@@ -402,7 +406,7 @@ pub(crate) async fn prepare_tool_calls(
         };
         // `web_fetch` takes this only as an answer about this link. An approval of
         // the tool in general leaves the link to its own check.
-        let approved = approved && (asks_owner || target_name != "web_fetch");
+        let approved = approved && (call_asks || target_name != "web_fetch");
         crate::agent::set_runtime_approved_arg(&target_name, &mut tool_args, approved);
 
         let signature = tool_call_signature(&tool_name, &tool_args);
