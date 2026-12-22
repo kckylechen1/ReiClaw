@@ -9,9 +9,16 @@ interface ApprovalBannerProps {
   onRespond: (decision: ApprovalDecision) => void;
 }
 
+/** Direction marks can make text read differently from what the tool receives. */
+function visible(text: string): string {
+  return text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    mark => `\\u${mark.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerProps) {
   const titleId = useId();
   const argumentsId = useId();
+  const fullId = useId();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -21,6 +28,13 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
 
   const elapsedMs = now - pending.receivedAt;
   const remainingSec = Math.max(0, Math.ceil(pending.timeoutSecs - elapsedMs / 1000));
+
+  // Say what the text below does not show. A one-shot summary is already complete.
+  const notes = [
+    /\[redacted/i.test(pending.argumentsSummary + (pending.argumentsFull ?? '')) && t('agent.approval_masked'),
+    !pending.argumentsFull && !pending.oneShot && t('agent.approval_shortened'),
+    pending.argumentsRounded && t('agent.approval_rounded'),
+  ].filter((note): note is string => Boolean(note));
 
   return (
     <div
@@ -64,7 +78,24 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
                   tabIndex={0}
                   aria-labelledby={argumentsId}
                 >
-                  {pending.argumentsSummary}
+                  {visible(pending.argumentsSummary)}
+                </pre>
+              </>
+            )}
+            {notes.map(note => (
+              <p key={note} className="text-xs mt-1 text-status-warning">{note}</p>
+            ))}
+            {pending.argumentsFull && (
+              <>
+                <p className="text-xs mt-1 text-pc-text-muted" id={fullId}>
+                  {t('agent.approval_full')}:
+                </p>
+                <pre
+                  className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed p-2 rounded-[var(--radius-md)] max-h-60 overflow-auto bg-pc-code text-pc-text-secondary border border-pc-border"
+                  tabIndex={0}
+                  aria-labelledby={fullId}
+                >
+                  {visible(pending.argumentsFull)}
                 </pre>
               </>
             )}

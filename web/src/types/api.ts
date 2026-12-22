@@ -265,6 +265,8 @@ export interface WsMessage {
   request_id?: string;
   tool?: string;
   arguments_summary?: string;
+  /** Complete arguments with credentials masked. Absent when they are too large. */
+  arguments?: unknown;
   one_shot?: boolean;
   timeout_secs?: number;
   dropped_messages?: number;
@@ -326,6 +328,10 @@ export interface PendingApproval {
   requestId: string;
   toolName: string;
   argumentsSummary: string;
+  /** Complete arguments, shown next to the summary and never instead of it. */
+  argumentsFull?: string;
+  /** The browser cannot represent a number in `argumentsFull` exactly. */
+  argumentsRounded?: boolean;
   oneShot?: boolean;
   timeoutSecs: number;
   /** Wall-clock millis when the request arrived; used to compute remaining time. */

@@ -1150,11 +1150,18 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
         if (!msg.request_id) break;
         const requestId = msg.request_id;
         const receivedAt = Date.now();
+        let argumentsRounded = false;
+        const argumentsFull: string | undefined = JSON.stringify(msg.arguments, (_key, value) => {
+          if (Number.isInteger(value) && !Number.isSafeInteger(value)) argumentsRounded = true;
+          return value;
+        }, 2);
         setPendingApproval(current => ({
           requestId,
           recoveredTurn: current?.requestId === requestId ? current.recoveredTurn : undefined,
           toolName: msg.tool ?? 'unknown',
           argumentsSummary: msg.arguments_summary ?? '',
+          argumentsFull,
+          argumentsRounded,
           oneShot: msg.one_shot === true,
           timeoutSecs: msg.timeout_secs ?? 120,
           receivedAt,

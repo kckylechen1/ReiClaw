@@ -161,6 +161,31 @@ test('the chat view restores the exact caption and attachment indicator without 
   }
 });
 
+test('an approval shows the summary, the complete arguments and what is missing', async () => withAgent(true, async ctx => {
+  const banner = () => ctx.container.querySelector('[role="alert"][aria-labelledby]');
+  const shown = () => [...banner().querySelectorAll('pre')].map(node => node.textContent);
+  const notes = () => [...banner().querySelectorAll('.text-status-warning')].map(node => node.textContent).filter(Boolean);
+  // Raw frame text, so numbers arrive exactly as the Gateway writes them.
+  const ask = (request_id, arguments_summary, args, extra = {}) => update(() => ctx.wire.receive({
+    ...JSON.parse(`{"arguments":${args ?? null}}`), ...(args ? {} : { arguments: undefined }),
+    type: 'approval_request', tool: 'tachi_start', timeout_secs: 60, request_id, arguments_summary, ...extra }));
+  await update(() => ctx.wire.receive(ready()));
+  await ask('plain', 'task: Review…', '{"task":"Review the whole report"}');
+  assert.deepEqual(shown(), ['task: Review…', '{\n  "task": "Review the whole report"\n}']);
+  assert.deepEqual(notes(), []);
+  await ask('masked', 'task: {"auth":"Delete the draft"}', '{"task":"[REDACTED]"}');
+  assert.deepEqual(shown(), ['task: {"auth":"Delete the draft"}', '{\n  "task": "[REDACTED]"\n}']);
+  assert.match(notes().join(), /Some text is hidden/);
+  await ask('large', 'token: [redacted]', undefined);
+  assert.match(notes().join(), /Some text is hidden.*complete text was not sent/);
+  await ask('number', 'target: …', '{"target":{"id":9007199254740993}}');
+  assert.match(notes().join(), /too large to show exactly/);
+  await ask('direction', 'path: a\u202eb', '{"path":"a\u202eb"}');
+  assert.deepEqual(shown(), ['path: a\\u202eb', '{\n  "path": "a\\u202eb"\n}']);
+  await ask('once', 'Continue… then report', undefined, { one_shot: true });
+  assert.deepEqual(notes(), []);
+}, true));
+
 test('a supervised next turn displays every byte and allows a single decision', async () => withAgent(true, async ctx => {
   const summary = JSON.stringify({
     request_id: 'review', continue_at_revision: 7,
