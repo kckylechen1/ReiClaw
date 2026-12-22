@@ -9,6 +9,12 @@ interface ApprovalBannerProps {
   onRespond: (decision: ApprovalDecision) => void;
 }
 
+/** Direction marks can make text read differently from what the tool receives. */
+function visible(text: string): string {
+  return text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    mark => `\\u${mark.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerProps) {
   const titleId = useId();
   const argumentsId = useId();
@@ -23,12 +29,12 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
   const elapsedMs = now - pending.receivedAt;
   const remainingSec = Math.max(0, Math.ceil(pending.timeoutSecs - elapsedMs / 1000));
 
-  // Masking can hide an instruction, and a shortened one can hide its end.
-  const note = pending.argumentsFull?.includes('[REDACTED')
-    ? t('agent.approval_masked')
-    : !pending.argumentsFull && pending.argumentsSummary.includes('…')
-      ? t('agent.approval_shortened')
-      : '';
+  // Say what the text below does not show. A one-shot summary is already complete.
+  const notes = [
+    /\[redacted/i.test(pending.argumentsSummary + (pending.argumentsFull ?? '')) && t('agent.approval_masked'),
+    !pending.argumentsFull && !pending.oneShot && t('agent.approval_shortened'),
+    pending.argumentsRounded && t('agent.approval_rounded'),
+  ].filter((note): note is string => Boolean(note));
 
   return (
     <div
@@ -72,11 +78,13 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
                   tabIndex={0}
                   aria-labelledby={argumentsId}
                 >
-                  {pending.argumentsSummary}
+                  {visible(pending.argumentsSummary)}
                 </pre>
               </>
             )}
-            {note && <p className="text-xs mt-1 text-status-warning">{note}</p>}
+            {notes.map(note => (
+              <p key={note} className="text-xs mt-1 text-status-warning">{note}</p>
+            ))}
             {pending.argumentsFull && (
               <>
                 <p className="text-xs mt-1 text-pc-text-muted" id={fullId}>
@@ -87,7 +95,7 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
                   tabIndex={0}
                   aria-labelledby={fullId}
                 >
-                  {pending.argumentsFull}
+                  {visible(pending.argumentsFull)}
                 </pre>
               </>
             )}

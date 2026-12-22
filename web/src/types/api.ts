@@ -330,6 +330,8 @@ export interface PendingApproval {
   argumentsSummary: string;
   /** Complete arguments, shown next to the summary and never instead of it. */
   argumentsFull?: string;
+  /** The browser cannot represent a number in `argumentsFull` exactly. */
+  argumentsRounded?: boolean;
   oneShot?: boolean;
   timeoutSecs: number;
   /** Wall-clock millis when the request arrived; used to compute remaining time. */
