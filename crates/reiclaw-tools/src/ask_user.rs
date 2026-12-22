@@ -5,7 +5,6 @@ use parking_lot::RwLock;
 use reiclaw_api::channel::{Channel, ChannelMessage, SendMessage};
 use reiclaw_api::tool::{Tool, ToolOutput, ToolResult};
 use reiclaw_policy::SecurityPolicy;
-use reiclaw_policy::ToolOperation;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -86,10 +85,7 @@ impl Tool for AskUserTool {
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
         // Security gate: Act operation
-        if let Err(e) = self
-            .security
-            .enforce_tool_operation(ToolOperation::Act, "ask_user")
-        {
+        if let Err(e) = self.security.enforce_unmetered_action("ask_user") {
             return Ok(ToolResult {
                 success: false,
                 output: ToolOutput::default(),

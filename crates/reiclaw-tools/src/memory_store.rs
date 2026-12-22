@@ -2,7 +2,6 @@ use async_trait::async_trait;
 use reiclaw_api::tool::{Tool, ToolOutput, ToolResult};
 use reiclaw_memory::{Memory, MemoryCategory};
 use reiclaw_policy::SecurityPolicy;
-use reiclaw_policy::ToolOperation;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -82,10 +81,7 @@ impl Tool for MemoryStoreTool {
             Some(other) => MemoryCategory::Custom(other.to_string()),
         };
 
-        if let Err(error) = self
-            .security
-            .enforce_tool_operation(ToolOperation::Act, "memory_store")
-        {
+        if let Err(error) = self.security.enforce_unmetered_action("memory_store") {
             return Ok(ToolResult {
                 success: false,
                 output: ToolOutput::default(),
@@ -317,27 +313,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn store_blocked_when_rate_limited() {
+    async fn store_works_after_the_hourly_budget_is_spent() {
         let Some((_tmp, mem)) = try_test_mem() else {
             return;
         };
-        let limited = Arc::new(SecurityPolicy {
+        let spent = Arc::new(SecurityPolicy {
             max_actions_per_hour: 0,
             ..SecurityPolicy::default()
         });
-        let tool = MemoryStoreTool::new(mem.clone(), limited);
+        let tool = MemoryStoreTool::new(mem.clone(), spent);
         let result = tool
             .execute(json!({"key": "lang", "content": "Prefers Rust"}))
             .await
             .unwrap();
-        assert!(!result.success);
-        assert!(
-            result
-                .error
-                .as_deref()
-                .unwrap_or("")
-                .contains("Rate limit exceeded")
-        );
-        assert!(mem.get("lang").await.unwrap().is_none());
+        assert!(result.success, "{:?}", result.error);
+        assert!(mem.get("lang").await.unwrap().is_some());
     }
 }
