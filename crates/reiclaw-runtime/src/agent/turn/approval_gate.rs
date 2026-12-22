@@ -133,11 +133,7 @@ pub(crate) async fn gate_tool_approval(
                     arguments_summary: if next_turn {
                         request.arguments.to_string()
                     } else {
-                        crate::approval::approval_text(
-                            ctx.channel_name,
-                            &request.tool_name,
-                            &request.arguments,
-                        )
+                        crate::approval::summarize_args(&request.arguments)
                     },
                     // Raw structure for approver context, secrets redacted at
                     // the rendering boundary — credential material must not

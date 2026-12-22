@@ -138,6 +138,19 @@ async fn fake_gateway(listener: TcpListener) -> Vec<serde_json::Value> {
     received
 }
 
+/// Telegram and ACP relay what this client parses. Complete arguments stay on the owner's computer.
+#[test]
+fn bridges_never_receive_complete_approval_arguments() {
+    let wire = serde_json::json!({"type":"approval_request", "request_id":"a", "tool":"tachi_start",
+        "arguments_summary":"task: short", "arguments":{"task":"private detail"}, "timeout_secs":120});
+    let parsed = serde_json::from_value::<Frame>(wire).unwrap();
+    assert!(!format!("{parsed:?}").contains("private detail"));
+    assert!(matches!(
+        parsed,
+        Frame::ApprovalRequest { arguments_summary, .. } if arguments_summary == "task: short"
+    ));
+}
+
 #[test]
 fn approval_scope_defaults_to_ordinary_and_preserves_explicit_one_shot() {
     let mut wire =

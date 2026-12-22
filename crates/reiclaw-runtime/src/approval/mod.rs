@@ -1199,21 +1199,6 @@ fn read_approval_line_from<R: BufRead>(mut reader: R) -> io::Result<String> {
     Ok(line)
 }
 
-/// Text the owner reads before deciding. A delegation started from Gateway chat shows its complete
-/// arguments as JSON, because a shortened task hides what the worker is told to do. Chat platforms
-/// with message limits keep the summary. Credentials are scrubbed either way.
-pub(crate) fn approval_text(
-    channel_name: &str,
-    tool_name: &str,
-    args: &serde_json::Value,
-) -> String {
-    if channel_name == "wss" && tool_name == "tachi_start" {
-        scrub_credentials_value(args.clone()).to_string()
-    } else {
-        summarize_args(args)
-    }
-}
-
 pub fn summarize_args(args: &serde_json::Value) -> String {
     match args {
         serde_json::Value::Object(map) => {
@@ -1550,24 +1535,6 @@ mod tests {
         assert_eq!(log.len(), 1);
         assert!(!log[0].timestamp.is_empty());
         assert_eq!(log[0].channel, "telegram");
-    }
-
-    #[test]
-    fn delegation_approval_shows_the_whole_task_in_gateway_chat() {
-        let task = format!("{} then stop before the last step", "check ".repeat(40));
-        let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
-        let args = serde_json::json!({"harness": "codex", "task": task, "api_key": secret});
-
-        let shown = approval_text("wss", "tachi_start", &args);
-        let fields: serde_json::Value = serde_json::from_str(&shown).expect("JSON arguments");
-        assert_eq!(fields["task"], task.as_str());
-        assert!(!shown.contains(secret));
-
-        for (channel, tool) in [("telegram", "tachi_start"), ("wss", "shell")] {
-            let shown = approval_text(channel, tool, &args);
-            assert_eq!(shown, summarize_args(&args));
-            assert!(!shown.contains("last step"));
-        }
     }
 
     // ── summarize_args ───────────────────────────────────────

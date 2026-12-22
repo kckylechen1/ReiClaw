@@ -1438,7 +1438,7 @@ pub(super) fn redact_frame_text(
 
 /// `redact_frame_text` over a JSON value: structure is preserved, every
 /// string inside it is redacted (tool arguments arrive as structured JSON).
-fn redact_frame_value(
+pub(super) fn redact_frame_value(
     value: serde_json::Value,
     leak_detection: &reiclaw_config::schema::LeakDetectionConfig,
 ) -> serde_json::Value {
