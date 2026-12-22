@@ -16,8 +16,8 @@ relates-to:
 
 ## Status
 
-Proposed on 2026-12-22. The owner set three points in conversation that day: ReiClaw is a chief of
-staff, it does deep research itself, and phone work waits. The mechanisms below are proposals until
+Proposed on 2026-12-22. The owner set four points in conversation that day: ReiClaw is a chief of
+staff, it does deep research itself, phone work waits, and Ani can be one of its personas. The mechanisms below are proposals until
 the owner accepts this record.
 
 On acceptance this amends:
@@ -108,8 +108,10 @@ its own recovery rules. Research by the body does not count as independent revie
 AniPet replaces the robot as the first milestone and the phone as the first client to accept. The
 robot and the phone later reuse the same contracts.
 
-- **One identity.** The owner talks to one body through Ani. Figures for Codex, Gemini or other
-  harnesses show the state of their work. They hold no separate persona, memory or conversation.
+- **Ani is a persona of ReiClaw.** ReiClaw is the role and Ani is how it presents itself. AniPet is
+  the application that shows her. See the persona rules below.
+- **Harness figures are not personas.** Figures for Codex, Gemini or other harnesses show the state
+  of their work. They hold no separate memory or conversation.
 - **Two scoped credentials.** Chat uses an ordinary paired client credential. Notices use a separate
   bridge credential. Neither may carry operator rights. Configure `gateway.operator.token_hashes`
   before pairing: with an empty list, a paired client keeps legacy operator access.
@@ -119,6 +121,23 @@ robot and the phone later reuse the same contracts.
   the existing approval surface.
 
 AniPet stays in its own repository. ReiClaw owns the Gateway contracts it consumes.
+
+#### Persona rules
+
+| Belongs to the persona | Shared by every persona |
+| --- | --- |
+| Name, self-description, language and pronouns (Identity) | Principles and the honesty floor |
+| Tone and its exemplars | User Model, memory and Story |
+| Appearance and sound, owned by the client | Tasks, approvals, permissions and credentials |
+
+Changing persona changes how ReiClaw looks and sounds. It never changes what ReiClaw knows, may do or
+has promised.
+
+Soul is stored per agent today, and each agent has one Identity. The first version therefore needs no
+code: the owner sets the one configured agent's Identity and Tone to Ani through the existing
+operator path. A second persona needs its own reviewed Soul slice that adds a choice of Identity and
+Tone above the shared layers. Do not create a second agent alias for it, because an alias also
+separates sessions, tasks and permissions.
 
 ### 4. The body can see work it did not start
 
@@ -198,6 +217,6 @@ Until slices 1–4 pass, new characters, harness costumes and screen understandi
 
 ## Not in scope
 
-- A second main agent, or a persona for each harness.
+- A second main agent, a persona for each harness, or switching between personas.
 - The personal credential vault for accounts and payment details.
 - Changes to Soul, User Model, approval or voice authority.
