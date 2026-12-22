@@ -44,6 +44,8 @@ This is appropriate for trusted local dev, CI, or SOPs that need to run end-to-e
 
 `auto_approve`, `always_ask`, and `excluded_tools` live as flat lists of tool names on the risk profile (not nested tables). `excluded_tools` is also available per-channel (`channels.<type>.<alias>.excluded_tools`) to hide tools from specific surfaces without changing the profile.
 
+Reading, searching and `ask_user` are approved by default: a question to you does not first ask whether it may be asked. Put `ask_user` in `always_ask` if you want that extra prompt.
+
 ## Cross-channel approval routing
 
 By default an approval prompt is delivered through whichever channel initiated the conversation. To send a profile's tool approvals to a **distinct** approver channel instead (for example, an agent driven from a public channel whose risky actions must be approved by a separate ops channel, or by a different principal), set `approval_route` on the risk profile:
