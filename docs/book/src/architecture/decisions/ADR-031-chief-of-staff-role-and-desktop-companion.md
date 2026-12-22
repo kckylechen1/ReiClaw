@@ -2,7 +2,7 @@
 id: ADR-031
 title: ReiClaw as chief of staff, with a desktop companion as the first entry point
 date: 2026-12-22
-status: proposed
+status: accepted
 relates-to:
   - ADR-017
   - ADR-023
@@ -16,11 +16,11 @@ relates-to:
 
 ## Status
 
-Proposed on 2026-12-22. The owner set four points in conversation that day: ReiClaw is a chief of
-staff, it does deep research itself, phone work waits, and Ani can be one of its personas. The mechanisms below are proposals until
-the owner accepts this record.
+Accepted by the owner on 2026-12-22. ReiClaw is a chief of staff, it does deep research itself, phone
+work waits, and Ani is its first persona. Implementation, installation and live acceptance each
+require separate evidence.
 
-On acceptance this amends:
+This amends:
 
 - [ADR-030](./ADR-030-body-brain-dispatcher-and-node-entry-points.md): the first milestone and slice
   order, and the routing row that sends all research to external agents.
@@ -172,7 +172,10 @@ gains no further capability. ADR-030 §3 still applies: the carrier connection a
 move behind the Gateway before voice becomes a daily entry point.
 
 The ADR-023 public tier remains the limit for voice. Giving a call that the owner starts on their own
-unlocked computer more access would relax a protected boundary, so this record does not decide it.
+unlocked computer more access would relax a protected boundary, and the owner chose to keep the limit
+for now. After slices 1–4 pass, a separate slice may let voice draft a request that the owner's click
+sends as ordinary text. Speaking private answers would still send them to the voice provider, so that
+needs its own decision.
 
 ## Slices
 
@@ -209,11 +212,8 @@ Until slices 1–4 pass, new characters, harness costumes and screen understandi
 
 ## Open questions
 
-1. May a call that the owner starts on their own unlocked computer read memory or propose
-   delegations? A narrow option is that voice drafts the request and the owner's click sends it as
-   ordinary text. Speaking private answers would still send them to the voice provider.
-2. Which harnesses does the owner enable first for the activity view?
-3. What default budget should one deep research job have?
+1. Which harnesses does the owner enable first for the activity view?
+2. What default budget should one deep research job have?
 
 ## Not in scope
 
