@@ -154,7 +154,7 @@ agent, one history, one running turn.
   `plan`, `done`, `aborted`, `error`) go to every socket on the session.
 - A `message` sent while a turn runs steers that turn. If the turn has
   stopped reading steering by the time it arrives, it runs as the next turn.
-- Ordinary `approval_request` frames are shared. The first eligible answer counts.
+- Ordinary `approval_request` frames are shared. The first eligible answer counts. `arguments` holds the complete arguments with recognized credentials masked, and is absent above 32 KiB. Do not relay it to a chat platform; use `arguments_summary` there. A client that shows `arguments` must keep `arguments_summary` available: masking can hide an instruction, and JavaScript rounds large integers.
   A [supervised task correction](../agents/delegation.md#correct-a-supervised-task)
   carries `one_shot: true`. Only sockets of the original paired operator in
   that text session receive or answer the prompt, including after reconnect.

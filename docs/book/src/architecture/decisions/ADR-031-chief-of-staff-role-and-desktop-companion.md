@@ -35,6 +35,9 @@ This amends:
 Corrected on 2026-12-22: the first version said that no code reads harness sessions started outside
 Tachi. `tachi history` already did. The decision is unchanged, and slice 3 reuses those readers.
 
+Amended by the owner on 2026-12-23 after the first live setup: AniPet asks for approval itself, the
+voice entry is labelled as a trial and the body uses the owner's one Tachi daemon.
+
 ## Context
 
 ADR-030 calls the body a brain and dispatcher. "Brain" sets no limit on what belongs in it. A chief
@@ -116,13 +119,19 @@ robot and the phone later reuse the same contracts.
   the application that shows her. See the persona rules below.
 - **Harness figures are not personas.** Figures for Codex, Gemini or other harnesses show the state
   of their work. They hold no separate memory or conversation.
-- **Two scoped credentials.** Chat uses an ordinary paired client credential. Notices use a separate
-  bridge credential. Neither may carry operator rights. Configure `gateway.operator.token_hashes`
+- **Two scoped credentials for now.** Chat uses an ordinary paired client credential. Notices use a
+  separate bridge credential. One client credential for both is the goal and needs its own reviewed
+  Gateway slice. Neither may carry operator rights. Configure `gateway.operator.token_hashes`
   before pairing: with an empty list, a paired client keeps legacy operator access.
 - **Presentation only.** AniPet does not open the Soul, User Model or memory stores. Window activity
   it observes may drive animation but never proves that a task finished.
-- **Approvals stay where they are.** The first version says that a decision is waiting and links to
-  the existing approval surface.
+- **The owner decides in AniPet.** Sending the owner to another surface before the request expires
+  does not work in practice. AniPet shows the complete task up to the Gateway's size limit, says when
+  text is missing or hidden as a possible credential and offers refuse or approve once. It uses the
+  existing `/ws/chat` approval frames, answers only for a turn it started and never decides on its
+  own. No choice means that the Gateway refuses. Which tools need approval does not change.
+- **One Tachi daemon.** The body delegates to the daemon that already holds the owner's harnesses and
+  projects. A second daemon only for the body had no harness to run and is retired.
 
 AniPet stays in its own repository. ReiClaw owns the Gateway contracts it consumes.
 
@@ -174,7 +183,8 @@ only if the owner asks for one.
 ### 6. Voice follows text
 
 Text reaches real memory and delegation first. The current direct voice call remains a trial and
-gains no further capability. ADR-030 §3 still applies: the carrier connection and its credentials
+gains no further capability. AniPet labels it as a trial without memory, so the owner does not take
+it for the same Ani. ADR-030 §3 still applies: the carrier connection and its credentials
 move behind the Gateway before voice becomes a daily entry point.
 
 The ADR-023 public tier remains the limit for voice. Giving a call that the owner starts on their own

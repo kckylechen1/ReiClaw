@@ -26,11 +26,16 @@ pub struct PendingApproval {
     sender: oneshot::Sender<ChannelApprovalResponse>,
     pub(crate) tool_name: String,
     pub(crate) arguments_summary: String,
+    /// Complete scrubbed arguments for clients on the owner's computer.
+    pub(crate) arguments: Option<serde_json::Value>,
     // Only a one-shot continuation binds to its original operator. Never put
     // the paired subject on the wire or in the broadcast ring.
     pub(crate) correction_subject: Option<String>,
     deadline: tokio::time::Instant,
 }
+
+/// Larger arguments are left out. The client then has only the shortened summary.
+const MAX_ARGUMENT_BYTES: usize = 32 * 1024;
 
 impl PendingApproval {
     pub(crate) fn new(
@@ -42,6 +47,10 @@ impl PendingApproval {
             sender,
             tool_name: request.tool_name.clone(),
             arguments_summary: request.arguments_summary.clone(),
+            arguments: request
+                .raw_arguments
+                .clone()
+                .filter(|raw| raw.to_string().len() <= MAX_ARGUMENT_BYTES),
             correction_subject: None,
             deadline: tokio::time::Instant::now() + timeout,
         }

@@ -64,16 +64,19 @@ impl Frame {
         let text = if private {
             Arc::from("")
         } else {
-            Arc::from(
-                crate::ws::approval_request_ws_frame(
-                    id,
-                    &entry.tool_name,
-                    &entry.arguments_summary,
-                    remaining,
-                    leak_detection,
-                )
-                .to_string(),
-            )
+            let mut prompt = crate::ws::approval_request_ws_frame(
+                id,
+                &entry.tool_name,
+                &entry.arguments_summary,
+                remaining,
+                leak_detection,
+            );
+            // A separate field, never the summary: bridges relay the summary to chat platforms.
+            if let Some(arguments) = &entry.arguments {
+                prompt["arguments"] =
+                    crate::ws::redact_frame_value(arguments.clone(), leak_detection);
+            }
+            Arc::from(prompt.to_string())
         };
         Some(Self {
             text,
@@ -865,6 +868,36 @@ impl<A> Drop for Subscription<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn approval_frame_carries_the_whole_task_beside_the_short_summary() {
+        let leak = reiclaw_config::schema::LeakDetectionConfig::default();
+        let key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+        let task = format!("{} last step {key}", "check ".repeat(40));
+        let frame = |raw: serde_json::Value| -> serde_json::Value {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let request = reiclaw_api::channel::ChannelApprovalRequest {
+                tool_name: "tachi_start".into(),
+                arguments_summary: "task: check…".into(),
+                raw_arguments: Some(raw),
+            };
+            let entry = PendingApproval::new(tx, &request, std::time::Duration::from_secs(30));
+            // Keep the receiver open while the frame is built.
+            let text = Frame::approval("a", &entry, 0, &leak).unwrap().text;
+            drop(rx);
+            serde_json::from_str(&text).unwrap()
+        };
+
+        let shown = frame(serde_json::json!({ "task": task }));
+        assert_eq!(shown["arguments_summary"], "task: check…");
+        let full = shown["arguments"]["task"].as_str().unwrap();
+        assert!(full.contains("last step"), "{full}");
+        assert!(!full.contains(key), "{full}");
+
+        let oversized = frame(serde_json::json!({ "content": "x".repeat(40 * 1024) }));
+        assert!(oversized.get("arguments").is_none());
+        assert_eq!(oversized["arguments_summary"], "task: check…");
+    }
 
     async fn attach(hub: &Arc<ConversationHub<()>>, key: &str) -> (Subscription<()>, bool) {
         let (sub, built) = hub
