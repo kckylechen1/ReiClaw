@@ -390,11 +390,14 @@ pub async fn run(
         };
         let agent_workspace = config.agent_workspace_dir(agent_alias);
         // ── Approval manager (supervised mode) ───────────────────────
+        // A scheduled or heartbeat run has nobody to ask, so a tool that needs
+        // approval is refused there, not silently allowed.
         let approval_manager = if interactive {
-            Some(ApprovalManager::from_risk_profile(&risk_profile).with_store_at(&config.data_dir))
+            ApprovalManager::from_risk_profile(&risk_profile)
         } else {
-            None
-        };
+            ApprovalManager::for_non_interactive(&risk_profile)
+        }
+        .with_store_at(&config.data_dir);
         let memory_session_id = session_state_file.as_deref().and_then(|path| {
             let raw = path.to_string_lossy().trim().to_string();
             if raw.is_empty() {
@@ -512,7 +515,7 @@ pub async fn run(
                     tools_registry: &tools_registry,
                     observer: observer.as_ref(),
                     silent: false,
-                    approval: approval_manager.as_ref(),
+                    approval: Some(&approval_manager),
                     multimodal_config: &config.multimodal,
                     config: Some(&config),
                     hooks: None,

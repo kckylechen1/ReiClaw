@@ -267,6 +267,8 @@ be running from the previous subsystem instance.
 Standalone `zeroclaw gateway start` has no daemon supervisor. Its reload
 endpoint returns a restart-required response because there is no outer daemon
 loop to signal.
+It also starts no scheduler and no channel listeners, and says at startup that scheduled
+jobs will not run. Use the daemon when you want them.
 
 ## Reload access
 

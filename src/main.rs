@@ -2379,6 +2379,9 @@ async fn run_gateway_if_enabled(
     config: reiclaw::config::Config,
     tx: Option<tokio::sync::broadcast::Sender<serde_json::Value>>,
 ) -> anyhow::Result<()> {
+    if config.scheduler.enabled {
+        eprintln!("Scheduled jobs do not run in this mode. Start `rei daemon` to run them.");
+    }
     let default_host = config.gateway.host.clone();
     let default_port = config.gateway.port;
     // Capture the launch command before the gateway starts so in-app upgrade
