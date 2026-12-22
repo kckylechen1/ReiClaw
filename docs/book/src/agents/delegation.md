@@ -144,6 +144,9 @@ reason, and a stable `request_id`. For example:
 {"request_id":"adapter-review-1","harness":"codex","task":"Review the Codex adapter on GitHub","staffing_reason":"explicit_user_request"}
 ```
 
+In Gateway chat the approval request shows the complete arguments with
+credentials removed, so the owner reads the whole task before it leaves.
+
 Acceptance returns a canonical dispatch reference; it does not mean the work
 finished. Later operations use the same local request ID. `tachi_cancel`
 also requires the exact last-observed `expected_status_revision`.
