@@ -7,7 +7,9 @@ use super::tool_logging::tool_log_attributes;
 use crate::agent::tool_execution::ToolExecutionOutcome;
 use crate::approval::store::AuditDecision;
 use crate::approval::{ApprovalRequest, ApprovalRequirement, ApprovalResponse};
-use reiclaw_api::delegation_request::{CONFIRM_OPERATOR_INSTRUCTION, is_operator_instruction};
+use reiclaw_api::delegation_request::{
+    CONFIRM_OPERATOR_INSTRUCTION, is_operator_instruction, owner_is_chatting,
+};
 use std::time::Duration;
 
 pub(crate) enum ApprovalGateOutcome {
@@ -42,6 +44,17 @@ pub(crate) async fn gate_tool_approval(
         .approval
         .map(|mgr| mgr.approval_requirement(tool_name))
         .unwrap_or(ApprovalRequirement::NotRequired);
+
+    // Asking the owner to confirm their own request to stop a task adds nothing.
+    if tool_name == "tachi_cancel"
+        && ctx
+            .exec
+            .approval
+            .is_some_and(|mgr| !mgr.always_asks(tool_name) && !mgr.denies_prompts())
+        && ctx.agent_alias.is_some_and(owner_is_chatting)
+    {
+        approval_requirement = ApprovalRequirement::NotRequired;
+    }
 
     let next_turn = is_operator_instruction(tool_name, tool_args);
     if next_turn {

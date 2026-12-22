@@ -208,8 +208,13 @@ impl ApprovalManager {
         self.approval_requirement(tool_name) == ApprovalRequirement::Prompt
     }
 
+    /// An explicit owner rule that outranks every approval shortcut.
+    pub(crate) fn always_asks(&self, tool_name: &str) -> bool {
+        self.always_ask.contains("*") || self.always_ask.contains(tool_name)
+    }
+
     pub fn approval_requirement(&self, tool_name: &str) -> ApprovalRequirement {
-        let always_ask = self.always_ask.contains("*") || self.always_ask.contains(tool_name);
+        let always_ask = self.always_asks(tool_name);
 
         // Full autonomy skips the default prompt, but an explicit operator
         // always_ask rule remains authoritative.
@@ -241,6 +246,7 @@ impl ApprovalManager {
         // Supervised delegation reads need no prompt unless the owner explicitly
         // requires one above. Starts and cancellations always need a fresh
         // approval, including with wildcard auto-approval or a session grant.
+        // The turn gate lifts it for a stop that the owner asks for in chat.
         match reiclaw_policy::tachi_tool_operation(tool_name) {
             Some(reiclaw_policy::ToolOperation::Read) => {
                 return ApprovalRequirement::NotRequired;

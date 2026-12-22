@@ -8,6 +8,7 @@ use reiclaw_policy::{PerSenderTracker, SecurityPolicy, ToolOperation};
 /// The caller owns approval handling and the tracker. Every ingress applies
 /// the same configured agent/card permission, storage identity and limit checks;
 /// this helper does not merge independently owned transport/sender counters.
+/// `owner_present` means the owner's live chat turn, never a schedule or a bridge.
 pub fn resolve(
     current: &Config,
     selected_data_dir: &Path,
@@ -15,6 +16,7 @@ pub fn resolve(
     tracker: &PerSenderTracker,
     name: &str,
     operation: ToolOperation,
+    owner_present: bool,
 ) -> Result<(TachiConfig, PathBuf), String> {
     if current.data_dir != selected_data_dir {
         return Err(reiclaw_tools::tachi_delegation::STORAGE_ROOT_CHANGED.to_string());
@@ -30,7 +32,12 @@ pub fn resolve(
             return Err("delegation denied by current agent policy".to_string());
         }
         policy.tracker = tracker.clone();
-        policy.enforce_tool_operation(operation, name)?;
+        // The owner can still stop work after the hourly budget is spent.
+        if name == "tachi_cancel" && owner_present {
+            policy.enforce_unmetered_action(name)?;
+        } else {
+            policy.enforce_tool_operation(operation, name)?;
+        }
     }
     Ok((current.tachi.clone(), selected_data_dir.to_path_buf()))
 }

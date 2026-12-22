@@ -755,6 +755,8 @@ pub fn all_tools_with_runtime(
         tool_arcs.extend(reiclaw_tools::tachi_delegation::tools(
             agent_alias,
             move |name, operation| {
+                let owner_present = name == "tachi_cancel"
+                    && reiclaw_api::delegation_request::owner_is_chatting(&delegation_agent);
                 let resolve = |current: &Config| {
                     delegation::resolve(
                         current,
@@ -763,6 +765,7 @@ pub fn all_tools_with_runtime(
                         &delegation_security.tracker,
                         name,
                         operation,
+                        owner_present,
                     )
                 };
                 match &delegation_live {

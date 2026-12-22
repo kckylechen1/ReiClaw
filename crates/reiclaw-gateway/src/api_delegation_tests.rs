@@ -688,6 +688,13 @@ async fn action_budget_survives_successive_http_requests() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(denied["output"]["code"], "denied");
     assert_eq!(fixture.fake.count("start"), 1);
+    // Only the owner's chat may stop work on a spent budget, not a bridge.
+    let mut cancel = fixture.read("r1");
+    cancel["expected_status_revision"] = json!(7);
+    let (status, refused) = fixture.call("cancel", cancel).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(refused["output"]["code"], "denied");
+    assert_eq!(fixture.fake.count("cancel"), 0);
     assert!(
         fixture
             .db()
