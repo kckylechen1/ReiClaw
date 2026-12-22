@@ -151,14 +151,6 @@ export function useAgent() {
 
 const MODEL_SWITCH_TIMEOUT_MS = 10_000;
 
-/** Masking can hide an instruction, so keep the summary in view and say that text is missing. */
-function approvalText(args: unknown, summary: string): string {
-  if (args === undefined) return summary;
-  const full = JSON.stringify(args, null, 2);
-  if (!full.includes('[REDACTED')) return full;
-  return `Some text is hidden as a possible credential. Deny if you cannot tell what it says.\n\n${summary}\n\n${full}`;
-}
-
 function friendlyAgentError(message?: string): string {
   const raw = message?.trim() || t('agent.unknown_error');
   const localConnectFailure = raw.match(
@@ -1162,7 +1154,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
           requestId,
           recoveredTurn: current?.requestId === requestId ? current.recoveredTurn : undefined,
           toolName: msg.tool ?? 'unknown',
-          argumentsSummary: approvalText(msg.arguments, msg.arguments_summary ?? ''),
+          argumentsSummary: msg.arguments_summary ?? '',
           oneShot: msg.one_shot === true,
           timeoutSecs: msg.timeout_secs ?? 120,
           receivedAt,

@@ -126,10 +126,10 @@ robot and the phone later reuse the same contracts.
 - **Presentation only.** AniPet does not open the Soul, User Model or memory stores. Window activity
   it observes may drive animation but never proves that a task finished.
 - **The owner decides in AniPet.** Sending the owner to another surface before the request expires
-  does not work in practice. AniPet shows the complete task, says when text is hidden as a possible
-  credential and offers refuse or approve once. It uses the existing `/ws/chat` approval frames,
-  answers only for a turn it started and never decides on its own. No choice means that the Gateway
-  refuses. Which tools need approval does not change.
+  does not work in practice. AniPet shows the complete task up to the Gateway's size limit, says when
+  text is missing or hidden as a possible credential and offers refuse or approve once. It uses the
+  existing `/ws/chat` approval frames, answers only for a turn it started and never decides on its
+  own. No choice means that the Gateway refuses. Which tools need approval does not change.
 - **One Tachi daemon.** The body delegates to the daemon that already holds the owner's harnesses and
   projects. A second daemon only for the body had no harness to run and is retired.
 

@@ -265,8 +265,6 @@ export interface WsMessage {
   request_id?: string;
   tool?: string;
   arguments_summary?: string;
-  /** Complete arguments. Absent when they are too large; the summary is shortened. */
-  arguments?: unknown;
   one_shot?: boolean;
   timeout_secs?: number;
   dropped_messages?: number;
