@@ -42,11 +42,16 @@ pub(crate) fn ws_bearer_token<'a>(
     protocol_token.or_else(|| query_token.filter(|token| !token.is_empty()))
 }
 
+/// The owner's key opens every ordinary route too. It never becomes a paired
+/// credential, so chat, bridge and Node identity checks are not affected.
 pub(crate) fn paired_authenticates(state: &AppState, headers: &HeaderMap) -> bool {
     !state.pairing.require_pairing()
         || bearer_token(headers)
             .filter(|token| !token.is_empty())
-            .is_some_and(|token| state.pairing.is_authenticated(token))
+            .is_some_and(|token| {
+                state.pairing.is_authenticated(token)
+                    || state.config.read().gateway.operator.authenticates(token)
+            })
 }
 
 pub(crate) fn require_paired(

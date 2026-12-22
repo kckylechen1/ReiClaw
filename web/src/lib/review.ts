@@ -1,4 +1,4 @@
-import { getToken } from './auth';
+import { getOwnerKey, getToken, setOwnerKey } from './auth';
 import { apiOrigin, basePath } from './basePath';
 export type Layer = 'identity' | 'principles' | 'tone' | 'story';
 export interface Revision {
@@ -319,13 +319,19 @@ export class ReviewError extends Error {
 // Owner-only responses have several legacy envelopes. Preserve the status,
 // and keep re-pair local to this surface instead of changing anonymous routes.
 export async function reviewFetch<T>(path: string, signal?: AbortSignal, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
-    const token = getToken();
+    const key = getOwnerKey();
+    const token = key ?? getToken();
     const response = await fetch(`${apiOrigin}${basePath}${path}`, {
         method: body === undefined ? 'GET' : method, signal,
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         cache: 'no-store',
     });
+    if (key && response.status === 401) {
+        // A wrong key says nothing about the ordinary login.
+        if (getOwnerKey() === key) setOwnerKey(null);
+        throw new ReviewError(403);
+    }
     if (!response.ok) {
         const envelope: unknown = await response.json().catch(() => null);
         const code = envelope && typeof envelope === 'object' && 'code' in envelope && typeof envelope.code === 'string' ? envelope.code : undefined;

@@ -19,7 +19,7 @@ reiclaw-runtime.workspace = true
 reiclaw-tools.workspace = true
 
 # HTTP server
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query", "ws", "macros"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query", "ws", "macros", "matched-path"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "server-auto", "server-graceful"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }

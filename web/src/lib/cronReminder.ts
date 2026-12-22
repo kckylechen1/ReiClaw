@@ -1,5 +1,5 @@
 import type { CronJob } from '../types/api';
-import { getToken } from './auth';
+import { getOwnerKey, getToken } from './auth';
 import { apiOrigin, basePath } from './basePath';
 import { generateUUID } from './uuid';
 
@@ -59,7 +59,7 @@ function reminderPath(scope: ReminderScope, id?: string): string {
 // local to reminders, including a 401 after an operator credential changes.
 async function reminderFetch(path: string, token: string | null, signal: AbortSignal, body?: string) {
   if (!token || token !== getToken()) throw new ReminderError(401);
-  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  const headers = new Headers({ Authorization: `Bearer ${getOwnerKey() ?? token}` });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   const response = await fetch(`${apiOrigin}${basePath}${path}`, {
     method: body === undefined ? 'GET' : 'POST',

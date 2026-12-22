@@ -213,7 +213,9 @@ fn headers(token: &str) -> HeaderMap {
 fn operator_gate_empty_invalid_rotation_and_separation() {
     let state = state_with_operator(true, true);
     assert!(require_operator(&state, &headers("operator-fixture")).is_ok());
-    assert!(crate::api::require_auth(&state, &headers("operator-fixture")).is_err());
+    // The owner's key opens ordinary routes. An ordinary login never opens the owner's.
+    assert!(crate::api::require_auth(&state, &headers("operator-fixture")).is_ok());
+    assert!(require_operator(&state, &headers("paired-fixture")).is_err());
     assert!(crate::api::require_auth(&state, &headers("paired-fixture")).is_ok());
     for token in ["", "unknown", "bridge-fixture", "node-fixture"] {
         assert_eq!(

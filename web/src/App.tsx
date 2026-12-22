@@ -7,6 +7,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
+import OwnerKeyDialog from "./components/OwnerKeyDialog";
 import { ThemeProvider } from "./contexts/ThemeContext";
 
 import { loadLocale, saveLocale } from "./contexts/ThemeContext";
@@ -295,6 +296,7 @@ function AppContent() {
       <ConfigDraftProvider>
         <LocaleContext.Provider value={{ locale, setAppLocale }}>
           <Router />
+          <OwnerKeyDialog />
         </LocaleContext.Provider>
       </ConfigDraftProvider>
     </DraftContext.Provider>

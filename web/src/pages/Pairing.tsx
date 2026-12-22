@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Smartphone, Trash2, X } from 'lucide-react';
 import { getAdminPairCode } from '@/lib/api';
 import { basePath } from '@/lib/basePath';
+import { OwnerKeyRequiredError, ownerFetch } from '@/lib/ownerKey';
 import { Button, Card, ConfirmDialog, PageHeader } from '@/components/ui';
 import { t } from '@/lib/i18n';
 
@@ -74,7 +75,7 @@ export default function Pairing() {
 
   const handleInitiatePairing = async () => {
     try {
-      const res = await fetch(`${basePath}/api/pairing/initiate`, {
+      const res = await ownerFetch(`${basePath}/api/pairing/initiate`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -85,13 +86,13 @@ export default function Pairing() {
         setError(t('pairing.generate_error'));
       }
     } catch (err) {
-      setError(t('pairing.generate_error'));
+      setError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.generate_error'));
     }
   };
 
   const handleRevokeDevice = async (deviceId: string) => {
     try {
-      const res = await fetch(`${basePath}/api/devices/${deviceId}`, {
+      const res = await ownerFetch(`${basePath}/api/devices/${deviceId}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -101,7 +102,7 @@ export default function Pairing() {
         setError(t('pairing.revoke_error'));
       }
     } catch (err) {
-      setError(t('pairing.revoke_error'));
+      setError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.revoke_error'));
     } finally {
       setPendingRevoke(null);
     }

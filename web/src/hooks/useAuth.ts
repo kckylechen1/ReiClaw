@@ -12,6 +12,7 @@ import {
   setToken as writeToken,
   clearToken as removeToken,
   isAuthenticated as checkAuth,
+  setOwnerKey,
 } from '../lib/auth';
 import { pair as apiPair, getPublicHealth } from '../lib/api';
 import { standaloneClient } from '../lib/basePath';
@@ -92,6 +93,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       if (e.key === 'reiclaw_token') {
         const t = readToken();
         setTokenState(t);
+        if (!t) setOwnerKey(null);
         setAuthenticated(t !== null && t.length > 0);
       }
     };

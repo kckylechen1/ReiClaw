@@ -184,14 +184,7 @@ async fn paired_extractors_cover_every_migrated_handler() {
     let authenticated = paired_routes(state(true));
     let pairing_off = paired_routes(state(false));
     for (method, path) in operations {
-        for token in [
-            None,
-            Some(""),
-            Some("wrong"),
-            Some("operator"),
-            Some("bridge"),
-            Some("node"),
-        ] {
+        for token in [None, Some(""), Some("wrong"), Some("bridge"), Some("node")] {
             let response = authenticated
                 .clone()
                 .oneshot(request(method.clone(), path, token))
@@ -213,7 +206,13 @@ async fn paired_extractors_cover_every_migrated_handler() {
             .oneshot(request(method.clone(), path, None))
             .await
             .unwrap();
+        let owner = authenticated
+            .clone()
+            .oneshot(request(method.clone(), path, Some("operator")))
+            .await
+            .unwrap();
         assert_ne!(paired.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(owner.status(), paired.status(), "{method} {path}");
         assert_eq!(
             paired.status(),
             anonymous.status(),

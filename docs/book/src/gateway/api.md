@@ -123,8 +123,14 @@ has operator authority, even if that token also appears in another class.
 - A nonempty list immediately makes it authoritative. Ordinary paired tokens
   receive `403` on operator routes; missing or unknown credentials receive `401`.
   `require_pairing = false` does not disable the operator gate.
+- A nonempty list also reserves settings changes for the owner: every write under
+  `/api/config`, `/api/personality` and `/api/skills`, plus `/api/channels/bind`,
+  `/api/cron/settings`, `/api/pairing/initiate` and changes to `/api/devices/{id}`.
+  A valid paired token receives `403` with code `owner_key_required` there, and the
+  refusal does not count as a failed login. Reading settings, chat, memory,
+  sessions, and creating or editing scheduled jobs need only a paired token.
 - Operator tokens are not issued by pairing and are not added to the paired-token
-  set. This change does not grant them general API or `/ws/chat` access and does
+  set. They are accepted on ordinary HTTP API routes, but not on `/ws/chat`, and do
   not alter chat approvals, bridge permissions, or Node runtime credentials.
 - Changes to the operator list through configuration persistence require the
   current operator authority, including parent replacements and clearing the
@@ -135,8 +141,9 @@ For migration, retain local access to the configuration file, generate and keep
 an independent operator token, add its hash locally, then restart the gateway.
 Verify an operator read with the new bearer before moving owner workflows to it.
 Existing paired clients keep their ordinary access but cannot use the protected
-operator routes. The dashboard does not gain a separate credential-entry flow
-in this change. Rotate or recover through the local configuration file and a
+operator routes or change settings. The dashboard asks for the operator token when
+a change needs it and keeps it in page memory until the tab is closed or reloaded.
+Rotate or recover through the local configuration file and a
 restart; clearing the list deliberately restores broad legacy operator access.
 Never send the operator token to an ordinary device merely to restore its UI.
 
