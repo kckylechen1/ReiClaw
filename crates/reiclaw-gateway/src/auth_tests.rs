@@ -276,7 +276,7 @@ async fn config_method_retirement_preserves_public_options_and_paired_patch() {
 }
 
 #[tokio::test]
-async fn operator_extractor_keeps_the_shared_rate_limit_and_single_admission() {
+async fn operator_extractor_applies_the_shared_gate() {
     use crate::operator_auth::{OperatorAuth, gate_operator_identity};
     async fn admitted(_: OperatorAuth) -> StatusCode {
         StatusCode::NO_CONTENT
