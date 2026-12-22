@@ -123,11 +123,15 @@ has operator authority, even if that token also appears in another class.
 - A nonempty list immediately makes it authoritative. Ordinary paired tokens
   receive `403` on operator routes; missing or unknown credentials receive `401`.
   `require_pairing = false` does not disable the operator gate.
+- Repeated unknown credentials lock the client out of operator routes for a
+  while, the valid operator token included. A valid ordinary login or a request
+  without a credential is refused but not counted. An admitted operator has no
+  request ceiling, except on Node identity routes, which share the `/pair` one.
 - A nonempty list also reserves settings changes for the owner: every write under
   `/api/config`, `/api/personality` and `/api/skills`, plus `/api/channels/bind`,
   `/api/cron/settings`, `/api/pairing/initiate` and changes to `/api/devices/{id}`.
-  A valid paired token receives `403` with code `owner_key_required` there, and the
-  refusal does not count as a failed login. Reading settings, chat, memory,
+  A valid paired token receives `403` with code `owner_key_required` there, under
+  the same lockout rules. Reading settings, chat, memory,
   sessions, and creating or editing scheduled jobs need only a paired token.
 - Operator tokens are not issued by pairing and are not added to the paired-token
   set. Outside operator routes they are accepted only for the settings changes

@@ -2,8 +2,9 @@
 //!
 //! Extracted from `api_node_identity` so non-nodes operator surfaces (the
 //! User Model review API) enforce the identical contract: operator bearer
-//! mandatory regardless of `require_pairing`, strict rate limiting on
-//! presented-but-wrong tokens, and the pairing-rate ceiling after success.
+//! mandatory regardless of `require_pairing`, and strict rate limiting on
+//! presented-but-wrong tokens. An admitted operator has no request ceiling here;
+//! node enrollment adds the pairing ceiling itself.
 //! A configured operator hash list is authoritative; only an empty list
 //! retains legacy paired-token operator access during explicit migration.
 
@@ -87,38 +88,27 @@ pub(crate) fn gate_operator_identity(
     let rate_key =
         crate::client_key_from_request(Some(peer), headers, state.trust_forwarded_headers);
     let presented = extract_bearer(headers).is_some_and(|token| !token.is_empty());
-    if let Err(err) = require_operator(state, headers) {
-        if presented {
-            if let Err(e) = state.auth_limiter.check_rate_limit_strict(&rate_key) {
-                let body = serde_json::json!({
-                    "error": format!("Too many auth attempts. Try again in {}s.", e.retry_after_secs),
-                    "retry_after": e.retry_after_secs,
-                });
-                return Some((StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response());
-            }
-        }
-        state.auth_limiter.record_attempt_strict(&rate_key);
-        return Some(err.into_response());
-    }
-    if let Err(e) = state.auth_limiter.check_rate_limit_strict(&rate_key) {
+    let refused = require_operator(state, headers).err();
+    if (presented || refused.is_none())
+        && let Err(e) = state.auth_limiter.check_rate_limit_strict(&rate_key)
+    {
         let body = serde_json::json!({
             "error": format!("Too many auth attempts. Try again in {}s.", e.retry_after_secs),
             "retry_after": e.retry_after_secs,
         });
         return Some((StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response());
     }
-    if !state.rate_limiter.allow_pair(&rate_key) {
-        let err = serde_json::json!({
-            "error": "Too many pairing requests. Please retry later.",
-            "retry_after": crate::RATE_LIMIT_WINDOW_SECS,
-        });
-        return Some((StatusCode::TOO_MANY_REQUESTS, Json(err)).into_response());
+    let err = refused?;
+    // Only an unknown credential is a guess. Counting a valid ordinary login,
+    // or a request without one, would lock out the owner about to sign in.
+    if presented && err.0 == StatusCode::UNAUTHORIZED {
+        state.auth_limiter.record_attempt_strict(&rate_key);
     }
-    None
+    Some(err.into_response())
 }
 
-/// Per-request operator admission, including the existing strict auth and
-/// pairing rate limits. It does not infer authority from pairing-off mode.
+/// Per-request operator admission, including the strict auth rate limit. It
+/// does not infer authority from pairing-off mode.
 pub struct OperatorAuth {
     headers: HeaderMap,
 }

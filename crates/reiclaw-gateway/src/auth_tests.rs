@@ -276,7 +276,7 @@ async fn config_method_retirement_preserves_public_options_and_paired_patch() {
 }
 
 #[tokio::test]
-async fn operator_extractor_keeps_the_shared_rate_limit_and_single_admission() {
+async fn operator_extractor_applies_the_shared_gate() {
     use crate::operator_auth::{OperatorAuth, gate_operator_identity};
     async fn admitted(_: OperatorAuth) -> StatusCode {
         StatusCode::NO_CONTENT
@@ -285,12 +285,6 @@ async fn operator_extractor_keeps_the_shared_rate_limit_and_single_admission() {
     for wrong_attempts in [true, false] {
         let reference = state(false);
         let actual = state(false);
-        // A small pairing ceiling catches accidentally gating twice. The
-        // auth-limiter constants remain the production values.
-        let mut reference = reference;
-        let mut actual = actual;
-        reference.rate_limiter = Arc::new(crate::GatewayRateLimiter::new(3, 100, 100));
-        actual.rate_limiter = Arc::new(crate::GatewayRateLimiter::new(3, 100, 100));
         let app = Router::new()
             .route("/operator", post(admitted))
             .with_state(actual);
@@ -301,7 +295,11 @@ async fn operator_extractor_keeps_the_shared_rate_limit_and_single_admission() {
         };
         let mut saw_limit = false;
         for _ in 0..attempts {
-            let token = if wrong_attempts { "paired" } else { "operator" };
+            let token = if wrong_attempts {
+                "unknown"
+            } else {
+                "operator"
+            };
             let mut req = request(Method::POST, "/operator", Some(token));
             req.extensions_mut()
                 .insert(axum::extract::ConnectInfo(peer));
@@ -311,7 +309,8 @@ async fn operator_extractor_keeps_the_shared_rate_limit_and_single_admission() {
             assert_eq!(response.status(), expected);
             saw_limit |= expected == StatusCode::TOO_MANY_REQUESTS;
         }
-        assert!(saw_limit, "the limiter must actually be exercised");
+        // Gating twice would reach the lockout early and differ from `reference`.
+        assert_eq!(saw_limit, wrong_attempts);
     }
 }
 

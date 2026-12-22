@@ -72,10 +72,10 @@ pub(crate) async fn require_owner(
     // With pairing off, a client that sends no credential is an ordinary one.
     let anonymous = !state.pairing.require_pairing()
         && crate::auth::bearer_token(request.headers()).is_none_or(str::is_empty);
-    match operator_auth::require_operator(&state, request.headers()) {
-        // A valid ordinary login is not a guess. Counting it would lock the
-        // owner out of the very change they are about to unlock.
-        Err((status, _)) if status == StatusCode::FORBIDDEN || anonymous => (
+    match operator_auth::gate_operator_identity(&state, peer, request.headers()) {
+        None => ADMITTED.scope((), next.run(request)).await,
+        // An ordinary client is asked for the key.
+        Some(refusal) if anonymous || refusal.status() == StatusCode::FORBIDDEN => (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({
                 "code": OWNER_KEY_REQUIRED,
@@ -83,30 +83,7 @@ pub(crate) async fn require_owner(
             })),
         )
             .into_response(),
-        result => {
-            let key = crate::client_key_from_request(
-                Some(peer),
-                request.headers(),
-                state.trust_forwarded_headers,
-            );
-            // Saving many settings in a row must not hit the pairing ceiling,
-            // so only wrong keys count here.
-            if let Err(limit) = state.auth_limiter.check_rate_limit_strict(&key) {
-                return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    Json(serde_json::json!({
-                        "error": format!("Too many auth attempts. Try again in {}s.", limit.retry_after_secs),
-                        "retry_after": limit.retry_after_secs,
-                    })),
-                )
-                    .into_response();
-            }
-            if let Err(error) = result {
-                state.auth_limiter.record_attempt_strict(&key);
-                return error.into_response();
-            }
-            ADMITTED.scope((), next.run(request)).await
-        }
+        Some(refusal) => refusal,
     }
 }
 
@@ -223,17 +200,22 @@ mod tests {
             call(&state, Method::GET, Some(OWNER)).await.0,
             StatusCode::UNAUTHORIZED
         );
-        assert_eq!(
-            call(&state, Method::PUT, None).await.0,
-            StatusCode::UNAUTHORIZED
-        );
+        // A request without a credential is refused, and is not a guess either.
+        for _ in 0..=crate::auth_rate_limit::MAX_ATTEMPTS {
+            assert_eq!(
+                call(&state, Method::PUT, None).await.0,
+                StatusCode::UNAUTHORIZED
+            );
+        }
         for _ in 0..crate::auth_rate_limit::MAX_ATTEMPTS {
             call(&state, Method::PUT, Some("guess")).await;
         }
-        assert_eq!(
-            call(&state, Method::PUT, Some(OWNER)).await.0,
-            StatusCode::TOO_MANY_REQUESTS
-        );
+        for token in [OWNER, LOGIN] {
+            assert_eq!(
+                call(&state, Method::PUT, Some(token)).await.0,
+                StatusCode::TOO_MANY_REQUESTS
+            );
+        }
     }
 
     #[tokio::test]
