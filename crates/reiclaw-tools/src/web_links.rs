@@ -79,7 +79,7 @@ pub(crate) fn message_names(message: &str, url: &str) -> bool {
     };
     links_in(message).any(|link| link == wanted)
         || chunks(message)
-            .flat_map(ascii_runs)
+            .flat_map(readings)
             .map(trim_prose)
             .filter(|run| run.contains('.') && !run.contains("://"))
             .filter_map(|run| normalize(&format!("https://{run}")))
@@ -109,38 +109,42 @@ fn chunks(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn ascii_runs(chunk: &str) -> impl Iterator<Item = &str> {
-    chunk.split(|c: char| !c.is_ascii())
+/// Chinese or Japanese next to a link may be prose or part of the path, so both
+/// readings count. The agent wrote neither.
+fn readings(chunk: &str) -> impl Iterator<Item = &str> {
+    let cjk = |c: char| matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}');
+    chunk.split(cjk).chain(chunk.contains(cjk).then_some(chunk))
 }
 
 /// Drop punctuation that belongs to the sentence, but keep a closing bracket
 /// that the address itself opened.
-fn trim_prose(mut run: &str) -> &str {
-    loop {
-        let shorter = run.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*']);
-        let shorter = [('(', ')'), ('[', ']')]
-            .into_iter()
-            .find(|(open, close)| {
-                shorter.ends_with(*close)
-                    && shorter.matches(*close).count() > shorter.matches(*open).count()
-            })
-            .map_or(shorter, |_| &shorter[..shorter.len() - 1]);
-        if shorter.len() == run.len() {
-            return run;
+fn trim_prose(run: &str) -> &str {
+    // Counted once: a page may end a link with any number of brackets.
+    let extra = |open, close| {
+        run.matches(close)
+            .count()
+            .saturating_sub(run.matches(open).count())
+    };
+    let (mut round, mut square) = (extra('(', ')'), extra('[', ']'));
+    run.trim_end_matches(|c| match c {
+        '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' => true,
+        ')' if round > 0 => {
+            round -= 1;
+            true
         }
-        run = shorter;
-    }
+        ']' if square > 0 => {
+            square -= 1;
+            true
+        }
+        _ => false,
+    })
 }
 
-/// Chinese next to a link may be prose or part of the path, so both readings
-/// count. The agent wrote neither.
 fn links_in(text: &str) -> impl Iterator<Item = String> + '_ {
-    chunks(text)
-        .flat_map(|chunk| ascii_runs(chunk).chain((!chunk.is_ascii()).then_some(chunk)))
-        .filter_map(|run| {
-            let start = run.find("https://").or_else(|| run.find("http://"))?;
-            normalize(trim_prose(&run[start..]))
-        })
+    chunks(text).flat_map(readings).filter_map(|run| {
+        let start = run.find("https://").or_else(|| run.find("http://"))?;
+        normalize(trim_prose(&run[start..]))
+    })
 }
 
 #[cfg(test)]
@@ -170,6 +174,7 @@ mod tests {
                 "读https://example.com/wiki/中文，谢谢",
                 "https://example.com/wiki/%E4%B8%AD%E6%96%87",
             ),
+            ("example.com/café 好吗", "https://example.com/caf%C3%A9"),
         ] {
             assert!(message_names(message, url), "{message}");
         }
@@ -187,6 +192,7 @@ mod tests {
                 "看看 https://example.com/a",
                 "https://user:pw@example.com/a",
             ),
+            ("https://example.com/café", "https://example.com/caf"),
             ("没有链接", "https://example.com/a"),
         ] {
             assert!(!message_names(message, url), "{message} {url}");
@@ -210,6 +216,18 @@ mod tests {
         for url in ["https://example.com/top?note=secret", "https://other.test/"] {
             assert!(!links.contains(url), "{url}");
         }
+    }
+
+    #[test]
+    fn a_long_run_of_brackets_is_trimmed_in_one_pass() {
+        let page = format!("https://example.com/a{}", ")".repeat(500_000));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            links_in(&page).collect::<Vec<_>>(),
+            ["https://example.com/a"]
+        );
+        // Counting again for every bracket takes minutes.
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
