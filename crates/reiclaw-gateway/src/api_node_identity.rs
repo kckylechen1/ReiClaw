@@ -46,6 +46,27 @@ fn parse_json<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, StatusC
     serde_json::from_slice(body).map_err(|_| StatusCode::BAD_REQUEST)
 }
 
+/// Operator admission plus the pairing ceiling that bounds enrollment-code use.
+fn gate_enrollment(
+    state: &AppState,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> Option<axum::response::Response> {
+    if let Some(err) = gate_operator_identity(state, peer, headers) {
+        return Some(err);
+    }
+    let rate_key =
+        crate::client_key_from_request(Some(peer), headers, state.trust_forwarded_headers);
+    if state.rate_limiter.allow_pair(&rate_key) {
+        return None;
+    }
+    let err = serde_json::json!({
+        "error": "Too many pairing requests. Please retry later.",
+        "retry_after": crate::RATE_LIMIT_WINDOW_SECS,
+    });
+    Some((StatusCode::TOO_MANY_REQUESTS, Json(err)).into_response())
+}
+
 /// POST /api/node-identities/pairing — operator issues a one-time enroll code
 /// bound to the operator-approved capability ceiling.
 pub async fn issue_pairing(
@@ -54,7 +75,7 @@ pub async fn issue_pairing(
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
-    if let Some(err) = gate_operator_identity(&state, peer, &headers) {
+    if let Some(err) = gate_enrollment(&state, peer, &headers) {
         return err;
     }
     let body = match parse_json::<IssuePairingBody>(&body) {
@@ -88,7 +109,7 @@ pub async fn enroll_identity(
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
-    if let Some(err) = gate_operator_identity(&state, peer, &headers) {
+    if let Some(err) = gate_enrollment(&state, peer, &headers) {
         return err;
     }
     let body = match parse_json::<EnrollBody>(&body) {
@@ -144,7 +165,7 @@ pub async fn revoke_identity(
     headers: HeaderMap,
     Path(device_id): Path<String>,
 ) -> impl IntoResponse {
-    if let Some(err) = gate_operator_identity(&state, peer, &headers) {
+    if let Some(err) = gate_enrollment(&state, peer, &headers) {
         return err;
     }
     let Some(store) = state.node_registry.identities() else {

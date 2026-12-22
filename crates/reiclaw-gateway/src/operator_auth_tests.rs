@@ -235,22 +235,29 @@ fn operator_gate_empty_invalid_rotation_and_separation() {
 }
 
 #[test]
-fn rejected_paired_operator_requests_keep_auth_rate_limit() {
-    let state = state_with_operator(true, false);
+fn only_unknown_credentials_count_as_guesses() {
+    let mut state = state_with_operator(true, false);
+    // The owner is not held to the pairing ceiling either.
+    state.rate_limiter = std::sync::Arc::new(crate::GatewayRateLimiter::new(1, 100, 100));
     let peer = SocketAddr::from(([127, 0, 0, 2], 12345));
-    let headers = headers("paired-fixture");
-    let mut limited = false;
-    for _ in 0..100 {
-        let status = gate_operator_identity(&state, peer, &headers)
-            .unwrap()
-            .status();
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            limited = true;
-            break;
-        }
-        assert_eq!(status, StatusCode::FORBIDDEN);
+    let gate = |headers: &HeaderMap| {
+        gate_operator_identity(&state, peer, headers).map(|response| response.status())
+    };
+    for _ in 0..crate::auth_rate_limit::MAX_ATTEMPTS * 2 {
+        assert_eq!(
+            gate(&headers("paired-fixture")),
+            Some(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(gate(&HeaderMap::new()), Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(gate(&headers("operator-fixture")), None);
     }
-    assert!(limited);
+    for _ in 0..crate::auth_rate_limit::MAX_ATTEMPTS {
+        assert_eq!(gate(&headers("unknown")), Some(StatusCode::UNAUTHORIZED));
+    }
+    // Once locked out, no credential is answered, so none can be probed.
+    for token in ["unknown", "paired-fixture", "operator-fixture"] {
+        assert_eq!(gate(&headers(token)), Some(StatusCode::TOO_MANY_REQUESTS));
+    }
 }
 
 #[tokio::test]
