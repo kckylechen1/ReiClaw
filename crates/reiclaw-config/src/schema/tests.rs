@@ -1797,6 +1797,22 @@ async fn default_auto_approve_includes_tool_search() {
     assert!(defaults.contains(&"tool_search".to_string()));
 }
 
+/// A question to the owner must not first ask the owner for permission, and an
+/// owner who wants that anyway can still say so with `always_ask`.
+#[test]
+async fn asking_the_owner_needs_no_approval_by_default() {
+    let parsed = parse_test_config(
+        r#"
+[risk_profiles.default]
+auto_approve = ["memory_recall"]
+always_ask = ["ask_user"]
+"#,
+    );
+    let profile = parsed.risk_profiles.get("default").unwrap();
+    assert!(profile.auto_approve.contains(&"ask_user".to_string()));
+    assert_eq!(profile.always_ask, ["ask_user"]);
+}
+
 /// Regression test: empty auto_approve still gets defaults merged.
 #[test]
 async fn auto_approve_empty_list_gets_defaults() {

@@ -5372,6 +5372,8 @@ pub fn default_auto_approve() -> Vec<String> {
         "glob_search".into(),
         "content_search".into(),
         "tool_search".into(),
+        // Asking the owner needs no permission from the owner first.
+        "ask_user".into(),
     ]
 }
 
@@ -5569,7 +5571,7 @@ pub struct RuntimeProfileConfig {
     // ── Budget caps (enforced with subagent parent-subset discipline) ──
     /// Maximum actions allowed per hour. `0` is a hard zero budget — the
     /// per-sender rate tracker treats a max of 0 as always exhausted
-    /// (`PerSenderTracker::is_exhausted`), blocking every action. For an
+    /// (`PerSenderTracker::is_exhausted`), blocking every metered action. For an
     /// effectively-unlimited budget use a high value (e.g. `u32::MAX`), not 0.
     /// Saving a memory and asking the owner do not spend it.
     /// `SecurityPolicy::ensure_no_escalation_beyond` rejects subagents

@@ -1271,7 +1271,7 @@ fn enqueue_input_notice(
     let outcome = format!("{INPUT_REQUIRED_OUTCOME}:{version}");
     let content = format!(
         "Delegated task {request} (dispatch {dispatch}, revision {version}) requires your input or confirmation ({reason}).",
-        request = short(&row.request_id),
+        request = row.request_id,
         dispatch = short(&row.dispatch_id),
     );
     enqueue_deduped_notice(
@@ -1445,7 +1445,7 @@ pub(crate) async fn reconcile_with_deps(
             let outcome = format!("native_awaiting_instruction:{turn}");
             let content = format!(
                 "Delegated task {request} (dispatch {dispatch}) is paused at a supervised Tachi turn boundary. Review the run in Tachi before sending an instruction or finishing it.",
-                request = short(&row.request_id),
+                request = row.request_id,
                 dispatch = short(&row.dispatch_id),
             );
             if let Err(error) = enqueue_deduped_notice(
@@ -1608,7 +1608,7 @@ pub(crate) async fn reconcile_with_deps(
                                             let content = format!(
                                                 "Delegated task {request} (dispatch {dispatch}) requested input and was automatically continued (round {round_str}/{max_str}).",
                                                 dispatch = short(&row.dispatch_id),
-                                                request = short(&row.request_id)
+                                                request = row.request_id
                                             );
                                             let audit = enqueue_deduped_notice(
                                                 &outbox,
@@ -1781,9 +1781,9 @@ pub(crate) async fn reconcile_with_deps(
                 return Ok(());
             }
             let content = format!(
-                "Delegated task {request} finished with outcome {outcome}. Ask the agent or query tachi_result for dispatch {dispatch}.",
+                "Delegated task {request} finished with outcome {outcome}. Ask the agent for the result (dispatch {dispatch}).",
                 dispatch = short(&row.dispatch_id),
-                request = short(&row.request_id)
+                request = row.request_id
             );
             // An enqueue failure (e.g. outbox capacity) must not discard the
             // markers of rows already enqueued this pass: record the error, stop
