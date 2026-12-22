@@ -130,8 +130,9 @@ has operator authority, even if that token also appears in another class.
   refusal does not count as a failed login. Reading settings, chat, memory,
   sessions, and creating or editing scheduled jobs need only a paired token.
 - Operator tokens are not issued by pairing and are not added to the paired-token
-  set. They are accepted on ordinary HTTP API routes, but not on `/ws/chat`, and do
-  not alter chat approvals, bridge permissions, or Node runtime credentials.
+  set. Outside operator routes they are accepted only for the settings changes
+  above, not for ordinary reads or `/ws/chat`. They do not alter chat approvals,
+  bridge permissions, or Node runtime credentials.
 - Changes to the operator list through configuration persistence require the
   current operator authority, including parent replacements and clearing the
   list. Schema migration preserves the active operator list and its credential

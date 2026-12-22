@@ -77,10 +77,13 @@ test('a change asks once, sends the same request with the key and never stores i
 test('a wrong key is asked for again and does not sign the login out', () => mounted(async () => {
   let saved;
   await act(() => { saved = save(); });
-  await type('typo');
-  await click('Continue');
-  assert.match(document.querySelector('dialog [role=alert]').textContent, /not accepted/);
-  assert.equal(document.querySelector('dialog input').value, '');
+  // An unknown key, then the ordinary login typed by mistake.
+  for (const wrong of ['typo', 'login']) {
+    await type(wrong);
+    await click('Continue');
+    assert.match(document.querySelector('dialog [role=alert]').textContent, /not accepted/);
+    assert.equal(document.querySelector('dialog input').value, '');
+  }
   await type('owner');
   await click('Continue');
   assert.deepEqual(await saved, { saved: true });
@@ -99,6 +102,8 @@ test('backing out changes nothing and says so', () => mounted(async () => {
 test('owner records use the key, and a stale key falls back to asking', async () => {
   auth.setOwnerKey('owner');
   assert.deepEqual(await reviewFetch('/api/review/inbox'), { saved: true });
+  await assert.rejects(reviewFetch('/api/config/agent-options'), { status: 403 });
+  assert.deepEqual(calls.map(call => call.token), ['owner', 'login']);
   auth.setOwnerKey('stale');
   await assert.rejects(reviewFetch('/api/review/inbox'), { status: 403 });
   assert.equal(auth.getOwnerKey(), null);

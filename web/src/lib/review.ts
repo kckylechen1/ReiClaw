@@ -319,7 +319,8 @@ export class ReviewError extends Error {
 // Owner-only responses have several legacy envelopes. Preserve the status,
 // and keep re-pair local to this surface instead of changing anonymous routes.
 export async function reviewFetch<T>(path: string, signal?: AbortSignal, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
-    const key = getOwnerKey();
+    // Only owner records take the key; everything else uses the ordinary login.
+    const key = /^\/api\/(review|soul|user-model)\b/.test(path) ? getOwnerKey() : null;
     const token = key ?? getToken();
     const response = await fetch(`${apiOrigin}${basePath}${path}`, {
         method: body === undefined ? 'GET' : method, signal,
@@ -327,7 +328,7 @@ export async function reviewFetch<T>(path: string, signal?: AbortSignal, body?: 
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         cache: 'no-store',
     });
-    if (key && response.status === 401) {
+    if (key && (response.status === 401 || response.status === 403)) {
         // A wrong key says nothing about the ordinary login.
         if (getOwnerKey() === key) setOwnerKey(null);
         throw new ReviewError(403);

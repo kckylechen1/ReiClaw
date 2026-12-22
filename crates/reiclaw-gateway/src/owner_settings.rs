@@ -18,6 +18,17 @@ use crate::{AppState, operator_auth};
 /// Clients ask the owner for the key when they see this code.
 pub(crate) const OWNER_KEY_REQUIRED: &str = "owner_key_required";
 
+tokio::task_local! {
+    /// Set while a handler runs for a request this gate let through.
+    static ADMITTED: ();
+}
+
+/// The current request passed the owner check, so its handler need not ask for
+/// an ordinary login as well.
+pub(crate) fn admitted() -> bool {
+    ADMITTED.try_with(|()| ()).is_ok()
+}
+
 /// `route` is the matched template, so encoded or odd paths cannot dodge it.
 fn changes_settings(method: &Method, route: &str) -> bool {
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
@@ -94,7 +105,7 @@ pub(crate) async fn require_owner(
                 state.auth_limiter.record_attempt_strict(&key);
                 return error.into_response();
             }
-            next.run(request).await
+            ADMITTED.scope((), next.run(request)).await
         }
     }
 }
@@ -207,9 +218,10 @@ mod tests {
                 StatusCode::OK
             );
         }
+        // Only a settings change checks guesses, so only it takes the key.
         assert_eq!(
             call(&state, Method::GET, Some(OWNER)).await.0,
-            StatusCode::OK
+            StatusCode::UNAUTHORIZED
         );
         assert_eq!(
             call(&state, Method::PUT, None).await.0,

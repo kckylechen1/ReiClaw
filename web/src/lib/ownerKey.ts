@@ -50,7 +50,8 @@ export async function ownerFetch(url: string, init: RequestInit): Promise<Respon
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${key}`);
     const response = await fetch(url, { ...init, headers });
-    if (response.status !== 401) return response;
+    // An ordinary login typed here is refused again rather than unknown.
+    if (response.status !== 401 && !await needsOwnerKey(response)) return response;
     // A wrong key must not sign the ordinary login out.
     if (getOwnerKey() === key) setOwnerKey(null);
     rejected = true;
