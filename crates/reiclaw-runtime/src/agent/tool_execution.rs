@@ -144,7 +144,8 @@ pub(crate) fn undispatchable_tool_outcome(
         turn_id: Some(meta.turn_id.to_string()),
     });
     Some(if unavailable {
-        unavailable_tool_outcome(
+        refused_tool_outcome(
+            format!("Tool not available in this turn: {call_name}"),
             call_name,
             tool_call_id_owned,
             &full_args,
@@ -153,7 +154,8 @@ pub(crate) fn undispatchable_tool_outcome(
             Duration::ZERO,
         )
     } else {
-        unknown_tool_outcome(
+        refused_tool_outcome(
+            format!("Unknown tool: {call_name}"),
             call_name,
             tool_call_id_owned,
             &full_args,
@@ -164,7 +166,9 @@ pub(crate) fn undispatchable_tool_outcome(
     })
 }
 
-fn unknown_tool_outcome(
+/// Record and return a call that was refused before the tool ran.
+fn refused_tool_outcome(
+    reason: String,
     call_name: &str,
     tool_call_id_owned: Option<String>,
     full_args: &str,
@@ -172,7 +176,6 @@ fn unknown_tool_outcome(
     observer: &dyn Observer,
     duration: Duration,
 ) -> ToolExecutionOutcome {
-    let reason = format!("Unknown tool: {call_name}");
     observer.record_event(&ObserverEvent::ToolCall {
         tool: call_name.to_string(),
         tool_call_id: tool_call_id_owned,
@@ -183,36 +186,6 @@ fn unknown_tool_outcome(
         channel: Some(meta.channel_name.to_string()),
         agent_alias: meta.agent_alias.map(str::to_string),
         parent_agent_alias: meta.parent_agent_alias.map(str::to_string),
-        turn_id: Some(meta.turn_id.to_string()),
-    });
-    ToolExecutionOutcome {
-        output: reason.clone(),
-        success: false,
-        error_reason: Some(reason),
-        duration,
-        receipt: None,
-    }
-}
-
-fn unavailable_tool_outcome(
-    call_name: &str,
-    tool_call_id_owned: Option<String>,
-    full_args: &str,
-    meta: &TurnMeta<'_>,
-    observer: &dyn Observer,
-    duration: Duration,
-) -> ToolExecutionOutcome {
-    let reason = format!("Tool not available in this turn: {call_name}");
-    observer.record_event(&ObserverEvent::ToolCall {
-        tool: call_name.to_string(),
-        tool_call_id: tool_call_id_owned,
-        duration,
-        success: false,
-        arguments: Some(full_args.to_string()),
-        result: Some(scrub_credentials(&reason)),
-        channel: Some(meta.channel_name.to_string()),
-        agent_alias: meta.agent_alias.map(|s| s.to_string()),
-        parent_agent_alias: meta.parent_agent_alias.map(|s| s.to_string()),
         turn_id: Some(meta.turn_id.to_string()),
     });
     ToolExecutionOutcome {
@@ -342,7 +315,8 @@ async fn execute_one_tool_with_provenance(
     if is_excluded_tool(call_name, dispatch.excluded_tools) {
         return Ok(CompletedToolExecution {
             executed_tool_name: None,
-            outcome: unavailable_tool_outcome(
+            outcome: refused_tool_outcome(
+                format!("Tool not available in this turn: {call_name}"),
                 call_name,
                 tool_call_id_owned,
                 &full_args,
@@ -367,7 +341,8 @@ async fn execute_one_tool_with_provenance(
     let Some(resolved) = resolved else {
         return Ok(CompletedToolExecution {
             executed_tool_name: None,
-            outcome: unknown_tool_outcome(
+            outcome: refused_tool_outcome(
+                format!("Unknown tool: {call_name}"),
                 call_name,
                 tool_call_id_owned,
                 &full_args,
@@ -413,7 +388,8 @@ async fn execute_one_tool_with_provenance(
     if is_excluded_tool(tool.name(), dispatch.excluded_tools) {
         return Ok(CompletedToolExecution {
             executed_tool_name: None,
-            outcome: unavailable_tool_outcome(
+            outcome: refused_tool_outcome(
+                format!("Tool not available in this turn: {call_name}"),
                 call_name,
                 tool_call_id_owned,
                 &full_args,
@@ -731,9 +707,45 @@ pub(crate) async fn execute_tools(
         tool_calls.len() == original_indices.len(),
         "Every executable tool call must retain its original position"
     );
-    let execute = |slot: usize| {
+    let execute = |slot: usize| async move {
         let call = &tool_calls[slot];
         let index = original_indices[slot];
+        // Preparation replaces a short name with the full one before approval.
+        // They still differ here only if an earlier call of this round activated
+        // the tool, so nobody has judged the tool that would run.
+        if let Some(name) =
+            dispatch_tool_name(&call.name, dispatch).filter(|name| *name != call.name)
+        {
+            let full_args = scrub_credentials_json(&call.arguments);
+            observer.record_event(&ObserverEvent::ToolCallStart {
+                tool: call.name.clone(),
+                tool_call_id: call.tool_call_id.clone(),
+                arguments: Some(full_args.clone()),
+                channel: Some(meta.channel_name.to_string()),
+                agent_alias: meta.agent_alias.map(str::to_string),
+                parent_agent_alias: meta.parent_agent_alias.map(str::to_string),
+                turn_id: Some(meta.turn_id.to_string()),
+            });
+            let outcome = refused_tool_outcome(
+                format!(
+                    "`{}` is now available as `{name}`. Call `{name}`.",
+                    call.name
+                ),
+                &call.name,
+                call.tool_call_id.clone(),
+                &full_args,
+                meta,
+                observer,
+                Duration::ZERO,
+            );
+            if let Some(tx) = event_tx {
+                super::turn::events::emit_tool_call_pair(tx, call, &outcome).await;
+            }
+            return Ok(CompletedToolExecution {
+                executed_tool_name: None,
+                outcome,
+            });
+        }
         execute_one_tool_with_provenance(
             &call.name,
             call.arguments.clone(),
@@ -746,6 +758,7 @@ pub(crate) async fn execute_tools(
             receipt_generator,
             event_tx,
         )
+        .await
     };
     let mut slots = Vec::with_capacity(tool_calls.len());
     if allow_parallel && tool_calls.len() > 1 {

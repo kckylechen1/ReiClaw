@@ -330,6 +330,70 @@ async fn execute_one_tool_resolves_unique_activated_tool_suffix() {
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 }
 
+/// Preparation approves by the full name, so a short name that reaches the round
+/// unchanged was activated after approval.
+#[tokio::test]
+async fn a_round_runs_an_activated_tool_only_under_the_name_that_was_approved() {
+    let invocations = Arc::new(AtomicUsize::new(0));
+    let activated = Arc::new(std::sync::Mutex::new(crate::tools::ActivatedToolSet::new()));
+    activated.lock().unwrap().activate(
+        "docker-mcp__extract_text".into(),
+        Arc::new(CountingTool::new(
+            "docker-mcp__extract_text",
+            Arc::clone(&invocations),
+        )),
+    );
+    let meta = TurnMeta {
+        parent_agent_alias: None,
+        agent_alias: None,
+        turn_id: "test-turn-id",
+        channel_name: "test",
+    };
+    for (name, runs) in [("extract_text", 0), ("docker-mcp__extract_text", 1)] {
+        let (events, mut shown) = tokio::sync::mpsc::channel(4);
+        let results = crate::agent::tool_execution::execute_tools(
+            &[ParsedToolCall {
+                name: name.into(),
+                arguments: serde_json::json!({ "value": "ok" }),
+                tool_call_id: None,
+            }],
+            &[0],
+            0,
+            false,
+            ToolDispatchContext {
+                tools_registry: &[],
+                activated_tools: Some(&activated),
+                excluded_tools: &[],
+            },
+            &meta,
+            &NoopObserver,
+            None,
+            None,
+            Some(&events),
+        )
+        .await
+        .unwrap();
+        let outcome = &results[0].as_ref().unwrap().outcome;
+        assert_eq!(outcome.success, runs == 1, "{}", outcome.output);
+        assert!(runs == 1 || outcome.output.contains("Call `docker-mcp__extract_text`"));
+        assert_eq!(invocations.load(Ordering::SeqCst), runs);
+        // A client sees the refusal as one call with its result.
+        for expected in ["call", "result"] {
+            let seen = match shown.try_recv().unwrap() {
+                reiclaw_api::agent::TurnEvent::ToolCall { name: seen, .. } if seen == name => {
+                    "call"
+                }
+                reiclaw_api::agent::TurnEvent::ToolResult { name: seen, .. } if seen == name => {
+                    "result"
+                }
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(seen, expected);
+        }
+        assert!(shown.try_recv().is_err());
+    }
+}
+
 #[tokio::test]
 async fn execute_one_tool_recovers_poisoned_activated_tool_lock() {
     let observer = NoopObserver;
