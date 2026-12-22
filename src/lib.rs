@@ -78,6 +78,9 @@ Runs the HTTP/WebSocket gateway that accepts incoming webhook events \
 and WebSocket connections. Bind address defaults to the values in \
 your config file (gateway.host / gateway.port).
 
+This runs the gateway alone: scheduled jobs and channel listeners do not run. \
+Use `rei daemon` for all of them in one process.
+
 Examples:
   rei gateway start              # use config defaults
   rei gateway start -p 8080      # listen on port 8080

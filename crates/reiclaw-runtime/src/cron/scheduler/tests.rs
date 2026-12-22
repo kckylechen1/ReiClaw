@@ -1049,6 +1049,88 @@ async fn queued_and_retried_agent_jobs_keep_their_admitted_task_owner() {
 }
 
 #[tokio::test]
+async fn scheduled_agent_jobs_refuse_tools_that_need_approval() {
+    use axum::{Json, Router, routing::post};
+    use reiclaw_config::schema::{ModelProviderConfig, OpenAIModelProviderConfig};
+    use reiclaw_infra::session_sqlite::SqliteSessionBackend;
+
+    async fn chat(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+        let result = body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["type"] == "function_call_output");
+        Json(match result {
+            Some(result) => serde_json::json!({"output_text": result["output"].to_string()}),
+            None => serde_json::json!({"output": [{
+                "call_id": "task-write",
+                "type": "function_call",
+                "name": "task_list",
+                "arguments": serde_json::json!({
+                    "expected_revision": 0,
+                    "ops": [{"op": "add", "description": "water the plants"}]
+                }).to_string()
+            }]}),
+        })
+    }
+
+    for approved in [false, true] {
+        let tmp = TempDir::new().unwrap();
+        let mut config = test_config(&tmp).await;
+        config.memory.backend = "none".into();
+        config.memory.auto_save = false;
+        let profile = config.risk_profiles.get_mut(TEST_AGENT).unwrap();
+        profile.allowed_tools = Some(vec!["task_list".into()]);
+        if approved {
+            profile.auto_approve.push("task_list".into());
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = reiclaw_log::spawn!(async move {
+            axum::serve(listener, Router::new().route("/v1/responses", post(chat)))
+                .await
+                .unwrap();
+        });
+        config.providers.models.openai.insert(
+            "tasks".into(),
+            OpenAIModelProviderConfig {
+                base: ModelProviderConfig {
+                    uri: Some(format!("http://{addr}/v1")),
+                    model: Some("task-model".into()),
+                    timeout_secs: Some(5),
+                    ..Default::default()
+                },
+            },
+        );
+        config.agents.get_mut(TEST_AGENT).unwrap().model_provider = "openai.tasks".into();
+        let mut job = test_job("");
+        job.job_type = JobType::Agent;
+        job.prompt = Some("add a commitment".into());
+        // Naming the tool on the job selects it; it is not an approval.
+        job.allowed_tools = Some(vec!["task_list".into()]);
+
+        let (_, output) = tokio::time::timeout(
+            Duration::from_secs(15),
+            Box::pin(execute_job_now(&config, &job)),
+        )
+        .await
+        .unwrap();
+        let store_dir = config.companion_memory.resolved_store_dir(&config.data_dir);
+        let owner =
+            reiclaw_memory::companion::resolve_or_mint_agent_identity(&store_dir, TEST_AGENT)
+                .unwrap();
+        let revision = SqliteSessionBackend::new(&config.data_dir)
+            .unwrap()
+            .task_list(owner.as_str())
+            .unwrap()
+            .revision;
+        assert_eq!(revision, i64::from(approved), "{output}");
+        assert_eq!(output.contains("requires approval"), !approved, "{output}");
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn process_due_jobs_marks_component_ok_even_when_idle() {
     let tmp = TempDir::new().unwrap();
     let config = test_config(&tmp).await;
