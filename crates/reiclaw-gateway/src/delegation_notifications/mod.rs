@@ -34,7 +34,9 @@ use parking_lot::RwLock;
 use reiclaw_api::delegation_request::{DelegationOrigin, DelegationOriginScope};
 use reiclaw_api::model_provider::ModelProvider;
 use reiclaw_api::sleep_records::{EpisodeRecord, EpisodeSourceKind};
-use reiclaw_api::tachi_staff::{ContinueReceipt, RunResult, RunState, RunStatus, TachiStaffError};
+use reiclaw_api::tachi_staff::{
+    ContinueReceipt, FinishReceipt, RunResult, RunState, RunStatus, TachiStaffError,
+};
 use reiclaw_config::schema::Config;
 use reiclaw_infra::bridge_outbox::BridgeOutbox;
 use reiclaw_infra::session_sqlite::{
@@ -80,6 +82,18 @@ pub(crate) type ContinueSender<'a> = &'a (
     u64,
     &str,
 ) -> BoxFuture<'static, Result<ContinueReceipt, TachiStaffError>>
+            + Send
+            + Sync
+    );
+
+/// Closes a read-only run that delivered its report: (binding, validated route
+/// snapshot, expected revision). It sends no instruction to the worker.
+pub(crate) type FinishSender<'a> = &'a (
+        dyn Fn(
+    &DispatchBindingRow,
+    &reiclaw_config::tachi::TachiConfig,
+    u64,
+) -> BoxFuture<'static, Result<FinishReceipt, TachiStaffError>>
             + Send
             + Sync
     );
@@ -685,6 +699,7 @@ pub(crate) struct SweepDeps<'a> {
     pub fetch_status: StatusFetch<'a>,
     pub fetch_result: Option<ResultFetch<'a>>,
     pub send_continue: Option<ContinueSender<'a>>,
+    pub send_finish: Option<FinishSender<'a>>,
     pub continuation_resolver: Option<&'a dyn ContinuationResolver>,
     pub authorize_source: Option<&'a SourceAuthorizer>,
     pub memory: Option<&'a dyn Memory>,
@@ -1394,6 +1409,28 @@ pub(crate) async fn reconcile_with_deps(
             if status.dispatch_id != row.dispatch_id {
                 continue;
             }
+            // A read-only run has nothing left to do once its report is in.
+            // Close it here; the terminal state then produces the one notice.
+            if let Some((revision, finish)) =
+                status.finished_read_only_report().zip(deps.send_finish)
+                && continuation_is_current(config, data_dir, stop, row)
+            {
+                match finish(row, &route_snapshot, revision).await {
+                    Ok(_) => continue,
+                    // The revision fences a repeat, so the next pass may retry.
+                    // Until then the owner still hears that the run is paused.
+                    Err(error) => ::reiclaw_log::record!(
+                        WARN,
+                        ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Fail)
+                            .with_outcome(::reiclaw_log::EventOutcome::Failure)
+                            .with_attrs(::serde_json::json!({
+                                "dispatch_id": row.dispatch_id,
+                                "error": reiclaw_providers::sanitize_api_error(&error.to_string()),
+                            })),
+                        "closing a finished read-only run failed"
+                    ),
+                }
+            }
             let target = match current_target_snapshot(
                 config,
                 data_dir,
@@ -1829,6 +1866,7 @@ pub(crate) async fn reconcile(
         fetch_status,
         fetch_result: None,
         send_continue: None,
+        send_finish: None,
         continuation_resolver: None,
         authorize_source: None,
         memory: None,
@@ -2084,6 +2122,22 @@ fn start_with_resolver(
                 client.continue_run(&dispatch, revision, &answer).await
             }) as BoxFuture<'static, Result<ContinueReceipt, TachiStaffError>>
         };
+        let send_finish = |row: &DispatchBindingRow,
+                           route: &reiclaw_config::tachi::TachiConfig,
+                           revision: u64| {
+            let client = TachiStaffClient::from_config(route, &row.agent_alias);
+            let config = Arc::clone(&config);
+            let stop = stop.clone();
+            let data_dir = data_dir.clone();
+            let row = row.clone();
+            Box::pin(async move {
+                let dispatch = row.dispatch_id.clone();
+                let client = client?.with_request_guard(move || {
+                    continuation_is_current(&config, &data_dir, &stop, &row)
+                });
+                client.finish_run(&dispatch, revision).await
+            }) as BoxFuture<'static, Result<FinishReceipt, TachiStaffError>>
+        };
         loop {
             tokio::select! {
                 biased;
@@ -2101,6 +2155,7 @@ fn start_with_resolver(
                 fetch_status: &fetch_status,
                 fetch_result: Some(&fetch_result),
                 send_continue: Some(&send_continue),
+                send_finish: Some(&send_finish),
                 continuation_resolver: resolver.as_deref(),
                 authorize_source: Some(&*authorize_source),
                 memory: memory.as_deref(),

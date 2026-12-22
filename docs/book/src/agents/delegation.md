@@ -195,6 +195,18 @@ disconnect a lost device, revoke its pairing under **Pairing**. Pairing
 again creates a new ID. The new device needs a fresh entry even if the
 name matches. Keep pairing codes and tokens out of this list.
 
+### Read-only tasks close themselves
+
+A worker that cannot change files has nothing left to do once its report is in,
+but Tachi keeps the session open for another instruction until its time runs out
+and then marks it failed. When task notices are configured, the Gateway closes
+such a run as soon as it sees the report. The report stays readable through
+`tachi_result`. A follow-up question starts a new task.
+
+A worker that can change files stays open for the owner. So does a run whose
+write access is not stated, whose last turn was cut short, or which needs an
+owner decision.
+
 ### Correct a supervised task
 
 In a paired text chat, give the instruction you want the existing worker to
