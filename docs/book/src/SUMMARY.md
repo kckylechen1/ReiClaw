@@ -55,6 +55,7 @@
     - [ADR-028: Session affect engine and intimate companion isolation](./architecture/decisions/ADR-028-session-affect-engine-and-intimate-mode-isolation.md)
     - [ADR-029: Personal controller and task recovery](./architecture/decisions/ADR-029-personal-controller-and-task-recovery.md)
     - [ADR-030: Body as brain and dispatcher; edge nodes as conversation entry points](./architecture/decisions/ADR-030-body-brain-dispatcher-and-node-entry-points.md)
+    - [ADR-031: ReiClaw as chief of staff, with a desktop companion as the first entry point](./architecture/decisions/ADR-031-chief-of-staff-role-and-desktop-companion.md)
   - [Logging](./architecture/logging.md)
   - [Runtime state and persistence](./architecture/runtime-state-and-persistence.md)
   - [Memory and payload lifecycle](./architecture/memory-payload-lifecycle.md)
