@@ -61,8 +61,9 @@ tokio::task_local! {
     pub static CONFIRM_OPERATOR_INSTRUCTION: fn(&serde_json::Value) -> bool;
 }
 
-/// True only while the owner's own typed message runs in a live paired chat.
-/// Bridges, voice, wake and scheduled turns never resolve to `SessionFacts`.
+/// True only while a message sent with a live paired credential runs in chat,
+/// whether it holds text or only attachments. Bridges, voice, wake and
+/// scheduled turns never resolve to `SessionFacts`.
 pub fn owner_is_chatting(agent: &str) -> bool {
     DELEGATION_ORIGIN_CONTEXT
         .try_with(|resolve| resolve(agent))

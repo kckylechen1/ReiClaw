@@ -305,16 +305,16 @@ async fn the_owner_stops_a_task_without_a_prompt_but_a_chat_bridge_cannot() {
             .runtime_profile = "spent".into();
     }
     super::owner_bridge(&fixture, &["chat", "approval_response"]);
-    let prompted = async |client: &mut DeviceWire| {
+    let prompted = async |client: &mut DeviceWire, answer: &str| {
         ask(client, STOP).await;
         let prompt = client.until("approval_request").await;
         assert_eq!(prompt["tool"], "tachi_cancel");
-        client.send(decision(&prompt, "deny")).await;
+        client.send(decision(&prompt, answer)).await;
         client.until("done").await;
     };
     let mut bridge = fixture.socket(DEVICE_TOKEN).await;
-    prompted(&mut bridge).await;
-    assert_eq!(staff.count("cancel"), 0);
+    prompted(&mut bridge, "approve").await;
+    assert_eq!(staff.count("cancel"), 0, "a bridge keeps the spent budget");
 
     let mut owner = socket(&fixture, OWNER_TOKEN, "other-window").await;
     fixture.send_turn(&mut owner, "stop", STOP).await;
@@ -329,7 +329,7 @@ async fn the_owner_stops_a_task_without_a_prompt_but_a_chat_bridge_cannot() {
         .unwrap()
         .always_ask = vec!["tachi_cancel".into()];
     let mut owner = socket(&fixture, OWNER_TOKEN, "asks-first").await;
-    prompted(&mut owner).await;
+    prompted(&mut owner, "deny").await;
     assert_eq!(staff.count("cancel"), 1);
 }
 

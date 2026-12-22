@@ -92,9 +92,10 @@ Gateway shutdown/deadline can leave the claim unresolved. A late access
 revocation or any missing/error response is not proof that nothing started.
 
 Foreground chat cancellation and closing an audio window never call Tachi
-cancel. When the owner types in a paired chat, the agent's `tachi_cancel` needs
-no approval unless `always_ask` covers it, and it works after the hourly action
-budget is spent. This includes a task started in another chat with the same
+cancel. When the owner sends a chat message with a paired credential, the
+agent's `tachi_cancel` needs no approval unless `always_ask` covers it, and it
+works after the hourly action budget is spent. This includes a message that
+holds only attachments and a task started in another chat with the same
 credential. Bridges, voice, wake turns and this HTTP facade keep the approval
 and budget rules. Scheduled runs keep the budget rule. Explicit task
 cancellation retains `requested`, `confirmed` and
