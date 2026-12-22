@@ -18,7 +18,7 @@ workspace = true
 
 ### BEGIN HAKARI SECTION
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "macros", "query", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "macros", "matched-path", "query", "ws"] }
 crypto-common = { version = "0.1", default-features = false, features = ["getrandom", "std"] }
 digest = { version = "0.10", features = ["mac", "std"] }
 either = { version = "1", default-features = false, features = ["use_std"] }

@@ -42,8 +42,11 @@ pub(crate) fn ws_bearer_token<'a>(
     protocol_token.or_else(|| query_token.filter(|token| !token.is_empty()))
 }
 
+/// An ordinary login, or a settings change already admitted with the owner's
+/// key. Other routes refuse that key, so they cannot be used to guess it.
 pub(crate) fn paired_authenticates(state: &AppState, headers: &HeaderMap) -> bool {
     !state.pairing.require_pairing()
+        || crate::owner_settings::admitted()
         || bearer_token(headers)
             .filter(|token| !token.is_empty())
             .is_some_and(|token| state.pairing.is_authenticated(token))

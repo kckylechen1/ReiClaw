@@ -484,6 +484,12 @@ const translations: Record<Locale, Record<string, string>> = {
     // Doctor
 
     // Auth / Pairing
+    'owner_key.title': '输入 owner 密钥',
+    'owner_key.hint': '改设置需要它。只在这个页面里记住，关闭或刷新后就忘掉。',
+    'owner_key.rejected': '密钥不对，请再试一次。',
+    'owner_key.confirm': '继续',
+    'owner_key.enter': '输入 owner 密钥',
+    'owner_key.required': '没有输入 owner 密钥，设置没有改动。',
     'auth.pair': '配对设备',
     'auth.pairing_code': '配对码',
     'auth.pair_button': '配对',
@@ -651,7 +657,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "review.action_supersede": "Superseded",
 
     "review.owner_access": "Owner access required",
-    "review.operator_required": "Pairing again cannot grant operator access. Keep this device paired for chat and use an authorized operator session to review records.",
+    "review.operator_required": "Pairing again cannot grant operator access. Enter the owner key to review records; this device stays paired for chat.",
     "review.pair_disabled": "Pairing is disabled. Existing operator sessions can still review records. To pair a device, enable gateway.require_pairing on the host, restart the gateway and use the command below for a new code.",
     "review.pair_checking": "Checking whether this gateway supports pairing…",
     "review.check_pairing": "Check pairing availability",
@@ -1630,6 +1636,12 @@ const translations: Record<Locale, Record<string, string>> = {
     // Doctor
 
     // Auth / Pairing
+    'owner_key.title': 'Enter the owner key',
+    'owner_key.hint': 'Changing settings needs it. This page remembers it until you close or reload the tab.',
+    'owner_key.rejected': 'That key was not accepted. Try again.',
+    'owner_key.confirm': 'Continue',
+    'owner_key.enter': 'Enter the owner key',
+    'owner_key.required': 'No owner key was entered, so nothing was changed.',
     'auth.pair': 'Pair Device',
     'auth.pairing_code': 'Pairing Code',
     'auth.pair_button': 'Pair',

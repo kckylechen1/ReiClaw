@@ -22,10 +22,23 @@ export function setToken(token: string): void {
   }
 }
 
+// The owner's key changes settings and must not outlive the page: it is kept in
+// memory only, so closing or reloading the tab forgets it.
+let ownerKey: string | null = null;
+
+export function getOwnerKey(): string | null {
+  return ownerKey;
+}
+
+export function setOwnerKey(key: string | null): void {
+  ownerKey = key || null;
+}
+
 /**
  * Remove the stored authentication token.
  */
 export function clearToken(): void {
+  ownerKey = null;
   try {
     localStorage.removeItem(TOKEN_KEY);
   } catch {

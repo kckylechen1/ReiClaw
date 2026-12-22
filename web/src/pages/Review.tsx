@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, ConfirmDialog } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { t } from '@/lib/i18n';
+import { askOwnerKey } from '@/lib/ownerKey';
 import { reflectionOutcome, validationMessage, EXEMPLAR_FIELDS, EXEMPLAR_MAX_BYTES, MAX_EXEMPLARS, exemplarBytes, exemplarProblem, exemplarsRequest, exemplarsSavable, readExemplarDraftState, readExemplars, type ExemplarField, type ToneExemplar, displayedHead, canNarrow, validNarrowScope, canReword, decisionRequest, dailyDigestUpdateRequest, actionCandidateResolveRequest, reviewFetch, loadCandidatePage, appendCandidatePage, ReviewError, anchorRequest, driftIsEmpty, readDrift, signedSteps, type Candidate, type CandidatePage, type CandidateHistory, type DailyDigest, type Decision, type Head, type Inbox, type InboxItem, type Layer, type Revision, type Soul, type SoulDrift } from '@/lib/review';
 const field = 'w-full min-h-11 rounded-md border border-pc-border bg-pc-base p-3 text-pc-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]';
 const date = (value: number) => new Date(value * 1000).toLocaleString();
@@ -600,6 +601,7 @@ export default function Review() {
     {notice && <p role="status" className="text-pc-text-secondary">{notice}</p>}
     {accessError === 403 ? <section className="space-y-4">
         <p>{t('review.operator_required')}</p>
+        <Button disabled={busy || loading} onClick={() => { void askOwnerKey().then(key => { if (key) setVersion(v => v + 1); }); }}>{t('owner_key.enter')}</Button>
         <Button variant="ghost" disabled={busy || loading} onClick={() => setVersion(v => v + 1)}>{t('review.refresh')}</Button>
         </section> : needsPair ? pairingEnabled !== true ? <section className="space-y-4 border-t border-pc-border pt-6">
         <h2 className="text-lg font-medium">{t('review.owner_access')}</h2>

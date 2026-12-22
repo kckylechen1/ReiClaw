@@ -31,6 +31,7 @@ mod hyperion_wake;
 #[cfg(feature = "nodes")]
 pub mod nodes;
 pub mod operator_auth;
+mod owner_settings;
 mod reminder_notifications;
 mod review_notifications;
 pub mod security_headers;
@@ -1593,6 +1594,10 @@ pub async fn run_gateway(
         .route("/_app/{*path}", get(static_files::handle_static))
         // ── SPA fallback: non-API GET requests serve index.html ──
         .fallback(get(static_files::handle_spa_fallback))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            owner_settings::require_owner,
+        ))
         .with_state(state.clone())
         .layer(RequestBodyLimitLayer::new(MAX_BODY_SIZE))
         .layer(TimeoutLayer::with_status_code(

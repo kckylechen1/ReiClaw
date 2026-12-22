@@ -12,6 +12,7 @@ import type {
 } from "../types/api";
 import { clearToken, getToken, setToken } from "./auth";
 import { apiOrigin, basePath } from "./basePath";
+import { ownerFetch } from "./ownerKey";
 
 // ---------------------------------------------------------------------------
 // Base fetch wrapper
@@ -109,7 +110,7 @@ export async function apiFetch<T = unknown>(
     ) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(url, { ...options, headers });
+    const response = await ownerFetch(url, { ...options, headers });
     const text =
       response.status === 204 ? "" : await response.text().catch(() => "");
     return {
@@ -609,7 +610,7 @@ export async function putPersonalityFile(
   const token = getToken();
   const headers = new Headers({ "Content-Type": "application/json" });
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${apiOrigin}${basePath}${url}`, {
+  const response = await ownerFetch(`${apiOrigin}${basePath}${url}`, {
     method: "PUT",
     headers,
     body: JSON.stringify({
