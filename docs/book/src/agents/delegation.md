@@ -144,9 +144,10 @@ reason, and a stable `request_id`. For example:
 {"request_id":"adapter-review-1","harness":"codex","task":"Review the Codex adapter on GitHub","staffing_reason":"explicit_user_request"}
 ```
 
-The browser and AniPet show the task up to 32 KiB before the owner decides.
-Text recognized as a credential appears as `[REDACTED]`. Chat platforms get a
-shortened summary.
+The browser and AniPet show the complete arguments before the owner decides,
+unless they exceed 32 KiB. Text recognized as a credential appears as
+`[REDACTED]`. The prompt then says that text is hidden and keeps the short
+summary visible. Chat platforms get only the short summary.
 
 Acceptance returns a canonical dispatch reference; it does not mean the work
 finished. Later operations use the same local request ID. `tachi_cancel`

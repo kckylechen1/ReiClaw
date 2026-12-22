@@ -161,6 +161,19 @@ test('the chat view restores the exact caption and attachment indicator without 
   }
 });
 
+test('a masked approval says text is hidden and keeps the summary visible', async () => withAgent(true, async ctx => {
+  const shown = () => ctx.container.querySelector('[role="alert"][aria-labelledby] pre').textContent;
+  const prompt = { type: 'approval_request', tool: 'tachi_start', timeout_secs: 60 };
+  await update(() => ctx.wire.receive(ready()));
+  await update(() => ctx.wire.receive({ ...prompt, request_id: 'plain',
+    arguments_summary: 'task: Review…', arguments: { task: 'Review the whole report' } }));
+  assert.equal(shown(), JSON.stringify({ task: 'Review the whole report' }, null, 2));
+  await update(() => ctx.wire.receive({ ...prompt, request_id: 'masked',
+    arguments_summary: 'task: {"auth":"Delete the draft"}', arguments: { task: '{"auth":"[REDACTED]"}' } }));
+  assert.match(shown(), /text is hidden/);
+  assert.match(shown(), /Delete the draft/);
+}, true));
+
 test('a supervised next turn displays every byte and allows a single decision', async () => withAgent(true, async ctx => {
   const summary = JSON.stringify({
     request_id: 'review', continue_at_revision: 7,
