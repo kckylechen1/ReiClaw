@@ -2330,16 +2330,10 @@ impl SecurityPolicy {
         operation: ToolOperation,
         operation_name: &str,
     ) -> Result<(), String> {
-        self.enforce_estop_not_killed()?;
-
         match operation {
-            ToolOperation::Read => Ok(()),
+            ToolOperation::Read => self.enforce_estop_not_killed(),
             ToolOperation::Act => {
-                if !self.can_act() {
-                    return Err(format!(
-                        "Security policy: read-only mode, cannot perform '{operation_name}'"
-                    ));
-                }
+                self.enforce_unmetered_action(operation_name)?;
 
                 if !self.record_action() {
                     return Err("Rate limit exceeded: action budget exhausted".to_string());
@@ -2348,6 +2342,18 @@ impl SecurityPolicy {
                 Ok(())
             }
         }
+    }
+
+    /// Same gates as an Act operation without spending the hourly budget. Only for actions that
+    /// must keep working once it is spent.
+    pub fn enforce_unmetered_action(&self, operation_name: &str) -> Result<(), String> {
+        self.enforce_estop_not_killed()?;
+        if !self.can_act() {
+            return Err(format!(
+                "Security policy: read-only mode, cannot perform '{operation_name}'"
+            ));
+        }
+        Ok(())
     }
 
     /// Record an action for the current sender and check if rate-limited.

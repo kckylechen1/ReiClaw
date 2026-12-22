@@ -271,6 +271,69 @@ async fn shared_task_devices_recover_after_restart_without_transferring_cancella
 }
 
 #[tokio::test]
+async fn the_owner_stops_a_task_without_a_prompt_but_a_chat_bridge_cannot() {
+    const STOP: &str = "cancel known-task-probe";
+    let fixture = DeviceFixture::new(&["chat"]).await;
+    let staff = TestStaffPeer::new().await;
+    configure_delegation(&fixture, &staff);
+    let mut owner = socket(&fixture, OWNER_TOKEN, "desktop").await;
+    fixture
+        .send_turn(&mut owner, "start", "delegate-recovery-probe")
+        .await;
+    assert_eq!(staff.count("start"), 1);
+    {
+        let mut config = fixture.state.config.write();
+        let profile = config.risk_profiles.get_mut("test").unwrap();
+        profile.level = reiclaw_config::autonomy::AutonomyLevel::Supervised;
+        profile
+            .allowed_tools
+            .as_mut()
+            .unwrap()
+            .push("tachi_cancel".into());
+        // Every metered action is refused from here on.
+        config.runtime_profiles.insert(
+            "spent".into(),
+            reiclaw_config::schema::RuntimeProfileConfig {
+                max_actions_per_hour: 0,
+                ..Default::default()
+            },
+        );
+        config
+            .agents
+            .get_mut("device-agent")
+            .unwrap()
+            .runtime_profile = "spent".into();
+    }
+    super::owner_bridge(&fixture, &["chat", "approval_response"]);
+    let prompted = async |client: &mut DeviceWire| {
+        ask(client, STOP).await;
+        let prompt = client.until("approval_request").await;
+        assert_eq!(prompt["tool"], "tachi_cancel");
+        client.send(decision(&prompt, "deny")).await;
+        client.until("done").await;
+    };
+    let mut bridge = fixture.socket(DEVICE_TOKEN).await;
+    prompted(&mut bridge).await;
+    assert_eq!(staff.count("cancel"), 0);
+
+    let mut owner = socket(&fixture, OWNER_TOKEN, "other-window").await;
+    fixture.send_turn(&mut owner, "stop", STOP).await;
+    assert_eq!(staff.count("cancel"), 1);
+
+    fixture
+        .state
+        .config
+        .write()
+        .risk_profiles
+        .get_mut("test")
+        .unwrap()
+        .always_ask = vec!["tachi_cancel".into()];
+    let mut owner = socket(&fixture, OWNER_TOKEN, "asks-first").await;
+    prompted(&mut owner).await;
+    assert_eq!(staff.count("cancel"), 1);
+}
+
+#[tokio::test]
 async fn shared_task_devices_stop_polling_after_source_revocation() {
     let staff = TestStaffPeer::new().await;
     let (fixture, ids) = paired_devices(Arc::new(tempfile::tempdir().unwrap()), &staff).await;
