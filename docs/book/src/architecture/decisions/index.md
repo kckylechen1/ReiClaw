@@ -1,7 +1,7 @@
 ---
 type: architecture
 status: accepted
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-22
 relates-to:
   - docs/book/src/foundations/fnd-002-documentation-standards.md
 ---
@@ -28,6 +28,7 @@ Accepted ADRs are immutable. If the architecture changes, write a new ADR and ma
 | [ADR-027](./ADR-027-owner-workflow-closure-and-scoped-services.md) | accepted (amended by [ADR-029](./ADR-029-personal-controller-and-task-recovery.md)) | Owner workflow closure, bounded L1 communication, independent peers, Tachi delegation, scoped services and explicit attention controls. |
 | [ADR-029](./ADR-029-personal-controller-and-task-recovery.md) | accepted | Personal controller scope, recovery of the same task across devices and retirement of redundant inference and collection. |
 | [ADR-030](./ADR-030-body-brain-dispatcher-and-node-entry-points.md) | accepted | The body routes every node request with identity, memory and approvals; nodes are also conversation entry points; realtime voice stays a carrier; the first milestone is talking to the body through the robot without motors. |
+| [ADR-031](./ADR-031-chief-of-staff-role-and-desktop-companion.md) | proposed | ReiClaw acts as chief of staff: it leads research and sends changes out through Tachi. AniPet becomes the first entry point and report channel, with a read-only view of harness work started elsewhere. |
 
 ## Soul and Character Governance
 
@@ -69,3 +70,4 @@ Accepted ADRs are immutable. If the architecture changes, write a new ADR and ma
 - ADR-014 records the accepted owner-selected minimum Slice A contract and grants no `#189`/`#190` activation.
 - ADR-020, ADR-021, and ADR-022 remain proposed until the owner accepts them.
 - ADR-024 remains proposed until the owner accepts the bounded broker pilot; its Amendment 1 end state and cutover/deletion gates remain separate implementation decisions.
+- ADR-031 remains proposed until the owner accepts it. ADR-017, ADR-027 and ADR-030 keep their current text and effect until then.
