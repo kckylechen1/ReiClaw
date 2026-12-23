@@ -38,11 +38,12 @@ pub(crate) async fn gate_tool_approval(
     tool_name: &str,
     tool_args: &serde_json::Value,
     iteration: usize,
+    asks_owner: bool,
 ) -> ApprovalGateOutcome {
     let mut approval_requirement = ctx
         .exec
         .approval
-        .map(|mgr| mgr.approval_requirement(tool_name))
+        .map(|mgr| mgr.call_requirement(tool_name, asks_owner))
         .unwrap_or(ApprovalRequirement::NotRequired);
 
     // Asking the owner to confirm their own request to stop a task adds nothing.

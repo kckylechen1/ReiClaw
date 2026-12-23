@@ -47,7 +47,7 @@ pub const STREAM_INTERRUPTED_MARKER: &str = "[stream interrupted]";
 pub(crate) fn is_runtime_approved_arg_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "shell" | "schedule" | "cron_add" | "cron_update" | "cron_run"
+        "shell" | "schedule" | "cron_add" | "cron_update" | "cron_run" | "web_fetch"
     )
 }
 

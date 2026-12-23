@@ -57,6 +57,10 @@ impl<T: Tool> Tool for RateLimitedTool<T> {
         self.inner.param_domains()
     }
 
+    fn asks_owner(&self, args: &serde_json::Value) -> bool {
+        self.inner.asks_owner(args)
+    }
+
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
         if self.security.is_rate_limited() {
             return Ok(ToolResult {
@@ -154,6 +158,10 @@ impl<T: Tool> Tool for PathGuardedTool<T> {
 
     fn param_domains(&self) -> Vec<(&'static str, reiclaw_api::tool::OptionDomain)> {
         self.inner.param_domains()
+    }
+
+    fn asks_owner(&self, args: &serde_json::Value) -> bool {
+        self.inner.asks_owner(args)
     }
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {

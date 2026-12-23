@@ -1,4 +1,5 @@
 use crate::helpers::domain_guard;
+use crate::web_links::SeenLinks;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use reiclaw_api::tool::{Tool, ToolOutput, ToolResult};
@@ -24,6 +25,7 @@ pub struct WebFetchTool {
     max_response_size: usize,
     timeout_secs: u64,
     firecrawl: FirecrawlConfig,
+    seen_links: SeenLinks,
 }
 
 impl WebFetchTool {
@@ -53,7 +55,25 @@ impl WebFetchTool {
             max_response_size,
             timeout_secs,
             firecrawl,
+            seen_links: SeenLinks::default(),
         })
+    }
+
+    pub fn with_seen_links(mut self, links: SeenLinks) -> Self {
+        self.seen_links = links;
+        self
+    }
+
+    /// The agent did not compose this link: see [`crate::web_links`].
+    fn was_shown(&self, url: &str) -> bool {
+        self.seen_links.contains(url)
+            || reiclaw_api::TURN_MESSAGE
+                .try_with(|message| {
+                    message
+                        .as_deref()
+                        .is_some_and(|message| crate::web_links::message_names(message, url))
+                })
+                .unwrap_or(false)
     }
 
     #[cfg(test)]
@@ -431,6 +451,9 @@ impl WebFetchTool {
             };
         }
 
+        // A redirect may have changed the address that relative links start from.
+        let page_url = response.url().to_string();
+
         // Determine content type for processing strategy
         let content_type = response
             .headers()
@@ -468,6 +491,7 @@ impl WebFetchTool {
             }
         };
 
+        self.seen_links.add_page(&page_url, &body);
         let text = if body_mode == "html" {
             nanohtml2text::html2text(&body)
         } else {
@@ -491,7 +515,7 @@ impl Tool for WebFetchTool {
     }
 
     fn description(&self) -> &str {
-        "Fetch a web page and return its content as clean plain text. HTML pages are converted to readable text; JSON and plain text are returned as-is. Only GET requests; follows same-host redirects using the validated destination addresses and blocks cross-host redirects. Falls back to Firecrawl for JS-heavy/bot-blocked sites if enabled, except after redirect policy rejection. Subject to configured domain and private-host policy."
+        "Fetch a web page and return its content as clean plain text. HTML pages are converted to readable text; JSON and plain text are returned as-is. Only GET requests; follows same-host redirects using the validated destination addresses and blocks cross-host redirects. A link from the owner, a search result or an opened page opens at once; any other link asks the owner first. Falls back to Firecrawl for JS-heavy/bot-blocked sites if enabled, except after redirect policy rejection. Subject to configured domain and private-host policy."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -505,6 +529,12 @@ impl Tool for WebFetchTool {
             },
             "required": ["url"]
         })
+    }
+
+    fn asks_owner(&self, args: &serde_json::Value) -> bool {
+        args.get("url")
+            .and_then(|url| url.as_str())
+            .is_some_and(|url| !self.was_shown(url))
     }
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
@@ -534,6 +564,22 @@ impl Tool for WebFetchTool {
                 error: Some(err),
             });
         }
+
+        let approved = args.get("approved").and_then(serde_json::Value::as_bool) == Some(true);
+        if !approved && !self.was_shown(url) {
+            return Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(
+                    "This link did not come from the owner, a search result or an opened page, \
+                     so opening it needs the owner's approval."
+                        .into(),
+                ),
+            });
+        }
+
+        // The check above ignores the fragment, so it must not reach Firecrawl.
+        let url = url.split_once('#').map_or(url, |(address, _)| address);
 
         // Rate limiting is applied by the RateLimitedTool wrapper at
         // registration time (see zeroclaw-runtime::tools::mod).
@@ -583,6 +629,9 @@ impl Tool for WebFetchTool {
             });
         }
 
+        // The owner approved it or sent it earlier, so opening it again is fine.
+        self.seen_links.add(url);
+
         let url = target.url.clone();
         let (client, redirect_policy_rejected) =
             match self.client_for_target(&target, |builder| builder) {
@@ -611,6 +660,7 @@ impl Tool for WebFetchTool {
             );
             match Box::pin(self.fetch_via_firecrawl(&url)).await {
                 Ok(firecrawl_result) if firecrawl_result.success => {
+                    self.seen_links.add_text(&firecrawl_result.output);
                     return Ok(firecrawl_result);
                 }
                 Ok(firecrawl_result) => {
@@ -1209,6 +1259,36 @@ mod tests {
     }
 
     // ── Security policy ──────────────────────────────────────────
+
+    #[tokio::test]
+    async fn only_a_link_shown_to_the_agent_opens_without_the_owner() {
+        let links = SeenLinks::default();
+        links.add("https://127.0.0.1/found");
+        // Loopback is refused after the link check, so nothing leaves the test.
+        let tool = test_tool(vec!["*"]).with_seen_links(links);
+        let message = Some("看看https://127.0.0.1/sent".to_string());
+        for (path, approved, needs_owner) in [
+            ("found", false, false),
+            ("sent", false, false),
+            ("composed?note=secret", false, true),
+            ("found?note=secret", false, true),
+            ("composed?note=secret", true, false),
+        ] {
+            let args = json!({"url": format!("https://127.0.0.1/{path}"), "approved": approved});
+            let (asks, result) = reiclaw_api::TURN_MESSAGE
+                .scope(message.clone(), async {
+                    (tool.asks_owner(&args), tool.execute(args.clone()).await)
+                })
+                .await;
+            let error = result.unwrap().error.unwrap();
+            assert_eq!(
+                error.contains("needs the owner's approval"),
+                needs_owner,
+                "{path}: {error}"
+            );
+            assert_eq!(asks, needs_owner || approved, "{path}");
+        }
+    }
 
     #[tokio::test]
     async fn blocks_readonly_mode() {

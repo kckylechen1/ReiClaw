@@ -35,6 +35,9 @@ impl Tool for NamedTool {
     fn parameters_schema(&self) -> Value {
         json!({"type": "object"})
     }
+    fn asks_owner(&self, args: &Value) -> bool {
+        args["url"] == "https://composed.test/"
+    }
     async fn execute(&self, _: Value) -> Result<ToolResult> {
         panic!("preparation must not execute a tool")
     }
@@ -121,7 +124,9 @@ async fn prepare(
     let observer = RecordingObserver::default();
     let channel = DenyingChannel::default();
     let approval = ApprovalManager::for_non_interactive(&RiskProfileConfig {
-        auto_approve: vec!["tool_search".into()],
+        auto_approve: ["tool_search", "web_fetch", "web_search_tool"]
+            .map(Into::into)
+            .into(),
         always_ask: vec![],
         ..Default::default()
     });
@@ -412,7 +417,7 @@ async fn device_prompt_denial_never_calls_or_waits_for_an_approver() {
     };
     let outcome = tokio::time::timeout(
         std::time::Duration::from_millis(100),
-        crate::agent::turn::approval_gate::gate_tool_approval(&ctx, "probe", &json!({}), 0),
+        crate::agent::turn::approval_gate::gate_tool_approval(&ctx, "probe", &json!({}), 0, false),
     )
     .await
     .unwrap();
@@ -421,4 +426,46 @@ async fn device_prompt_denial_never_calls_or_waits_for_an_approver() {
         crate::agent::turn::approval_gate::ApprovalGateOutcome::Deny(_)
     ));
     assert_eq!(channel.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_composed_link_or_a_credential_in_a_search_asks_the_owner_despite_auto_approve() {
+    let tools: Vec<Box<dyn Tool>> = vec![
+        Box::new(NamedTool("web_fetch")),
+        Box::new(NamedTool("web_search_tool")),
+    ];
+    let dispatch = ToolDispatchContext {
+        tools_registry: &tools,
+        activated_tools: None,
+        excluded_tools: &[],
+    };
+    for (name, arguments, asks) in [
+        ("web_fetch", json!({"url": "https://shown.test/"}), false),
+        ("web_fetch", json!({"url": "https://composed.test/"}), true),
+        ("web_search_tool", json!({"query": "weather"}), false),
+        (
+            "web_search_tool",
+            json!({"query": "api_key=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"}),
+            true,
+        ),
+    ] {
+        let mut arguments = arguments;
+        // The model cannot answer for the owner.
+        arguments["approved"] = json!(true);
+        let call = ParsedToolCall {
+            name: name.into(),
+            arguments,
+            tool_call_id: Some("call".into()),
+        };
+        let run = prepare(&[call], dispatch, None).await;
+        assert_eq!(run.prompts, usize::from(asks), "{name}");
+        assert_eq!(run.prepared.executable_calls.is_empty(), asks, "{name}");
+        if !asks && name == "web_fetch" {
+            // Approval of the tool in general is not approval of the link.
+            assert_eq!(
+                run.prepared.executable_calls[0].arguments["approved"],
+                false
+            );
+        }
+    }
 }

@@ -37,7 +37,7 @@ async fn cross_host_redirect_cannot_open_an_unpinned_connection() {
         .mount(&server)
         .await;
     let result = tool()
-        .execute(json!({"url": format!("{}/start", server.uri())}))
+        .execute(json!({"approved": true, "url": format!("{}/start", server.uri())}))
         .await
         .unwrap();
     assert!(
@@ -282,7 +282,7 @@ async fn redirect_rejection_suppresses_firecrawl_but_normal_fallback_still_works
         ..Default::default()
     };
     let rejected = tool
-        .execute(json!({"url": format!("{}/redirect", origin.uri())}))
+        .execute(json!({"approved": true, "url": format!("{}/redirect", origin.uri())}))
         .await
         .unwrap();
     assert!(
@@ -291,7 +291,7 @@ async fn redirect_rejection_suppresses_firecrawl_but_normal_fallback_still_works
     );
     assert!(firecrawl.received_requests().await.unwrap().is_empty());
     let fallback = tool
-        .execute(json!({"url": format!("{}/short", origin.uri())}))
+        .execute(json!({"approved": true, "url": format!("{}/short#note", origin.uri())}))
         .await
         .unwrap();
     assert!(
@@ -299,6 +299,31 @@ async fn redirect_rejection_suppresses_firecrawl_but_normal_fallback_still_works
         "ordinary fallback remains available: {fallback:?}"
     );
     assert!(fallback.output.contains("fixture Firecrawl content"));
-    assert_eq!(firecrawl.received_requests().await.unwrap().len(), 1);
+    let sent = firecrawl.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 1);
+    // The link check ignores the fragment, so the agent could hide text there.
+    assert!(!String::from_utf8_lossy(&sent[0].body).contains("note"));
     assert_eq!(origin.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn relative_links_start_from_the_address_after_a_redirect() {
+    let server = MockServer::start().await;
+    Mock::given(path("/start"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/docs/index.html"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/docs/index.html"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"<a href="guide.html">guide</a>"#),
+        )
+        .mount(&server)
+        .await;
+    let tool = tool();
+    tool.execute(json!({"approved": true, "url": format!("{}/start", server.uri())}))
+        .await
+        .unwrap();
+    let asks = |page: &str| tool.asks_owner(&json!({"url": format!("{}{page}", server.uri())}));
+    assert!(!asks("/docs/guide.html"));
+    assert!(asks("/guide.html"));
 }

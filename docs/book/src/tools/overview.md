@@ -34,6 +34,8 @@ A minimal build ships with:
 | `ask_user` | Send a question to the active channel and wait for a reply. Supports optional `choices` for structured responses (inline keyboard on Telegram, numbered list on CLI). On ACP, `choices` are required: free-form ask awaits the ACP elicitation RFD. Parameters: `question` (required), `choices` (optional list), `timeout_secs` (default 600). |
 | `escalate_to_human` | Send a structured escalation message with urgency routing. `high` / `critical` urgency additionally notifies any channels listed in `[escalation] alert_channels`. Parameters: `summary` (required), `context` (optional), `urgency` (`low`/`medium`/`high`/`critical`, default `medium`), `wait_for_response` (bool, default false), `timeout_secs` (default 600). On ACP, `wait_for_response: true` fails immediately if the channel cannot receive free-form replies (awaits ACP elicitation RFD). |
 
+A page the agent reads can tell it to open a link that carries private text in its address. `web_fetch` therefore opens a link at once only when the message or scheduled prompt that started the turn, a search result or an opened page contained it. Any other link asks the owner, even if `web_fetch` is in `auto_approve`; a run with nobody to ask refuses it. A search query that looks like it carries a credential also asks. `level = "full"` skips both questions. What remains: a hostile page can still learn which of its own links the agent opens, and a search provider sees every query.
+
 Registered alongside the built-ins under `full`/`legacy` composition (the minimal composition assembles its own curated set; see [Install-wide composition](#install-wide-composition)):
 
 | Tool | Notes |

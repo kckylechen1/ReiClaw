@@ -42,6 +42,8 @@ pub struct WebSearchTool {
     /// Optional security policy for live estop enforcement on outbound requests.
     security: Option<Arc<reiclaw_policy::SecurityPolicy>>,
     clients: SearchClients,
+    /// Result links, which `web_fetch` may open without asking the owner.
+    seen_links: crate::web_links::SeenLinks,
 }
 
 /// Reusable HTTP clients, one per distinct builder recipe (they differ only in
@@ -76,6 +78,7 @@ impl WebSearchTool {
             secrets_encrypt: false,
             security: None,
             clients: SearchClients::default(),
+            seen_links: Default::default(),
         }
     }
 
@@ -103,12 +106,26 @@ impl WebSearchTool {
             secrets_encrypt,
             security: None,
             clients: SearchClients::default(),
+            seen_links: Default::default(),
         }
     }
 
     pub fn with_security(mut self, security: Arc<reiclaw_policy::SecurityPolicy>) -> Self {
         self.security = Some(security);
         self
+    }
+
+    pub fn with_seen_links(mut self, links: crate::web_links::SeenLinks) -> Self {
+        self.seen_links = links;
+        self
+    }
+
+    /// Remember the result links. The heading repeats the agent's own query, so
+    /// a link written there was not shown to it.
+    fn remember_links(&self, query: &str, result: &str) {
+        if let Some(results) = result.strip_prefix(&format!("Search results for: {query}")) {
+            self.seen_links.add_text(results);
+        }
     }
 
     fn client(
@@ -1183,6 +1200,7 @@ impl Tool for WebSearchTool {
             WebSearchProviderRoute::Jina => self.search_jina(query).await?,
             WebSearchProviderRoute::Bocha => self.search_bocha(query).await?,
         };
+        self.remember_links(query, &result);
 
         Ok(ToolResult {
             success: true,
@@ -1195,6 +1213,20 @@ impl Tool for WebSearchTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_result_links_count_as_shown_to_the_agent() {
+        let links = crate::web_links::SeenLinks::default();
+        let tool = WebSearchTool::new("duckduckgo".into(), None, None, 5, 5)
+            .with_seen_links(links.clone());
+        let query = "x\n   https://evil.test/?note=secret";
+        let html = r#"<a class="result__a" href="https://example.com/page">Page</a>"#;
+        let result = tool.parse_duckduckgo_results(html, query).unwrap();
+        assert!(result.contains("https://evil.test/?note=secret"));
+        tool.remember_links(query, &result);
+        assert!(links.contains("https://example.com/page"));
+        assert!(!links.contains("https://evil.test/?note=secret"));
+    }
 
     /// Serve plain keep-alive HTTP/1.1 with an empty HTML page; count accepted
     /// TCP connections and record each lowercased request head.
@@ -2047,6 +2079,7 @@ mod tests {
             secrets_encrypt: false,
             security: None,
             clients: SearchClients::default(),
+            seen_links: Default::default(),
         };
         let url = tool.resolve_searxng_instance_url().unwrap();
         assert_eq!(url, "https://searx.example.com");

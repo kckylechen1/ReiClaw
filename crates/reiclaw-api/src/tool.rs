@@ -352,6 +352,21 @@ pub trait Tool: Send + Sync + crate::attribution::Attributable {
         Vec::new()
     }
 
+    /// The tool that receives this call's arguments. A wrapper with its own name
+    /// returns the inner tool's, so the runtime writes the owner's answer into
+    /// the arguments and never leaves one the model supplied.
+    fn target_name(&self) -> &str {
+        self.name()
+    }
+
+    /// Whether this call needs the owner's approval even if the policy approves
+    /// the tool. A tool that returns true must also refuse the call itself unless
+    /// the runtime set `approved`, so a wrapper that does not forward this
+    /// method blocks the call instead of allowing it.
+    fn asks_owner(&self, _args: &serde_json::Value) -> bool {
+        false
+    }
+
     /// Execute the tool with given arguments
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult>;
 

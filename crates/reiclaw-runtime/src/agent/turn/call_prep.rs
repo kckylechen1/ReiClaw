@@ -9,8 +9,10 @@ use super::events::{StreamDelta, emit_tool_call_pair};
 use super::redact::scrub_credentials;
 use super::tool_logging::tool_log_attributes;
 use crate::agent::tool_execution::{
-    ToolDispatchContext, ToolExecutionOutcome, dispatch_tool_name, undispatchable_tool_outcome,
+    ToolDispatchContext, ToolExecutionOutcome, approval_target, dispatch_tool_name,
+    undispatchable_tool_outcome,
 };
+use crate::approval::ApprovalRequirement;
 use crate::util::truncate_with_ellipsis;
 use anyhow::Result;
 use reiclaw_tool_call_parser::{ParsedToolCall, canonicalize_json_for_tool_signature};
@@ -264,13 +266,20 @@ pub(crate) async fn prepare_tool_calls(
             ctx.channel_reply_target,
         );
 
-        crate::agent::set_runtime_approved_arg(&tool_name, &mut tool_args, false);
-
-        let requires_prompt = ctx
+        // Judge the call itself, not only the tool: a link the agent composed, or
+        // a search that carries a credential, can disclose what it knows.
+        let (target_name, mut call_asks) = approval_target(dispatch, &tool_name, &tool_args);
+        call_asks |= target_name == "web_search_tool"
+            && super::redact::scrub_credentials_value(tool_args.clone()) != tool_args;
+        let asks_owner = ctx
             .exec
             .approval
-            .map(|mgr| mgr.needs_approval(&tool_name))
-            .unwrap_or(false);
+            .is_some_and(|mgr| mgr.asks_owner(&target_name, call_asks));
+        crate::agent::set_runtime_approved_arg(&target_name, &mut tool_args, false);
+
+        let requires_prompt = ctx.exec.approval.is_some_and(|mgr| {
+            mgr.call_requirement(&tool_name, asks_owner) == ApprovalRequirement::Prompt
+        });
         // The approval decision and the eventual WS pair must share one ID,
         // including when the provider omitted it.
         let call_id = super::events::resolve_tool_call_id(call);
@@ -377,7 +386,7 @@ pub(crate) async fn prepare_tool_calls(
             idx,
             &tool_name,
             &call_id,
-            gate_tool_approval(ctx, &tool_name, &tool_args, iteration),
+            gate_tool_approval(ctx, &tool_name, &tool_args, iteration, asks_owner),
         )
         .await;
         let approved = match gate {
@@ -395,7 +404,10 @@ pub(crate) async fn prepare_tool_calls(
                 continue;
             }
         };
-        crate::agent::set_runtime_approved_arg(&tool_name, &mut tool_args, approved);
+        // `web_fetch` takes this only as an answer about this link. An approval of
+        // the tool in general leaves the link to its own check.
+        let approved = approved && (call_asks || target_name != "web_fetch");
+        crate::agent::set_runtime_approved_arg(&target_name, &mut tool_args, approved);
 
         let signature = tool_call_signature(&tool_name, &tool_args);
         let dedup_exempt =
