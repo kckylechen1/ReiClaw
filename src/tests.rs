@@ -298,10 +298,18 @@ fn gateway_get_paircode_cli_accepts_port_and_host_overrides() {
 
 #[test]
 #[cfg(feature = "agent-runtime")]
-fn security_status_cli_requires_agent_and_parses_json_form() {
-    let err = Cli::try_parse_from(["rei", "security", "status"])
-        .expect_err("security status requires --agent");
-    assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+fn security_status_cli_takes_an_optional_agent_and_parses_json_form() {
+    assert!(matches!(
+        Cli::try_parse_from(["rei", "security", "status"])
+            .unwrap()
+            .command,
+        Commands::Security {
+            security_command: SecurityCommands::Status {
+                agent: None,
+                json: false
+            }
+        }
+    ));
 
     let cli = Cli::try_parse_from(["rei", "security", "status", "--agent", "ops", "--json"])
         .expect("security status --agent --json should parse");
@@ -309,7 +317,7 @@ fn security_status_cli_requires_agent_and_parses_json_form() {
         Commands::Security {
             security_command: SecurityCommands::Status { agent, json },
         } => {
-            assert_eq!(agent, "ops");
+            assert_eq!(agent.as_deref(), Some("ops"));
             assert!(json);
         }
         other => panic!("expected security status command, got {other:?}"),

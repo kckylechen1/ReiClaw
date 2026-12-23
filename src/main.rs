@@ -273,9 +273,9 @@ enum SoulCommands {
         about = "Check that the Soul behaves the same on the selected models (spends real model calls)"
     )]
     Check {
-        /// Agent whose Soul to check. Optional when only one is enabled.
+        /// Agent alias whose Soul to check.
         #[arg(long)]
-        agent: Option<String>,
+        agent: String,
 
         /// Model to test, as `<type>.<alias>` or `<type>.<alias>:<model>`.
         /// Repeat for several. Defaults to the agent's own provider and model.
@@ -1980,7 +1980,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
                 judge,
                 format,
             } => {
-                let agent = config.agent_or_only(agent)?;
                 let report =
                     commands::soul::check(&config, &agent, &targets, judge.as_deref()).await?;
                 commands::soul::print_report(&report, format);
