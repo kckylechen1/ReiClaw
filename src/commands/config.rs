@@ -563,8 +563,10 @@ pub async fn handle(config_command: crate::ConfigCommands, config: &mut Config) 
         crate::ConfigCommands::Validate { json } => {
             let raw = std::fs::read_to_string(&config.config_path)
                 .context("Failed to read config for validation")?;
+            // The strict parse finds what startup would drop. The rules then run on
+            // the config startup already decrypted, so no secret is resolved twice.
             let validation =
-                crate::config::current::parse_current(&raw).and_then(|current| current.validate());
+                crate::config::current::parse_current(&raw).and_then(|_| config.validate());
             if json {
                 let envelope = serde_json::json!({
                     "valid": validation.is_ok(),
