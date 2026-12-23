@@ -4,4 +4,4 @@
 # ci.yml toolchain bump that misses this pin fails fast. Container images pin
 # their toolchains by base-image digest instead and do not consume this file.
 [toolchain]
-channel = "1.96.1"
+channel = "1.99.1"

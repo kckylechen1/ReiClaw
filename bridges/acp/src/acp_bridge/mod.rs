@@ -275,7 +275,7 @@ impl Admission {
     fn claim(&self) -> Result<u64> {
         let generation = self
             .next
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 n.checked_add(1).filter(|n| *n < u64::MAX)
             })
             .map_err(|_| "ACP_SESSION_LIMIT")?

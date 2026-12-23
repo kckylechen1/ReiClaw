@@ -127,7 +127,7 @@ fn configured_agent(state: &AppState, agent: &str) -> Result<(String, PathBuf), 
     Ok((agent.to_string(), config.data_dir.clone()))
 }
 
-async fn run_store<T, F>(data_dir: PathBuf, op: F) -> Result<T, Response>
+async fn run_store<T, F>(data_dir: PathBuf, op: F) -> Result<T, Box<Response>>
 where
     T: Send + 'static,
     F: FnOnce(&SoulProfileStore) -> Result<T, SoulProfileError> + Send + 'static,
@@ -139,12 +139,12 @@ where
     .await;
     match result {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(err)) => Err(soul_error(&err)),
-        Err(_) => Err(error_json(
+        Ok(Err(err)) => Err(Box::new(soul_error(&err))),
+        Err(_) => Err(Box::new(error_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             "task_failed",
             "store task failed",
-        )),
+        ))),
     }
 }
 
@@ -258,7 +258,7 @@ pub async fn get_soul(
             )
                 .into_response()
         }
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -320,7 +320,7 @@ pub async fn get_export(
             )
                 .into_response()
         }
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -358,7 +358,7 @@ pub async fn get_history(
             })),
         )
             .into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -395,7 +395,7 @@ pub async fn put_identity(
     .await
     {
         Ok(revision) => (StatusCode::OK, axum::Json(revision)).into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -432,7 +432,7 @@ pub async fn put_principles(
     .await
     {
         Ok(revision) => (StatusCode::OK, axum::Json(revision)).into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -479,7 +479,7 @@ pub async fn post_rollback(
     .await
     {
         Ok(revision) => (StatusCode::OK, axum::Json(revision)).into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -516,7 +516,7 @@ pub async fn put_story(
     .await
     {
         Ok(revision) => (StatusCode::OK, axum::Json(revision)).into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -553,7 +553,7 @@ pub async fn put_tone(
     .await
     {
         Ok(revision) => (StatusCode::OK, axum::Json(revision)).into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -596,7 +596,7 @@ pub async fn put_tone_exemplars(
     .await
     {
         Ok(revision) => (StatusCode::OK, axum::Json(revision)).into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -641,7 +641,7 @@ pub async fn get_drift(
             })),
         )
             .into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -689,7 +689,7 @@ pub async fn post_anchor(
             axum::Json(serde_json::json!({ "agent": agent, "anchor": anchor })),
         )
             .into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -735,7 +735,7 @@ pub async fn post_anchor_rollback(
             })),
         )
             .into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -774,7 +774,7 @@ pub async fn get_proposals(
             axum::Json(serde_json::json!({ "agent": agent, "proposals": proposals })),
         )
             .into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 
@@ -854,7 +854,7 @@ pub async fn post_resolve_proposal(
             })),
         )
             .into_response(),
-        Err(err) => err,
+        Err(err) => *err,
     }
 }
 

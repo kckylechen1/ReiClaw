@@ -467,6 +467,7 @@ fn hyperion_binding_changed(
 /// holds the guard, so re-locking here would deadlock. The `debug_assert!`
 /// below catches a caller that passed a look-alike guard from the wrong
 /// mutex instead of the one actually held.
+#[allow(clippy::result_large_err)] // axum Response is returned across ~35 internal callers
 async fn persist_and_swap(
     state: &AppState,
     mut new_config: reiclaw_config::schema::Config,

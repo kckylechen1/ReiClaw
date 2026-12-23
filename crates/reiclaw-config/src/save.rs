@@ -833,10 +833,9 @@ impl Config {
                     enc_new.clone()
                 } else if let Some(tail) = bound_enc.strip_prefix(&enc_old_dot) {
                     format!("{enc_new}.{tail}")
-                } else if let Some(tail) = bound_enc.strip_prefix(&enc_old_bracket) {
-                    format!("{enc_new}[{tail}")
                 } else {
-                    return None;
+                    let tail = bound_enc.strip_prefix(&enc_old_bracket)?;
+                    format!("{enc_new}[{tail}")
                 };
                 let inner_tail = raw_k.strip_prefix(&old_entry_dot)?;
                 let new_raw = format!("{new_entry}.{inner_tail}");

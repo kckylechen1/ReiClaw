@@ -91,7 +91,7 @@ pub(crate) const DEFAULT_MAX_TOOL_ITERATIONS: usize = 10;
 
 fn try_reserve_shared_iteration(budget: &std::sync::atomic::AtomicUsize) -> bool {
     budget
-        .fetch_update(
+        .try_update(
             std::sync::atomic::Ordering::AcqRel,
             std::sync::atomic::Ordering::Acquire,
             |remaining| remaining.checked_sub(1),

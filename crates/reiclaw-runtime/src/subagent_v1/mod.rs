@@ -100,7 +100,7 @@ fn try_reserve_advisor_call(max_calls: u32) -> AdvisorReservation {
     use std::sync::atomic::Ordering;
     match ADVISOR_TURN_CALLS.try_with(|calls| {
         calls
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 (used < max_calls).then_some(used + 1)
             })
             .is_ok()
