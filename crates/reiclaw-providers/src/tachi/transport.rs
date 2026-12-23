@@ -211,7 +211,28 @@ pub(super) async fn invoke(
     turn: Uuid,
     expected_model: &str,
     call: Value,
+    record: impl FnMut(&Binding, Option<&Value>) -> Result<()>,
+) -> Result<Reply> {
+    invoke_with_events(
+        path,
+        conversation,
+        turn,
+        expected_model,
+        call,
+        record,
+        |_| Ok(()),
+    )
+    .await
+}
+
+pub(super) async fn invoke_with_events(
+    path: &Path,
+    conversation: Uuid,
+    turn: Uuid,
+    expected_model: &str,
+    call: Value,
     mut record: impl FnMut(&Binding, Option<&Value>) -> Result<()>,
+    mut on_event: impl FnMut(&Value) -> Result<()>,
 ) -> Result<Reply> {
     let deadline_ms = call["deadline_ms"]
         .as_u64()
@@ -230,6 +251,14 @@ pub(super) async fn invoke(
                 .is_some_and(|values| values.iter().any(|v| v == "uncapped_calls")),
             "Tachi inference service does not support uncapped calls"
         );
+        if call["stream"] == true {
+            ensure!(
+                hello["capabilities"]
+                    .as_array()
+                    .is_some_and(|values| values.iter().any(|v| v == "stream")),
+                "Tachi inference service does not support streaming"
+            );
+        }
         if hello["paused"] == true {
             return Err(TachiRefusal("admission_paused".to_owned()).into());
         }
@@ -318,6 +347,7 @@ pub(super) async fn invoke(
             } else if frame.get("event").is_some() {
                 // The terminal snapshot supersedes provisional events.
                 ensure!(output.is_none(), "Tachi sent an event after final output");
+                on_event(&frame)?;
             } else {
                 binding.check_receipt(&frame)?;
                 return Ok::<_, anyhow::Error>(frame);
