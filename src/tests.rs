@@ -660,8 +660,8 @@ fn cli_parses_estop_default_engage() {
         } => {
             assert!(estop_command.is_none());
             assert!(level.is_none());
-            assert!(domains.is_empty());
-            assert!(tools.is_empty());
+            assert_eq!(domains, Vec::<String>::new());
+            assert_eq!(tools, Vec::<String>::new());
         }
         other => panic!("expected estop command, got {other:?}"),
     }
@@ -1171,7 +1171,7 @@ async fn gate_security_posture_fails_closed_unless_allowed() {
 
     // Clean posture: no gate, no nag.
     let clean = Config::default();
-    assert!(clean.degraded_security.is_empty());
+    assert_eq!(clean.degraded_security, Vec::<String>::new());
     let handle = gate_security_posture(&clean, false).expect("clean posture must pass");
     assert!(handle.is_none(), "clean posture must not spawn a nag");
 
@@ -1288,7 +1288,10 @@ async fn models_set_persists_model_and_preserves_slash_bearing_ids() {
 
 #[test]
 fn interactive_agent_rejects_flags_that_only_apply_with_message() {
-    assert!(interactive_agent_unsupported_flags(None, None, None).is_empty());
+    assert_eq!(
+        interactive_agent_unsupported_flags(None, None, None),
+        Vec::<&str>::new()
+    );
     assert_eq!(
         interactive_agent_unsupported_flags(Some("anthropic"), None, None),
         vec!["--model-provider"]

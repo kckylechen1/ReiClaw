@@ -525,13 +525,11 @@ pub(crate) fn fresh_trash_slot(trash: &OwnedFd) -> SafetyResult<TrashSlot> {
     for _ in 0..8 {
         let slot = uuid::Uuid::new_v4().to_string();
         match mkdirat(trash, slot.as_str(), Mode::from(0o700)) {
-            Ok(()) => match bind_trash_slot(trash, &slot, trash_id) {
-                Ok(bound) => {
-                    fsync_dir_best_effort(trash);
-                    return Ok(bound);
-                }
-                Err(error) => return Err(error),
-            },
+            Ok(()) => {
+                let bound = bind_trash_slot(trash, &slot, trash_id)?;
+                fsync_dir_best_effort(trash);
+                return Ok(bound);
+            }
             Err(rustix::io::Errno::EXIST) => continue,
             Err(error) => {
                 return Err(PersonalFileRefusal::TrashUnavailable {

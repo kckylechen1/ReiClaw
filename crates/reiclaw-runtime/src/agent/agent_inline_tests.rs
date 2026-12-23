@@ -4489,7 +4489,7 @@ fn trim_history_preserves_single_tool_heavy_turn_over_message_cap() {
         Some(ConversationMessage::Chat(message))
             if message.role == "assistant" && message.content == "done"
     ));
-    for (index, pair) in agent.history[1..63].chunks_exact(2).enumerate() {
+    for (index, pair) in agent.history[1..63].as_chunks::<2>().0.iter().enumerate() {
         let expected_id = format!("trim-history-call-{}", index + 1);
         match pair {
             [

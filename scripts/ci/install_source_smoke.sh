@@ -49,7 +49,7 @@ exit 97
 SH
 cat > "$scratch/bin/rustc" <<'SH'
 #!/bin/sh
-printf 'rustc 1.96.1 (installer-smoke)\n'
+printf 'rustc 1.99.1 (installer-smoke)\n'
 SH
 chmod +x "$scratch/bin/"*
 

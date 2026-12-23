@@ -209,7 +209,7 @@ impl CostStorage {
             file.seek(SeekFrom::End(-1))?;
             let mut last = [0];
             file.read_exact(&mut last)?;
-            if last != [b'\n'] {
+            if last != *b"\n" {
                 line.push(b'\n');
             }
         }

@@ -187,27 +187,27 @@ async fn load_daily_digest(
     state: &AppState,
     agent: &str,
     day_key: &str,
-) -> Result<DailyDigest, Response> {
+) -> Result<DailyDigest, Box<Response>> {
     let digests = state
         .mem
         .load_daily_digests(agent, DAILY_DIGEST_LOOKUP_LIMIT)
         .await
         .map_err(|err| {
-            error(
+            Box::new(error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "store_unavailable",
                 &err.to_string(),
-            )
+            ))
         })?;
     digests
         .into_iter()
         .find(|d| d.day_key == day_key)
         .ok_or_else(|| {
-            error(
+            Box::new(error(
                 StatusCode::NOT_FOUND,
                 "daily_digest_not_found",
                 "daily digest not found",
-            )
+            ))
         })
 }
 
@@ -254,7 +254,7 @@ async fn load_day_dispatches(
     data_dir: PathBuf,
     agent: String,
     day_key: String,
-) -> Result<Vec<CandidateDispatchRecord>, Response> {
+) -> Result<Vec<CandidateDispatchRecord>, Box<Response>> {
     match tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let sessions = SqliteSessionBackend::new(&data_dir)?;
         sessions.list_candidate_dispatches_for_day(&agent, &day_key)
@@ -262,16 +262,16 @@ async fn load_day_dispatches(
     .await
     {
         Ok(Ok(rows)) => Ok(rows),
-        Ok(Err(err)) => Err(error(
+        Ok(Err(err)) => Err(Box::new(error(
             StatusCode::SERVICE_UNAVAILABLE,
             "store_unavailable",
             &err.to_string(),
-        )),
-        Err(_) => Err(error(
+        ))),
+        Err(_) => Err(Box::new(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "task_failed",
             "store task failed",
-        )),
+        ))),
     }
 }
 
@@ -591,7 +591,7 @@ pub async fn update_daily_digest(
 
     let mut digest = match load_daily_digest(&state, &agent, &day_key).await {
         Ok(d) => d,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
     if let Some(expected) = req.expected_revision
         && expected != digest.revision
@@ -651,7 +651,7 @@ pub async fn update_daily_digest(
     let data_dir = state.config.read().data_dir.clone();
     let dispatches = match load_day_dispatches(data_dir, agent, day_key).await {
         Ok(rows) => rows,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
     let digest_json = match project_digest_json(&digest, &dispatches) {
         Ok(v) => v,
@@ -715,7 +715,7 @@ pub async fn resolve_action_candidate(
 
     let mut digest = match load_daily_digest(&state, &agent, &day_key).await {
         Ok(d) => d,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
     if let Some(expected) = req.expected_revision
         && expected != digest.revision
@@ -1036,7 +1036,7 @@ async fn dispatch_action_candidate(
 
     let digest = match load_daily_digest(&state, &agent, &day_key).await {
         Ok(d) => d,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
     let Some(candidate_item) = digest
         .normalized_candidates()
