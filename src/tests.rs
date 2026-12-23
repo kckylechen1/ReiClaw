@@ -298,10 +298,18 @@ fn gateway_get_paircode_cli_accepts_port_and_host_overrides() {
 
 #[test]
 #[cfg(feature = "agent-runtime")]
-fn security_status_cli_requires_agent_and_parses_json_form() {
-    let err = Cli::try_parse_from(["rei", "security", "status"])
-        .expect_err("security status requires --agent");
-    assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+fn security_status_cli_takes_an_optional_agent_and_parses_json_form() {
+    assert!(matches!(
+        Cli::try_parse_from(["rei", "security", "status"])
+            .unwrap()
+            .command,
+        Commands::Security {
+            security_command: SecurityCommands::Status {
+                agent: None,
+                json: false
+            }
+        }
+    ));
 
     let cli = Cli::try_parse_from(["rei", "security", "status", "--agent", "ops", "--json"])
         .expect("security status --agent --json should parse");
@@ -309,7 +317,7 @@ fn security_status_cli_requires_agent_and_parses_json_form() {
         Commands::Security {
             security_command: SecurityCommands::Status { agent, json },
         } => {
-            assert_eq!(agent, "ops");
+            assert_eq!(agent.as_deref(), Some("ops"));
             assert!(json);
         }
         other => panic!("expected security status command, got {other:?}"),
@@ -1442,6 +1450,32 @@ async fn paircode_owner_cli_sends_token_for_show_mint_and_rotation() {
             .unwrap();
         assert!(matches!(result, PaircodeResult::Code { code, .. } if code == "123456"));
         server.await.unwrap();
+    }
+}
+
+#[test]
+fn channel_commands_are_one_family_under_both_names() {
+    for name in ["channel", "channels"] {
+        for args in [
+            &["list"][..],
+            &["list", "--channel-type", "telegram"],
+            &["create", "telegram", "home"],
+            &["rename", "telegram", "home", "family"],
+            &["delete", "telegram", "family", "--yes"],
+        ] {
+            let command = [&["rei", name], args].concat();
+            assert!(
+                matches!(
+                    Cli::try_parse_from(&command).unwrap().command,
+                    Commands::Channel { .. }
+                ),
+                "{command:?}"
+            );
+        }
+        // Both only ever printed how to do it another way.
+        for retired in ["add", "remove"] {
+            assert!(Cli::try_parse_from(["rei", name, retired, "telegram", "{}"]).is_err());
+        }
     }
 }
 

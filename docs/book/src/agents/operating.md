@@ -5,7 +5,7 @@ names which one. Agents coexist; you address one by its alias.
 
 ## Addressing an agent
 
-On the CLI, the agent alias is required, there is no default agent:
+On the CLI, `-a <alias>` picks the agent. You can leave it out while only one agent is enabled; with two or more the command asks you to name one:
 
 <div class="os-tabs-src">
 
