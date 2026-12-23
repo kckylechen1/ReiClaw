@@ -4,8 +4,8 @@
 // alias-list drill-down. It shows, top to bottom:
 //   1. a search box that filters across every section AND every configured
 //      entity (alias) at once;
-//   2. the sections grouped by the caller-provided GROUP_ORDER, each a
-//      collapsible row;
+//   2. the caller's common sections, then the rest grouped by GROUP_ORDER
+//      behind one "Advanced" toggle, each section a collapsible row;
 //   3. under an expanded section, its CONFIGURED entities (aliases) as
 //      selectable rows, lazily fetched the first time the section opens.
 //
@@ -47,6 +47,8 @@ interface SectionNavigatorProps {
   sections: SectionInfo[];
   /** Display order for the collapsible group headings. */
   groupOrder: readonly string[];
+  /** Section keys shown first, in this order. The rest sits under "Advanced". */
+  commonKeys: readonly string[];
   /** Currently-active section key (drives auto-expand + highlight). */
   activeSectionKey: string | null;
   /** Pathname of the currently-selected entity, for highlight matching. */
@@ -76,6 +78,7 @@ function sectionHasChildren(s: SectionInfo): boolean {
 export default function SectionNavigator({
   sections,
   groupOrder,
+  commonKeys,
   activeSectionKey,
   selectedPath,
   onNavigate,
@@ -85,6 +88,7 @@ export default function SectionNavigator({
   className = "",
 }: SectionNavigatorProps) {
   const [query, setQuery] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   // Which section keys are expanded. The active section auto-expands.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // Lazily-loaded entities, keyed by section key.
@@ -97,6 +101,7 @@ export default function SectionNavigator({
   useEffect(() => {
     if (!activeSectionKey) return;
     const sec = sections.find((s) => s.key === activeSectionKey);
+    if (sec && !commonKeys.includes(sec.key)) setAdvancedOpen(true);
     if (sec && sectionHasChildren(sec)) {
       setExpanded((prev) => {
         if (prev.has(activeSectionKey)) return prev;
@@ -105,7 +110,7 @@ export default function SectionNavigator({
         return next;
       });
     }
-  }, [activeSectionKey, sections]);
+  }, [activeSectionKey, commonKeys, sections]);
 
   // Enumerate the configured entities (aliases) for a section, by shape.
   // Reuses the SAME endpoints the old AliasListView / SectionOverview used:
@@ -254,9 +259,10 @@ export default function SectionNavigator({
   // Grouped, ordered sections for rendering. Same logic the old aside used.
   const grouped = useMemo(() => {
     const known = new Set(groupOrder);
+    const rest = sections.filter((s) => !commonKeys.includes(s.key));
     return groupOrder
       .map((groupName) => {
-        const items = sections
+        const items = rest
           .filter((s) =>
             groupName === "Other"
               ? s.group === "Other" ||
@@ -272,7 +278,10 @@ export default function SectionNavigator({
         return { groupName, items };
       })
       .filter((g) => g.items.length > 0);
-  }, [sections, groupOrder]);
+  }, [sections, groupOrder, commonKeys]);
+  const common = commonKeys.flatMap((key) =>
+    sections.filter((s) => s.key === key),
+  );
 
   // When a query is present, the navigator switches to a flat search-results
   // mode: every section whose label matches, plus every loaded entity whose
@@ -379,6 +388,104 @@ export default function SectionNavigator({
     });
   };
 
+  const renderGroup = (groupName: string, items: SectionInfo[]) => (
+    <div key={groupName} role="group" aria-label={groupName} className="mb-1">
+      <div className="px-3 pt-3 pb-1 text-[10px] font-medium uppercase tracking-wider text-pc-text-faint">
+        {groupName}
+      </div>
+      {items.map((s) => {
+        const active = s.key === activeSectionKey;
+        const hasKids = sectionHasChildren(s);
+        const isOpen = expanded.has(s.key);
+        // Flat / backend-picker sections: the row IS the entity.
+        // Section row is highlighted when it's the selection target
+        // and there's no deeper entity selected.
+        const sectionSelected =
+          active &&
+          !hasKids &&
+          (selectedPath === `/config/${encodeURIComponent(s.key)}` ||
+            selectedPath === `/config/${s.key}`);
+        return (
+          <div key={s.key}>
+            <div
+              className={[
+                "group mx-1.5 flex items-center gap-1 rounded-[var(--radius-sm)]",
+                "transition-colors",
+                active
+                  ? "bg-pc-accent/10"
+                  : "hover:bg-pc-elevated/60",
+              ].join(" ")}
+            >
+              {hasKids ? (
+                <button
+                  type="button"
+                  onClick={() => toggle(s.key)}
+                  aria-label={isOpen ? t('section_nav.collapse') : t('section_nav.expand')}
+                  aria-expanded={isOpen}
+                  className="flex-shrink-0 p-1.5 text-pc-text-muted hover:text-pc-text"
+                >
+                  {isOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : (
+                <span className="flex-shrink-0 w-[26px]" />
+              )}
+              <button
+                type="button"
+                role="treeitem"
+                data-nav-row
+                aria-expanded={hasKids ? isOpen : undefined}
+                // The label always NAVIGATES to the section's own page
+                // (its overview / alias list, which carries the +Add
+                // affordance — the only way to add the first entry to an
+                // empty section). The chevron handles inline expand /
+                // collapse. Before, a section with children only toggled
+                // inline and never navigated, so on mobile (where the
+                // navigator hides once something is selected) there was
+                // no way to reach the section page or add to an empty one.
+                onClick={() => onSelectSection(s.key)}
+                aria-current={
+                  active || sectionSelected ? "page" : undefined
+                }
+                className={[
+                  "flex-1 min-w-0 text-left text-sm py-1.5 pr-1 transition-colors truncate rounded-[var(--radius-sm)]",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset",
+                  active || sectionSelected
+                    ? "text-pc-accent font-medium"
+                    : "text-pc-text-secondary group-hover:text-pc-text",
+                ].join(" ")}
+              >
+                <span className="truncate">{s.label}</span>
+              </button>
+              {hasKids && (
+                <button
+                  type="button"
+                  onClick={() => onAddToSection(s)}
+                  title={`${t('section_nav.add_to_prefix')}${s.label}`}
+                  aria-label={`${t('section_nav.add_to_prefix')}${s.label}`}
+                  // Always visible on touch (no hover); hover-reveal on
+                  // desktop only. Was opacity-0 unconditionally, so the
+                  // add affordance never appeared on mobile.
+                  className="flex-shrink-0 p-1.5 mr-0.5 rounded-[var(--radius-sm)] text-pc-text-faint opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-pc-accent hover:bg-pc-accent/10 transition-opacity"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            {hasKids && isOpen && (
+              <div role="group" className="flex flex-col py-0.5">
+                {renderEntities(s)}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <aside className={`w-full md:w-[300px] flex-shrink-0 border-r border-pc-border flex flex-col min-h-0 ${className}`}>
       {/* Search box */}
@@ -466,104 +573,28 @@ export default function SectionNavigator({
             </div>
           )
         ) : (
-          // Grouped collapsible mode.
-          grouped.map(({ groupName, items }) => (
-            <div key={groupName} role="group" aria-label={groupName} className="mb-1">
-              <div className="px-3 pt-3 pb-1 text-[10px] font-medium uppercase tracking-wider text-pc-text-faint">
-                {groupName}
-              </div>
-              {items.map((s) => {
-                const active = s.key === activeSectionKey;
-                const hasKids = sectionHasChildren(s);
-                const isOpen = expanded.has(s.key);
-                // Flat / backend-picker sections: the row IS the entity.
-                // Section row is highlighted when it's the selection target
-                // and there's no deeper entity selected.
-                const sectionSelected =
-                  active &&
-                  !hasKids &&
-                  (selectedPath === `/config/${encodeURIComponent(s.key)}` ||
-                    selectedPath === `/config/${s.key}`);
-                return (
-                  <div key={s.key}>
-                    <div
-                      className={[
-                        "group mx-1.5 flex items-center gap-1 rounded-[var(--radius-sm)]",
-                        "transition-colors",
-                        active
-                          ? "bg-pc-accent/10"
-                          : "hover:bg-pc-elevated/60",
-                      ].join(" ")}
-                    >
-                      {hasKids ? (
-                        <button
-                          type="button"
-                          onClick={() => toggle(s.key)}
-                          aria-label={isOpen ? t('section_nav.collapse') : t('section_nav.expand')}
-                          aria-expanded={isOpen}
-                          className="flex-shrink-0 p-1.5 text-pc-text-muted hover:text-pc-text"
-                        >
-                          {isOpen ? (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      ) : (
-                        <span className="flex-shrink-0 w-[26px]" />
-                      )}
-                      <button
-                        type="button"
-                        role="treeitem"
-                        data-nav-row
-                        aria-expanded={hasKids ? isOpen : undefined}
-                        // The label always NAVIGATES to the section's own page
-                        // (its overview / alias list, which carries the +Add
-                        // affordance — the only way to add the first entry to an
-                        // empty section). The chevron handles inline expand /
-                        // collapse. Before, a section with children only toggled
-                        // inline and never navigated, so on mobile (where the
-                        // navigator hides once something is selected) there was
-                        // no way to reach the section page or add to an empty one.
-                        onClick={() => onSelectSection(s.key)}
-                        aria-current={
-                          active || sectionSelected ? "page" : undefined
-                        }
-                        className={[
-                          "flex-1 min-w-0 text-left text-sm py-1.5 pr-1 transition-colors truncate rounded-[var(--radius-sm)]",
-                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset",
-                          active || sectionSelected
-                            ? "text-pc-accent font-medium"
-                            : "text-pc-text-secondary group-hover:text-pc-text",
-                        ].join(" ")}
-                      >
-                        <span className="truncate">{s.label}</span>
-                      </button>
-                      {hasKids && (
-                        <button
-                          type="button"
-                          onClick={() => onAddToSection(s)}
-                          title={`${t('section_nav.add_to_prefix')}${s.label}`}
-                          aria-label={`${t('section_nav.add_to_prefix')}${s.label}`}
-                          // Always visible on touch (no hover); hover-reveal on
-                          // desktop only. Was opacity-0 unconditionally, so the
-                          // add affordance never appeared on mobile.
-                          className="flex-shrink-0 p-1.5 mr-0.5 rounded-[var(--radius-sm)] text-pc-text-faint opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-pc-accent hover:bg-pc-accent/10 transition-opacity"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    {hasKids && isOpen && (
-                      <div role="group" className="flex flex-col py-0.5">
-                        {renderEntities(s)}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ))
+          // Common sections, then the rest on request.
+          <>
+            {renderGroup(t('section_nav.common'), common)}
+            {grouped.length > 0 && (
+              <button
+                type="button"
+                data-nav-row
+                onClick={() => setAdvancedOpen((open) => !open)}
+                aria-expanded={advancedOpen}
+                className="mx-1.5 mt-3 flex items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 py-1.5 text-sm text-pc-text-muted hover:text-pc-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset"
+              >
+                {advancedOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                {t('section_nav.advanced')}
+              </button>
+            )}
+            {advancedOpen &&
+              grouped.map(({ groupName, items }) => renderGroup(groupName, items))}
+          </>
         )}
       </nav>
     </aside>
