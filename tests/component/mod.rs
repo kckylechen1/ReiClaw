@@ -2,6 +2,7 @@
 mod config_patch_cli;
 mod config_persistence;
 mod config_schema;
+mod config_validate_cli;
 mod dockerignore_test;
 #[cfg(feature = "agent-runtime")]
 mod estop_cli;

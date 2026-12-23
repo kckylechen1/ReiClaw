@@ -563,8 +563,16 @@ pub async fn handle(config_command: crate::ConfigCommands, config: &mut Config) 
         crate::ConfigCommands::Validate { json } => {
             let raw = std::fs::read_to_string(&config.config_path)
                 .context("Failed to read config for validation")?;
-            let validation =
-                crate::config::current::parse_current(&raw).and_then(|current| current.validate());
+            // Secrets are encrypted on disk; the rules describe their plaintext.
+            let validation = crate::config::current::parse_current(&raw).and_then(|mut current| {
+                let dir = config
+                    .config_path
+                    .parent()
+                    .unwrap_or(std::path::Path::new("."));
+                let store = crate::security::SecretStore::new(dir, current.secrets.encrypt);
+                current.decrypt_secrets(&store)?;
+                current.validate()
+            });
             if json {
                 let envelope = serde_json::json!({
                     "valid": validation.is_ok(),
