@@ -1722,6 +1722,29 @@ impl Config {
         self.agents.get(agent_alias)
     }
 
+    /// The agent a command means: the named one, or the only enabled one. Two
+    /// or more enabled agents have no default, so the caller has to name one.
+    pub fn agent_or_only(&self, named: Option<String>) -> Result<String> {
+        if let Some(named) = named {
+            return Ok(named);
+        }
+        let mut enabled: Vec<_> = self
+            .agents
+            .iter()
+            .filter(|(_, agent)| agent.enabled)
+            .map(|(alias, _)| alias.as_str())
+            .collect();
+        enabled.sort_unstable();
+        match enabled[..] {
+            [only] => Ok(only.to_string()),
+            [] => anyhow::bail!("no enabled agent is configured; create one with `rei quickstart`"),
+            _ => anyhow::bail!(
+                "several agents are enabled; name one with --agent: {}",
+                enabled.join(", ")
+            ),
+        }
+    }
+
     /// Resolve the runtime-active agent alias the orchestrator binds
     /// channels to. Mirrors the same selection logic as
     /// `start_channels()` in zeroclaw-channels: prefer the migration-

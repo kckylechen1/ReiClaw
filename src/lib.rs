@@ -251,33 +251,37 @@ pub enum ServiceCommands {
 /// Channel management subcommands
 #[derive(Subcommand, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ChannelCommands {
-    /// List all configured channels
-    List,
+    /// List supported channel types and configured channels
+    List {
+        /// Print only the aliases of this type, one per line
+        #[arg(long)]
+        channel_type: Option<String>,
+    },
     #[command(about = "Start all configured channels")]
     Start,
     #[command(about = "Run health checks for configured channels")]
     Doctor,
-    /// Add a new channel configuration
-    #[command(long_about = "\
-Add a new channel configuration.
-
-Provide the channel type and a JSON object with the required \
-configuration keys for that channel type.
-
-Supported types: telegram, webhook.
-
-Examples:
-  rei channel add telegram '{\"bot_token\":\"...\",\"name\":\"my-bot\"}'")]
-    Add {
+    /// Create a new channel alias with default config
+    Create {
         /// Channel type (telegram, webhook)
         channel_type: String,
-        /// Optional configuration as JSON
-        config: String,
+        /// New alias
+        alias: String,
     },
-    /// Remove a channel configuration
-    Remove {
-        /// Channel name to remove
-        name: String,
+    /// Rename a channel alias, rewriting every reference
+    Rename {
+        channel_type: String,
+        from: String,
+        to: String,
+    },
+    /// Delete a channel alias, scrubbing references
+    Delete {
+        channel_type: String,
+        alias: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        yes: bool,
     },
     /// Bind a Telegram identity (username or numeric user ID) into allowlist
     #[command(long_about = "\
@@ -392,39 +396,6 @@ pub enum ProvidersCommands {
     Delete {
         category: String,
         family: String,
-        alias: String,
-        #[arg(long)]
-        dry_run: bool,
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-/// Alias CRUD for channels (`[channels.<type>.<alias>]`).
-#[derive(Subcommand, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub enum ChannelsCommands {
-    /// List channel aliases (optionally filtered by type)
-    List {
-        /// Channel type, e.g. webhook, telegram
-        #[arg(long)]
-        channel_type: Option<String>,
-    },
-    /// Create a new channel alias with default config
-    Create {
-        /// Channel type (telegram, webhook)
-        channel_type: String,
-        /// New alias
-        alias: String,
-    },
-    /// Rename a channel alias, rewriting every reference
-    Rename {
-        channel_type: String,
-        from: String,
-        to: String,
-    },
-    /// Delete a channel alias, scrubbing references
-    Delete {
-        channel_type: String,
         alias: String,
         #[arg(long)]
         dry_run: bool,
@@ -584,17 +555,16 @@ When --tz is omitted, cron schedules use the runtime local timezone. \
 For user-facing schedules, pass --tz with an explicit IANA timezone.
 
 Examples:
-  rei cron add '0 9 * * 1-5' 'Good morning' --tz America/New_York --agent
-  rei cron add '*/30 * * * *' 'Check system health' --agent
+  rei cron add '0 9 * * 1-5' 'Good morning' --tz America/New_York --prompt
+  rei cron add '*/30 * * * *' 'Check system health' --prompt --agent ops-bot
   rei cron add '*/5 * * * *' 'echo ok'")]
     #[command(about = "Add a new recurring scheduled task")]
     Add {
         /// Cron expression
         expression: String,
-        /// Configured agent alias the cron job runs as. Required —
-        /// there is no default agent.
+        /// Agent the cron job runs as. Optional when only one is enabled.
         #[arg(short = 'a', long = "agent")]
-        agent_alias: String,
+        agent_alias: Option<String>,
         /// Optional IANA timezone (e.g. America/Los_Angeles)
         #[arg(long)]
         tz: Option<String>,
@@ -624,9 +594,9 @@ Examples:
     AddAt {
         /// One-shot RFC3339 timestamp with explicit Z or offset
         at: String,
-        /// Configured agent alias the cron job runs as.
+        /// Agent the cron job runs as. Optional when only one is enabled.
         #[arg(short = 'a', long = "agent")]
-        agent_alias: String,
+        agent_alias: Option<String>,
         /// Treat the argument as an agent prompt instead of a shell command.
         #[arg(long)]
         prompt: bool,
@@ -651,9 +621,9 @@ Examples:
     AddEvery {
         /// Interval in milliseconds
         every_ms: u64,
-        /// Configured agent alias the cron job runs as.
+        /// Agent the cron job runs as. Optional when only one is enabled.
         #[arg(short = 'a', long = "agent")]
-        agent_alias: String,
+        agent_alias: Option<String>,
         /// Treat the argument as an agent prompt instead of a shell command.
         #[arg(long)]
         prompt: bool,
@@ -679,9 +649,9 @@ Examples:
     Once {
         /// Delay duration
         delay: String,
-        /// Configured agent alias the cron job runs as.
+        /// Agent the cron job runs as. Optional when only one is enabled.
         #[arg(short = 'a', long = "agent")]
-        agent_alias: String,
+        agent_alias: Option<String>,
         /// Treat the argument as an agent prompt instead of a shell command.
         #[arg(long)]
         prompt: bool,
@@ -712,10 +682,10 @@ Examples:
     Update {
         /// Task ID
         id: String,
-        /// Configured agent alias whose risk profile gates the new
-        /// shell command (when --command is provided). Required.
+        /// Agent whose risk profile gates the new shell command (when
+        /// --command is provided). Optional when only one is enabled.
         #[arg(short = 'a', long = "agent")]
-        agent_alias: String,
+        agent_alias: Option<String>,
         /// New cron expression
         #[arg(long)]
         expression: Option<String>,

@@ -2,7 +2,7 @@
 //! {create,list,rename,delete}`.
 
 use anyhow::{Context, Result, bail};
-use reiclaw::{AgentsCommands, ChannelsCommands, ProvidersCommands};
+use reiclaw::{AgentsCommands, ChannelCommands, ProvidersCommands};
 use reiclaw_config::alias_refs::{
     self, AliasKind, CascadeError, CascadePolicy, ProviderCategory, RenameError,
 };
@@ -537,40 +537,27 @@ pub async fn handle_providers(cmd: ProvidersCommands, config: &mut Config) -> Re
 
 // ── channels ─────────────────────────────────────────────────────────────────
 
-pub async fn handle_channels(cmd: ChannelsCommands, config: &mut Config) -> Result<()> {
+pub async fn handle_channels(cmd: ChannelCommands, config: &mut Config) -> Result<()> {
     match cmd {
-        ChannelsCommands::List { channel_type } => {
-            // `channels` is a struct of per-type maps, not one flat map, so with
-            // no filter we walk the canonical channel-type list.
-            let types: Vec<String> = match channel_type {
-                Some(t) => vec![t],
-                None => config
-                    .channels
-                    .channels()
-                    .into_iter()
-                    .map(|channel| channel.kind.to_string())
-                    .collect(),
-            };
-            let mut types = types;
-            types.sort();
-            for t in types {
-                if let Some(mut aliases) = config.get_map_keys(&format!("channels.{t}")) {
-                    aliases.sort();
-                    for a in aliases {
-                        println!("{t}.{a}");
-                    }
+        ChannelCommands::List {
+            channel_type: Some(channel_type),
+        } => {
+            if let Some(mut aliases) = config.get_map_keys(&format!("channels.{channel_type}")) {
+                aliases.sort();
+                for alias in aliases {
+                    println!("{channel_type}.{alias}");
                 }
             }
             Ok(())
         }
-        ChannelsCommands::Create {
+        ChannelCommands::Create {
             channel_type,
             alias,
         } => {
             create_entry(config, &format!("channels.{channel_type}"), &alias)?;
             save(config).await
         }
-        ChannelsCommands::Rename {
+        ChannelCommands::Rename {
             channel_type,
             from,
             to,
@@ -578,7 +565,7 @@ pub async fn handle_channels(cmd: ChannelsCommands, config: &mut Config) -> Resu
             rename_config(config, &AliasKind::Channel { channel_type }, &from, &to)?;
             save(config).await
         }
-        ChannelsCommands::Delete {
+        ChannelCommands::Delete {
             channel_type,
             alias,
             dry_run,
@@ -591,6 +578,7 @@ pub async fn handle_channels(cmd: ChannelsCommands, config: &mut Config) -> Resu
             }
             Ok(())
         }
+        other => anyhow::bail!("not an alias command: {other:?}"),
     }
 }
 

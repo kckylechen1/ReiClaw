@@ -30,7 +30,7 @@ pub async fn handle_command(command: crate::ChannelCommands, config: &Config) ->
         crate::ChannelCommands::Doctor => {
             anyhow::bail!("Doctor must be handled in main.rs (requires async runtime)")
         }
-        crate::ChannelCommands::List => {
+        crate::ChannelCommands::List { .. } => {
             println!("Channels:");
             println!("  ✅ CLI (always available)");
             for entry in listing::supported_channels(&config.channels) {
@@ -39,6 +39,21 @@ pub async fn handle_command(command: crate::ChannelCommands, config: &Config) ->
                     if entry.configured { "✅" } else { "❌" },
                     entry.name
                 );
+            }
+            let configured = config.channels.channels();
+            let mut aliases: Vec<_> = configured
+                .iter()
+                .flat_map(|channel| {
+                    config
+                        .get_map_keys(&format!("channels.{}", channel.kind))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(move |alias| format!("{}.{alias}", channel.kind))
+                })
+                .collect();
+            aliases.sort();
+            for alias in aliases {
+                println!("     {alias}");
             }
             let unsupported = listing::configured_unsupported_channels(&config.channels);
             if !unsupported.is_empty() {
@@ -72,17 +87,6 @@ pub async fn handle_command(command: crate::ChannelCommands, config: &Config) ->
             println!("To configure:      rei config set channels.<name>.<field>=<value>");
             Ok(())
         }
-        crate::ChannelCommands::Add {
-            channel_type,
-            config: _,
-        } => {
-            anyhow::bail!(
-                "Channel type '{channel_type}' — use `rei config set channels.{channel_type}.<alias>.<field>=<value>` to configure"
-            );
-        }
-        crate::ChannelCommands::Remove { name } => {
-            anyhow::bail!("Remove channel '{name}' — edit ~/.rei/config.toml directly");
-        }
         crate::ChannelCommands::BindTelegram { identity, alias } => {
             Box::pin(bind_telegram_identity(config, &identity, &alias)).await
         }
@@ -91,6 +95,11 @@ pub async fn handle_command(command: crate::ChannelCommands, config: &Config) ->
             channel_id,
             recipient,
         } => send_channel_message(config, &channel_id, &recipient, &message).await,
+        crate::ChannelCommands::Create { .. }
+        | crate::ChannelCommands::Rename { .. }
+        | crate::ChannelCommands::Delete { .. } => {
+            anyhow::bail!("alias commands must be handled in main.rs (they change the config)")
+        }
     }
 }
 

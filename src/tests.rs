@@ -1446,6 +1446,32 @@ async fn paircode_owner_cli_sends_token_for_show_mint_and_rotation() {
 }
 
 #[test]
+fn channel_commands_are_one_family_under_both_names() {
+    for name in ["channel", "channels"] {
+        for args in [
+            &["list"][..],
+            &["list", "--channel-type", "telegram"],
+            &["create", "telegram", "home"],
+            &["rename", "telegram", "home", "family"],
+            &["delete", "telegram", "family", "--yes"],
+        ] {
+            let command = [&["rei", name], args].concat();
+            assert!(
+                matches!(
+                    Cli::try_parse_from(&command).unwrap().command,
+                    Commands::Channel { .. }
+                ),
+                "{command:?}"
+            );
+        }
+        // Both only ever printed how to do it another way.
+        for retired in ["add", "remove"] {
+            assert!(Cli::try_parse_from(["rei", name, retired, "telegram", "{}"]).is_err());
+        }
+    }
+}
+
+#[test]
 fn config_cli_exposes_current_validation_and_generation_only() {
     assert!(matches!(
         Cli::try_parse_from(["rei", "config", "validate", "--json"])

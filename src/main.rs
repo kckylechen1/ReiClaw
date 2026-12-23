@@ -179,9 +179,9 @@ use gateway_helpers::{
 
 // Re-export so binary modules can use crate::<CommandEnum> while keeping a single source of truth.
 pub use reiclaw::{
-    AgentsCommands, BridgeCommands, ChannelCommands, ChannelsCommands, CronCommands,
-    GatewayCommands, IntegrationCommands, MemoryCommands, ProvidersCommands, ServiceCommands,
-    SkillBundleCommands, SkillCommands,
+    AgentsCommands, BridgeCommands, ChannelCommands, CronCommands, GatewayCommands,
+    IntegrationCommands, MemoryCommands, ProvidersCommands, ServiceCommands, SkillBundleCommands,
+    SkillCommands,
 };
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -273,9 +273,9 @@ enum SoulCommands {
         about = "Check that the Soul behaves the same on the selected models (spends real model calls)"
     )]
     Check {
-        /// Agent alias whose Soul to check.
+        /// Agent whose Soul to check. Optional when only one is enabled.
         #[arg(long)]
-        agent: String,
+        agent: Option<String>,
 
         /// Model to test, as `<type>.<alias>` or `<type>.<alias>:<model>`.
         /// Repeat for several. Defaults to the agent's own provider and model.
@@ -321,16 +321,16 @@ Start the AI agent loop.
 With --message, runs one turn locally and prints the reply. Without it, opens `rei chat` for this agent on this machine's gateway, so the conversation is shared with every other client.
 
 Examples:
-  rei agent -a assistant                              # chat through the gateway
+  rei agent                                           # chat through the gateway
   rei agent -a assistant -m \"Summarize today's logs\"  # single message
   rei agent -a assistant -m \"Hi\" -p openai --model gpt-5
 
 --model-provider, --model, and --temperature apply only with --message; the interactive chat uses the agent's configured model.")]
     Agent {
         /// Configured agent alias to run as (must match `[agents.<alias>]`).
-        /// Required — there is no default agent.
+        /// Optional when only one agent is enabled.
         #[arg(short = 'a', long)]
-        agent: String,
+        agent: Option<String>,
 
         /// Single message mode (don't enter interactive mode)
         #[arg(short, long)]
@@ -360,14 +360,15 @@ web dashboard, shares one conversation. Closing the chat leaves a running \
 turn going; Ctrl+C or /cancel stops it.
 
 Examples:
-  rei chat -a assistant                          # session \"main\" on this machine's gateway
+  rei chat                                       # session \"main\" on this machine's gateway
   rei chat -a assistant -s work                  # another session
   rei chat -a assistant -m \"What's on today?\"    # one message, then exit
   rei chat -a assistant --gateway wss://home.example:42617")]
     Chat {
-        /// Agent alias to talk to (must match `[agents.<alias>]` on the gateway)
+        /// Agent alias to talk to (must match `[agents.<alias>]` on the gateway).
+        /// Optional when only one agent is enabled in this machine's config.
         #[arg(short = 'a', long)]
-        agent: String,
+        agent: Option<String>,
 
         /// Session to attach to; clients on the same session share one conversation
         #[arg(short = 's', long, default_value = "main")]
@@ -556,11 +557,11 @@ Add, remove, list, send, and health-check channels that connect ReiClaw to messa
 Examples:
   rei channel list
   rei channel doctor
-  rei channel add telegram '{\"bot_token\":\"...\",\"name\":\"my-bot\"}'
-  rei channel remove my-bot
+  rei channel create telegram my-bot
+  rei channel delete telegram my-bot --yes
   rei channel bind-telegram rei_user
   rei channel send 'Alert!' --channel-id telegram --recipient 123456789")]
-    #[command(about = "Manage communication channels")]
+    #[command(about = "Manage communication channels", visible_alias = "channels")]
     Channel {
         #[command(subcommand)]
         channel_command: ChannelCommands,
@@ -571,12 +572,6 @@ Examples:
     Agents {
         #[command(subcommand)]
         agents_command: AgentsCommands,
-    },
-
-    /// Manage channel aliases (create/list/rename/delete)
-    Channels {
-        #[command(subcommand)]
-        channels_command: ChannelsCommands,
     },
 
     /// Browse 50+ integrations
@@ -816,9 +811,10 @@ enum ConfigCommands {
 enum SecurityCommands {
     /// Show security posture for the default or selected agent risk profile
     Status {
-        /// Agent alias whose effective runtime security posture should be inspected.
+        /// Agent whose effective runtime security posture should be inspected.
+        /// Optional when only one is enabled.
         #[arg(long)]
-        agent: String,
+        agent: Option<String>,
 
         /// Emit machine-readable JSON instead of human text.
         #[arg(long)]
@@ -1189,6 +1185,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
                 temperature,
                 ..
             } => {
+                let agent_alias = config.agent_or_only(agent_alias)?;
                 if config.agent(&agent_alias).is_none() {
                     anyhow::bail!(
                         "`rei agent --agent {agent_alias}` is not configured (no [agents.{agent_alias}] entry)"
@@ -1335,7 +1332,10 @@ async fn async_main(command: clap::Command) -> Result<()> {
             session,
             gateway,
             message,
-        } => commands::chat::run(&config, agent, session, gateway, message).await,
+        } => {
+            let agent = config.agent_or_only(agent)?;
+            commands::chat::run(&config, agent, session, gateway, message).await
+        }
 
         Commands::Agent {
             agent: agent_alias,
@@ -1344,6 +1344,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
             model,
             temperature,
         } => {
+            let agent_alias = config.agent_or_only(agent_alias)?;
             if let Some(name) = model_provider.as_deref() {
                 reiclaw_config::providers::reject_retired_model_provider(name)?;
             }
@@ -1817,6 +1818,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
         Commands::Security {
             security_command: SecurityCommands::Status { agent, json },
         } => {
+            let agent = config.agent_or_only(agent)?;
             let report = security_status::build_report(&config, &agent)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
@@ -1925,14 +1927,19 @@ async fn async_main(command: clap::Command) -> Result<()> {
                 Box::pin(channels::start_channels(config, cancel)).await
             }
             ChannelCommands::Doctor => Box::pin(channels::doctor_channels(config)).await,
+            command @ (ChannelCommands::List {
+                channel_type: Some(_),
+            }
+            | ChannelCommands::Create { .. }
+            | ChannelCommands::Rename { .. }
+            | ChannelCommands::Delete { .. }) => {
+                Box::pin(alias_cli::handle_channels(command, &mut config)).await
+            }
             other => Box::pin(channels::handle_command(other, &config)).await,
         },
 
         Commands::Agents { agents_command } => {
             Box::pin(alias_cli::handle_agents(agents_command, &mut config)).await
-        }
-        Commands::Channels { channels_command } => {
-            Box::pin(alias_cli::handle_channels(channels_command, &mut config)).await
         }
 
         Commands::Integrations {
@@ -1973,6 +1980,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
                 judge,
                 format,
             } => {
+                let agent = config.agent_or_only(agent)?;
                 let report =
                     commands::soul::check(&config, &agent, &targets, judge.as_deref()).await?;
                 commands::soul::print_report(&report, format);

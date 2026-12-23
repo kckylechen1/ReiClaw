@@ -80,6 +80,7 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
             uses_memory,
             command,
         } => {
+            let agent_alias = config.agent_or_only(agent_alias)?;
             require_configured_agent(config, &agent_alias)?;
             let schedule = Schedule::Cron {
                 expr: expression,
@@ -136,6 +137,7 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
             uses_memory,
             command,
         } => {
+            let agent_alias = config.agent_or_only(agent_alias)?;
             require_configured_agent(config, &agent_alias)?;
             let at = parse_explicit_rfc3339_utc(&at)?;
             let schedule = Schedule::At { at };
@@ -188,6 +190,7 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
             uses_memory,
             command,
         } => {
+            let agent_alias = config.agent_or_only(agent_alias)?;
             require_configured_agent(config, &agent_alias)?;
             let schedule = Schedule::Every { every_ms };
             if prompt {
@@ -241,6 +244,7 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
             uses_memory,
             command,
         } => {
+            let agent_alias = config.agent_or_only(agent_alias)?;
             require_configured_agent(config, &agent_alias)?;
             if prompt {
                 let duration = parse_delay(&delay)?;
@@ -298,6 +302,7 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
             allowed_tools,
             uses_memory,
         } => {
+            let agent_alias = config.agent_or_only(agent_alias)?;
             require_configured_agent(config, &agent_alias)?;
             if expression.is_none()
                 && tz.is_none()
@@ -433,7 +438,7 @@ mod tests {
         let result = handle_command(
             crate::CronCommands::AddAt {
                 at: "2026-05-18T09:00:00".into(),
-                agent_alias: "test-agent".into(),
+                agent_alias: Some("test-agent".into()),
                 prompt: false,
                 allowed_tools: vec![],
                 uses_memory: None,
@@ -453,13 +458,40 @@ mod tests {
     }
 
     #[test]
+    fn a_job_runs_as_the_only_agent_but_never_guesses_between_two() {
+        let tmp = TempDir::new().unwrap();
+        let mut config = test_config(&tmp);
+        let once = || crate::CronCommands::Once {
+            delay: "1h".into(),
+            agent_alias: None,
+            prompt: true,
+            allowed_tools: vec![],
+            uses_memory: None,
+            command: "send a reminder".into(),
+        };
+        handle_command(once(), &config).unwrap();
+        assert_eq!(list_jobs(&config).unwrap()[0].agent_alias, "test-agent");
+
+        let second = config.agents["test-agent"].clone();
+        config.agents.insert("other".into(), second);
+        let error = handle_command(once(), &config).unwrap_err().to_string();
+        assert!(error.contains("--agent: other, test-agent"), "{error}");
+        assert_eq!(list_jobs(&config).unwrap().len(), 1);
+
+        config.agents.get_mut("other").unwrap().enabled = false;
+        handle_command(once(), &config).unwrap();
+        config.agents.clear();
+        assert!(handle_command(once(), &config).is_err());
+    }
+
+    #[test]
     fn cli_once_prompt_rejects_unrepresentable_delay_without_creating_a_job() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
         let error = handle_command(
             crate::CronCommands::Once {
                 delay: "3000000d".into(),
-                agent_alias: "test-agent".into(),
+                agent_alias: Some("test-agent".into()),
                 prompt: true,
                 allowed_tools: vec![],
                 uses_memory: None,
