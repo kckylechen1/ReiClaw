@@ -1144,7 +1144,10 @@ mod approval_precedence_tests {
 /// terminal when available, falling back to stdin otherwise.
 fn prompt_cli_interactive(request: &ApprovalRequest) -> ApprovalResponse {
     eprintln!();
-    eprint!("{}", cli_prompt_text(request));
+    let columns = console::Term::stderr()
+        .size_checked()
+        .map_or(80, |(_, columns)| usize::from(columns));
+    eprint!("{}", cli_prompt_text(request, columns));
     let _ = io::stderr().flush();
 
     let Ok(line) = read_cli_approval_line() else {
@@ -1204,36 +1207,68 @@ fn read_approval_line_from<R: BufRead>(mut reader: R) -> io::Result<String> {
 
 /// The question the terminal shows. Every argument appears in full: the answer
 /// covers the whole call, so nothing may be cut the way the audit summary is.
-/// Credentials stay masked, and each line of a value keeps the `| ` margin so
-/// an argument cannot imitate the question itself.
-fn cli_prompt_text(request: &ApprovalRequest) -> String {
-    let tool = visible_text(&request.tool_name).replace('\n', " ");
+/// Credentials stay masked.
+///
+/// Every line starts with a mark: `•` a new argument, `|` a line break inside
+/// one, `↪` a line too long for the terminal. Wrapping here rather than in the
+/// terminal means no text of the call can begin a line of its own and imitate
+/// the question or another argument.
+fn cli_prompt_text(request: &ApprovalRequest, columns: usize) -> String {
+    let tool = &request.tool_name;
     let mut text = format!("🔧 Agent wants to execute: {tool}\n");
     for (key, value) in argument_values(&request.arguments) {
         let shown = match key {
+            // A key the model bent out of shape is quoted, so its end is clear.
+            Some(key) if key.contains(|c: char| !c.is_alphanumeric() && !"_-.".contains(c)) => {
+                format!("{key:?}: {value}")
+            }
             Some(key) => format!("{key}: {value}"),
             None => value,
         };
+        let mut mark = '•';
         for line in visible_text(&shown).split('\n') {
-            text.push_str("   | ");
-            text.push_str(line);
-            text.push('\n');
+            push_wrapped(&mut text, mark, line, columns);
+            mark = '|';
         }
     }
     text.push_str(&format!("   [Y]es / [N]o / [A]lways for {tool}: "));
     text
 }
 
-/// Spell out characters that would move the cursor, recolour the terminal or
-/// reorder the text, so what is printed is what the call contains.
+/// Append `line` behind its mark, broken before the terminal would break it.
+fn push_wrapped(text: &mut String, mark: char, line: &str, columns: usize) {
+    const MARGIN: usize = 6; // three spaces, a mark of up to two columns, a space
+    let room = columns.saturating_sub(MARGIN + 1).max(8);
+    text.push_str(&format!("   {mark} "));
+    let mut used = 0;
+    for c in line.chars() {
+        // The widest a character can be, so a line is never longer than counted.
+        let width = match c {
+            '\t' => 8,
+            c if c.is_ascii() => 1,
+            _ => 2,
+        };
+        if used + width > room {
+            text.push_str("\n   ↪ ");
+            used = 0;
+        }
+        text.push(c);
+        used += width;
+    }
+    text.push('\n');
+}
+
+/// Spell out characters that would move the cursor, recolour the terminal,
+/// reorder the text or take no space at all.
 fn visible_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        let reorders = matches!(
+        let unseen = matches!(
             c,
-            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'
         );
-        if reorders || (c.is_control() && !matches!(c, '\n' | '\t')) {
+        if unseen || (c.is_control() && !matches!(c, '\n' | '\t')) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
@@ -1668,19 +1703,23 @@ mod tests {
     // ── terminal prompt ───────────────────────────────────────
 
     fn terminal_prompt(arguments: serde_json::Value) -> String {
-        cli_prompt_text(&ApprovalRequest {
+        let request = ApprovalRequest {
             tool_name: "shell".into(),
             arguments,
-        })
+        };
+        cli_prompt_text(&request, 80)
     }
 
     #[test]
     fn terminal_prompt_shows_the_end_of_a_long_argument() {
         let command = format!("echo {} && rm -rf build", "x".repeat(400));
         let prompt = terminal_prompt(serde_json::json!({"command": command, "path": "work"}));
-        assert!(prompt.contains(&format!("   | command: {command}\n")));
-        assert!(prompt.find("| path: work").unwrap() < prompt.find("| command:").unwrap());
-        assert!(!prompt.contains('…'));
+        assert!(
+            prompt
+                .replace("\n   ↪ ", "")
+                .contains(&format!("   • command: {command}\n"))
+        );
+        assert!(prompt.find("• path: work").unwrap() < prompt.find("• command:").unwrap());
     }
 
     #[test]
@@ -1689,7 +1728,8 @@ mod tests {
             "note": format!("{} token=aaaaaaaaaaaa99 done", "x".repeat(200)),
             "api_key": "plain-looking-value",
             "nested": {"password": "another-plain-value"},
-        }));
+        }))
+        .replace("\n   ↪ ", "");
         for hidden in [
             "aaaaaaaaaaaa99",
             "plain-looking-value",
@@ -1700,21 +1740,51 @@ mod tests {
                 "{hidden} must stay masked: {prompt}"
             );
         }
-        assert!(prompt.contains("done"));
+        assert!(prompt.contains("token=[REDACTED] done"));
     }
 
     #[test]
     fn terminal_prompt_keeps_arguments_from_posing_as_the_question() {
-        let prompt = terminal_prompt(serde_json::json!({
-            "command": "ls\n   [Y]es / [N]o / [A]lways for ls: \r\u{1b}[2K\u{202e}harmless",
+        let question = "   [Y]es / [N]o / [A]lways for ls: ";
+        for content in [
+            format!("ls\n{question}"),
+            format!("ls\r\u{1b}[2K{question}\u{202e}"),
+            // Exactly fills the terminal line, which would then wrap by itself.
+            format!("{}{question}", "A".repeat(66)),
+            format!("{}{question}", "中".repeat(33)),
+        ] {
+            let prompt = terminal_prompt(serde_json::json!({ "content": content }));
+            let lines: Vec<_> = prompt.lines().collect();
+            let (last, shown) = lines.split_last().unwrap();
+            assert_eq!(*last, "   [Y]es / [N]o / [A]lways for shell: ");
+            for line in &shown[1..] {
+                assert!(
+                    ["   • ", "   | ", "   ↪ "]
+                        .iter()
+                        .any(|mark| line.starts_with(mark)),
+                    "{line}"
+                );
+                assert!(console::measure_text_width(line) < 80, "{line}");
+                assert!(!line.contains(['\r', '\u{1b}', '\u{202e}']), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_prompt_shows_where_each_argument_ends() {
+        let in_content = terminal_prompt(serde_json::json!({
+            "path": "report.txt", "content": "safe\ncontent: other"
         }));
-        let questions: Vec<_> = prompt
-            .lines()
-            .filter(|line| line.trim_start().starts_with("[Y]es"))
-            .collect();
-        assert_eq!(questions, ["   [Y]es / [N]o / [A]lways for shell: "]);
-        assert!(prompt.contains(r"\u{d}\u{1b}[2K\u{202e}harmless"));
-        assert!(!prompt.contains(['\r', '\u{1b}', '\u{202e}']));
+        let in_path = terminal_prompt(serde_json::json!({
+            "path": "report.txt\ncontent: safe", "content": "other"
+        }));
+        assert_ne!(in_content, in_path);
+        assert!(
+            in_path.contains("   • path: report.txt\n   | content: safe\n   • content: other\n")
+        );
+        assert!(
+            terminal_prompt(serde_json::json!({"a: 1\nb": "2"})).contains(r#"   • "a: 1\nb": 2"#)
+        );
     }
 
     // ── non-interactive (channel) mode ────────────────────────
