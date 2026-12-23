@@ -27,7 +27,6 @@ async fn validate_with_bridge_hash(token_hash: &str) -> (bool, serde_json::Value
 
     let output = Command::new(env!("CARGO_BIN_EXE_rei"))
         .env("REI_CONFIG_DIR", dir.path())
-        .env("RUST_LOG", "off")
         .args(["config", "validate", "--json"])
         .output()
         .expect("run rei config validate");
@@ -35,6 +34,10 @@ async fn validate_with_bridge_hash(token_hash: &str) -> (bool, serde_json::Value
         std::fs::read_to_string(&config.config_path).expect("read config again"),
         before,
         "validation must not rewrite the file"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains(token_hash),
+        "the hash must not reach stderr"
     );
     let report = serde_json::from_slice(&output.stdout).expect("JSON report on stdout");
     (output.status.success(), report)

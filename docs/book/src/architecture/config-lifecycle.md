@@ -46,7 +46,8 @@ Config load has a few distinct phases:
 On a fresh install, defaults are saved before env overrides are applied. This
 keeps env-injected secrets and local CI values out of the new file.
 
-`zeroclaw config validate` checks the current file without writing it.
+`zeroclaw config validate` checks the current file, with secrets decrypted and
+environment overrides applied as at startup, without writing it.
 `zeroclaw config generate` emits a native V3 example; `--encrypt` encrypts its
 secret fields using the resolved install's secret store. Generation has no
 version selector. There is no `config migrate` command or `/api/config/migrate`
