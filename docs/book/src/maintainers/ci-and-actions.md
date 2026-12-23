@@ -69,8 +69,6 @@ bash scripts/ci/docs_links_gate.sh
 
 The changed-line comparison uses committed `HEAD`. For uncommitted text, run Markdownlint directly on the edited files; do not present an empty committed diff as validation of those edits. The local-target pass reads the working tree. Omitting `BASE_SHA` requests the documented full-scan fallback.
 
-The optional `.githooks/pre-push` entrypoint still contains a workspace test run and does not implement CI's classifier. Inspect its commands before enabling it; it is not the default validation prescription for a prose change. Its `ZEROCLAW_DOCS_LINT` and `ZEROCLAW_DOCS_LINKS` opt-ins inherit the explicitly exported base above.
-
 ### Dependency policy coverage
 
 The full lane's security job runs `cargo deny check` from the root package with its default features and also runs `cargo audit`. The root manifest is a workspace manifest, but cargo-deny's command does not select every member as a graph root or enable every optional feature. Cargo Audit checks the lockfile advisory inventory; the two commands have different coverage. The exact-version skips in `deny.toml` apply within its selected graph; they do not identify a canonical newest version.
