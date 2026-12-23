@@ -74,6 +74,18 @@ const GROUP_ORDER = [
   "Other",
 ] as const;
 
+// What an owner changes day to day: who answers, with which model, what it may
+// do, what it remembers, and where notices go. Everything else stays one click
+// away under "Advanced", and search always covers all of it.
+const COMMON_SECTIONS = [
+  "agents",
+  "providers.models",
+  "risk_profiles",
+  "memory",
+  "tasks",
+  "tachi",
+] as const;
+
 // Foundation order is gateway-provided: the server returns sections
 // pre-ordered by `zeroclaw_config::sections::QUICKSTART_SECTIONS`
 // (single canonical source). The dashboard preserves response order for
@@ -597,6 +609,7 @@ export default function Config() {
         <SectionNavigator
           sections={sections}
           groupOrder={GROUP_ORDER}
+          commonKeys={COMMON_SECTIONS}
           activeSectionKey={hasSelection ? activeKey : null}
           selectedPath={location.pathname}
           onNavigate={(url) => navigate(url)}
