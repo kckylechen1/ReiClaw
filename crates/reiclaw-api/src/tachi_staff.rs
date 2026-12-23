@@ -61,6 +61,18 @@ pub struct StaffRefs {
     pub pr_ref: Option<String>,
     /// Tachi flow id for feature-scoped linkage.
     pub flow_id: Option<String>,
+    /// Optional durable submission key for timeout-safe recovery on Tachi peers
+    /// bound to a project. Must contain 1-128 ASCII letters, digits, `.`, `_`, or `-`.
+    pub submission_id: Option<String>,
+}
+
+/// Outcome of querying Tachi for a durable `submission_id` reservation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubmissionRecovery {
+    /// Tachi confirmed the run is durably bound and its receipt is readable.
+    Bound { dispatch_id: String },
+    /// Tachi could not confirm a complete bound run; never auto-retry.
+    Unconfirmed,
 }
 
 /// A Tachi task state (`TASK_STATE_*`). Unknown states are kept verbatim so

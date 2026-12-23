@@ -21,7 +21,8 @@ use reiclaw_tools::tachi_delegation::{
 use reiclaw_tools::tachi_staff::{
     CancelOutcome, ContinueReceipt, FinishReceipt, HEADER_AGENT_IDENTITY, HEADER_CLIENT,
     HEADER_PROFILE, HEADER_PROJECT, RunState, RunStatus, StaffReceipt, StaffRefs, StaffingReason,
-    TACHI_STAFF_TOOL, TachiStaffClient, TachiStaffError,
+    SubmissionRecovery, TACHI_STAFF_TOOL, TachiStaffClient, TachiStaffError,
+    submission_id_for_request,
 };
 
 /// Tachi's golden external-staffing contract (copied verbatim from
@@ -48,6 +49,7 @@ const TACHI_STAFF_PARAM_FIELDS: &[&str] = &[
     "flow_id",
     "recommendation_ref",
     "declared_file_scope",
+    "submission_id",
 ];
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1817,4 +1819,258 @@ async fn paired_native_staff_contract() {
         );
         assert!(receipt_revision.is_some_and(|revision| revision > expect_revision));
     }
+}
+
+#[test]
+fn submission_id_for_request_encodes_colons_and_scopes_by_agent() {
+    let a = submission_id_for_request("default", "req:colon:1");
+    let b = submission_id_for_request("other", "req:colon:1");
+    let c = submission_id_for_request("default", "req:colon:2");
+    assert_eq!(a.len(), 72);
+    assert!(a.starts_with("reiclaw-"));
+    assert!(
+        a.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    );
+    assert_ne!(a, b);
+    assert_ne!(a, c);
+}
+
+#[tokio::test]
+async fn start_sends_submission_id_only_when_project_is_bound() {
+    let (fake, endpoint) = serve(|_, args| match args["action"].as_str() {
+        Some("start") => Reply::Ok(working_receipt("d-sub-1")),
+        _ => Reply::ToolError("unexpected".to_string()),
+    })
+    .await;
+    let refs = StaffRefs {
+        submission_id: Some(submission_id_for_request("home", "req:1")),
+        ..StaffRefs::default()
+    };
+
+    client(&endpoint)
+        .start(
+            "codex",
+            "do work",
+            StaffingReason::ExplicitUserRequest,
+            &refs,
+        )
+        .await
+        .expect("project-bound start");
+
+    let mut no_project = config(&endpoint);
+    no_project.project = None;
+    TachiStaffClient::from_config(&no_project, "home")
+        .expect("unbound config")
+        .start(
+            "codex",
+            "do work",
+            StaffingReason::ExplicitUserRequest,
+            &refs,
+        )
+        .await
+        .expect("unbound start");
+
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0].1["submission_id"].as_str(),
+        refs.submission_id.as_deref()
+    );
+    assert!(calls[1].1.get("submission_id").is_none());
+}
+
+#[tokio::test]
+async fn recover_submission_only_binds_confirmed_receipts() {
+    let key = submission_id_for_request("home", "req:recover");
+    let key_for_script = key.clone();
+    let mode = Arc::new(AtomicUsize::new(0));
+    let mode_for_script = Arc::clone(&mode);
+    let (_fake, endpoint) = serve(move |_, args| {
+        assert_eq!(args["action"], "status");
+        assert_eq!(args["submission_id"], key_for_script.as_str());
+        assert_eq!(args["project"], "zeroclaw");
+        assert!(args.get("dispatch_id").is_none());
+        match mode_for_script.load(Ordering::SeqCst) {
+            0 => Reply::Ok(json!({
+                "dispatch_id": "submission-abc",
+                "submission": {
+                    "submission_id": key_for_script,
+                    "binding_state": "bound",
+                },
+                "receipt_available": true,
+            })),
+            1 => Reply::Ok(json!({
+                "dispatch_id": "submission-abc",
+                "submission": {
+                    "submission_id": key_for_script,
+                    "binding_state": "incomplete",
+                },
+                "receipt_available": false,
+            })),
+            _ => Reply::Ok(json!({
+                "dispatch_id": null,
+                "submission": {
+                    "submission_id": key_for_script,
+                    "binding_state": "unconfirmed",
+                },
+                "receipt_available": false,
+            })),
+        }
+    })
+    .await;
+
+    let c = client(&endpoint);
+    assert_eq!(
+        c.recover_submission(&key).await.expect("bound recovery"),
+        SubmissionRecovery::Bound {
+            dispatch_id: "submission-abc".to_string()
+        }
+    );
+    mode.store(1, Ordering::SeqCst);
+    assert_eq!(
+        c.recover_submission(&key)
+            .await
+            .expect("incomplete recovery"),
+        SubmissionRecovery::Unconfirmed
+    );
+    mode.store(2, Ordering::SeqCst);
+    assert_eq!(
+        c.recover_submission(&key)
+            .await
+            .expect("unconfirmed recovery"),
+        SubmissionRecovery::Unconfirmed
+    );
+}
+
+#[tokio::test]
+async fn delegation_heals_unresolved_claim_via_submission_id_without_resubmitting_start() {
+    let key = submission_id_for_request("home", "req:heal:1");
+    let key_for_script = key.clone();
+    let allow_malformed_start = Arc::new(AtomicBool::new(true));
+    let allow_malformed_for_script = Arc::clone(&allow_malformed_start);
+    let bound_flag = Arc::new(AtomicBool::new(false));
+    let bound_for_script = Arc::clone(&bound_flag);
+    let (fake, endpoint) = serve(move |_, args| match args["action"].as_str() {
+        Some("start") if allow_malformed_for_script.load(Ordering::SeqCst) => {
+            assert_eq!(args["submission_id"], key_for_script.as_str());
+            Reply::Ok(json!({"missing_canonical_receipt": true}))
+        }
+        Some("status") if args.get("submission_id").is_some() => {
+            assert_eq!(args["submission_id"], key_for_script.as_str());
+            if bound_for_script.load(Ordering::SeqCst) {
+                Reply::Ok(json!({
+                    "dispatch_id": "submission-healed",
+                    "submission": {
+                        "submission_id": key_for_script,
+                        "binding_state": "bound",
+                    },
+                    "receipt_available": true,
+                }))
+            } else {
+                Reply::Ok(json!({
+                    "dispatch_id": null,
+                    "submission": {
+                        "submission_id": key_for_script,
+                        "binding_state": "unconfirmed",
+                    },
+                    "receipt_available": false,
+                }))
+            }
+        }
+        Some("status") => Reply::Ok(json!({
+            "dispatch_id": args["dispatch_id"],
+            "state": "TASK_STATE_WORKING",
+            "status_revision": 1,
+        })),
+        _ => Reply::ToolError("must never resubmit start".to_string()),
+    })
+    .await;
+
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let tachi = config(&endpoint);
+    let start_args = json!({
+        "request_id": "req:heal:1",
+        "harness": "codex",
+        "task": "check parity",
+        "staffing_reason": "explicit_user_request",
+    });
+
+    let data_dir = tmp.path().to_path_buf();
+    let tools = reiclaw_tools::tachi_delegation::tools("home", move |_, _| {
+        Ok((tachi.clone(), data_dir.clone()))
+    });
+    let start_tool = tools
+        .iter()
+        .find(|t| t.name() == "tachi_start")
+        .expect("tachi_start tool");
+    let status_tool = tools
+        .iter()
+        .find(|t| t.name() == "tachi_status")
+        .expect("tachi_status tool");
+
+    let first = start_tool
+        .execute(start_args.clone())
+        .await
+        .expect("initial start with malformed receipt");
+    assert!(!first.success);
+    allow_malformed_start.store(false, Ordering::SeqCst);
+
+    let unresolved = status_tool
+        .execute(json!({"request_id": "req:heal:1"}))
+        .await
+        .expect("unresolved status");
+    assert!(!unresolved.success);
+    assert!(
+        unresolved
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("unresolved")
+            || unresolved.output.contains("submission_unresolved"),
+        "output={} error={:?}",
+        unresolved.output,
+        unresolved.error
+    );
+
+    bound_flag.store(true, Ordering::SeqCst);
+    let healed = status_tool
+        .execute(json!({"request_id": "req:heal:1"}))
+        .await
+        .expect("healed status");
+    assert!(
+        healed.success,
+        "output={} error={:?}",
+        healed.output, healed.error
+    );
+    let parsed: Value = serde_json::from_str(&healed.output).expect("healed json");
+    assert_eq!(parsed["status"]["dispatch_id"], "submission-healed");
+
+    let replayed = start_tool
+        .execute(start_args)
+        .await
+        .expect("replayed start after recovery");
+    assert!(
+        replayed.success,
+        "output={} error={:?}",
+        replayed.output, replayed.error
+    );
+    let replayed_json: Value = serde_json::from_str(&replayed.output).expect("replayed json");
+    assert_eq!(replayed_json["replayed"], true);
+    assert_eq!(replayed_json["dispatch_id"], "submission-healed");
+
+    let db = reiclaw_infra::session_sqlite::SqliteSessionBackend::new(tmp.path()).unwrap();
+    let persisted = db
+        .read_delegation_request("home", "req:heal:1")
+        .unwrap()
+        .expect("persisted binding");
+    assert_eq!(persisted.dispatch_id.as_deref(), Some("submission-healed"));
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|(_, args)| args["action"] == "start")
+            .count(),
+        1,
+        "recovery must never resubmit start"
+    );
 }

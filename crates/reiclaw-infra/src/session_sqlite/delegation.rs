@@ -1042,6 +1042,60 @@ impl SqliteSessionBackend {
         Ok(true)
     }
 
+    /// Bind an unresolved claim (`dispatch_id IS NULL`) identified by rowid
+    /// once Tachi confirms the durable `submission_id` reservation.
+    pub fn bind_unresolved_delegation_rowid(
+        &self,
+        rowid: i64,
+        agent_alias: &str,
+        request_id: &str,
+        route_digest: &str,
+        dispatch_id: &str,
+    ) -> Result<bool> {
+        if dispatch_id.trim().is_empty() {
+            bail!("delegation dispatch ID must not be empty");
+        }
+        let conn = self.conn.lock();
+        let updated = conn
+            .execute(
+                "UPDATE session_delegations SET dispatch_id = ?5
+                 WHERE rowid = ?1 AND agent_alias = ?2 AND request_id = ?3
+                   AND route_digest = ?4 AND dispatch_id IS NULL",
+                params![rowid, agent_alias, request_id, route_digest, dispatch_id],
+            )
+            .context("binding recovered unresolved delegation claim")?;
+        if updated > 0
+            && let Some(path) = conn.path()
+        {
+            crate::sqlite_perms::harden_sqlite_owner_only(std::path::Path::new(path));
+        }
+        Ok(updated == 1)
+    }
+
+    /// Bounded list of unresolved claims (`dispatch_id IS NULL`) eligible for
+    /// read-only `submission_id` recovery on project-bound routes.
+    pub fn list_unresolved_delegation_claims(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(i64, String, String, String)>> {
+        if limit == 0 || limit > 500 {
+            bail!("unresolved delegation limit must be between 1 and 500");
+        }
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT rowid, agent_alias, request_id, route_digest
+             FROM session_delegations
+             WHERE dispatch_id IS NULL AND route_digest IS NOT NULL AND route_digest != ''
+             ORDER BY rowid LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// Resolve a stable or uniquely preserved legacy reference. The caller
     /// must compare immutable route provenance before using the dispatch ID.
     pub fn read_delegation_request(

@@ -35,7 +35,8 @@ use reiclaw_api::delegation_request::{DelegationOrigin, DelegationOriginScope};
 use reiclaw_api::model_provider::ModelProvider;
 use reiclaw_api::sleep_records::{EpisodeRecord, EpisodeSourceKind};
 use reiclaw_api::tachi_staff::{
-    ContinueReceipt, FinishReceipt, RunResult, RunState, RunStatus, TachiStaffError,
+    ContinueReceipt, FinishReceipt, RunResult, RunState, RunStatus, SubmissionRecovery,
+    TachiStaffError,
 };
 use reiclaw_config::schema::Config;
 use reiclaw_infra::bridge_outbox::BridgeOutbox;
@@ -2061,6 +2062,66 @@ async fn watch_agent_events(
     }
 }
 
+/// Attempt read-only `submission_id` recovery for unresolved claims whose
+/// current `[tachi]` route matches their immutable `route_digest` and binds a
+/// project. Never retries a start; unresolved reservations stay untouched.
+pub(crate) async fn reconcile_unresolved_submissions(
+    config: &RwLock<Config>,
+    data_dir: &Path,
+    stop: &CancellationToken,
+) -> usize {
+    if stop.is_cancelled() || !eligible(&config.read(), data_dir) {
+        return 0;
+    }
+    let Ok(sessions) = SqliteSessionBackend::open_existing(data_dir) else {
+        return 0;
+    };
+    let Ok(rows) = sessions.list_unresolved_delegation_claims(PAGE_SIZE) else {
+        return 0;
+    };
+    drop(sessions);
+    let mut recovered = 0;
+    for (rowid, agent_alias, request_id, stored_route) in rows {
+        if stop.is_cancelled() {
+            break;
+        }
+        let route_snapshot = {
+            let current = config.read();
+            let enabled = current.agents.get(&agent_alias).is_some_and(|a| a.enabled);
+            let snapshot = current.tachi.clone();
+            let matches =
+                reiclaw_tools::tachi_delegation::route_fingerprint(&snapshot, &agent_alias)
+                    == stored_route;
+            (enabled && matches && snapshot.project.is_some()).then_some(snapshot)
+        };
+        let Some(route_snapshot) = route_snapshot else {
+            continue;
+        };
+        let Ok(client) = TachiStaffClient::from_config(&route_snapshot, &agent_alias) else {
+            continue;
+        };
+        let key = reiclaw_tools::tachi_staff::submission_id_for_request(&agent_alias, &request_id);
+        let Ok(SubmissionRecovery::Bound { dispatch_id }) = client.recover_submission(&key).await
+        else {
+            continue;
+        };
+        if let Ok(sessions) = SqliteSessionBackend::open_existing(data_dir)
+            && sessions
+                .bind_unresolved_delegation_rowid(
+                    rowid,
+                    &agent_alias,
+                    &request_id,
+                    &stored_route,
+                    &dispatch_id,
+                )
+                .unwrap_or(false)
+        {
+            recovered += 1;
+        }
+    }
+    recovered
+}
+
 fn start_with_resolver(
     config: Arc<RwLock<Config>>,
     memory: Option<Arc<dyn Memory>>,
@@ -2159,6 +2220,12 @@ fn start_with_resolver(
                 continuation_resolver: resolver.as_deref(),
                 authorize_source: Some(&*authorize_source),
                 memory: memory.as_deref(),
+            };
+            let _ = tokio::select! {
+                biased;
+                _ = &mut shutdown => break,
+                _ = stop.cancelled() => break,
+                recovered = reconcile_unresolved_submissions(&config, &data_dir, &stop) => recovered,
             };
             let result = tokio::select! {
                 biased;

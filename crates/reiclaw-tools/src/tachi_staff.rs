@@ -47,6 +47,7 @@ use reiclaw_config::schema::{McpServerConfig, McpTransport};
 use reiclaw_config::tachi::TachiConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
 /// The one Tachi tool that starts, reads, and cancels delegated runs.
@@ -172,6 +173,26 @@ struct StaffSession {
     peer: PeerProtocol,
 }
 
+/// Derive a deterministic Tachi-compatible `submission_id` from an agent alias
+/// and ReiClaw `request_id`. Tachi accepts only 1-128 ASCII letters, digits,
+/// `.`, `_`, or `-`, whereas ReiClaw request IDs may contain `:`.
+#[must_use]
+pub fn submission_id_for_request(agent_alias: &str, request_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"reiclaw.tachi_submission.v1\0");
+    hasher.update(agent_alias.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(request_id.as_bytes());
+    format!("reiclaw-{:x}", hasher.finalize())
+}
+
+fn valid_submission_id(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
 impl TachiStaffClient {
     /// Build a client from `[tachi]` for the agent `agent_alias`. No network
     /// traffic happens until the first call.
@@ -237,6 +258,13 @@ impl TachiStaffClient {
         self.settings.poll_interval
     }
 
+    /// True when `[tachi].project` is set, which Tachi requires for durable
+    /// `submission_id` start reservations and recovery.
+    #[must_use]
+    pub fn has_project_binding(&self) -> bool {
+        self.settings.project.is_some()
+    }
+
     /// The Tachi profile a harness name maps to.
     ///
     /// # Errors
@@ -278,11 +306,31 @@ impl TachiStaffClient {
             "profile": profile,
         });
         if let Some(object) = args.as_object_mut() {
+            let submission_id = if self.settings.project.is_some() {
+                match refs
+                    .submission_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    Some(key) if valid_submission_id(key) => Some(key.to_string()),
+                    Some(_) => {
+                        return Err(TachiStaffError::Refused(
+                            "submission_id must contain 1-128 ASCII letters, digits, '.', '_' or '-'"
+                                .to_string(),
+                        ));
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
             let optional = [
                 ("project", self.settings.project.as_ref()),
                 ("issue_ref", refs.issue_ref.as_ref()),
                 ("pr_ref", refs.pr_ref.as_ref()),
                 ("flow_id", refs.flow_id.as_ref()),
+                ("submission_id", submission_id.as_ref()),
             ];
             for (key, value) in optional {
                 if let Some(value) = value.map(|v| v.trim()).filter(|v| !v.is_empty()) {
@@ -320,6 +368,68 @@ impl TachiStaffClient {
             ));
         }
         Ok(status)
+    }
+
+    /// Recover a prior `start` reservation by its durable `submission_id`.
+    /// Returns [`SubmissionRecovery::Bound`] only when Tachi reports a bound
+    /// dispatch with a readable receipt; `incomplete` and `unconfirmed` stay
+    /// [`SubmissionRecovery::Unconfirmed`] and never authorize retry.
+    ///
+    /// # Errors
+    /// `Refused` when no project is bound or the key is malformed, plus
+    /// `Unavailable` / `Protocol`.
+    pub async fn recover_submission(
+        &self,
+        submission_id: &str,
+    ) -> Result<SubmissionRecovery, TachiStaffError> {
+        #[derive(Deserialize)]
+        struct RecoveryBody {
+            #[serde(default)]
+            dispatch_id: Option<String>,
+            submission: SubmissionMeta,
+            #[serde(default)]
+            receipt_available: Option<bool>,
+        }
+        #[derive(Deserialize)]
+        struct SubmissionMeta {
+            submission_id: String,
+            binding_state: String,
+        }
+        let Some(project) = self.settings.project.as_deref() else {
+            return Err(TachiStaffError::Refused(
+                "submission recovery requires a bound [tachi].project".to_string(),
+            ));
+        };
+        let key = submission_id.trim();
+        if !valid_submission_id(key) {
+            return Err(TachiStaffError::Refused(
+                "submission_id must contain 1-128 ASCII letters, digits, '.', '_' or '-'"
+                    .to_string(),
+            ));
+        }
+        let args = json!({
+            "action": "status",
+            "format": "json",
+            "submission_id": key,
+            "project": project,
+        });
+        let payload = self.call("status", TACHI_STAFF_TOOL, args).await?;
+        let response: RecoveryBody = decode("status", payload)?;
+        if response.submission.submission_id != key {
+            return Err(TachiStaffError::Protocol(
+                "submission recovery id mismatch".to_string(),
+            ));
+        }
+        if response.submission.binding_state == "bound"
+            && response.receipt_available == Some(true)
+            && let Some(dispatch_id) = response
+                .dispatch_id
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty())
+        {
+            return Ok(SubmissionRecovery::Bound { dispatch_id });
+        }
+        Ok(SubmissionRecovery::Unconfirmed)
     }
 
     /// Read the canonical receipt and full bounded report through Staff result.
