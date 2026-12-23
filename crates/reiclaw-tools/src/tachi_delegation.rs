@@ -4,8 +4,8 @@
 //! Protocol caller identity and routing metadata accompany the admitted task.
 
 use crate::tachi_staff::{
-    ContinueReceipt, RunState, RunStatus, StaffRefs, StaffingReason, TachiStaffClient,
-    TachiStaffError,
+    ContinueReceipt, RunState, RunStatus, StaffRefs, StaffingReason, SubmissionRecovery,
+    TachiStaffClient, TachiStaffError, submission_id_for_request,
 };
 use async_trait::async_trait;
 use reiclaw_api::delegation_control::DelegationOperation;
@@ -692,6 +692,31 @@ impl Tool for TachiDelegationTool {
                     ));
                 }
                 Ok(DelegationRequestClaim::Existing { dispatch_id: None }) => {
+                    if client.has_project_binding() {
+                        let submission_id = submission_id_for_request(&scope, &request_id);
+                        if let Ok(SubmissionRecovery::Bound { dispatch_id }) =
+                            client.recover_submission(&submission_id).await
+                        {
+                            let (db_bind, s, r, d, route, disp) = (
+                                db.clone(),
+                                scope.clone(),
+                                request_id.clone(),
+                                digest.clone(),
+                                route_digest.clone(),
+                                dispatch_id.clone(),
+                            );
+                            if tokio::task::spawn_blocking(move || {
+                                db_bind.bind_delegation_request(&s, &r, &d, &route, &disp)
+                            })
+                            .await?
+                            .is_ok()
+                            {
+                                return Ok(ToolResult::ok(
+                                    json!({"request_id":request_id,"dispatch_id":dispatch_id,"accepted":true,"replayed":true,"recovered":true}),
+                                ));
+                            }
+                        }
+                    }
                     return Ok(failure(
                         "submission_unresolved",
                         "This request was admitted without a confirmed dispatch reference. It may have started. Automatic resubmission is blocked, including after restart; reconcile it with the owner in Tachi before issuing any new request.",
@@ -735,6 +760,9 @@ impl Tool for TachiDelegationTool {
                 issue_ref: start.issue_ref,
                 pr_ref: start.pr_ref,
                 flow_id: start.flow_id,
+                submission_id: client
+                    .has_project_binding()
+                    .then(|| submission_id_for_request(&scope, &request_id)),
             };
             let receipt = match client
                 .start(&start.harness, &outbound_task, start.staffing_reason, &refs)
@@ -806,15 +834,45 @@ impl Tool for TachiDelegationTool {
                 "This request belongs to a different Tachi endpoint, caller identity or project. Restore its admitted route or reconcile it with the owner; no request is sent to the current route.",
             ));
         }
-        let dispatch_id = match binding.dispatch_id.as_deref() {
+        let recovered_dispatch_id = match binding.dispatch_id.clone() {
             Some(id) => id,
             None => {
-                return Ok(failure(
-                    "submission_unresolved",
-                    "This request was admitted without a confirmed dispatch reference. It may have started. Automatic resubmission is blocked, including after restart; reconcile it with the owner in Tachi before issuing any new request.",
-                ));
+                let mut recovered = None;
+                if client.has_project_binding() {
+                    let submission_id = submission_id_for_request(&scope, &request_id);
+                    if let Ok(SubmissionRecovery::Bound { dispatch_id }) =
+                        client.recover_submission(&submission_id).await
+                    {
+                        let (db_bind, s, r, d, route, disp) = (
+                            db.clone(),
+                            scope.clone(),
+                            request_id.clone(),
+                            binding.request_digest.clone(),
+                            route_digest.clone(),
+                            dispatch_id.clone(),
+                        );
+                        if tokio::task::spawn_blocking(move || {
+                            db_bind.bind_delegation_request(&s, &r, &d, &route, &disp)
+                        })
+                        .await?
+                        .is_ok()
+                        {
+                            recovered = Some(dispatch_id);
+                        }
+                    }
+                }
+                match recovered {
+                    Some(id) => id,
+                    None => {
+                        return Ok(failure(
+                            "submission_unresolved",
+                            "This request was admitted without a confirmed dispatch reference. It may have started. Automatic resubmission is blocked, including after restart; reconcile it with the owner in Tachi before issuing any new request.",
+                        ));
+                    }
+                }
             }
         };
+        let dispatch_id = recovered_dispatch_id.as_str();
         let output = match self.action {
             DelegationAction::Status => client.status(dispatch_id).await.map(|status| {
                 let mut output = json!({"request_id":request_id,"status":status});

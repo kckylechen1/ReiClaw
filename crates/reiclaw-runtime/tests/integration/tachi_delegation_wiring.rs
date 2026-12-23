@@ -144,6 +144,37 @@ async fn serve(
     (fake, format!("http://{addr}/mcp"))
 }
 
+fn assert_one_start_and_readonly_submission_probes(
+    calls: &[(String, Value)],
+    expected_probes: usize,
+) {
+    assert_eq!(
+        calls.len(),
+        1 + expected_probes,
+        "expected 1 start + {expected_probes} read-only submission_id status probe(s), got {calls:?}"
+    );
+    assert_eq!(calls[0].0, TACHI_STAFF_TOOL);
+    assert_eq!(calls[0].1["action"], "start");
+    let sid = calls[0].1["submission_id"]
+        .as_str()
+        .expect("start must attach submission_id when project is bound");
+    assert!(
+        sid.starts_with("reiclaw-"),
+        "expected reiclaw- submission_id, got {sid}"
+    );
+    assert_eq!(
+        calls.iter().filter(|(_, a)| a["action"] == "start").count(),
+        1,
+        "never issue a second start"
+    );
+    for (tool, args) in &calls[1..] {
+        assert_eq!(tool, TACHI_STAFF_TOOL);
+        assert_eq!(args["action"], "status");
+        assert_eq!(args["submission_id"], sid);
+        assert!(args.get("dispatch_id").is_none());
+    }
+}
+
 fn config(endpoint: &str) -> TachiConfig {
     TachiConfig {
         enabled: true,
@@ -349,7 +380,23 @@ async fn production_status_recovers_operator_references_without_restarting_work(
         assert_eq!(checked.output.data().unwrap()["status"]["dispatch_id"], "same-dispatch");
         let missing = status(json!({"request_id":"lost-ack"})).await;
         assert_eq!(missing.output.data().unwrap()["code"], "submission_unresolved");
-        assert_eq!(fake.calls().len(), 2, "one start, one canonical status");
+        let calls = fake.calls();
+        assert_eq!(calls.len(), 3, "one start, one canonical status, one read-only submission_id probe");
+        assert_eq!(calls[0].0, TACHI_STAFF_TOOL);
+        assert_eq!(calls[0].1["action"], "start");
+        assert_eq!(calls[1].0, TACHI_STAFF_TOOL);
+        assert_eq!(calls[1].1["action"], "status");
+        assert_eq!(calls[1].1["dispatch_id"], "same-dispatch");
+        assert_eq!(calls[2].0, TACHI_STAFF_TOOL);
+        assert_eq!(calls[2].1["action"], "status");
+        assert!(
+            calls[2].1["submission_id"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("reiclaw-")),
+            "expected reiclaw- submission_id probe, got {:?}",
+            calls[2].1
+        );
+        assert!(calls[2].1.get("dispatch_id").is_none());
     }).await;
 }
 
@@ -726,7 +773,7 @@ async fn production_content_block_missing_primary_keeps_start_unresolved() {
         status.output.data().unwrap()["code"],
         "submission_unresolved"
     );
-    assert_eq!(fake.calls().len(), 1, "no receipt salvage or second start");
+    assert_one_start_and_readonly_submission_probes(&fake.calls(), 2);
     let db = rusqlite::Connection::open(cfg.data_dir.join("sessions/sessions.db")).unwrap();
     let claim: (i64, Option<String>) = db
         .query_row(
@@ -961,7 +1008,7 @@ async fn production_unknown_submit_survives_registry_restart_and_is_never_reissu
         replay.output.data().unwrap()["code"],
         "submission_unresolved"
     );
-    assert_eq!(fake.calls().len(), 1);
+    assert_one_start_and_readonly_submission_probes(&fake.calls(), 2);
     let read = invoke(
         &tools,
         "tachi_status",
@@ -969,7 +1016,83 @@ async fn production_unknown_submit_survives_registry_restart_and_is_never_reissu
     )
     .await;
     assert_eq!(read.output.data().unwrap()["code"], "submission_unresolved");
-    assert_eq!(fake.calls().len(), 1);
+    assert_one_start_and_readonly_submission_probes(&fake.calls(), 4);
+}
+
+#[tokio::test]
+async fn production_unknown_submit_recovers_via_submission_id_across_restart_without_second_start()
+{
+    let seen_sid = Arc::new(Mutex::new(None::<String>));
+    let seen_sid_srv = Arc::clone(&seen_sid);
+    let (fake, endpoint) = serve(move |tool, args| {
+        assert_eq!(tool, TACHI_STAFF_TOOL);
+        match args["action"].as_str() {
+            Some("start") => {
+                *seen_sid_srv.lock().expect("sid lock") =
+                    args["submission_id"].as_str().map(str::to_owned);
+                Reply::Http(StatusCode::NOT_FOUND)
+            }
+            Some("status") if args.get("submission_id").is_some() => Reply::Ok(json!({
+                "dispatch_id": "d-recovered",
+                "receipt_available": true,
+                "submission": {
+                    "submission_id": args["submission_id"],
+                    "binding_state": "bound"
+                }
+            })),
+            Some("status") if args["dispatch_id"] == "d-recovered" => Reply::Ok(json!({
+                "dispatch_id": "d-recovered",
+                "state": "TASK_STATE_WORKING",
+                "status_revision": 2
+            })),
+            _ => Reply::ToolError(format!("unexpected call: {args}")),
+        }
+    })
+    .await;
+    let temp = tempfile::TempDir::new().unwrap();
+    let cfg = production_config(&temp, &endpoint);
+    let live = Arc::new(parking_lot::RwLock::new(cfg.clone()));
+    let tools = production_tools(&cfg, live.clone());
+    let first = invoke(&tools, "tachi_start", start_args("recover-me")).await;
+    assert_eq!(first.output.data().unwrap()["code"], "submission_unknown");
+    let sid = seen_sid
+        .lock()
+        .expect("sid lock")
+        .clone()
+        .expect("start attached submission_id");
+    drop(tools);
+
+    let tools = production_tools(&cfg, live);
+    let status = invoke(&tools, "tachi_status", json!({"request_id":"recover-me"})).await;
+    assert!(status.success, "{:?}", status.error);
+    assert_eq!(
+        status.output.data().unwrap()["status"]["dispatch_id"],
+        "d-recovered"
+    );
+    let calls = fake.calls();
+    assert_eq!(
+        calls.len(),
+        3,
+        "1 start + 1 recovery probe + 1 canonical status"
+    );
+    assert_eq!(
+        calls.iter().filter(|(_, a)| a["action"] == "start").count(),
+        1
+    );
+    assert_eq!(calls[1].1["action"], "status");
+    assert_eq!(calls[1].1["submission_id"], sid);
+    assert_eq!(calls[2].1["action"], "status");
+    assert_eq!(calls[2].1["dispatch_id"], "d-recovered");
+
+    let db = rusqlite::Connection::open(cfg.data_dir.join("sessions/sessions.db")).unwrap();
+    let claim: (i64, Option<String>) = db
+        .query_row(
+            "SELECT COUNT(*), MAX(dispatch_id) FROM session_delegations",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(claim, (1, Some("d-recovered".to_string())));
 }
 
 #[tokio::test]
@@ -1117,7 +1240,7 @@ async fn assert_route_changes_keep_one_claim(accepted: bool, changes: &[&str]) {
                 status.output.data().unwrap()["code"],
                 "submission_unresolved"
             );
-            assert_eq!(old.calls().len(), 1);
+            assert_one_start_and_readonly_submission_probes(&old.calls(), 2);
         }
         assert!(other.calls().is_empty());
         let conn = rusqlite::Connection::open(cfg.data_dir.join("sessions/sessions.db")).unwrap();
