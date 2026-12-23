@@ -1259,17 +1259,18 @@ fn push_wrapped(text: &mut String, mark: char, line: &str, columns: usize) {
 }
 
 /// Spell out characters that would move the cursor, recolour the terminal,
-/// reorder the text or take no space at all.
+/// reorder the text or take no space at all, as `⟦U+001B⟧`. The opening bracket
+/// is spelled out too, so ordinary text cannot look like a spelled-out character.
 fn visible_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let unseen = matches!(
             c,
-            '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+            '⟦' | '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'
         );
         if unseen || (c.is_control() && !matches!(c, '\n' | '\t')) {
-            out.extend(c.escape_unicode());
+            out.push_str(&format!("⟦U+{:04X}⟧", u32::from(c)));
         } else {
             out.push(c);
         }
@@ -1768,6 +1769,14 @@ mod tests {
                 assert!(!line.contains(['\r', '\u{1b}', '\u{202e}']), "{line}");
             }
         }
+    }
+
+    #[test]
+    fn terminal_prompt_tells_a_hidden_character_from_its_spelling() {
+        let shown = |content: &str| terminal_prompt(serde_json::json!({ "content": content }));
+        assert!(shown("// note\u{2028}x=1").contains("// note⟦U+2028⟧x=1"));
+        assert!(shown("// note⟦U+2028⟧x=1").contains("// note⟦U+27E6⟧U+2028⟧x=1"));
+        assert!(shown(r"// note\u{2028}x=1").contains(r"// note\u{2028}x=1"));
     }
 
     #[test]
