@@ -28,7 +28,7 @@ sha2 = "0.10"
 tokio = { version = "1.50", default-features = false, features = ["fs", "io-util", "macros", "process", "sync", "time"] }
 uuid = { version = "1.22", default-features = false, features = ["v4", "std"] }
 # Typed records / v44 schema adoption on SQLite 3.54.1 / portable-kernel 1.9.0 baseline.
-portable_kernel = { package = "portable-kernel", version = "1.9.0", git = "https://github.com/kckylechen1/Tachi.git", rev = "b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea", default-features = false, optional = true }
+portable_kernel = { package = "portable-kernel", version = "1.9.0", git = "https://github.com/kckylechen1/Tachi.git", rev = "7321b6e4a3c10f1469d8e574b648a70159ee085f", default-features = false, optional = true }
 reiclaw-workspace-hack = { version = "0.8", path = "../reiclaw-workspace-hack" }
 
 [features]

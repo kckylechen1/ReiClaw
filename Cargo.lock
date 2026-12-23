@@ -890,7 +890,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1816,8 +1816,8 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "memcore"
-version = "2.1.0"
-source = "git+https://github.com/kckylechen1/Tachi.git?rev=b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea#b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea"
+version = "2.2.0"
+source = "git+https://github.com/kckylechen1/Tachi.git?rev=7321b6e4a3c10f1469d8e574b648a70159ee085f#7321b6e4a3c10f1469d8e574b648a70159ee085f"
 dependencies = [
  "jiff",
  "jsonschema",
@@ -1832,6 +1832,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "url",
  "uuid",
  "vault-kit",
 ]
@@ -2222,7 +2223,7 @@ dependencies = [
 [[package]]
 name = "portable-kernel"
 version = "1.9.0"
-source = "git+https://github.com/kckylechen1/Tachi.git?rev=b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea#b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea"
+source = "git+https://github.com/kckylechen1/Tachi.git?rev=7321b6e4a3c10f1469d8e574b648a70159ee085f#7321b6e4a3c10f1469d8e574b648a70159ee085f"
 dependencies = [
  "memcore",
 ]
@@ -2329,7 +2330,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3205,7 +3206,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3658,7 +3659,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4132,7 +4133,7 @@ dependencies = [
 [[package]]
 name = "vault-kit"
 version = "0.1.0"
-source = "git+https://github.com/kckylechen1/Tachi.git?rev=b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea#b1428b4d65e3cb21bb8af0d6e5dee4640ab95dea"
+source = "git+https://github.com/kckylechen1/Tachi.git?rev=7321b6e4a3c10f1469d8e574b648a70159ee085f#7321b6e4a3c10f1469d8e574b648a70159ee085f"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -4332,7 +4333,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
