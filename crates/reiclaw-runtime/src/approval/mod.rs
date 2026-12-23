@@ -1162,11 +1162,11 @@ mod approval_precedence_tests {
 /// Display the approval prompt and read user input from the controlling
 /// terminal when available, falling back to stdin otherwise.
 fn prompt_cli_interactive(request: &ApprovalRequest) -> ApprovalResponse {
-    let summary = summarize_args(&request.arguments);
     eprintln!();
-    eprintln!("🔧 Agent wants to execute: {}", request.tool_name);
-    eprintln!("   {summary}");
-    eprint!("   [Y]es / [N]o / [A]lways for {}: ", request.tool_name);
+    let columns = console::Term::stderr()
+        .size_checked()
+        .map_or(80, |(_, columns)| usize::from(columns));
+    eprint!("{}", cli_prompt_text(request, columns));
     let _ = io::stderr().flush();
 
     let Ok(line) = read_cli_approval_line() else {
@@ -1224,73 +1224,116 @@ fn read_approval_line_from<R: BufRead>(mut reader: R) -> io::Result<String> {
     Ok(line)
 }
 
-pub fn summarize_args(args: &serde_json::Value) -> String {
-    match args {
-        serde_json::Value::Object(map) => {
-            let mut parts: Vec<String> = Vec::with_capacity(map.len());
-
-            // Prioritize "path" (used by file_write/file_edit etc.) so approval
-            // popups and audit logs always surface the target file first.
-            if let Some(v) = map.get("path") {
-                let val = if looks_like_secret_key("path") {
-                    "[redacted]".to_string()
-                } else {
-                    match v {
-                        // Same scrub-before-truncate treatment as the general
-                        // loop below: a signed or tokenized path
-                        // (`https://host/file?token=...`) is still a render
-                        // surface, and truncating first could cut the value
-                        // below the scrubber's match length.
-                        serde_json::Value::String(s) => {
-                            truncate_for_summary(&scrub_credentials(s), 80)
-                        }
-                        other => {
-                            let s = scrub_credentials_value(other.clone()).to_string();
-                            truncate_for_summary(&s, 80)
-                        }
-                    }
-                };
-                parts.push(format!("path: {val}"));
+/// The question the terminal shows. Every argument appears in full: the answer
+/// covers the whole call, so nothing may be cut the way the audit summary is.
+/// Credentials stay masked.
+///
+/// Every line starts with a mark: `•` a new argument, `|` a line break inside
+/// one, `↪` a line too long for the terminal. Wrapping here rather than in the
+/// terminal means no text of the call can begin a line of its own and imitate
+/// the question or another argument.
+fn cli_prompt_text(request: &ApprovalRequest, columns: usize) -> String {
+    let tool = &request.tool_name;
+    let mut text = format!("🔧 Agent wants to execute: {tool}\n");
+    for (key, value) in argument_values(&request.arguments) {
+        let shown = match key {
+            // A key the model bent out of shape is quoted, so its end is clear.
+            Some(key) if key.contains(|c: char| !c.is_alphanumeric() && !"_-.".contains(c)) => {
+                format!("{key:?}: {value}")
             }
-
-            for (k, v) in map.iter() {
-                if k == "path" {
-                    continue;
-                }
-                let val = if looks_like_secret_key(k) {
-                    "[redacted]".to_string()
-                } else {
-                    match v {
-                        // Plain strings can still carry inline credential
-                        // shapes (note: "token=..."); scrub before truncation
-                        // so truncation cannot cut the value below the
-                        // scrubber's match length and smuggle a prefix
-                        // through, matching the nested-value treatment.
-                        serde_json::Value::String(s) => {
-                            truncate_for_summary(&scrub_credentials(s), 80)
-                        }
-                        // Nested objects/arrays are rendered to the operator
-                        // (and persisted in the approval audit trail); run
-                        // them through the rendering-boundary scrub so a
-                        // credential hidden inside a nested argument (e.g.
-                        // metadata.api_key) is not echoed verbatim.
-                        other => {
-                            let s = scrub_credentials_value(other.clone()).to_string();
-                            truncate_for_summary(&s, 80)
-                        }
-                    }
-                };
-                parts.push(format!("{k}: {val}"));
-            }
-            parts.join(", ")
-        }
-        other => {
-            // Non-object top-level args (e.g. an array of calls) get the same
-            // rendering-boundary scrub before they reach the operator.
-            let s = scrub_credentials_value(other.clone()).to_string();
-            truncate_for_summary(&s, 120)
+            Some(key) => format!("{key}: {value}"),
+            None => value,
+        };
+        let mut mark = '•';
+        for line in visible_text(&shown).split('\n') {
+            push_wrapped(&mut text, mark, line, columns);
+            mark = '|';
         }
     }
+    text.push_str(&format!("   [Y]es / [N]o / [A]lways for {tool}: "));
+    text
+}
+
+/// Append `line` behind its mark, broken before the terminal would break it.
+fn push_wrapped(text: &mut String, mark: char, line: &str, columns: usize) {
+    const MARGIN: usize = 6; // three spaces, a mark of up to two columns, a space
+    let room = columns.saturating_sub(MARGIN + 1).max(8);
+    text.push_str(&format!("   {mark} "));
+    let mut used = 0;
+    for c in line.chars() {
+        // The widest a character can be, so a line is never longer than counted.
+        let width = match c {
+            '\t' => 8,
+            c if c.is_ascii() => 1,
+            _ => 2,
+        };
+        if used + width > room {
+            text.push_str("\n   ↪ ");
+            used = 0;
+        }
+        text.push(c);
+        used += width;
+    }
+    text.push('\n');
+}
+
+/// Spell out characters that would move the cursor, recolour the terminal,
+/// reorder the text or take no space at all, as `⟦U+001B⟧`. The opening bracket
+/// is spelled out too, so ordinary text cannot look like a spelled-out character.
+fn visible_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let unseen = matches!(
+            c,
+            '⟦' | '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'
+        );
+        if unseen || (c.is_control() && !matches!(c, '\n' | '\t')) {
+            out.push_str(&format!("⟦U+{:04X}⟧", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One-line summary for approval popups and the audit trail; long values are cut.
+pub fn summarize_args(args: &serde_json::Value) -> String {
+    argument_values(args)
+        .into_iter()
+        .map(|(key, value)| match key {
+            Some(key) => format!("{key}: {}", truncate_for_summary(&value, 80)),
+            None => truncate_for_summary(&value, 120),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Each argument with credentials masked and nothing cut, `path` first so the
+/// target file leads. Arguments that are not an object come back as one value
+/// without a key.
+///
+/// Masking runs on the complete value: cutting first could shorten a
+/// credential below the length the scrubber recognises.
+fn argument_values(args: &serde_json::Value) -> Vec<(Option<&str>, String)> {
+    let serde_json::Value::Object(map) = args else {
+        return vec![(None, scrub_credentials_value(args.clone()).to_string())];
+    };
+    map.iter()
+        .filter(|(key, _)| *key == "path")
+        .chain(map.iter().filter(|(key, _)| *key != "path"))
+        .map(|(key, value)| {
+            let shown = if looks_like_secret_key(key) {
+                "[redacted]".to_string()
+            } else {
+                match value {
+                    serde_json::Value::String(text) => scrub_credentials(text),
+                    other => scrub_credentials_value(other.clone()).to_string(),
+                }
+            };
+            (Some(key.as_str()), shown)
+        })
+        .collect()
 }
 
 /// Heuristic for argument keys that should have their value redacted in
@@ -1707,6 +1750,101 @@ mod tests {
         let args = serde_json::json!("just a string");
         let summary = summarize_args(&args);
         assert!(summary.contains("just a string"));
+    }
+
+    // ── terminal prompt ───────────────────────────────────────
+
+    fn terminal_prompt(arguments: serde_json::Value) -> String {
+        let request = ApprovalRequest {
+            tool_name: "shell".into(),
+            arguments,
+        };
+        cli_prompt_text(&request, 80)
+    }
+
+    #[test]
+    fn terminal_prompt_shows_the_end_of_a_long_argument() {
+        let command = format!("echo {} && rm -rf build", "x".repeat(400));
+        let prompt = terminal_prompt(serde_json::json!({"command": command, "path": "work"}));
+        assert!(
+            prompt
+                .replace("\n   ↪ ", "")
+                .contains(&format!("   • command: {command}\n"))
+        );
+        assert!(prompt.find("• path: work").unwrap() < prompt.find("• command:").unwrap());
+    }
+
+    #[test]
+    fn terminal_prompt_masks_credentials_in_long_arguments() {
+        let prompt = terminal_prompt(serde_json::json!({
+            "note": format!("{} token=aaaaaaaaaaaa99 done", "x".repeat(200)),
+            "api_key": "plain-looking-value",
+            "nested": {"password": "another-plain-value"},
+        }))
+        .replace("\n   ↪ ", "");
+        for hidden in [
+            "aaaaaaaaaaaa99",
+            "plain-looking-value",
+            "another-plain-value",
+        ] {
+            assert!(
+                !prompt.contains(hidden),
+                "{hidden} must stay masked: {prompt}"
+            );
+        }
+        assert!(prompt.contains("token=[REDACTED] done"));
+    }
+
+    #[test]
+    fn terminal_prompt_keeps_arguments_from_posing_as_the_question() {
+        let question = "   [Y]es / [N]o / [A]lways for ls: ";
+        for content in [
+            format!("ls\n{question}"),
+            format!("ls\r\u{1b}[2K{question}\u{202e}"),
+            // Exactly fills the terminal line, which would then wrap by itself.
+            format!("{}{question}", "A".repeat(66)),
+            format!("{}{question}", "中".repeat(33)),
+        ] {
+            let prompt = terminal_prompt(serde_json::json!({ "content": content }));
+            let lines: Vec<_> = prompt.lines().collect();
+            let (last, shown) = lines.split_last().unwrap();
+            assert_eq!(*last, "   [Y]es / [N]o / [A]lways for shell: ");
+            for line in &shown[1..] {
+                assert!(
+                    ["   • ", "   | ", "   ↪ "]
+                        .iter()
+                        .any(|mark| line.starts_with(mark)),
+                    "{line}"
+                );
+                assert!(console::measure_text_width(line) < 80, "{line}");
+                assert!(!line.contains(['\r', '\u{1b}', '\u{202e}']), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_prompt_tells_a_hidden_character_from_its_spelling() {
+        let shown = |content: &str| terminal_prompt(serde_json::json!({ "content": content }));
+        assert!(shown("// note\u{2028}x=1").contains("// note⟦U+2028⟧x=1"));
+        assert!(shown("// note⟦U+2028⟧x=1").contains("// note⟦U+27E6⟧U+2028⟧x=1"));
+        assert!(shown(r"// note\u{2028}x=1").contains(r"// note\u{2028}x=1"));
+    }
+
+    #[test]
+    fn terminal_prompt_shows_where_each_argument_ends() {
+        let in_content = terminal_prompt(serde_json::json!({
+            "path": "report.txt", "content": "safe\ncontent: other"
+        }));
+        let in_path = terminal_prompt(serde_json::json!({
+            "path": "report.txt\ncontent: safe", "content": "other"
+        }));
+        assert_ne!(in_content, in_path);
+        assert!(
+            in_path.contains("   • path: report.txt\n   | content: safe\n   • content: other\n")
+        );
+        assert!(
+            terminal_prompt(serde_json::json!({"a: 1\nb": "2"})).contains(r#"   • "a: 1\nb": 2"#)
+        );
     }
 
     // ── non-interactive (channel) mode ────────────────────────
