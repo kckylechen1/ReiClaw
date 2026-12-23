@@ -675,16 +675,17 @@ Update one or more fields of an existing scheduled task.
 Only the fields you specify are changed; others remain unchanged.
 
 Examples:
-  rei cron update TASK_ID --expression '0 8 * * *'
-  rei cron update TASK_ID --tz Europe/London --name 'Morning check'
-  rei cron update TASK_ID --command 'Updated message'")]
+  rei cron update TASK_ID --agent ops-bot --expression '0 8 * * *'
+  rei cron update TASK_ID --agent ops-bot --tz Europe/London --name 'Morning check'
+  rei cron update TASK_ID --agent ops-bot --command 'Updated message'")]
     #[command(about = "Update one or more fields of an existing scheduled task")]
     Update {
         /// Task ID
         id: String,
-        /// Agent the job belongs to. Optional; a different agent is refused.
+        /// Configured agent alias whose risk profile gates the new
+        /// shell command (when --command is provided). Required.
         #[arg(short = 'a', long = "agent")]
-        agent_alias: Option<String>,
+        agent_alias: String,
         /// New cron expression
         #[arg(long)]
         expression: Option<String>,
