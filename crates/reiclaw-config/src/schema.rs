@@ -1737,7 +1737,7 @@ impl Config {
         enabled.sort_unstable();
         match enabled[..] {
             [only] => Ok(only.to_string()),
-            [] => anyhow::bail!("no enabled agent is configured; create one with `rei quickstart`"),
+            [] => anyhow::bail!("no enabled agent is configured"),
             _ => anyhow::bail!(
                 "several agents are enabled; name one with --agent: {}",
                 enabled.join(", ")

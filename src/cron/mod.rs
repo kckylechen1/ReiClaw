@@ -302,8 +302,14 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
             allowed_tools,
             uses_memory,
         } => {
-            let agent_alias = config.agent_or_only(agent_alias)?;
-            require_configured_agent(config, &agent_alias)?;
+            // The scheduler runs the job as its own agent, so that agent's risk
+            // profile has to gate the change too.
+            let existing = get_job(config, &id)?;
+            let owner = existing.agent_alias.clone();
+            if let Some(named) = agent_alias.filter(|named| *named != owner) {
+                bail!("cron job {id} belongs to agent {owner:?}, not {named:?}");
+            }
+            require_configured_agent(config, &owner)?;
             if expression.is_none()
                 && tz.is_none()
                 && command.is_none()
@@ -316,19 +322,10 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
                 );
             }
 
-            let existing = if expression.is_some() || tz.is_some() || !allowed_tools.is_empty() {
-                Some(get_job(config, &id)?)
-            } else {
-                None
-            };
-
             // Merge expression/tz with the existing schedule so that
             // --tz alone updates the timezone and --expression alone
             // preserves the existing timezone.
             let schedule = if expression.is_some() || tz.is_some() {
-                let existing = existing
-                    .as_ref()
-                    .expect("existing job must be loaded when updating schedule");
                 let (existing_expr, existing_tz) = match &existing.schedule {
                     Schedule::Cron {
                         expr,
@@ -344,13 +341,8 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
                 None
             };
 
-            if !allowed_tools.is_empty() {
-                let existing = existing
-                    .as_ref()
-                    .expect("existing job must be loaded when updating allowed tools");
-                if existing.job_type != JobType::Agent {
-                    bail!("--allowed-tool is only supported for agent cron jobs");
-                }
+            if !allowed_tools.is_empty() && existing.job_type != JobType::Agent {
+                bail!("--allowed-tool is only supported for agent cron jobs");
             }
 
             let patch = CronJobPatch {
@@ -366,7 +358,7 @@ pub fn handle_command(command: crate::CronCommands, config: &Config) -> Result<(
                 ..CronJobPatch::default()
             };
 
-            let job = update_shell_job_with_approval(config, &agent_alias, &id, patch, false)?;
+            let job = update_shell_job_with_approval(config, &owner, &id, patch, false)?;
             println!("✅ Updated cron job {id}", id = job.id);
             println!("  Expr: {v}", v = job.expression);
             println!(
@@ -482,6 +474,60 @@ mod tests {
         handle_command(once(), &config).unwrap();
         config.agents.clear();
         assert!(handle_command(once(), &config).is_err());
+    }
+
+    #[test]
+    fn updating_a_job_uses_its_own_agent_and_refuses_another() {
+        let tmp = TempDir::new().unwrap();
+        let mut config = test_config(&tmp);
+        let id = add_shell_job(
+            &config,
+            "test-agent",
+            None,
+            Schedule::Cron {
+                expr: "0 9 * * *".into(),
+                tz: None,
+            },
+            "echo before",
+        )
+        .unwrap()
+        .id;
+        // The only enabled agent is now someone else.
+        let other = config.agents["test-agent"].clone();
+        config.agents.insert("other".into(), other);
+        config.agents.get_mut("test-agent").unwrap().enabled = false;
+        let update = |agent: Option<&str>, command: &str| crate::CronCommands::Update {
+            id: id.clone(),
+            agent_alias: agent.map(Into::into),
+            expression: None,
+            tz: None,
+            command: Some(command.into()),
+            name: None,
+            allowed_tools: vec![],
+            uses_memory: None,
+        };
+
+        let error = handle_command(update(Some("other"), "echo wrong"), &config)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("belongs to agent \"test-agent\""), "{error}");
+        assert_eq!(get_job(&config, &id).unwrap().command, "echo before");
+
+        // `other` may run nothing here, so passing its rules would fail.
+        config.risk_profiles.insert(
+            "other".into(),
+            reiclaw_config::schema::RiskProfileConfig {
+                allowed_commands: vec![],
+                ..config.risk_profiles["test-agent"].clone()
+            },
+        );
+        config.agents.get_mut("other").unwrap().risk_profile = "other".into();
+        handle_command(update(None, "echo after"), &config).unwrap();
+        let job = get_job(&config, &id).unwrap();
+        assert_eq!(
+            (job.command.as_str(), job.agent_alias.as_str()),
+            ("echo after", "test-agent")
+        );
     }
 
     #[test]

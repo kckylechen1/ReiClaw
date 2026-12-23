@@ -682,8 +682,7 @@ Examples:
     Update {
         /// Task ID
         id: String,
-        /// Agent whose risk profile gates the new shell command (when
-        /// --command is provided). Optional when only one is enabled.
+        /// Agent the job belongs to. Optional; a different agent is refused.
         #[arg(short = 'a', long = "agent")]
         agent_alias: Option<String>,
         /// New cron expression

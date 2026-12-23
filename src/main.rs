@@ -366,7 +366,7 @@ Examples:
   rei chat -a assistant --gateway wss://home.example:42617")]
     Chat {
         /// Agent alias to talk to (must match `[agents.<alias>]` on the gateway).
-        /// Optional when only one agent is enabled in this machine's config.
+        /// Optional without --gateway when only one agent is enabled.
         #[arg(short = 'a', long)]
         agent: Option<String>,
 
@@ -1333,6 +1333,11 @@ async fn async_main(command: clap::Command) -> Result<()> {
             gateway,
             message,
         } => {
+            // This machine's config says nothing about another gateway's agents.
+            anyhow::ensure!(
+                agent.is_some() || gateway.is_none(),
+                "name the agent on that gateway with --agent"
+            );
             let agent = config.agent_or_only(agent)?;
             commands::chat::run(&config, agent, session, gateway, message).await
         }
