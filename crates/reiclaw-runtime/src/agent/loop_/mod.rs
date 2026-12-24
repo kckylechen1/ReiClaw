@@ -21,6 +21,7 @@ pub(crate) use std::collections::HashSet;
 pub(crate) use tokio_util::sync::CancellationToken;
 
 mod agent_turn;
+mod entry;
 mod process_message;
 mod run;
 mod run_overrides;

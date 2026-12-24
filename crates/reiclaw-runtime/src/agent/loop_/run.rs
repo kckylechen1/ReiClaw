@@ -9,11 +9,11 @@ use crate::platform;
 use crate::security::SecurityPolicy;
 use crate::tools;
 use crate::tools::scoped;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use reiclaw_api::ingress::{IngressContext, TurnOrigin};
 use reiclaw_config::schema::Config;
 use reiclaw_memory::{self, Memory, MemoryCategory};
-use reiclaw_providers::{self, ChatMessage, ModelProvider};
+use reiclaw_providers::{self, ModelProvider};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ use super::{
     AUTOSAVE_MIN_MESSAGE_CHARS, AgentRunOverrides, LoopKnobs, ResolvedAgentExecution, ResolvedIo,
     ResolvedModelAccess, ResolvedRuntimeKnobs, TOOL_LOOP_COST_TRACKING_CONTEXT, ToolLoop,
     agent_provider_composite, api_key_and_uri_for_provider, autosave_memory_key,
-    build_system_prompt_for_turn, compute_excluded_mcp_tools, resolved_agent_for_turn,
+    build_system_prompt_for_turn, compute_excluded_mcp_tools, entry,
     retain_registered_tool_descriptions, scope_session_key, synthetic_session_key_for_run,
 };
 
@@ -40,37 +40,12 @@ pub async fn run(
     overrides: AgentRunOverrides,
 ) -> Result<String> {
     use ::reiclaw_log::Instrument;
-    let agent = resolved_agent_for_turn(&config, agent_alias)?;
-    crate::agent::thinking::validate_thinking_config(&agent.resolved.thinking);
-    let risk_profile = config
-        .risk_profile_for_agent(agent_alias)
-        .with_context(|| {
-            format!(
-                "agents.{agent_alias}.risk_profile does not name a configured risk_profiles entry"
-            )
-        })?
-        .clone();
-    // Rendered once and reused across every prompt build in this turn, same
-    // as `risk_profile` above — the persona resolution is stable for the
-    // whole call, only the tool/skill surface changes per rebuild.
+    let turn_entry = entry::TurnEntry::resolve(&config, agent_alias)?;
+    let (attribution_span, scope_span) = turn_entry.spans();
+    // Rendered once and reused across every prompt build in this turn: only
+    // the tool and skill surface changes per rebuild.
     let persona = crate::agent::persona_projection::persona_projection(&config, agent_alias);
     let persona_section = persona.section.clone();
-    let memory_composite = {
-        use reiclaw_config::multi_agent::MemoryBackendKind;
-        match agent.memory.backend {
-            MemoryBackendKind::Markdown => format!("markdown.{agent_alias}"),
-            MemoryBackendKind::None => "none".to_string(),
-            _ => {
-                let raw = config.memory.backend.trim();
-                if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
-                    "none".to_string()
-                } else {
-                    let (kind, alias) = raw.split_once('.').unwrap_or((raw, "default"));
-                    format!("{kind}.{alias}")
-                }
-            }
-        }
-    };
     // ── Session key for this turn ─────────────────────────────────────
     // Every `run()`-based path (CLI, cron, heartbeat, SOP step, a detached
     // child run) reaches here with no session key in scope, because only the
@@ -86,22 +61,13 @@ pub async fn run(
     // rather than per-run, and what that trades away.
     //
     // This flag also decides whether this turn *claims* (below): only the run
-    let __zc_synthetic_session_key = synthetic_session_key_for_run(agent_alias);
+    let synthetic_session_key = synthetic_session_key_for_run(agent_alias);
     // Root-lineage fallback owned by the async block below without moving
-    // `__zc_synthetic_session_key` (still needed after the block).
-    let __zc_lineage_root_fallback = __zc_synthetic_session_key.clone();
-    let __zc_alias = agent_alias.to_string();
-    let __zc_attribution_span =
-        ::reiclaw_log::attribution_span!(&crate::agent::AgentAttribution(__zc_alias.as_str()));
-    let __zc_scope_span = ::reiclaw_log::info_span!(
-        target: "zeroclaw_log_internal_scope",
-        "zeroclaw_scope",
-        risk_profile = %agent.risk_profile,
-        runtime_profile = %agent.runtime_profile,
-        memory_namespace = %memory_composite,
-    );
-    let __zc_body = async move {
-        let agent_alias: &str = __zc_alias.as_str();
+    // `synthetic_session_key` (still needed after the block).
+    let lineage_root_fallback = synthetic_session_key.clone();
+    let body = async move {
+        let agent = &turn_entry.agent;
+        let risk_profile = &turn_entry.risk_profile;
         // ── Effective per-agent runtime tunables ──────────────────────
         // Profile values (when set) override the agent's inline fields.
         // See `Config::resolved_agent_config` for precedence rules.
@@ -114,11 +80,12 @@ pub async fn run(
         let channel_name = if interactive { "cli" } else { "daemon" };
         let runtime: Arc<dyn platform::RuntimeAdapter> =
             Arc::from(platform::create_runtime(&config.runtime)?);
-        let task_identity = overrides.task_identity.or_else(|| {
-            runtime
-                .has_filesystem_access()
-                .then(|| crate::tools::task_context::TaskIdentity::capture(&config, agent_alias))
-        });
+        let task_identity = entry::task_identity(
+            overrides.task_identity,
+            runtime.as_ref(),
+            &config,
+            agent_alias,
+        );
         let suppress_memory_inject = overrides.suppress_memory_inject;
         let memory_free = overrides.memory_free;
         // Unified spawn lineage (SA-9/SA-11): the run's effective lineage
@@ -132,7 +99,7 @@ pub async fn run(
             reiclaw_api::subagent_v1::LineageRef::new_root(
                 reiclaw_api::subagent_v1::ParentRunRef::from_opaque(
                     crate::agent::loop_::current_session_key()
-                        .unwrap_or_else(|| __zc_lineage_root_fallback.clone()),
+                        .unwrap_or_else(|| lineage_root_fallback.clone()),
                 ),
             )
         });
@@ -173,7 +140,7 @@ pub async fn run(
         let all_tools_result = tools::all_tools_with_runtime(
             Arc::new(config.clone()),
             &security,
-            &risk_profile,
+            risk_profile,
             agent_alias,
             runtime.clone(),
             mem.clone(),
@@ -383,19 +350,14 @@ pub async fn run(
         "Manage scheduled tasks (create/list/get/cancel/pause/resume). Supports recurring cron and one-shot delays.",
     ));
         retain_registered_tool_descriptions(&mut tool_descs, &tools_registry);
-        let bootstrap_max_chars = if eff_compact_context {
-            Some(crate::agent::system_prompt::COMPACT_BOOTSTRAP_MAX_CHARS)
-        } else {
-            None
-        };
         let agent_workspace = config.agent_workspace_dir(agent_alias);
         // ── Approval manager (supervised mode) ───────────────────────
         // A scheduled or heartbeat run has nobody to ask, so a tool that needs
         // approval is refused there, not silently allowed.
         let approval_manager = if interactive {
-            ApprovalManager::from_risk_profile(&risk_profile)
+            ApprovalManager::from_risk_profile(risk_profile)
         } else {
-            ApprovalManager::for_non_interactive(&risk_profile)
+            ApprovalManager::for_non_interactive(risk_profile)
         }
         .with_store_at(&config.data_dir);
         let memory_session_id = session_state_file.as_deref().and_then(|path| {
@@ -419,16 +381,7 @@ pub async fn run(
 
         if let Some(msg) = message {
             let effective_msg = msg.clone();
-            let thinking_level = agent.resolved.thinking.default_level;
-            let thinking_params = crate::agent::thinking::apply_thinking_level_with_config(
-                thinking_level,
-                &agent.resolved.thinking,
-            );
-            let effective_temperature: Option<f64> = temperature.map(|t| {
-                crate::agent::thinking::clamp_temperature(
-                    t + thinking_params.temperature_adjustment,
-                )
-            });
+            let (thinking_params, effective_temperature) = turn_entry.thinking(temperature);
 
             // Compute per-turn excluded MCP tools from tool_filter_groups before
             // building the turn prompt so tool availability matches the specs
@@ -446,8 +399,8 @@ pub async fn run(
                 &deferred_section,
                 &skills,
                 Some(&agent.identity),
-                bootstrap_max_chars,
-                &risk_profile,
+                turn_entry.bootstrap_max_chars(),
+                risk_profile,
                 model_provider.as_ref(),
                 &tools_registry,
                 &excluded_tools,
@@ -493,12 +446,7 @@ pub async fn run(
 
             // Memory context is injected once in the engine, keyed on the
             // ingress origin (agent::memory_inject).
-            let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S %:z");
-            let enriched = format!("[{now}] {effective_msg}");
-            let mut history = vec![
-                ChatMessage::system(&system_prompt),
-                ChatMessage::user(&enriched),
-            ];
+            let mut history = entry::opening_history(&system_prompt, &effective_msg);
 
             // The registry, activation set, model/thinking selection and persona
             // did not change while autosaving and appending this message. Reuse
@@ -539,16 +487,13 @@ pub async fn run(
                 },
                 IngressContext::from_origin(origin),
             );
-            turn.memory = Some(crate::agent::memory_inject::TurnMemory {
-                handle: mem.as_ref(),
-                query: effective_msg.clone(),
-                sessions: vec![memory_session_id.clone()],
-                suppress: suppress_memory_inject,
-                cfg: crate::agent::memory_inject::MemoryInjectConfig::from_memory_config(
-                    &config.memory,
-                    crate::agent::memory_inject::DEFAULT_RECALL_LIMIT,
-                ),
-            });
+            turn.memory = Some(entry::turn_memory(
+                mem.as_ref(),
+                &config,
+                &effective_msg,
+                memory_session_id.clone(),
+                suppress_memory_inject,
+            ));
             let response = reiclaw_api::NATIVE_THINKING_OVERRIDE
                 .scope(
                     thinking_params.native_thinking,
@@ -591,13 +536,11 @@ pub async fn run(
 
         Ok(final_output)
     };
-    let __zc_instrumented = __zc_body
-        .instrument(__zc_scope_span)
-        .instrument(__zc_attribution_span);
+    let instrumented = body.instrument(scope_span).instrument(attribution_span);
     if crate::agent::loop_::current_session_key().is_some() {
         // A caller already named this conversation; leave it alone.
-        __zc_instrumented.await
+        instrumented.await
     } else {
-        scope_session_key(Some(__zc_synthetic_session_key), __zc_instrumented).await
+        scope_session_key(Some(synthetic_session_key), instrumented).await
     }
 }

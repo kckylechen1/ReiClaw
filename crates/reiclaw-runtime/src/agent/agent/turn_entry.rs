@@ -47,7 +47,115 @@ impl TurnMode {
     }
 }
 
+/// What one tool-loop run needs from its entry point. Everything else comes
+/// from the agent, the same for both entries.
+struct TurnRound<'a> {
+    mode: TurnMode,
+    /// The message that opened the turn; memory recall is keyed on it.
+    user_message: &'a str,
+    model: &'a str,
+    turn_id: &'a str,
+    cost: &'a crate::agent::cost::ToolLoopCostTrackingContext,
+    receipts: Option<&'a crate::agent::tool_receipts::ReceiptScope>,
+    /// Read once per turn, so a config reload never lands between rounds.
+    pacing: &'a reiclaw_config::schema::PacingConfig,
+    /// Spans every round of the turn.
+    repetition: &'a std::sync::Mutex<crate::agent::turn::repetition::RepetitionGuard>,
+    history: &'a mut Vec<ChatMessage>,
+    new_messages: &'a mut Vec<ChatMessage>,
+    cancel: Option<tokio_util::sync::CancellationToken>,
+    events: Option<tokio::sync::mpsc::Sender<TurnEvent>>,
+    steering: Option<&'a mut tokio::sync::mpsc::Receiver<String>>,
+    dispatched_route: Option<&'a crate::agent::turn::DispatchedModelRouteSink>,
+}
+
 impl Agent {
+    /// Run the tool loop once on the calling task. Task-locals scoped by the
+    /// caller (session key, cost tracking, thinking) vanish across a spawn.
+    async fn run_round(&mut self, round: TurnRound<'_>) -> Result<String> {
+        use crate::agent::loop_::{
+            ResolvedAgentExecution, ResolvedIo, ResolvedModelAccess, ResolvedRuntimeKnobs, ToolLoop,
+        };
+        let streamed = round.mode.is_streamed();
+        let approval_bridge = round.mode.approval_bridge(self);
+        let knobs = round.mode.knobs();
+        let agent_alias = self.observer_agent_alias();
+        let exec = ResolvedAgentExecution::resolve(
+            ResolvedModelAccess {
+                model_provider: self.model_provider.as_ref(),
+                provider_name: &self.model_provider_name,
+                model: round.model,
+                temperature: self.temperature,
+            },
+            ResolvedIo {
+                tools_registry: &self.tools,
+                observer: self.observer.as_ref(),
+                silent: streamed,
+                approval: self.approval_manager.as_deref(),
+                multimodal_config: &self.multimodal_config,
+                // Inlined `full_config()`: a per-field borrow coexists with the
+                // `&mut self.image_cache` below.
+                config: self
+                    .provider_switch_config
+                    .as_ref()
+                    .and_then(|c| c.config.as_deref()),
+                hooks: self.hook_runner.as_deref(),
+                activated_tools: self.activated_tools.as_ref(),
+                receipt_generator: round
+                    .receipts
+                    .map(crate::agent::tool_receipts::ReceiptScope::generator),
+            },
+            ResolvedRuntimeKnobs::for_agent(&self.config.resolved, round.pacing, &knobs),
+        )
+        .with_task_owner(self.task_owner.as_ref());
+        let tool_loop = ToolLoop {
+            exec,
+            history: round.history,
+            channel_name: &self.channel_name,
+            channel_reply_target: None,
+            cancellation_token: round.cancel,
+            on_delta: None,
+            shared_budget: None,
+            channel: approval_bridge.as_deref(),
+            collected_receipts: round
+                .receipts
+                .map(crate::agent::tool_receipts::ReceiptScope::collector),
+            event_tx: round.events,
+            steering: round.steering,
+            new_messages_out: Some(round.new_messages),
+            image_cache: Some(&mut self.image_cache),
+            memory: Some(crate::agent::memory_inject::TurnMemory {
+                handle: self.memory.as_ref(),
+                query: round.user_message.to_string(),
+                sessions: vec![self.memory_session_id.clone()],
+                suppress: false,
+                cfg: self.memory_inject_cfg,
+            }),
+            // Source, transport and trust are placeholders, not yet stamped at
+            // the edge.
+            ingress: reiclaw_api::ingress::IngressContext::agent_direct(),
+            agent_alias: agent_alias.as_deref(),
+            parent_agent_alias: None,
+            turn_id: round.turn_id,
+        };
+        crate::agent::turn::execution::CURRENT_TURN_DEVICE_BOUND
+            .scope(
+                self.device_bound,
+                crate::agent::loop_::TOOL_LOOP_COST_TRACKING_CONTEXT.scope(
+                    Some(round.cost.clone()),
+                    crate::agent::turn::run_tool_call_loop_with_guard(
+                        tool_loop,
+                        round.repetition,
+                        streamed,
+                        Some((&self.side_query, &self.model_provider)),
+                        round.dispatched_route,
+                        self.security_policy.as_deref(),
+                    ),
+                ),
+            )
+            .await
+    }
+
     fn validate_user_message(user_message: &str, entry_point: &str) -> Result<()> {
         if !user_message.trim().is_empty() {
             return Ok(());
@@ -261,95 +369,31 @@ impl Agent {
         let (mut loop_history, mut loop_new_messages) =
             Self::split_turn_messages(provider_messages);
 
-        let approval_bridge = mode.approval_bridge(self);
-        let knobs = mode.knobs();
-        let pacing = self.turn_pacing();
         let repetition_guard =
             std::sync::Mutex::new(crate::agent::turn::repetition::RepetitionGuard::default());
 
-        // Keep the loop call as a plain `.await` on this task. Caller-scoped
-        // task-locals (session key, cost tracking, tool choice / thinking
-        // overrides) silently vanish across a spawn.
+        let pacing = self.turn_pacing();
         let cost_context = self.tool_loop_cost_tracking_context();
         let receipt_scope = crate::agent::tool_receipts::ReceiptScope::from_config(
             &self.config.resolved.tool_receipts,
         );
-        let agent_alias_for_loop = self.observer_agent_alias();
-        let loop_result = crate::agent::turn::execution::CURRENT_TURN_DEVICE_BOUND
-            .scope(
-                self.device_bound,
-                crate::agent::loop_::TOOL_LOOP_COST_TRACKING_CONTEXT.scope(
-                    Some(cost_context.clone()),
-                    crate::agent::turn::run_tool_call_loop_with_guard(
-                        crate::agent::loop_::ToolLoop {
-                            exec: crate::agent::loop_::ResolvedAgentExecution::resolve(
-                                crate::agent::loop_::ResolvedModelAccess {
-                                    model_provider: self.model_provider.as_ref(),
-                                    provider_name: &self.model_provider_name,
-                                    model: &effective_model,
-                                    temperature: self.temperature,
-                                },
-                                crate::agent::loop_::ResolvedIo {
-                                    tools_registry: &self.tools,
-                                    observer: self.observer.as_ref(),
-                                    silent: mode.is_streamed(),
-                                    approval: self.approval_manager.as_deref(),
-                                    multimodal_config: &self.multimodal_config,
-                                    // Inlined `full_config()` (per-field borrow) so it coexists with
-                                    // the `&mut self.image_cache` in this same ToolLoop expression.
-                                    config: self
-                                        .provider_switch_config
-                                        .as_ref()
-                                        .and_then(|c| c.config.as_deref()),
-                                    hooks: self.hook_runner.as_deref(),
-                                    activated_tools: self.activated_tools.as_ref(),
-                                    receipt_generator: receipt_scope
-                                        .as_ref()
-                                        .map(crate::agent::tool_receipts::ReceiptScope::generator),
-                                },
-                                crate::agent::loop_::ResolvedRuntimeKnobs::for_agent(
-                                    &self.config.resolved,
-                                    &pacing,
-                                    &knobs,
-                                ),
-                            )
-                            .with_task_owner(self.task_owner.as_ref()),
-                            history: &mut loop_history,
-                            channel_name: &self.channel_name,
-                            channel_reply_target: None,
-                            cancellation_token: None,
-                            on_delta: None,
-                            shared_budget: None,
-                            channel: approval_bridge.as_deref(),
-                            collected_receipts: receipt_scope
-                                .as_ref()
-                                .map(crate::agent::tool_receipts::ReceiptScope::collector),
-                            event_tx: None,
-                            steering: None,
-                            new_messages_out: Some(&mut loop_new_messages),
-                            image_cache: Some(&mut self.image_cache),
-                            // Direct embedded Agent::turn call; source/transport/
-                            // trust stay placeholders, not yet stamped at the edge.
-                            memory: Some(crate::agent::memory_inject::TurnMemory {
-                                handle: self.memory.as_ref(),
-                                query: user_message.to_string(),
-                                sessions: vec![self.memory_session_id.clone()],
-                                suppress: false,
-                                cfg: self.memory_inject_cfg,
-                            }),
-                            ingress: reiclaw_api::ingress::IngressContext::agent_direct(),
-                            agent_alias: agent_alias_for_loop.as_deref(),
-                            parent_agent_alias: None,
-                            turn_id: &turn_id,
-                        },
-                        &repetition_guard,
-                        mode.is_streamed(),
-                        Some((&self.side_query, &self.model_provider)),
-                        None,
-                        self.security_policy.as_deref(),
-                    ),
-                ),
-            )
+        let loop_result = self
+            .run_round(TurnRound {
+                mode,
+                user_message,
+                model: &effective_model,
+                turn_id: &turn_id,
+                cost: &cost_context,
+                receipts: receipt_scope.as_ref(),
+                pacing: &pacing,
+                repetition: &repetition_guard,
+                history: &mut loop_history,
+                new_messages: &mut loop_new_messages,
+                cancel: None,
+                events: None,
+                steering: None,
+                dispatched_route: None,
+            })
             .await;
 
         // Feed the accumulated per-call usage into the AgentEnd guard before
@@ -510,16 +554,12 @@ impl Agent {
         // seeds round 0's round_added so the hook can observe/modify the user message.
         let (mut loop_history, user_msg_for_loop) = Self::split_turn_messages(provider_messages);
 
-        let approval_bridge = mode.approval_bridge(self);
-
-        let knobs = mode.knobs();
-        let pacing = self.turn_pacing();
         // One guard spans every steering round in this API turn.
         let repetition_guard =
             std::sync::Mutex::new(crate::agent::turn::repetition::RepetitionGuard::default());
 
+        let pacing = self.turn_pacing();
         let cost_context = self.tool_loop_cost_tracking_context();
-        let agent_alias_for_loop = self.observer_agent_alias();
 
         // Built once per turn so the HMAC key is stable across steering rounds
         // and the same collector accumulates every round's receipts. `None`
@@ -576,80 +616,22 @@ impl Agent {
                 // has seen it; replay below owns durable history/new_msgs.
                 round_added.push(self.prepare_user_message(&steering_message, &turn_id).await);
             }
-            let round_loop = crate::agent::turn::execution::CURRENT_TURN_DEVICE_BOUND.scope(
-                self.device_bound,
-                crate::agent::loop_::TOOL_LOOP_COST_TRACKING_CONTEXT.scope(
-                    Some(cost_context.clone()),
-                    crate::agent::turn::run_tool_call_loop_with_guard(
-                        crate::agent::loop_::ToolLoop {
-                            exec: crate::agent::loop_::ResolvedAgentExecution::resolve(
-                                crate::agent::loop_::ResolvedModelAccess {
-                                    model_provider: self.model_provider.as_ref(),
-                                    provider_name: &self.model_provider_name,
-                                    model: &effective_model,
-                                    temperature: self.temperature,
-                                },
-                                crate::agent::loop_::ResolvedIo {
-                                    tools_registry: &self.tools,
-                                    observer: self.observer.as_ref(),
-                                    silent: mode.is_streamed(),
-                                    approval: self.approval_manager.as_deref(),
-                                    multimodal_config: &self.multimodal_config,
-                                    // Inlined `full_config()` (per-field borrow) so it coexists with
-                                    // the `&mut self.image_cache` in this same ToolLoop expression.
-                                    config: self
-                                        .provider_switch_config
-                                        .as_ref()
-                                        .and_then(|c| c.config.as_deref()),
-                                    hooks: self.hook_runner.as_deref(),
-                                    activated_tools: self.activated_tools.as_ref(),
-                                    receipt_generator: receipt_scope
-                                        .as_ref()
-                                        .map(crate::agent::tool_receipts::ReceiptScope::generator),
-                                },
-                                crate::agent::loop_::ResolvedRuntimeKnobs::for_agent(
-                                    &self.config.resolved,
-                                    &pacing,
-                                    &knobs,
-                                ),
-                            )
-                            .with_task_owner(self.task_owner.as_ref()),
-                            history: &mut loop_history,
-                            channel_name: &self.channel_name,
-                            channel_reply_target: None,
-                            cancellation_token: cancel_token.clone(),
-                            on_delta: None,
-                            shared_budget: None,
-                            channel: approval_bridge.as_deref(),
-                            collected_receipts: receipt_scope
-                                .as_ref()
-                                .map(crate::agent::tool_receipts::ReceiptScope::collector),
-                            event_tx: Some(event_tx.clone()),
-                            steering: steering_rx.as_deref_mut(),
-                            new_messages_out: Some(&mut round_added),
-                            image_cache: Some(&mut self.image_cache),
-                            // Direct embedded Agent::turn call; source/transport/
-                            // trust stay placeholders, not yet stamped at the edge.
-                            memory: Some(crate::agent::memory_inject::TurnMemory {
-                                handle: self.memory.as_ref(),
-                                query: user_message.to_string(),
-                                sessions: vec![self.memory_session_id.clone()],
-                                suppress: false,
-                                cfg: self.memory_inject_cfg,
-                            }),
-                            ingress: reiclaw_api::ingress::IngressContext::agent_direct(),
-                            agent_alias: agent_alias_for_loop.as_deref(),
-                            parent_agent_alias: None,
-                            turn_id: &turn_id,
-                        },
-                        &repetition_guard,
-                        mode.is_streamed(),
-                        Some((&self.side_query, &self.model_provider)),
-                        Some(&dispatched_route),
-                        self.security_policy.as_deref(),
-                    ),
-                ),
-            );
+            let round_loop = self.run_round(TurnRound {
+                mode,
+                user_message,
+                model: &effective_model,
+                turn_id: &turn_id,
+                cost: &cost_context,
+                receipts: receipt_scope.as_ref(),
+                pacing: &pacing,
+                repetition: &repetition_guard,
+                history: &mut loop_history,
+                new_messages: &mut round_added,
+                cancel: cancel_token.clone(),
+                events: Some(event_tx.clone()),
+                steering: steering_rx.as_deref_mut(),
+                dispatched_route: Some(&dispatched_route),
+            });
             let round_loop =
                 crate::subagent_v1::scope_scout_turn_with(Arc::clone(&scout_pool), round_loop);
             let round_loop = crate::agent::node_receipt::STEERING_ROUND.scope(round, round_loop);
