@@ -300,13 +300,7 @@ struct Signature {
 }
 
 pub(super) fn call_signature(name: &str, arguments: &serde_json::Value) -> u64 {
-    let mut args = arguments.clone();
-    if crate::agent::is_runtime_approved_arg_tool(name)
-        && let Some(args) = args.as_object_mut()
-    {
-        args.remove("approved");
-    }
-    let args = reiclaw_tool_call_parser::canonicalize_json_for_tool_signature(&args);
+    let args = reiclaw_tool_call_parser::canonicalize_json_for_tool_signature(arguments);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut hasher);
     args.to_string().hash(&mut hasher);
@@ -401,20 +395,10 @@ mod tests {
 
     #[test]
     fn signature_canonicalizes_arguments_without_stripping_tool_fields() {
-        assert_eq!(
-            call_signature(
-                "shell",
-                &serde_json::json!({"command":"echo x", "approved":true})
-            ),
-            call_signature(
-                "shell",
-                &serde_json::json!({"approved":false, "command":"echo x"})
-            ),
-        );
         assert_ne!(
             call_signature("remote", &serde_json::json!({"approved":true})),
             call_signature("remote", &serde_json::json!({"approved":false})),
-            "approved is only removed for runtime-owned approval arguments"
+            "a remote tool may own an `approved` field"
         );
         assert_eq!(
             call_signature(

@@ -263,11 +263,6 @@ impl Tool for CronAddTool {
                     "type": "boolean",
                     "description": "If true (default), recall and inject memory context before agent job runs. Set to false for stateless digest/report jobs that should not accumulate or consume memory entries.",
                     "default": true
-                },
-                "approved": {
-                    "type": "boolean",
-                    "description": "Set true to explicitly approve medium/high-risk shell commands in supervised mode",
-                    "default": false
                 }
             },
             "required": ["schedule"]
@@ -360,10 +355,7 @@ impl Tool for CronAddTool {
             .get("delete_after_run")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(default_delete_after_run);
-        let approved = args
-            .get("approved")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+        let approved = reiclaw_api::tool::owner_approved();
         let delivery = match args.get("delivery") {
             Some(v) => match serde_json::from_value::<DeliveryConfig>(v.clone()) {
                 Ok(cfg) => Some(cfg),
@@ -804,15 +796,16 @@ mod tests {
                 .contains("explicit approval")
         );
 
-        let approved = tool
-            .execute(json!({
+        let approved = reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({
                 "schedule": { "kind": "cron", "expr": "*/5 * * * *" },
                 "job_type": "shell",
-                "command": "touch cron-approval-test",
-                "approved": true
-            }))
-            .await
-            .unwrap();
+                "command": "touch cron-approval-test"
+            })),
+        )
+        .await
+        .unwrap();
         assert!(approved.success, "{:?}", approved.error);
     }
 

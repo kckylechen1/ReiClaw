@@ -44,23 +44,13 @@ pub const INTERRUPTED_BY_USER_MARKER: &str = "[interrupted by user]";
 /// Committed when the provider stream broke off before the reply finished.
 pub const STREAM_INTERRUPTED_MARKER: &str = "[stream interrupted]";
 
-pub(crate) fn is_runtime_approved_arg_tool(tool_name: &str) -> bool {
+/// Tools that act on the owner's answer to a call, read through
+/// `reiclaw_api::tool::owner_approved`.
+pub(crate) fn uses_owner_approval(tool_name: &str) -> bool {
     matches!(
         tool_name,
         "shell" | "schedule" | "cron_add" | "cron_update" | "cron_run" | "web_fetch"
     )
-}
-
-pub(crate) fn set_runtime_approved_arg(
-    tool_name: &str,
-    args: &mut serde_json::Value,
-    approved: bool,
-) {
-    if is_runtime_approved_arg_tool(tool_name)
-        && let Some(args) = args.as_object_mut()
-    {
-        args.insert("approved".to_string(), serde_json::Value::Bool(approved));
-    }
 }
 
 /// Borrow-only Attributable holding an agent alias.

@@ -157,10 +157,12 @@ fn assert_factory_blocks_unavailable_shell(workspace: &Path) {
         sandbox.clone(),
     );
     let error = runtime
-        .block_on(tool.execute(json!({
-            "command": "printf executed > factory-denied",
-            "approved": true,
-        })))
+        .block_on(reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({
+                "command": "printf executed > factory-denied",
+            })),
+        ))
         .expect_err("the production shell tool must propagate factory denial");
     assert!(error.to_string().contains(sandbox.description()));
     assert!(!workspace.join("factory-denied").exists());
@@ -190,10 +192,12 @@ fn assert_factory_blocks_unavailable_shell(workspace: &Path) {
         let tool =
             ShellTool::new_with_sandbox(security.clone(), Arc::new(NativeRuntime::new()), sandbox);
         let result = runtime
-            .block_on(tool.execute(json!({
-                "command": format!("printf executed > {marker}"),
-                "approved": true,
-            })))
+            .block_on(reiclaw_api::tool::with_owner_approval(
+                true,
+                tool.execute(json!({
+                    "command": format!("printf executed > {marker}"),
+                })),
+            ))
             .expect("an intentionally disabled sandbox permits the control");
         assert!(result.success, "{result:?}");
         assert_eq!(

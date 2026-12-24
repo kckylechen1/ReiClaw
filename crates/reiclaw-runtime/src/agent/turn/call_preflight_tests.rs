@@ -462,9 +462,12 @@ async fn a_composed_link_or_a_credential_in_a_search_asks_the_owner_despite_auto
         assert_eq!(run.prepared.executable_calls.is_empty(), asks, "{name}");
         if !asks && name == "web_fetch" {
             // Approval of the tool in general is not approval of the link.
-            assert_eq!(
-                run.prepared.executable_calls[0].arguments["approved"],
-                false
+            assert!(run.prepared.approved_indices.is_empty());
+            assert!(
+                run.prepared.executable_calls[0]
+                    .arguments
+                    .get("approved")
+                    .is_none()
             );
         }
     }

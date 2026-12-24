@@ -1361,8 +1361,7 @@ impl SecurityPolicy {
             }
             if self.autonomy == AutonomyLevel::Supervised && !approved {
                 return Err(
-                    "Command requires explicit approval (approved=true): high-risk operation"
-                        .into(),
+                    "Command requires explicit approval from the owner: high-risk operation".into(),
                 );
             }
         }
@@ -1373,7 +1372,7 @@ impl SecurityPolicy {
             && !approved
         {
             return Err(
-                "Command requires explicit approval (approved=true): medium-risk operation".into(),
+                "Command requires explicit approval from the owner: medium-risk operation".into(),
             );
         }
 

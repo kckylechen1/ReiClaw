@@ -160,11 +160,6 @@ impl Tool for CronUpdateTool {
                         },
                         "delivery": delivery_schema(&self.config)
                     }
-                },
-                "approved": {
-                    "type": "boolean",
-                    "description": "Set true to explicitly approve medium/high-risk shell commands in supervised mode",
-                    "default": false
                 }
             },
             "required": ["job_id", "patch"]
@@ -225,10 +220,7 @@ impl Tool for CronUpdateTool {
                 });
             }
         };
-        let approved = args
-            .get("approved")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+        let approved = reiclaw_api::tool::owner_approved();
 
         if let Some(blocked) = self.enforce_mutation_allowed("cron_update") {
             return Ok(blocked);
@@ -458,14 +450,15 @@ mod tests {
                 .contains("explicit approval")
         );
 
-        let approved = tool
-            .execute(json!({
+        let approved = reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({
                 "job_id": job.id,
-                "patch": { "command": "touch cron-update-approval-test" },
-                "approved": true
-            }))
-            .await
-            .unwrap();
+                "patch": { "command": "touch cron-update-approval-test" }
+            })),
+        )
+        .await
+        .unwrap();
         assert!(approved.success, "{:?}", approved.error);
     }
 

@@ -68,11 +68,6 @@ impl Tool for ScheduleTool {
                     "type": "string",
                     "description": "Shell command to execute. Required for create/add/once."
                 },
-                "approved": {
-                    "type": "boolean",
-                    "description": "Set true to explicitly approve medium/high-risk shell commands in supervised mode",
-                    "default": false
-                },
                 "id": {
                     "type": "string",
                     "description": "Task ID. Required for get/cancel/remove/pause/resume."
@@ -121,10 +116,7 @@ impl Tool for ScheduleTool {
                 self.handle_get(id)
             }
             "create" | "add" | "once" => {
-                let approved = args
-                    .get("approved")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
+                let approved = reiclaw_api::tool::owner_approved();
                 self.handle_create_like(action, &args, approved)
             }
             "cancel" | "remove" => {
@@ -955,15 +947,16 @@ mod tests {
                 .contains("explicit approval")
         );
 
-        let approved = tool
-            .execute(json!({
+        let approved = reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({
                 "action": "create",
                 "expression": "*/5 * * * *",
-                "command": "touch schedule-policy-test",
-                "approved": true
-            }))
-            .await
-            .unwrap();
+                "command": "touch schedule-policy-test"
+            })),
+        )
+        .await
+        .unwrap();
         assert!(approved.success, "{:?}", approved.error);
     }
 }
