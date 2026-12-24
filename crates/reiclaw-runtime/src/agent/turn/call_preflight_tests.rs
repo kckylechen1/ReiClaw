@@ -549,7 +549,13 @@ async fn a_claimed_approval_does_not_make_a_repeated_call_look_new() {
         ));
     }
     assert_eq!(signatures.len(), 1);
-    // The owner is asked once for the batch, and never shown the claim.
+    // Within one batch the call runs once, without the claim.
     let run = prepare(&calls("shell", "command", "echo x"), dispatch, None).await;
-    assert_eq!(run.shown, [json!({"command": "echo x"})]);
+    let ready: Vec<_> = run
+        .prepared
+        .executable_calls
+        .iter()
+        .map(|call| &call.arguments)
+        .collect();
+    assert_eq!(ready, [&json!({"command": "echo x"})]);
 }
