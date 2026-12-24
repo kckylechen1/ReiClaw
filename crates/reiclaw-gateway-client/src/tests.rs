@@ -271,6 +271,7 @@ fn the_bridge_socket_lives_next_to_the_chat_socket() {
     }))
     .unwrap();
     assert_eq!(deliver.thread_id, None);
+    assert_eq!(deliver.notice, None, "an older gateway sends no notice");
 }
 
 #[tokio::test]

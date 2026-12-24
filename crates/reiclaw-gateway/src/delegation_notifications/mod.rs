@@ -99,8 +99,10 @@ pub(crate) type FinishSender<'a> = &'a (
             + Sync
     );
 
-const DELEGATION: &str = "delegation";
+pub(crate) const DELEGATION: &str = "delegation";
 const INPUT_REQUIRED_OUTCOME: &str = "input_required";
+const NATIVE_WAIT_OUTCOME: &str = "native_awaiting_instruction";
+const CONTINUED_OUTCOME: &str = "proxy_continued";
 const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 const PAGE_SIZE: usize = 500;
 const WAKE_QUEUE_CAP: usize = 16;
@@ -185,6 +187,37 @@ fn owning_agent(source_id: &str) -> &str {
     source_id
         .rsplit_once('\u{1f}')
         .map_or("", |(agent, _)| agent)
+}
+
+/// The facts a delegation row already carries in its outbox identity, for
+/// clients that render their own text. `outcome` is set only when the task
+/// has finished; the other states wait for the owner or inform them.
+pub(crate) fn describe(row: &reiclaw_infra::bridge_outbox::OutboxItem) -> serde_json::Value {
+    let request_id = row
+        .source_id
+        .rsplit_once('\u{1f}')
+        .map_or("", |(_, request)| request);
+    // Rows queued before threads were folded in hold the bare outcome.
+    let event = row
+        .event_id
+        .split_once('\u{1f}')
+        .map_or(row.event_id.as_str(), |(event, _)| event);
+    let mut notice = serde_json::json!({
+        "kind": DELEGATION,
+        "agent": owning_agent(&row.source_id),
+        "request_id": request_id,
+    });
+    let state = match event.split_once(':').map_or(event, |(state, _)| state) {
+        INPUT_REQUIRED_OUTCOME => "input_required",
+        NATIVE_WAIT_OUTCOME => "paused",
+        CONTINUED_OUTCOME => "continued",
+        outcome => {
+            notice["outcome"] = outcome.into();
+            "finished"
+        }
+    };
+    notice["state"] = state.into();
+    notice
 }
 
 /// Scan position across passes: `cursor` is the last rowid examined; a wrap
@@ -1443,7 +1476,7 @@ pub(crate) async fn reconcile_with_deps(
                 Ok(None) => continue,
                 Err(_) => break,
             };
-            let outcome = format!("native_awaiting_instruction:{turn}");
+            let outcome = format!("{NATIVE_WAIT_OUTCOME}:{turn}");
             let content = format!(
                 "Delegated task {request} (dispatch {dispatch}) is paused at a supervised Tachi turn boundary. Review the run in Tachi before sending an instruction or finishing it.",
                 request = row.request_id,
@@ -1602,7 +1635,7 @@ pub(crate) async fn reconcile_with_deps(
                                                 Err(_) => break,
                                             };
                                             let audit_outcome =
-                                                format!("proxy_continued:{expected_rev}");
+                                                format!("{CONTINUED_OUTCOME}:{expected_rev}");
                                             let round_str = round.to_string();
                                             let max_str =
                                                 MAX_PROXY_CONTINUATIONS_PER_DISPATCH.to_string();
