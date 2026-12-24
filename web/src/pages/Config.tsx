@@ -1,17 +1,11 @@
-// Schema-driven config editor (#6175). Curated section explorer
-// but lands on a per-section overview: pick a section in the sidebar, see
-// what's currently configured under it, click an item to edit, click +Add
-// to instantiate a new entry. Sections with root-level controls can also
-// compose a filtered FieldForm beside the picker.
+// Settings page. Pick a managed section in the sidebar, see what is configured
+// under it, click an item to edit it, or add a new one. managedSections.ts
+// lists the sections and the fields each form shows.
 //
 // URL structure:
 //   /config/:section             — section overview plus root settings when any
 //   /config/:section/:type       — alias list for a provider/channel type
 //   /config/:section/:type/:alias — field form for a specific alias
-//
-// Section list / picker / field rendering comes from the shared
-// SectionPicker + FieldForm components. Per-section composition is limited to
-// routing and filtering around those shared surfaces, not duplicate schema data.
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -23,13 +17,10 @@ import {
   getDrift,
   getMapKeys,
   getSections,
-  listProps,
-  patchConfig,
   renameMapKey,
   selectSectionItem,
   type DeletePlan,
   type DriftEntry,
-  type ListResponseEntry,
   type PickerItem,
   type SectionInfo,
 } from "../lib/api";
@@ -216,11 +207,10 @@ export default function Config() {
 
     if (!activeSection.has_picker) {
       return (
-        <WireTabForm
+        <FieldForm
           key={`${reloadKey}-${activeSection.key}`}
           prefix={activeSection.key}
           title={activeSection.label}
-          reloadKey={reloadKey}
           onSaved={fetchDrift}
           drift={drifted}
         />
@@ -244,11 +234,10 @@ export default function Config() {
             <ArrowLeft className="h-4 w-4" />
             {t("common.back")}
           </Button>
-          <WireTabForm
+          <FieldForm
             key={`${reloadKey}-${fieldsPrefix}`}
             prefix={fieldsPrefix}
             title={`${typeParam} / ${aliasParam}`}
-            reloadKey={reloadKey}
             onSaved={fetchDrift}
             drift={drifted}
           />
@@ -263,34 +252,31 @@ export default function Config() {
       const isAgent = activeSection.key === "agents";
       const isSkillBundle = activeSection.key === "skill_bundles";
 
-      // Composite tabs that sit alongside the wire-driven field tabs.
-      const extraTabs: SectionTabSpec[] = [];
+      const form = () => (
+        <FieldForm
+          key={`${reloadKey}-${fieldsPrefix}`}
+          prefix={fieldsPrefix}
+          title={typeParam}
+          onSaved={fetchDrift}
+          drift={drifted}
+        />
+      );
+      const tabs: SectionTabSpec[] = [
+        { key: "settings", label: t("config.tab_settings"), render: form },
+      ];
       if (isAgent) {
-        extraTabs.push(
-          {
-            key: "peer_groups",
-            label: t("config.tab_peer_groups"),
-            render: () => (
-              <AgentPeerGroupsTab
-                key={`${reloadKey}-${typeParam}-peer_groups`}
-                agentAlias={typeParam}
-                onSaved={fetchDrift}
-              />
-            ),
-          },
-          {
-            key: "personality",
-            label: t("config.tab_personality"),
-            render: () => (
-              <PersonalityEditor
-                key={`${reloadKey}-${typeParam}-personality`}
-                agent={typeParam}
-              />
-            ),
-          },
-        );
+        tabs.push({
+          key: "personality",
+          label: t("config.tab_personality"),
+          render: () => (
+            <PersonalityEditor
+              key={`${reloadKey}-${typeParam}-personality`}
+              agent={typeParam}
+            />
+          ),
+        });
       } else if (isSkillBundle) {
-        extraTabs.push({
+        tabs.push({
           key: "skills",
           label: t("config.tab_skills"),
           render: () => (
@@ -325,15 +311,7 @@ export default function Config() {
               </Link>
             )}
           </div>
-          <WireTabForm
-            key={`${reloadKey}-${fieldsPrefix}`}
-            prefix={fieldsPrefix}
-            title={typeParam}
-            reloadKey={reloadKey}
-            onSaved={fetchDrift}
-            drift={drifted}
-            extraTabs={extraTabs.length > 0 ? extraTabs : undefined}
-          />
+          {tabs.length > 1 ? <SectionTabs tabs={tabs} /> : form()}
         </div>
       );
     }
@@ -852,341 +830,6 @@ function AliasListView({
   );
 }
 
-// BackendPicker sections have a discriminator field that the top picker
-// sets; the settings form below excludes it to avoid the duplicate input.
-const BACKEND_PICKER_FIELD: Record<string, string> = {
-  memory: "memory.backend",
-};
-
-/**
- * Build `SectionTabSpec[]` from the `tab` field on wire entries.
- *
- * Each distinct non-empty `tab` value becomes one tab whose `FieldForm`
- * filters via `includePath` on the set of paths belonging to that tab.
- * Tab order follows first-occurrence in the entries array (which matches
- * field-declaration order from the Rust schema). Returns `null` when no
- * entries carry a `tab` value (flat display, no tab bar).
- */
-function wireTabSpecs(
-  entries: ListResponseEntry[],
-  prefix: string,
-  ctx: {
-    reloadKey: number;
-    title: string;
-    onSaved: () => void;
-    drifted: DriftEntry[];
-  },
-): SectionTabSpec[] | null {
-  // Group paths by tab, preserving first-occurrence order.
-  const tabOrder: string[] = [];
-  const tabPaths = new Map<string, Set<string>>();
-  for (const e of entries) {
-    const t = e.tab;
-    if (!t) continue;
-    if (!tabPaths.has(t)) {
-      tabOrder.push(t);
-      tabPaths.set(t, new Set());
-    }
-    tabPaths.get(t)!.add(e.path);
-  }
-  if (tabOrder.length === 0) return null;
-
-  return tabOrder.map((tab) => {
-    const paths = tabPaths.get(tab)!;
-    return {
-      key: tab.toLowerCase().replace(/\s+/g, "-"),
-      label: tab,
-      render: () => (
-        <FieldForm
-          key={`${ctx.reloadKey}-${prefix}-${tab}`}
-          prefix={prefix}
-          title={ctx.title}
-          onSaved={ctx.onSaved}
-          drift={ctx.drifted}
-          includePath={(p) => paths.has(p)}
-        />
-      ),
-    };
-  });
-}
-
-/**
- * Self-contained component: fetches entries for `prefix`, groups by `tab`,
- * and renders a `SectionTabs` when tabs are present or a plain `FieldForm`
- * when they aren't. Extra tabs (e.g. Personality, PeerGroups) can be
- * appended via `extraTabs`.
- */
-function WireTabForm({
-  prefix,
-  title,
-  reloadKey,
-  onSaved,
-  drift,
-  extraTabs,
-}: {
-  prefix: string;
-  title: string;
-  reloadKey: number;
-  onSaved: () => void;
-  drift: DriftEntry[];
-  extraTabs?: SectionTabSpec[];
-}) {
-  const [entries, setEntries] = useState<ListResponseEntry[] | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void listProps(prefix).then((resp) => {
-      if (!cancelled) setEntries(resp.entries);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [prefix, reloadKey]);
-
-  if (!entries) return null; // loading
-
-  const ctx = { reloadKey, title, onSaved, drifted: drift };
-  const tabs = wireTabSpecs(entries, prefix, ctx);
-
-  if (tabs || extraTabs) {
-    const all = [...(tabs ?? []), ...(extraTabs ?? [])];
-    return <SectionTabs tabs={all} />;
-  }
-
-  return (
-    <FieldForm
-      key={reloadKey}
-      prefix={prefix}
-      title={title}
-      onSaved={onSaved}
-      drift={drift}
-    />
-  );
-}
-
-/**
- * Peer Groups tab on the agent edit page. Walks `peer_groups.*` for
- * groups containing the bound agent, then embeds the SAME FieldForm
- * for its fields. Plus an "Add to group" picker that appends this agent to a
- * group's `agents` array via patchConfig.
- */
-function AgentPeerGroupsTab({
-  agentAlias,
-  onSaved,
-}: {
-  agentAlias: string;
-  onSaved: () => void;
-}) {
-  const [memberOf, setMemberOf] = useState<string[]>([]);
-  const [nonMembers, setNonMembers] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [pickerValue, setPickerValue] = useState("");
-
-  const reload = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const { keys } = await getMapKeys("peer_groups");
-      const memberships: string[] = [];
-      const others: string[] = [];
-      for (const pg of keys) {
-        const { entries } = await listProps(`peer_groups.${pg}`);
-        const agentsEntry = entries.find(
-          (e) => e.path === `peer_groups.${pg}.agents`,
-        );
-        const list = parseAgentsList(agentsEntry?.value);
-        if (list.includes(agentAlias)) memberships.push(pg);
-        else others.push(pg);
-      }
-      setMemberOf(memberships);
-      setNonMembers(others);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentAlias]);
-
-  const addToGroup = async () => {
-    if (!pickerValue) return;
-    setAdding(true);
-    setError(null);
-    try {
-      const { entries } = await listProps(`peer_groups.${pickerValue}`);
-      const agentsEntry = entries.find(
-        (e) => e.path === `peer_groups.${pickerValue}.agents`,
-      );
-      const list = parseAgentsList(agentsEntry?.value);
-      if (!list.includes(agentAlias)) {
-        const next = [...list, agentAlias];
-        await patchConfig([
-          {
-            op: "replace",
-            path: `peer_groups.${pickerValue}.agents`,
-            value: next,
-          },
-        ]);
-      }
-      setPickerValue("");
-      await reload();
-      onSaved();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  const removeFromGroup = async (pg: string) => {
-    setError(null);
-    try {
-      const { entries } = await listProps(`peer_groups.${pg}`);
-      const agentsEntry = entries.find(
-        (e) => e.path === `peer_groups.${pg}.agents`,
-      );
-      const list = parseAgentsList(agentsEntry?.value).filter(
-        (a) => a !== agentAlias,
-      );
-      await patchConfig([
-        { op: "replace", path: `peer_groups.${pg}.agents`, value: list },
-      ]);
-      await reload();
-      onSaved();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  if (loading) {
-    return (
-      <p className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
-        {t("config.loading_peer_groups")}
-      </p>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {error && (
-        <div
-          className="rounded-xl border p-3 text-sm"
-          style={{
-            background: "var(--color-status-error-alpha-08)",
-            borderColor: "var(--color-status-error-alpha-20)",
-            color: "var(--color-status-error)",
-          }}
-        >
-          {error}
-        </div>
-      )}
-
-      <div
-        className="flex items-center gap-2 rounded-xl p-3"
-        style={{ background: "var(--pc-bg-elevated)" }}
-      >
-        <span className="text-xs" style={{ color: "var(--pc-text-muted)" }}>
-          {t("config.add_agent_to")}
-        </span>
-        <select
-          value={pickerValue}
-          onChange={(e) => setPickerValue(e.target.value)}
-          disabled={adding || nonMembers.length === 0}
-          className="input-electric text-xs px-2 py-1 appearance-none cursor-pointer"
-        >
-          <option value="">
-            {nonMembers.length === 0
-              ? t("config.no_other_groups")
-              : t("config.select_a_group")}
-          </option>
-          {nonMembers.map((g) => (
-            <option key={g} value={g}>
-              {g}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={addToGroup}
-          disabled={!pickerValue || adding}
-          className="btn-electric text-xs px-3 py-1 rounded-lg disabled:opacity-50"
-        >
-          {adding ? t("config.adding") : t("config.add")}
-        </button>
-      </div>
-
-      {memberOf.length === 0 ? (
-        <p
-          className="text-sm rounded-xl p-4 text-center"
-          style={{
-            color: "var(--pc-text-muted)",
-            background: "var(--pc-bg-elevated)",
-          }}
-        >
-          {agentAlias}
-          {t("config.not_member_suffix")}
-        </p>
-      ) : (
-        memberOf.map((pg) => (
-          <div
-            key={pg}
-            className="rounded-xl border"
-            style={{ borderColor: "var(--pc-border)" }}
-          >
-            <div
-              className="flex items-center justify-between px-4 py-2 border-b"
-              style={{ borderColor: "var(--pc-border)" }}
-            >
-              <span className="text-sm font-mono" style={{ color: "var(--pc-text-primary)" }}>
-                peer_groups.{pg}
-              </span>
-              <button
-                type="button"
-                onClick={() => removeFromGroup(pg)}
-                className="text-xs hover:underline"
-                style={{ color: "var(--color-status-error)" }}
-                title={`${t("config.remove_member_prefix")}${agentAlias}${t("config.remove_member_mid")}peer_groups.${pg}`}
-              >
-                {t("config.remove_from_group")}
-              </button>
-            </div>
-            <div className="p-4">
-              <FieldForm
-                key={`peer_groups-embed-${pg}`}
-                prefix={`peer_groups.${pg}`}
-                onSaved={onSaved}
-                showDelete={false}
-              />
-            </div>
-          </div>
-        ))
-      )}
-    </div>
-  );
-}
-
-function parseAgentsList(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map(String);
-  if (typeof raw !== "string" || raw.length === 0) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.map(String);
-  } catch {
-    // fall through
-  }
-  return raw
-    .replace(/^\[|\]$/g, "")
-    .split(/[,\n]/)
-    .map((s) => s.trim().replace(/^"|"$/g, ""))
-    .filter(Boolean);
-}
-
 function AliasRow({
   alias,
   mapPath,
@@ -1394,21 +1037,16 @@ function SectionOverview({
   onPickType,
   onPickAlias,
   sectionUrl,
+  fetchDrift,
+  drifted,
 }: SectionOverviewProps) {
   const [showPicker, setShowPicker] = useState(false);
 
   // BackendPicker sections (Memory) pick ONE backend; +Add
   // and the "configured items" list don't fit single-choice semantics.
-  // Render the picker plus the section's own fields (memory.auto_save,
-  // hygiene, etc.) inline.
+  // Render the picker plus the section's own fields inline.
   const isBackendPicker = section.shape === "backend_picker";
   if (isBackendPicker) {
-    // The discriminator field is the picker; rendering it again in the
-    // settings form below is a duplicate input that confuses users.
-    const pickerPath = BACKEND_PICKER_FIELD[section.key];
-    const excludePicker = pickerPath
-      ? (path: string) => path !== pickerPath
-      : undefined;
     return (
       <div className="flex flex-col gap-4">
         <SectionPicker
@@ -1420,7 +1058,8 @@ function SectionOverview({
           key={`${section.key}-fields`}
           prefix={section.key}
           title={`${section.label}${t("config.settings_suffix")}`}
-          includePath={excludePicker}
+          onSaved={fetchDrift}
+          drift={drifted}
         />
       </div>
     );

@@ -13,7 +13,7 @@
     "dev": "vite",
     "test:chat": "jiti src/lib/ws.logic.test.ts && jiti src/lib/turnSequencer.logic.test.ts && node scripts/chat-component.test.cjs && node --test scripts/pwa.test.cjs",
     "test:review": "jiti src/lib/review.logic.test.ts && jiti src/lib/cronReminder.logic.test.ts && node --test scripts/cron-reminder.test.cjs scripts/owner-key.test.cjs",
-    "test:monitor": "node scripts/monitor-component.test.cjs && node --test scripts/section-navigator.test.cjs",
+    "test:monitor": "node scripts/monitor-component.test.cjs && node --test scripts/section-navigator.test.cjs scripts/field-form.test.cjs",
     "test:permissions": "jiti src/components/ToolPermissionGrid.logic.test.ts && jiti src/lib/toolCatalog.logic.test.ts"
   },
   "browserslist": [

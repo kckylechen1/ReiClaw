@@ -398,10 +398,9 @@ export interface ListResponse {
 }
 
 export interface PatchOp {
-  op: "add" | "replace" | "remove" | "test" | "comment";
+  op: "add" | "replace" | "remove" | "test";
   path: string;
   value?: unknown;
-  comment?: string;
 }
 
 export interface PatchOpResult {
@@ -899,147 +898,6 @@ function resolveAndUnwrap(node: unknown, root: unknown): unknown {
     cur = next;
   }
   return cur;
-}
-
-/** One property on an `object-array` element type, derived from the
- *  JSON Schema. Used by the per-row editor to render each row as a
- *  small sub-form without hand-coding the element shape. */
-export interface ObjectArrayPropMeta {
-  /** snake_case key as it appears in the wire JSON. */
-  key: string;
-  /** Human-readable label (kebab-cased + spaced from `key`). */
-  label: string;
-  /** `string` | `bool` | `integer` | `float` | `string-array` | `object` | `enum` | `unknown`. */
-  kind: string;
-  /** Doc-comment description, when present. */
-  description?: string;
-  /** Enum variant names for `kind === 'enum'`. */
-  enumVariants?: string[];
-  /** True when the schema declares `Option<T>` (anyOf-with-null wrapper). */
-  optional: boolean;
-}
-
-/** Walk the cached JSON Schema for `kebabPath` (a `Vec<T>` field) and
- *  return per-property metadata for the element type T. Returns `null`
- *  when the path doesn't resolve or the element isn't an object. */
-export function objectArrayElementProps(
-  schema: JsonSchema,
-  kebabPath: string,
-): ObjectArrayPropMeta[] | null {
-  if (!schema) return null;
-  let cur: unknown = schema;
-  for (const seg of kebabPath.split(".")) {
-    cur = unwrapOptional(resolveRef(cur, schema));
-    if (!cur || typeof cur !== "object") return null;
-    const snake = seg.replace(/-/g, "_");
-    const props = (cur as { properties?: Record<string, unknown> }).properties;
-    const additional = (cur as { additionalProperties?: unknown })
-      .additionalProperties;
-    if (props && Object.prototype.hasOwnProperty.call(props, snake)) {
-      cur = props[snake];
-    } else if (additional && typeof additional === "object") {
-      cur = additional;
-    } else {
-      return null;
-    }
-  }
-  // `cur` should now be an array schema; the element type is `items`.
-  cur = unwrapOptional(resolveRef(cur, schema));
-  if (!cur || typeof cur !== "object") return null;
-  const items = (cur as { items?: unknown }).items;
-  if (!items) return null;
-  const elem = unwrapOptional(resolveRef(items, schema));
-  if (!elem || typeof elem !== "object") return null;
-  const elemProps = (elem as { properties?: Record<string, unknown> })
-    .properties;
-  if (!elemProps) return null;
-  const out: ObjectArrayPropMeta[] = [];
-  for (const [snakeKey, raw] of Object.entries(elemProps)) {
-    const wrapped = raw as {
-      description?: unknown;
-      type?: unknown;
-      anyOf?: unknown[];
-      enum?: unknown[];
-    } | null;
-    const desc =
-      typeof wrapped?.description === "string"
-        ? wrapped.description
-        : undefined;
-    const isOptional =
-      Array.isArray(wrapped?.anyOf) ||
-      (Array.isArray(wrapped?.type) &&
-        (wrapped!.type as string[]).includes("null"));
-    const resolved = unwrapOptional(resolveRef(wrapped, schema)) as Record<
-      string,
-      unknown
-    > | null;
-    const t = resolved?.type;
-    const enumVariants = Array.isArray(resolved?.enum)
-      ? (resolved!.enum as unknown[]).filter(
-          (v): v is string => typeof v === "string",
-        )
-      : undefined;
-    let kind: string = "unknown";
-    if (enumVariants && enumVariants.length > 0) kind = "enum";
-    else if (t === "boolean" || (Array.isArray(t) && t.includes("boolean")))
-      kind = "bool";
-    else if (t === "integer" || (Array.isArray(t) && t.includes("integer")))
-      kind = "integer";
-    else if (t === "number" || (Array.isArray(t) && t.includes("number")))
-      kind = "float";
-    else if (t === "string" || (Array.isArray(t) && t.includes("string")))
-      kind = "string";
-    else if (t === "array") {
-      const items = resolved?.items as { type?: unknown } | undefined;
-      kind = items?.type === "string" ? "string-array" : "array";
-    } else if (t === "object") kind = "object";
-    out.push({
-      key: snakeKey,
-      label: snakeKey.replace(/_/g, " "),
-      kind,
-      description: desc,
-      enumVariants,
-      optional: isOptional,
-    });
-  }
-  return out;
-}
-
-/** Read the backend-stamped `x-required-by-transport` metadata off the
- *  `McpServerConfig` schema (a `mcp.servers.<name>` map value). The backend
- *  derives this map from `McpTransport::required_leaf`, the same relationship
- *  `validate_mcp_config` enforces, so the form classifies a transport's
- *  required leaf by reading the registry rather than re-encoding the enum.
- *  Returns `null` when the path doesn't resolve or the backend predates the
- *  extension, in which case callers leave required-ness unclassified. */
-export function mcpRequiredByTransport(
-  schema: JsonSchema,
-): Record<string, string> | null {
-  if (!schema) return null;
-  // Walk root -> mcp -> servers (a map whose value type is McpServerConfig).
-  let cur: unknown = schema;
-  for (const seg of ["mcp", "servers"]) {
-    cur = unwrapOptional(resolveRef(cur, schema));
-    if (!cur || typeof cur !== "object") return null;
-    const props = (cur as { properties?: Record<string, unknown> }).properties;
-    if (!props || !Object.prototype.hasOwnProperty.call(props, seg)) return null;
-    cur = props[seg];
-  }
-  // `cur` is the servers map; its value type (McpServerConfig) carries the
-  // extension, reachable through `additionalProperties`.
-  cur = unwrapOptional(resolveRef(cur, schema));
-  if (!cur || typeof cur !== "object") return null;
-  const additional = (cur as { additionalProperties?: unknown })
-    .additionalProperties;
-  const serverDef = unwrapOptional(resolveRef(additional, schema));
-  if (!serverDef || typeof serverDef !== "object") return null;
-  const raw = (serverDef as Record<string, unknown>)["x-required-by-transport"];
-  if (!raw || typeof raw !== "object") return null;
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "string") out[k.toLowerCase()] = v;
-  }
-  return Object.keys(out).length > 0 ? out : null;
 }
 
 export function descriptionForPath(
