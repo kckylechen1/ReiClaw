@@ -47,6 +47,7 @@ import ToolPermissionGrid, {
 import { profileLevelFromDraft } from "@/components/ToolPermissionGrid.logic";
 import { Badge, Button, ComboBox, Select } from "@/components/ui";
 import type { BadgeTone } from "@/components/ui";
+import { entityConfigPath, type EntityKind } from "@/lib/entityLinks";
 import { t } from "@/lib/i18n";
 import {
   ApiError,
@@ -762,27 +763,33 @@ function aliasRefSource(entry: ListResponseEntry): string | null {
   return (m && ALIAS_REF_TYPE_TO_SOURCE[m[1] ?? ""]) ?? null;
 }
 
-// Cross-section navigation map for agent alias-ref fields. Each entry
-// answers: "where does this field's source live in /config/?"
-// Used both by the empty-state hint and the per-item edit-jump links.
-const AGENT_ALIAS_SOURCE_PATH: Record<keyof AgentOptionsResponse, string> = {
-  channels: "/config/channels",
-  channel_types: "/config/channels",
-  model_providers: "/config/providers",
-  risk_profiles: "/config/risk_profiles",
-  runtime_profiles: "/config/runtime_profiles",
-  skill_bundles: "/config/skill_bundles",
-  mcp_bundles: "/config/mcp_bundles",
-  agents: "/config/agents",
-  memory_namespaces: "/config/memory_namespaces",
+// Which entity an agent alias field points at. A kind that this client does not
+// edit renders without a link.
+const AGENT_ALIAS_ENTITY: Partial<Record<keyof AgentOptionsResponse, EntityKind>> = {
+  channels: "channel",
+  model_providers: "model-provider",
+  risk_profiles: "risk-profile",
+  runtime_profiles: "runtime-profile",
+  skill_bundles: "skill-bundle",
+  mcp_bundles: "mcp-bundle",
+  agents: "agent",
 };
+
+function agentAliasPath(
+  fieldKind: keyof AgentOptionsResponse,
+  alias: string,
+): string | null {
+  const kind = AGENT_ALIAS_ENTITY[fieldKind];
+  return kind ? entityConfigPath(kind, alias) : null;
+}
 
 function AgentEmptyAliasFallback({
   fieldKind,
 }: {
   fieldKind: keyof AgentOptionsResponse;
 }) {
-  const path = AGENT_ALIAS_SOURCE_PATH[fieldKind];
+  // An empty alias resolves to `/config/<section>/`: the section itself.
+  const path = agentAliasPath(fieldKind, "")?.replace(/\/$/, "");
   const label = fieldKind.replace(/_/g, " ");
   return (
     <div
@@ -794,36 +801,15 @@ function AgentEmptyAliasFallback({
       }}
     >
       {t("fieldform.no_alias_configured_prefix")}{label}{t("fieldform.no_alias_configured_suffix")}{" "}
-      <Link
+      {path && <Link
         to={path}
         className="inline-flex items-center gap-1 underline"
         style={{ color: "var(--pc-text-link)" }}
       >
         {t("fieldform.configure_prefix")}{label} <ExternalLink className="h-3 w-3" />
-      </Link>
+      </Link>}
     </div>
   );
-}
-
-/// Path resolver for the per-item edit-jump beside picker entries.
-/// `channels` → `/config/channels/<type>/<alias>`; bare-alias sections
-/// like risk_profiles use `/config/<section>/<alias>`. Shape parallels the
-/// AliasListView routes already configured in `Config.tsx`.
-function agentAliasJumpPath(
-  fieldKind: keyof AgentOptionsResponse,
-  alias: string,
-): string {
-  const base = AGENT_ALIAS_SOURCE_PATH[fieldKind];
-  // Channels and model_providers use dotted alias (`telegram.default`,
-  // `anthropic.work`); split into the two URL segments. Single-tier
-  // sections use the alias directly.
-  if (fieldKind === "channels" || fieldKind === "model_providers") {
-    const dot = alias.indexOf(".");
-    if (dot > 0) {
-      return `${base}/${encodeURIComponent(alias.slice(0, dot))}/${encodeURIComponent(alias.slice(dot + 1))}`;
-    }
-  }
-  return `${base}/${encodeURIComponent(alias)}`;
 }
 
 // Secret field renderer. A populated secret shows a static "set" indicator and
@@ -1756,6 +1742,10 @@ function FieldRow({
       : null;
   const agentNeedsOptions =
     agentSingleAliasKind !== null || agentMultiAliasKind !== null;
+  const aliasPath =
+    agentSingleAliasKind && value
+      ? agentAliasPath(agentSingleAliasKind, value)
+      : null;
   const [agentOptions, setAgentOptions] = useState<AgentOptionsResponse | null>(
     null,
   );
@@ -2063,9 +2053,9 @@ function FieldRow({
                   </option>
                 ))}
               </select>
-              {value && (
+              {aliasPath && (
                 <Link
-                  to={agentAliasJumpPath(agentSingleAliasKind, value)}
+                  to={aliasPath}
                   title={`${t("fieldform.edit_in_source_prefix")}${value}${t("fieldform.edit_in_source_suffix")}`}
                   className="btn-icon flex-shrink-0"
                 >

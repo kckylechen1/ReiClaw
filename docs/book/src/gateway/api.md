@@ -22,7 +22,7 @@ the live surface.
 | Personality and skills | `/api/personality*`, `/api/skills/*`, `GET /api/agents/{alias}/skills` |
 | Diagnostics | `GET /api/logs`, `GET /api/cost`, `GET /api/tools` |
 | Channels | `GET /api/channels` |
-| Config (dashboard editor, until #379) | `/api/config*`, `POST /api/channels/bind` |
+| Config (settings page) | `/api/config*`, `POST /api/channels/bind` |
 | Edge devices (`nodes` feature) | `GET /ws/nodes` (WebSocket), `POST /api/node-identities/pairing`, `POST /api/node-identities`, `DELETE /api/node-identities/{id}` |
 | Dashboard assets | `GET /_app/{*path}`, SPA fallback |
 

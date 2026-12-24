@@ -7,7 +7,10 @@
 //   typed    → /config/<section>/<type>/<alias>   (id = `<type>.<alias>`)
 //   picker   → /config/<section>                  (no per-alias detail)
 //
-// Adding a new entity kind is one row in `ENTITY_SECTION`.
+// Adding a new entity kind is one row in `ENTITY_SECTION`. Kinds whose section
+// this client does not edit have no path.
+
+import { MANAGED_SECTIONS } from './managedSections';
 
 type Shape = 'alias' | 'typed' | 'picker';
 
@@ -26,8 +29,9 @@ const ENTITY_SECTION = {
 
 export type EntityKind = keyof typeof ENTITY_SECTION;
 
-export function entityConfigPath(kind: EntityKind, id: string): string {
+export function entityConfigPath(kind: EntityKind, id: string): string | null {
   const { section, shape } = ENTITY_SECTION[kind];
+  if (!MANAGED_SECTIONS.includes(section)) return null;
   if (shape === 'picker') return `/config/${section}`;
   if (shape === 'typed') {
     const dot = id.indexOf('.');

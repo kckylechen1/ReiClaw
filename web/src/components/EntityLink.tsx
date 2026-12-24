@@ -23,6 +23,10 @@ export default function EntityLink({
   children,
   stopPropagation = true,
 }: EntityLinkProps) {
+  const path = entityConfigPath(kind, id);
+  if (!path) {
+    return <span className={className} style={style} title={title}>{children ?? id}</span>;
+  }
   const onClick: MouseEventHandler = stopPropagation
     ? (e) => e.stopPropagation()
     : () => {};
@@ -31,7 +35,7 @@ export default function EntityLink({
   // still override color through `className`/`style`.
   return (
     <Link
-      to={entityConfigPath(kind, id)}
+      to={path}
       className={[
         'underline-offset-2 hover:underline rounded-[var(--radius-sm)]',
         'transition-colors duration-150',

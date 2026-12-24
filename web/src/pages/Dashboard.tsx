@@ -97,15 +97,6 @@ function healthFixTarget(
       href: `/config/agents/${encodeURIComponent(alias)}${tab}`,
     };
   }
-  // channels.<type>.<alias>
-  const chan = err.match(/^\s*channels\.([a-z0-9_-]+)\.([a-z0-9_-]+)/i);
-  if (chan?.[1] && chan[2]) {
-    return {
-      prefix: `channels.${chan[1]}.${chan[2]}`,
-      entity: `${chan[1]}.${chan[2]}`,
-      href: `/config/channels/${encodeURIComponent(chan[1])}/${encodeURIComponent(chan[2])}`,
-    };
-  }
   // providers.models.<type>.<alias>
   const prov = err.match(/^\s*providers\.models\.([a-z0-9_-]+)\.([a-z0-9_-]+)/i);
   if (prov?.[1] && prov[2]) {

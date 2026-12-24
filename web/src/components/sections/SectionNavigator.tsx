@@ -4,8 +4,7 @@
 // alias-list drill-down. It shows, top to bottom:
 //   1. a search box that filters across every section AND every configured
 //      entity (alias) at once;
-//   2. the caller's common sections, then the rest grouped by GROUP_ORDER
-//      behind one "Advanced" toggle, each section a collapsible row;
+//   2. the caller's sections in the given order, each a collapsible row;
 //   3. under an expanded section, its CONFIGURED entities (aliases) as
 //      selectable rows, lazily fetched the first time the section opens.
 //
@@ -45,10 +44,6 @@ export interface NavEntity {
 
 interface SectionNavigatorProps {
   sections: SectionInfo[];
-  /** Display order for the collapsible group headings. */
-  groupOrder: readonly string[];
-  /** Section keys shown first, in this order. The rest sits under "Advanced". */
-  commonKeys: readonly string[];
   /** Currently-active section key (drives auto-expand + highlight). */
   activeSectionKey: string | null;
   /** Pathname of the currently-selected entity, for highlight matching. */
@@ -77,8 +72,6 @@ function sectionHasChildren(s: SectionInfo): boolean {
 
 export default function SectionNavigator({
   sections,
-  groupOrder,
-  commonKeys,
   activeSectionKey,
   selectedPath,
   onNavigate,
@@ -88,7 +81,6 @@ export default function SectionNavigator({
   className = "",
 }: SectionNavigatorProps) {
   const [query, setQuery] = useState("");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   // Which section keys are expanded. The active section auto-expands.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // Lazily-loaded entities, keyed by section key.
@@ -101,7 +93,6 @@ export default function SectionNavigator({
   useEffect(() => {
     if (!activeSectionKey) return;
     const sec = sections.find((s) => s.key === activeSectionKey);
-    if (sec && !commonKeys.includes(sec.key)) setAdvancedOpen(true);
     if (sec && sectionHasChildren(sec)) {
       setExpanded((prev) => {
         if (prev.has(activeSectionKey)) return prev;
@@ -110,7 +101,7 @@ export default function SectionNavigator({
         return next;
       });
     }
-  }, [activeSectionKey, commonKeys, sections]);
+  }, [activeSectionKey, sections]);
 
   // Enumerate the configured entities (aliases) for a section, by shape.
   // Reuses the SAME endpoints the old AliasListView / SectionOverview used:
@@ -256,33 +247,6 @@ export default function SectionNavigator({
     rows[nextIdx]!.focus();
   };
 
-  // Grouped, ordered sections for rendering. Same logic the old aside used.
-  const grouped = useMemo(() => {
-    const known = new Set(groupOrder);
-    const rest = sections.filter((s) => !commonKeys.includes(s.key));
-    return groupOrder
-      .map((groupName) => {
-        const items = rest
-          .filter((s) =>
-            groupName === "Other"
-              ? s.group === "Other" ||
-                !known.has(s.group as (typeof groupOrder)[number])
-              : s.group === groupName,
-          )
-          .sort((a, b) => {
-            if (groupName === "Foundation") {
-              return sections.indexOf(a) - sections.indexOf(b);
-            }
-            return a.label.localeCompare(b.label);
-          });
-        return { groupName, items };
-      })
-      .filter((g) => g.items.length > 0);
-  }, [sections, groupOrder, commonKeys]);
-  const common = commonKeys.flatMap((key) =>
-    sections.filter((s) => s.key === key),
-  );
-
   // When a query is present, the navigator switches to a flat search-results
   // mode: every section whose label matches, plus every loaded entity whose
   // label matches. Entities only show for sections already expanded/loaded —
@@ -388,12 +352,9 @@ export default function SectionNavigator({
     });
   };
 
-  const renderGroup = (groupName: string, items: SectionInfo[]) => (
-    <div key={groupName} role="group" aria-label={groupName} className="mb-1">
-      <div className="px-3 pt-3 pb-1 text-[10px] font-medium uppercase tracking-wider text-pc-text-faint">
-        {groupName}
-      </div>
-      {items.map((s) => {
+  const renderSections = () => (
+    <div className="mb-1">
+      {sections.map((s) => {
         const active = s.key === activeSectionKey;
         const hasKids = sectionHasChildren(s);
         const isOpen = expanded.has(s.key);
@@ -573,28 +534,7 @@ export default function SectionNavigator({
             </div>
           )
         ) : (
-          // Common sections, then the rest on request.
-          <>
-            {renderGroup(t('section_nav.common'), common)}
-            {grouped.length > 0 && (
-              <button
-                type="button"
-                data-nav-row
-                onClick={() => setAdvancedOpen((open) => !open)}
-                aria-expanded={advancedOpen}
-                className="mx-1.5 mt-3 flex items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 py-1.5 text-sm text-pc-text-muted hover:text-pc-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset"
-              >
-                {advancedOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-                {t('section_nav.advanced')}
-              </button>
-            )}
-            {advancedOpen &&
-              grouped.map(({ groupName, items }) => renderGroup(groupName, items))}
-          </>
+          renderSections()
         )}
       </nav>
     </aside>

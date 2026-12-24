@@ -38,7 +38,6 @@ import FieldForm, {
 } from "../components/sections/FieldForm";
 import PersonalityEditor from "../components/sections/PersonalityEditor";
 import SkillsBundleEditor from "../components/sections/SkillsBundleEditor";
-import BindChannelForm from "../components/sections/BindChannelForm";
 import ReloadDaemonButton from "../components/sections/ReloadDaemonButton";
 import SectionPicker, {
   badgeIsGood,
@@ -54,42 +53,7 @@ import CostRatesEditor, {
 } from "../components/sections/CostRatesEditor";
 import { Badge, Button, Card, PageHeader } from "@/components/ui";
 import { t } from "@/lib/i18n";
-
-// Display order for the curated sidebar groups. Each `SectionInfo.group`
-// from the gateway lands in one of these buckets (anything else falls
-// into "Other"). Schema-attribute-driven grouping replaces this in v3 /
-// #5947.
-//
-// Foundation leads with the frequently edited provider, channel and memory
-// sections. The Config explorer and Quickstart use the gateway section registry.
-const GROUP_ORDER = [
-  "Foundation",
-  "Agent",
-  "Multi-agent",
-  "Tools",
-  "Integrations",
-  "Network",
-  "Storage",
-  "Operations",
-  "Other",
-] as const;
-
-// What an owner changes day to day: who answers, with which model, what it may
-// do, what it remembers, and where notices go. Everything else stays one click
-// away under "Advanced", and search always covers all of it.
-const COMMON_SECTIONS = [
-  "agents",
-  "providers.models",
-  "risk_profiles",
-  "memory",
-  "tasks",
-  "tachi",
-] as const;
-
-// Foundation order is gateway-provided: the server returns sections
-// pre-ordered by `zeroclaw_config::sections::QUICKSTART_SECTIONS`
-// (single canonical source). The dashboard preserves response order for
-// the Foundation group instead of carrying its own copy of the list.
+import { managedSections } from "@/lib/managedSections";
 
 export default function Config() {
   // URL params drive the view. No internal mode state for picker/form —
@@ -132,11 +96,12 @@ export default function Config() {
     getSections()
       .then((resp) => {
         if (cancelled) return;
-        setSections(resp.sections);
+        const managed = managedSections(resp.sections);
+        setSections(managed);
         const initialKey =
-          sectionParam && resp.sections.find((s) => s.key === sectionParam)
+          sectionParam && managed.find((s) => s.key === sectionParam)
             ? sectionParam
-            : (resp.sections[0]?.key ?? null);
+            : (managed[0]?.key ?? null);
         setActiveKey(initialKey);
       })
       .catch((e) => {
@@ -265,31 +230,8 @@ export default function Config() {
     // /config/:section/:type/:alias — field form
     if (typeParam && aliasParam) {
       const fieldsPrefix = needsAliasTier
-        ? activeSection.key === "channels"
-          ? `channels.${typeParam}.${aliasParam}`
-          : `${activeSection.key}.${typeParam}.${aliasParam}`
+        ? `${activeSection.key}.${typeParam}.${aliasParam}`
         : typeParam;
-
-      // Pre-scoped operator-bind tab on a pairing channel's own page, so you
-      // can authorize a user (no /bind message) right where you configured it.
-      const channelExtraTabs: SectionTabSpec[] = [];
-      if (
-        activeSection.key === "channels" &&
-        ["telegram", "wechat", "line"].includes(typeParam)
-      ) {
-        channelExtraTabs.push({
-          key: "bind",
-          label: "Bind identity",
-          render: () => (
-            <BindChannelForm
-              key={`${reloadKey}-${typeParam}-${aliasParam}-bind`}
-              channelType={typeParam}
-              alias={aliasParam}
-              onBound={fetchDrift}
-            />
-          ),
-        });
-      }
 
       return (
         <div className="flex flex-col gap-3 flex-1 min-h-0">
@@ -309,9 +251,6 @@ export default function Config() {
             reloadKey={reloadKey}
             onSaved={fetchDrift}
             drift={drifted}
-            extraTabs={
-              channelExtraTabs.length > 0 ? channelExtraTabs : undefined
-            }
           />
         </div>
       );
@@ -531,45 +470,6 @@ export default function Config() {
       />
     );
 
-    if (activeSection.key === "channels") {
-      return (
-        <SectionTabs
-          tabs={[
-            {
-              key: "types",
-              label: "Channel types",
-              render: () => sectionOverview,
-            },
-            {
-              key: "global",
-              label: "Global settings",
-              render: () => (
-                <FieldForm
-                  key={`${reloadKey}-channels-global`}
-                  prefix="channels"
-                  title="Global channel settings"
-                  onSaved={fetchDrift}
-                  drift={drifted}
-                  includePath={isDirectChannelSetting}
-                  scopeActionsToIncludedPaths
-                />
-              ),
-            },
-            {
-              key: "bind",
-              label: "Bind identity",
-              render: () => (
-                <BindChannelForm
-                  key={`${reloadKey}-channels-bind`}
-                  onBound={fetchDrift}
-                />
-              ),
-            },
-          ]}
-        />
-      );
-    }
-
     // /config/:section — overview + picker
     return sectionOverview;
   })();
@@ -599,6 +499,8 @@ export default function Config() {
   // detail pane even though `activeKey` defaults to the first section (it's
   // used by the navigator for highlight, not as a selection).
   const hasSelection = Boolean(sectionParam);
+  // An old link can name a section this client no longer edits.
+  const unmanaged = hasSelection && !sections.some((s) => s.key === sectionParam);
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -608,9 +510,7 @@ export default function Config() {
         // dispatch (unchanged) renders the right editor.
         <SectionNavigator
           sections={sections}
-          groupOrder={GROUP_ORDER}
-          commonKeys={COMMON_SECTIONS}
-          activeSectionKey={hasSelection ? activeKey : null}
+          activeSectionKey={hasSelection && !unmanaged ? activeKey : null}
           selectedPath={location.pathname}
           onNavigate={(url) => navigate(url)}
           onSelectSection={(key) => goToSection(key)}
@@ -638,7 +538,7 @@ export default function Config() {
       <main
         className={`flex-1 overflow-y-auto p-6 ${hasSelection ? "" : "hidden md:block"}`}
       >
-        {!hasSelection ? (
+        {!hasSelection || unmanaged ? (
           // Empty state — no entity selected. Calm placeholder in the detail
           // pane; the navigator on the left is the call to action.
           <div className="flex h-full items-center justify-center">
@@ -648,10 +548,10 @@ export default function Config() {
                   the proposed new keys cfg.empty.title / cfg.empty.body
                   (reported back to the owner of i18n.ts). */}
               <p className="text-sm font-medium text-pc-text-secondary">
-                {t("config.empty_title")}
+                {t(unmanaged ? "config.unmanaged_title" : "config.empty_title")}
               </p>
               <p className="text-xs mt-1 text-pc-text-muted">
-                {t("config.empty_body")}
+                {t(unmanaged ? "config.unmanaged_body" : "config.empty_body")}
               </p>
             </div>
           </div>
@@ -958,13 +858,6 @@ const BACKEND_PICKER_FIELD: Record<string, string> = {
   memory: "memory.backend",
 };
 
-function isDirectChannelSetting(path: string): boolean {
-  const prefix = "channels.";
-  if (!path.startsWith(prefix)) return false;
-  const rest = path.slice(prefix.length);
-  return rest.length > 0 && !rest.includes(".");
-}
-
 /**
  * Build `SectionTabSpec[]` from the `tab` field on wire entries.
  *
@@ -1074,8 +967,7 @@ function WireTabForm({
 /**
  * Peer Groups tab on the agent edit page. Walks `peer_groups.*` for
  * groups containing the bound agent, then embeds the SAME FieldForm
- * used at `/config/peer_groups/<alias>` — no duplicated authoring
- * surface. Plus an "Add to group" picker that appends this agent to a
+ * for its fields. Plus an "Add to group" picker that appends this agent to a
  * group's `agents` array via patchConfig.
  */
 function AgentPeerGroupsTab({
@@ -1227,13 +1119,6 @@ function AgentPeerGroupsTab({
         >
           {adding ? t("config.adding") : t("config.add")}
         </button>
-        <Link
-          to="/config/peer_groups"
-          className="text-xs ml-auto hover:underline"
-          style={{ color: "var(--pc-text-muted)" }}
-        >
-          {t("config.create_new")}
-        </Link>
       </div>
 
       {memberOf.length === 0 ? (
@@ -1258,13 +1143,9 @@ function AgentPeerGroupsTab({
               className="flex items-center justify-between px-4 py-2 border-b"
               style={{ borderColor: "var(--pc-border)" }}
             >
-              <Link
-                to={`/config/peer_groups/${encodeURIComponent(pg)}`}
-                className="text-sm font-mono hover:underline"
-                style={{ color: "var(--pc-text-primary)" }}
-              >
+              <span className="text-sm font-mono" style={{ color: "var(--pc-text-primary)" }}>
                 peer_groups.{pg}
-              </Link>
+              </span>
               <button
                 type="button"
                 onClick={() => removeFromGroup(pg)}
