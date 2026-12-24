@@ -108,7 +108,9 @@ Preparation happens before the executor runs a tool:
 2. Channel delivery defaults may be injected for channel-aware tools.
 3. The runtime drops an `approved` argument the model supplied. No tool reads
    one.
-4. The approval gate evaluates the tool against the `ApprovalManager`.
+4. The approval gate evaluates the tool against the `ApprovalManager`. The
+   owner is shown, and the grant is bound to, the arguments the call will run
+   with, including those a skill tool fixes.
 5. The runtime records which calls the owner approved. It runs every call with
    that answer in scope, outside the arguments, so a nested call cannot inherit
    it.

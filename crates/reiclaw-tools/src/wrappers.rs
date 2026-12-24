@@ -57,6 +57,10 @@ impl<T: Tool> Tool for RateLimitedTool<T> {
         self.inner.param_domains()
     }
 
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        self.inner.effective_args(args)
+    }
+
     fn asks_owner(&self, args: &serde_json::Value) -> bool {
         self.inner.asks_owner(args)
     }
@@ -158,6 +162,10 @@ impl<T: Tool> Tool for PathGuardedTool<T> {
 
     fn param_domains(&self) -> Vec<(&'static str, reiclaw_api::tool::OptionDomain)> {
         self.inner.param_domains()
+    }
+
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        self.inner.effective_args(args)
     }
 
     fn asks_owner(&self, args: &serde_json::Value) -> bool {

@@ -272,9 +272,10 @@ pub(crate) async fn prepare_tool_calls(
 
         // Judge the call itself, not only the tool: a link the agent composed, or
         // a search that carries a credential, can disclose what it knows.
-        let (target_name, mut call_asks) = approval_target(dispatch, &tool_name, &tool_args);
+        let (target_name, mut effective_args, mut call_asks) =
+            approval_target(dispatch, &tool_name, &tool_args);
         call_asks |= target_name == "web_search_tool"
-            && super::redact::scrub_credentials_value(tool_args.clone()) != tool_args;
+            && super::redact::scrub_credentials_value(effective_args.clone()) != effective_args;
         let asks_owner = ctx
             .exec
             .approval
@@ -283,8 +284,12 @@ pub(crate) async fn prepare_tool_calls(
         // the model made, so the owner is not shown it and it cannot make two
         // identical calls look different.
         let uses_owner_approval = crate::agent::uses_owner_approval(&target_name);
-        if uses_owner_approval && let Some(args) = tool_args.as_object_mut() {
-            args.remove("approved");
+        if uses_owner_approval {
+            for args in [&mut tool_args, &mut effective_args] {
+                if let Some(args) = args.as_object_mut() {
+                    args.remove("approved");
+                }
+            }
         }
 
         let requires_prompt = ctx.exec.approval.is_some_and(|mgr| {
@@ -396,7 +401,8 @@ pub(crate) async fn prepare_tool_calls(
             idx,
             &tool_name,
             &call_id,
-            gate_tool_approval(ctx, &tool_name, &tool_args, iteration, asks_owner),
+            // The owner decides on, and the grant is bound to, what will run.
+            gate_tool_approval(ctx, &tool_name, &effective_args, iteration, asks_owner),
         )
         .await;
         let approved = match gate {

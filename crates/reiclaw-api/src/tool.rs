@@ -359,6 +359,13 @@ pub trait Tool: Send + Sync + crate::attribution::Attributable {
         self.name()
     }
 
+    /// The arguments this call will really run with. A wrapper that adds or fixes
+    /// arguments returns them here, so the owner approves the call that runs and
+    /// not only what the model wrote.
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        args
+    }
+
     /// Whether this call needs the owner's approval even if the policy approves
     /// the tool. A tool that returns true must also refuse the call itself unless
     /// [`owner_approved`] is true, so a wrapper that does not forward this

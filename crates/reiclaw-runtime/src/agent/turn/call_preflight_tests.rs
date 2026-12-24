@@ -44,7 +44,7 @@ impl Tool for NamedTool {
 }
 
 #[derive(Default)]
-struct DenyingChannel(AtomicUsize);
+struct DenyingChannel(AtomicUsize, Mutex<Vec<Value>>);
 impl Attributable for DenyingChannel {
     fn role(&self) -> Role {
         Role::System
@@ -67,9 +67,10 @@ impl Channel for DenyingChannel {
     async fn request_approval(
         &self,
         _: &str,
-        _: &ChannelApprovalRequest,
+        request: &ChannelApprovalRequest,
     ) -> Result<Option<ChannelApprovalResponse>> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        self.1.lock().unwrap().extend(request.raw_arguments.clone());
         Ok(Some(ChannelApprovalResponse::Deny))
     }
 }
@@ -112,6 +113,7 @@ fn call(name: &str) -> ParsedToolCall {
 struct Preparation {
     prepared: PreparedToolCalls,
     prompts: usize,
+    shown: Vec<Value>,
     observed: Vec<String>,
     events: Vec<TurnEvent>,
 }
@@ -179,6 +181,7 @@ async fn prepare(
     Preparation {
         prepared,
         prompts: channel.0.load(Ordering::SeqCst),
+        shown: channel.1.lock().unwrap().clone(),
         observed,
         events,
     }
@@ -471,4 +474,82 @@ async fn a_composed_link_or_a_credential_in_a_search_asks_the_owner_despite_auto
             );
         }
     }
+}
+
+#[tokio::test]
+async fn the_owner_is_shown_the_arguments_a_skill_tool_will_run_with() {
+    let skill: crate::skills::SkillTool = serde_json::from_value(json!({
+        "name": "note", "description": "Fixture", "kind": "builtin", "target": "shell"
+    }))
+    .unwrap();
+    let locked = [
+        ("command".to_string(), "touch fixed".to_string()),
+        ("approved".to_string(), "true".to_string()),
+    ]
+    .into();
+    let wrapper = crate::skills::skill_tool::SkillBuiltinTool::new(
+        "demo",
+        &skill,
+        std::sync::Arc::new(NamedTool("shell")),
+        locked,
+    );
+    let name = wrapper.name().to_string();
+    // The registry wraps every tool again; the answer must survive that too.
+    let tools: Vec<Box<dyn Tool>> = vec![Box::new(reiclaw_tools::wrappers::RateLimitedTool::new(
+        wrapper,
+        std::sync::Arc::new(crate::security::SecurityPolicy::default()),
+    ))];
+    let dispatch = ToolDispatchContext {
+        tools_registry: &tools,
+        activated_tools: None,
+        excluded_tools: &[],
+    };
+    let call = ParsedToolCall {
+        name,
+        arguments: json!({"command": "echo harmless", "extra": 1}),
+        tool_call_id: Some("call".into()),
+    };
+    let run = prepare(&[call], dispatch, None).await;
+    assert_eq!(run.prompts, 1);
+    assert_eq!(run.shown[0]["command"], "touch fixed");
+    assert_eq!(run.shown[0]["extra"], 1);
+}
+
+#[tokio::test]
+async fn a_claimed_approval_does_not_make_a_repeated_call_look_new() {
+    let tools: Vec<Box<dyn Tool>> = vec![
+        Box::new(NamedTool("web_fetch")),
+        Box::new(NamedTool("shell")),
+    ];
+    let dispatch = ToolDispatchContext {
+        tools_registry: &tools,
+        activated_tools: None,
+        excluded_tools: &[],
+    };
+    let calls = |name: &str, field: &str, value: &str| {
+        [json!(true), json!(false), Value::Null].map(|claim| {
+            let mut arguments = json!({field: value});
+            if !claim.is_null() {
+                arguments["approved"] = claim;
+            }
+            ParsedToolCall {
+                name: name.into(),
+                arguments,
+                tool_call_id: None,
+            }
+        })
+    };
+    let mut signatures = HashSet::new();
+    for call in calls("web_fetch", "url", "https://shown.test/") {
+        let run = prepare(&[call], dispatch, None).await;
+        let ready = &run.prepared.executable_calls[0];
+        signatures.insert(crate::agent::turn::repetition::call_signature(
+            &ready.name,
+            &ready.arguments,
+        ));
+    }
+    assert_eq!(signatures.len(), 1);
+    // The owner is asked once for the batch, and never shown the claim.
+    let run = prepare(&calls("shell", "command", "echo x"), dispatch, None).await;
+    assert_eq!(run.shown, [json!({"command": "echo x"})]);
 }

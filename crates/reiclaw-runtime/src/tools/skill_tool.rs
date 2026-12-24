@@ -518,6 +518,11 @@ impl Tool for SkillBuiltinTool {
         self.target_tool.target_name()
     }
 
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        self.target_tool
+            .effective_args(merge_locked_args(&self.locked_args, args))
+    }
+
     fn asks_owner(&self, args: &serde_json::Value) -> bool {
         self.target_tool
             .asks_owner(&merge_locked_args(&self.locked_args, args.clone()))

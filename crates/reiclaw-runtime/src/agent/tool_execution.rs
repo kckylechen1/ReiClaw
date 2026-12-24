@@ -72,19 +72,23 @@ fn resolve_tool<'a>(
     activated.get_resolved(name).map(ResolvedTool::Activated)
 }
 
-/// The tool that receives the arguments of a call to `name`, and whether it
-/// wants the owner to approve this exact call.
+/// The tool that receives the arguments of a call to `name`, the arguments it
+/// will run with, and whether it wants the owner to approve this exact call.
 pub(crate) fn approval_target(
     dispatch: ToolDispatchContext<'_>,
     name: &str,
     args: &serde_json::Value,
-) -> (String, bool) {
+) -> (String, serde_json::Value, bool) {
     match resolve_tool(dispatch, name, None) {
         Some(resolved) => {
             let tool = resolved.tool();
-            (tool.target_name().to_string(), tool.asks_owner(args))
+            (
+                tool.target_name().to_string(),
+                tool.effective_args(args.clone()),
+                tool.asks_owner(args),
+            )
         }
-        None => (name.to_string(), false),
+        None => (name.to_string(), args.clone(), false),
     }
 }
 
