@@ -1438,7 +1438,6 @@ pub async fn run_gateway(
             "/api/config/catalog/models",
             get(api_sections::handle_catalog_models),
         )
-        .route("/api/config/status", get(api_sections::handle_section_status))
         .route(
             "/api/config/agent-options",
             get(api_sections::handle_agent_options),
@@ -1452,7 +1451,6 @@ pub async fn run_gateway(
             "/api/config/sections/{section}/items/{key}",
             post(api_sections::handle_section_select),
         )
-        .route("/api/config/init", post(api_config::handle_init))
         .route(
             "/api/channels/bind",
             post(api_config::handle_api_channel_bind),

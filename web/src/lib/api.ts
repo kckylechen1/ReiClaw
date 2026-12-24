@@ -447,15 +447,6 @@ export function putProp(
   });
 }
 
-export function deleteProp(path: string): Promise<PropResponse> {
-  return apiFetch<PropResponse>(
-    `/api/config/prop?path=${encodeURIComponent(path)}`,
-    {
-      method: "DELETE",
-    },
-  );
-}
-
 export function listProps(prefix?: string): Promise<ListResponse> {
   const q = prefix ? `?prefix=${encodeURIComponent(prefix)}` : "";
   return apiFetch<ListResponse>(`/api/config/list${q}`);
@@ -483,15 +474,6 @@ export async function patchConfig(
   // circular import (configSearch.ts imports from this module).
   window.dispatchEvent(new Event("reiclaw-config-mutated"));
   return result;
-}
-
-export function initSection(
-  section?: string,
-): Promise<{ initialized: string[] }> {
-  const q = section ? `?section=${encodeURIComponent(section)}` : "";
-  return apiFetch<{ initialized: string[] }>(`/api/config/init${q}`, {
-    method: "POST",
-  });
 }
 
 export function getDrift(): Promise<{ drifted: DriftEntry[] }> {
@@ -1234,31 +1216,6 @@ export interface SectionsResponse {
 
 export function getSections(): Promise<SectionsResponse> {
   return apiFetch<SectionsResponse>("/api/config/sections");
-}
-
-export interface SectionStatusResponse {
-  /** True when no enabled agent can reply yet. */
-  needs_quickstart: boolean;
-  /** Stable machine-readable reason: `fresh_install`, `incomplete_agent`, or
-   * `has_dispatchable_agent`. */
-  reason: string;
-  /** True once the operator has entered any setup state. */
-  has_partial_state: boolean;
-  /** Human-readable readiness failures for the finish gate. */
-  missing: string[];
-  /** Structured repair targets for half-configured onboarding state. */
-  repair_items: OnboardRepairItem[];
-}
-
-export interface OnboardRepairItem {
-  code: string;
-  message: string;
-  section: string;
-  focus?: string;
-}
-
-export function getSectionStatus(): Promise<SectionStatusResponse> {
-  return apiFetch<SectionStatusResponse>("/api/config/status");
 }
 
 export interface AgentOptionsResponse {

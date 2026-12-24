@@ -28,14 +28,13 @@ pub(crate) fn routes() -> axum::Router<AppState> {
             "/api/config/prop",
             axum::routing::get(handle_prop_get)
                 .put(handle_prop_put)
-                .delete(handle_prop_delete)
                 .options(handle_options_prop),
         )
 }
 
 // ── Request / response shapes ───────────────────────────────────────
 
-/// `?path=...` query parameter shared by GET / DELETE / OPTIONS-with-path.
+/// `?path=...` query parameter shared by GET / OPTIONS-with-path.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
 pub struct PropQuery {
@@ -165,7 +164,7 @@ fn parse_patch_ops(value: serde_json::Value) -> Result<Vec<PatchOp>, ConfigApiEr
     Ok(parsed)
 }
 
-/// Response for a non-secret GET / PUT / DELETE.
+/// Response for a non-secret GET / PUT.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
 pub struct PropResponse {
@@ -179,7 +178,7 @@ pub struct PropResponse {
     pub warnings: Vec<reiclaw_config::validation_warnings::ValidationWarning>,
 }
 
-/// Response for a secret GET / PUT / DELETE — never carries the value or its
+/// Response for a secret GET / PUT — never carries the value or its
 /// length. `populated: true` means the secret has a non-empty value on disk;
 /// `populated: false` means the field is unset or empty.
 #[derive(Debug, Serialize)]
@@ -1001,58 +1000,6 @@ pub async fn handle_prop_put(
         axum::Json(PropResponse {
             path: body.path,
             value: serde_json::Value::String(value_str),
-            warnings,
-        })
-        .into_response()
-    }
-}
-
-pub async fn handle_prop_delete(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<PropQuery>,
-) -> Response {
-    if let Err(e) = require_auth(&state, &headers) {
-        return e.into_response();
-    }
-    if let Some(resp) = reject_immutable_security_control_path(&q.path) {
-        return resp;
-    }
-
-    let _cfg_guard = Arc::clone(&state.config_write_lock).lock_owned().await;
-    let mut new_config = state.config.read().clone();
-    let info = match lookup_prop_spec(&new_config, &q.path) {
-        Some(info) => info,
-        None => return error_response(ConfigApiError::path_not_found(&q.path)),
-    };
-
-    if let Err(e) = new_config.set_prop_persistent(&q.path, "") {
-        return error_response(map_prop_error(e, &q.path));
-    }
-
-    let scoped_validation_warnings = match scoped_validate(&new_config) {
-        Ok(ws) => ws,
-        Err(err) => return error_response(err),
-    };
-
-    let mut warnings = new_config.collect_warnings();
-    warnings.extend(scoped_validation_warnings);
-    if let Err(e) = persist_and_swap(&state, new_config, &_cfg_guard, Some((peer, &headers))).await
-    {
-        return e;
-    }
-
-    if info.is_secret || info.derived_from_secret {
-        axum::Json(SecretResponse {
-            path: q.path,
-            populated: false,
-        })
-        .into_response()
-    } else {
-        axum::Json(PropResponse {
-            path: q.path,
-            value: serde_json::Value::Null,
             warnings,
         })
         .into_response()
@@ -2125,6 +2072,9 @@ pub async fn handle_patch(
                 .with_op_index(idx),
             );
         }
+        if matches!(op.op.as_str(), "add" | "replace") {
+            create_section_for_path(&mut working, &path);
+        }
         let info = lookup_prop_spec(&working, &path);
         let is_sensitive = info
             .as_ref()
@@ -2291,6 +2241,14 @@ pub async fn handle_patch(
         }
     }
 
+    if results
+        .iter()
+        .any(|result| result.path.starts_with(REMINDER_TARGET) && result.op != "test")
+        && let Err(err) = check_reminder_target(&working)
+    {
+        return error_response(err);
+    }
+
     // Per-PATCH validation is scoped to the dirty paths. See
     // `scoped_validate` for the contract.
     let scoped_validation_warnings = match scoped_validate(&working) {
@@ -2348,59 +2306,40 @@ fn json_pointer_to_dotted(path: &str) -> String {
     }
 }
 
-#[derive(Debug, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-pub struct InitQuery {
-    /// Optional section prefix to scope the init pass (e.g. `model_providers`).
-    /// Without it, every uninitialized nested section gets its defaults.
-    #[serde(default)]
-    pub section: Option<String>,
+const REMINDER_TARGET: &str = "tasks.reminder_target";
+
+/// Unset destinations a settings form fills in. Writing one of their fields
+/// creates the section in the same save. A partial one is refused, so an empty
+/// destination is never stored.
+const CREATED_ON_WRITE: [&str; 2] = [REMINDER_TARGET, "tachi.result_notification"];
+
+fn create_section_for_path(working: &mut reiclaw_config::schema::Config, path: &str) {
+    let section = CREATED_ON_WRITE.into_iter().find(|section| {
+        path.strip_prefix(section)
+            .is_some_and(|rest| rest.starts_with('.'))
+    });
+    if section.is_some() {
+        working.init_defaults(section);
+    }
 }
 
-#[derive(Debug, Serialize)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-pub struct InitResponse {
-    pub initialized: Vec<String>,
-}
-
-/// POST /api/config/init?section=model_providers — instantiate `None` nested
-/// sections with defaults, and only those: dynamic-map aliases are created
-/// through `POST /api/config/map-key`. When every requested section is already
-/// configured, returns `{initialized: []}`.
-pub async fn handle_init(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<InitQuery>,
-) -> Response {
-    if let Err(e) = require_auth(&state, &headers) {
-        return e.into_response();
+/// `Config::validate` leaves this section to the moment a reminder is armed.
+/// A write through the API reports the mistake now.
+fn check_reminder_target(working: &reiclaw_config::schema::Config) -> Result<(), ConfigApiError> {
+    let Some(target) = working.tasks.reminder_target.as_ref() else {
+        return Ok(());
+    };
+    let refuse = |message: String| {
+        ConfigApiError::new(ConfigApiCode::ValidationFailed, message).with_path(REMINDER_TARGET)
+    };
+    target.validate().map_err(refuse)?;
+    if working.gateway.bridges.contains_key(&target.bridge) {
+        Ok(())
+    } else {
+        Err(refuse(
+            "reminder bridge must be configured in gateway.bridges".to_string(),
+        ))
     }
-
-    let _cfg_guard = Arc::clone(&state.config_write_lock).lock_owned().await;
-    let mut working = state.config.read().clone();
-    let initialized: Vec<String> = working
-        .init_defaults(q.section.as_deref())
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-
-    if initialized.is_empty() {
-        return axum::Json(InitResponse { initialized }).into_response();
-    }
-
-    for section in &initialized {
-        working.mark_dirty(section);
-    }
-
-    if let Err(err) = scoped_validate(&working) {
-        return error_response(err);
-    }
-    if let Err(e) = persist_and_swap(&state, working, &_cfg_guard, Some((peer, &headers))).await {
-        return e;
-    }
-
-    axum::Json(InitResponse { initialized }).into_response()
 }
 
 pub async fn handle_options_config(headers: HeaderMap) -> Response {
@@ -2432,7 +2371,7 @@ pub async fn handle_options_prop(
         let h = response.headers_mut();
         h.insert(
             "Access-Control-Allow-Methods",
-            HeaderValue::from_static("GET, PUT, DELETE, OPTIONS"),
+            HeaderValue::from_static("GET, PUT, OPTIONS"),
         );
         h.insert(
             "Access-Control-Allow-Headers",
@@ -2469,10 +2408,9 @@ pub async fn handle_options_prop(
         );
     }
     let mut response = (StatusCode::OK, axum::Json(body)).into_response();
-    response.headers_mut().insert(
-        header::ALLOW,
-        HeaderValue::from_static("GET, PUT, DELETE, OPTIONS"),
-    );
+    response
+        .headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("GET, PUT, OPTIONS"));
     response
         .headers_mut()
         .insert(header::ETAG, HeaderValue::from_str(etag).unwrap());
@@ -2821,16 +2759,6 @@ mod tests {
         )
         .await;
         assert_eq!(put.status(), StatusCode::FORBIDDEN);
-        let delete = handle_prop_delete(
-            ConnectInfo(peer),
-            State(state.clone()),
-            headers.clone(),
-            Query(PropQuery {
-                path: SHARED_TASK_DEVICES.into(),
-            }),
-        )
-        .await;
-        assert_eq!(delete.status(), StatusCode::FORBIDDEN);
         for path in [
             "/gateway/shared_task_devices",
             "/gateway/shared_task_devices/0",
@@ -5637,6 +5565,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn patch_creates_an_unset_destination_only_when_it_is_complete() {
+        for section in CREATED_ON_WRITE {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut config = temp_config(&tmp);
+            config.gateway.operator.token_hashes = vec![PairingGuard::token_hash("owner-fixture")];
+            config.gateway.bridges.insert(
+                "tg".into(),
+                reiclaw_config::schema::GatewayBridgeConfig {
+                    token_hash: "a".repeat(64),
+                    ..Default::default()
+                },
+            );
+            config.save().await.unwrap();
+            let before = std::fs::read(&config.config_path).unwrap();
+            let config_path = config.config_path.clone();
+            let mut state = test_state(config);
+            state.pairing = Arc::new(PairingGuard::new(
+                true,
+                &[
+                    PairingGuard::token_hash("owner-fixture"),
+                    PairingGuard::token_hash("paired-fixture"),
+                ],
+            ));
+            let send = |token: &'static str, ops: serde_json::Value| {
+                let state = state.clone();
+                async move {
+                    let mut headers = HeaderMap::new();
+                    headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+                    let peer: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+                    handle_patch(ConnectInfo(peer), State(state), headers, Json(ops))
+                        .await
+                        .status()
+                }
+            };
+            let pointer = format!("/{}", section.replace('.', "/"));
+            let bridge = serde_json::json!(
+                {"op": "replace", "path": format!("{pointer}/bridge"), "value": "tg"}
+            );
+            let recipient = serde_json::json!(
+                {"op": "replace", "path": format!("{pointer}/recipient"), "value": "chat-1"}
+            );
+            let unknown = serde_json::json!(
+                {"op": "replace", "path": format!("{pointer}/nope"), "value": "x"}
+            );
+            let stranger = serde_json::json!(
+                {"op": "replace", "path": format!("{pointer}/bridge"), "value": "other"}
+            );
+            let removal = serde_json::json!(
+                {"op": "remove", "path": format!("{pointer}/bridge")}
+            );
+
+            for refused in [
+                serde_json::json!([bridge]),
+                serde_json::json!([bridge, recipient, unknown]),
+                serde_json::json!([stranger, recipient]),
+                serde_json::json!([removal]),
+            ] {
+                assert!(!send("owner-fixture", refused).await.is_success());
+            }
+            // The owner check on the reminder destination covers creating it.
+            if section == "tasks.reminder_target" {
+                let status = send("paired-fixture", serde_json::json!([bridge, recipient])).await;
+                assert_eq!(status, StatusCode::FORBIDDEN);
+            }
+            assert_eq!(std::fs::read(&config_path).unwrap(), before);
+
+            let status = send("owner-fixture", serde_json::json!([bridge, recipient])).await;
+            assert_eq!(status, StatusCode::OK, "{section}");
+            let saved: toml::Value =
+                toml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+            let current = state.config.read();
+            assert_eq!(
+                current.get_prop(&format!("{section}.bridge")).unwrap(),
+                "tg"
+            );
+            let (parent, child) = section.split_once('.').unwrap();
+            assert_eq!(saved[parent][child]["recipient"].as_str(), Some("chat-1"));
+            assert_eq!(
+                [
+                    current.tasks.reminder_target.is_some(),
+                    current.tachi.result_notification.is_some(),
+                    current.companion_memory.review_notification.is_some(),
+                    current.gateway.attention.is_some(),
+                ],
+                [
+                    section == "tasks.reminder_target",
+                    section == "tachi.result_notification",
+                    false,
+                    false,
+                ],
+                "only the written section is created"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn config_api_rejects_security_estop_and_otp_even_when_unpaired() {
         let tmp = tempfile::tempdir().unwrap();
         let mut config = temp_config(&tmp);
@@ -5668,18 +5692,18 @@ mod tests {
                 "PUT {path} must be rejected even when require_pairing = false"
             );
 
-            let del_resp = handle_prop_delete(
+            let remove_resp = handle_patch(
                 ConnectInfo(peer),
                 State(state.clone()),
                 headers.clone(),
-                Query(PropQuery {
-                    path: path.to_string(),
-                }),
+                axum::Json(serde_json::json!([
+                    { "op": "remove", "path": format!("/{}", path.replace('.', "/")) }
+                ])),
             )
             .await;
             assert!(
-                !del_resp.status().is_success(),
-                "DELETE {path} must be rejected even when require_pairing = false"
+                !remove_resp.status().is_success(),
+                "removing {path} must be rejected even when require_pairing = false"
             );
         }
 
