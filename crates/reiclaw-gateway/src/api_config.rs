@@ -2073,7 +2073,10 @@ pub async fn handle_patch(
             );
         }
         if matches!(op.op.as_str(), "add" | "replace") {
-            create_section_for_path(&mut working, &path);
+            // Fills only sections that are unset.
+            if let Some(section) = destination_of(&path) {
+                working.init_defaults(Some(section));
+            }
         }
         let info = lookup_prop_spec(&working, &path);
         let is_sensitive = info
@@ -2241,12 +2244,14 @@ pub async fn handle_patch(
         }
     }
 
-    if results
+    let written = results
         .iter()
-        .any(|result| result.path.starts_with(REMINDER_TARGET) && result.op != "test")
-        && let Err(err) = check_reminder_target(&working)
-    {
-        return error_response(err);
+        .filter(|result| matches!(result.op.as_str(), "add" | "replace" | "remove"))
+        .filter_map(|result| destination_of(&result.path));
+    for section in written {
+        if let Err(err) = check_destination(&working, section) {
+            return error_response(err);
+        }
     }
 
     // Per-PATCH validation is scoped to the dirty paths. See
@@ -2307,39 +2312,44 @@ fn json_pointer_to_dotted(path: &str) -> String {
 }
 
 const REMINDER_TARGET: &str = "tasks.reminder_target";
+const RESULT_TARGET: &str = "tachi.result_notification";
 
-/// Unset destinations a settings form fills in. Writing one of their fields
-/// creates the section in the same save. A partial one is refused, so an empty
-/// destination is never stored.
-const CREATED_ON_WRITE: [&str; 2] = [REMINDER_TARGET, "tachi.result_notification"];
-
-fn create_section_for_path(working: &mut reiclaw_config::schema::Config, path: &str) {
-    let section = CREATED_ON_WRITE.into_iter().find(|section| {
-        path.strip_prefix(section)
-            .is_some_and(|rest| rest.starts_with('.'))
-    });
-    if section.is_some() {
-        working.init_defaults(section);
-    }
+/// The notice destination a dotted path writes into. Writing a field of an
+/// unset one creates the section in the same save. An incomplete one is
+/// refused, so an empty destination is never stored.
+fn destination_of(path: &str) -> Option<&'static str> {
+    [REMINDER_TARGET, RESULT_TARGET]
+        .into_iter()
+        .find(|section| {
+            path.strip_prefix(section)
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
 }
 
-/// `Config::validate` leaves this section to the moment a reminder is armed.
-/// A write through the API reports the mistake now.
-fn check_reminder_target(working: &reiclaw_config::schema::Config) -> Result<(), ConfigApiError> {
-    let Some(target) = working.tasks.reminder_target.as_ref() else {
-        return Ok(());
+/// Checked here as well as in `Config::validate`, which leaves the reminder
+/// destination to the moment a reminder is armed and stops at the first error
+/// anywhere in the config.
+fn check_destination(
+    working: &reiclaw_config::schema::Config,
+    section: &'static str,
+) -> Result<(), ConfigApiError> {
+    let (bridge, valid) = if section == REMINDER_TARGET {
+        let target = working.tasks.reminder_target.as_ref();
+        (target.map(|t| &t.bridge), target.map(|t| t.validate()))
+    } else {
+        let target = working.tachi.result_notification.as_ref();
+        (target.map(|t| &t.bridge), target.map(|t| t.validate()))
     };
     let refuse = |message: String| {
-        ConfigApiError::new(ConfigApiCode::ValidationFailed, message).with_path(REMINDER_TARGET)
+        ConfigApiError::new(ConfigApiCode::ValidationFailed, message).with_path(section)
     };
-    target.validate().map_err(refuse)?;
-    if working.gateway.bridges.contains_key(&target.bridge) {
-        Ok(())
-    } else {
-        Err(refuse(
-            "reminder bridge must be configured in gateway.bridges".to_string(),
-        ))
+    valid.unwrap_or(Ok(())).map_err(refuse)?;
+    if bridge.is_some_and(|bridge| !working.gateway.bridges.contains_key(bridge)) {
+        return Err(refuse(format!(
+            "{section}.bridge must be configured in gateway.bridges"
+        )));
     }
+    Ok(())
 }
 
 pub async fn handle_options_config(headers: HeaderMap) -> Response {
@@ -5566,7 +5576,7 @@ mod tests {
 
     #[tokio::test]
     async fn patch_creates_an_unset_destination_only_when_it_is_complete() {
-        for section in CREATED_ON_WRITE {
+        for section in [REMINDER_TARGET, RESULT_TARGET] {
             let tmp = tempfile::tempdir().unwrap();
             let mut config = temp_config(&tmp);
             config.gateway.operator.token_hashes = vec![PairingGuard::token_hash("owner-fixture")];
@@ -5616,8 +5626,14 @@ mod tests {
                 {"op": "remove", "path": format!("{pointer}/bridge")}
             );
 
+            // An earlier, unrelated validation error must not hide this one.
+            let unrelated = serde_json::json!(
+                {"op": "replace", "path": "/companion_memory/owner/trust_local", "value": true}
+            );
             for refused in [
                 serde_json::json!([bridge]),
+                serde_json::json!([unrelated, bridge]),
+                serde_json::json!([unrelated, stranger, recipient]),
                 serde_json::json!([bridge, recipient, unknown]),
                 serde_json::json!([stranger, recipient]),
                 serde_json::json!([removal]),
@@ -5625,7 +5641,7 @@ mod tests {
                 assert!(!send("owner-fixture", refused).await.is_success());
             }
             // The owner check on the reminder destination covers creating it.
-            if section == "tasks.reminder_target" {
+            if section == REMINDER_TARGET {
                 let status = send("paired-fixture", serde_json::json!([bridge, recipient])).await;
                 assert_eq!(status, StatusCode::FORBIDDEN);
             }
@@ -5635,7 +5651,7 @@ mod tests {
             assert_eq!(status, StatusCode::OK, "{section}");
             let saved: toml::Value =
                 toml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
-            let current = state.config.read();
+            let current = state.config.read().clone();
             assert_eq!(
                 current.get_prop(&format!("{section}.bridge")).unwrap(),
                 "tg"
@@ -5657,6 +5673,15 @@ mod tests {
                 ],
                 "only the written section is created"
             );
+
+            // A note on a destination whose bridge is gone still saves.
+            state.config.write().gateway.bridges.clear();
+            let note = serde_json::json!([
+                {"op": "comment", "path": format!("{pointer}/recipient"), "comment": "moving"}
+            ]);
+            if section == REMINDER_TARGET {
+                assert_eq!(send("owner-fixture", note).await, StatusCode::OK);
+            }
         }
     }
 
