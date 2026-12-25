@@ -797,12 +797,24 @@ The gateway sends `{"type":"bridge_start","bridge":"<name>"}` when the socket
 opens, then one frame per queued message:
 
 ```json
-{"type":"deliver","id":"<uuid>","to":"4242","thread_id":"12","content":"..."}
+{"type":"deliver","id":"<uuid>","to":"4242","thread_id":"12","content":"...",
+ "notice":{"kind":"delegation","agent":"nova","request_id":"weekly-report","state":"finished","outcome":"completed"}}
 ```
 
-`thread_id` is present only when the sender set one. The bridge answers
-`{"type":"delivered","id":"<uuid>"}` after the platform accepted the
-message, and the gateway retains a confirmed receipt. Control subprotocol `zeroclaw.bridge.v2` is required and checked by both peers;
+`thread_id` is present only when the sender set one. `content` is the complete
+message. `notice` says what it is about, so a client can write its own text
+without matching `content`; show `content` for any kind or state you do not know.
+`notice.kind` is always present:
+
+- `delegation` adds `agent`, `request_id` and `state`: `finished` (with
+  `outcome`: `completed`, `partial`, `failed` or `canceled`), `input_required`,
+  `paused` (a supervised Tachi run waits for an instruction) or `continued` (the
+  gateway answered a request for input).
+- `reminder` adds `text`, the reminder without its English lead-in.
+- Other kinds, such as `cron`, carry only `kind`.
+
+The bridge answers `{"type":"delivered","id":"<uuid>"}` after the platform
+accepted the message, and the gateway retains a confirmed receipt. Control subprotocol `zeroclaw.bridge.v2` is required and checked by both peers;
 old/new binaries fail closed. Upgrade the gateway and bridge together. The chat
 subprotocol is unchanged. Each bridge has at most one
 control socket: a new connection closes the old one (close code 4000).

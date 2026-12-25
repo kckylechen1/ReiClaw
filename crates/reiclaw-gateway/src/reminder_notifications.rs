@@ -30,6 +30,7 @@ use reiclaw_infra::bridge_outbox::BridgeOutbox;
 use reiclaw_infra::session_sqlite::SqliteSessionBackend;
 
 pub(crate) const REMINDER: &str = "reminder";
+const TEXT_PREFIX: &str = "Reminder: ";
 
 const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 const PAGE_SIZE: usize = 500;
@@ -54,6 +55,15 @@ fn occurrence_of(source_id: &str) -> &str {
         .map_or("", |(_, occurrence)| occurrence)
 }
 
+/// A reminder's own words without the English lead-in, for clients that
+/// render their own text.
+pub(crate) fn describe(row: &reiclaw_infra::bridge_outbox::OutboxItem) -> serde_json::Value {
+    serde_json::json!({
+        "kind": REMINDER,
+        "text": row.content.strip_prefix(TEXT_PREFIX).unwrap_or(&row.content),
+    })
+}
+
 /// One scan-and-enqueue pass. Returns how many occurrences were enqueued.
 pub(crate) fn reconcile_pass(data_dir: &Path, now: i64) -> anyhow::Result<usize> {
     let sessions = SqliteSessionBackend::new(data_dir)?;
@@ -69,7 +79,7 @@ pub(crate) fn reconcile_pass(data_dir: &Path, now: i64) -> anyhow::Result<usize>
         // enqueue, where the DELIVERY claim gate makes the final call.
         let claimed =
             sessions.with_reminder_gate(&occurrence.occurrence_id, now, |description| {
-                let content = format!("Reminder: {description}");
+                let content = format!("{TEXT_PREFIX}{description}");
                 outbox
                     .enqueue_source_deadline(
                         &occurrence.bridge,

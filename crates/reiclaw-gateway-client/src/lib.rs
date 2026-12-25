@@ -664,6 +664,29 @@ pub struct Deliver {
     #[serde(default)]
     pub thread_id: Option<String>,
     pub content: String,
+    /// What the message is about. Absent from gateways that predate it.
+    #[serde(default)]
+    pub notice: Option<Notice>,
+}
+
+/// The facts behind a [`Deliver`], for a client that writes its own text.
+/// `content` stays the complete fallback: a kind or state this client does
+/// not know must be shown as `content`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Notice {
+    /// The source, such as `delegation`, `reminder` or `cron`.
+    pub kind: String,
+    /// `delegation`: the agent that delegated the task.
+    pub agent: Option<String>,
+    /// `delegation`: the delegated request.
+    pub request_id: Option<String>,
+    /// `delegation`: `finished`, `input_required`, `paused` or `continued`.
+    pub state: Option<String>,
+    /// `delegation`, once finished: how it ended.
+    pub outcome: Option<String>,
+    /// `reminder`: the owner's own words.
+    pub text: Option<String>,
 }
 
 /// The URL of a gateway's bridge control socket.

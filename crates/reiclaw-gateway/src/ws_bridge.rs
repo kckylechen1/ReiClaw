@@ -389,6 +389,7 @@ async fn send_pending(
                 "id": row.id,
                 "to": row.to,
                 "content": row.content,
+                "notice": describe(&row),
             });
             if let Some(thread_id) = row.thread_id {
                 frame["thread_id"] = serde_json::Value::String(thread_id);
@@ -413,6 +414,19 @@ async fn send_pending(
         if !full {
             return Ok(None);
         }
+    }
+}
+
+/// What a delivery is about, so a client can write its own text instead of
+/// matching `content`. The source kind is always present; only kinds that
+/// have more to say add fields.
+fn describe(row: &reiclaw_infra::bridge_outbox::OutboxItem) -> serde_json::Value {
+    match row.source_kind.as_str() {
+        crate::delegation_notifications::DELEGATION => {
+            crate::delegation_notifications::describe(row)
+        }
+        crate::reminder_notifications::REMINDER => crate::reminder_notifications::describe(row),
+        kind => serde_json::json!({ "kind": kind }),
     }
 }
 
@@ -758,6 +772,80 @@ mod tests {
         assert_eq!(next(&mut again).await.unwrap().id, fourth);
     }
 
+    #[test]
+    fn a_delivery_says_what_it_is_about() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = bridge_state(&tmp, true);
+        let outbox = outbox(&state);
+        for (kind, source, event, content) in [
+            (
+                "delegation",
+                "nova\u{1f}r1",
+                "partial\u{1f}thread\u{1f}-",
+                "a",
+            ),
+            // Queued before threads were part of the event id.
+            ("delegation", "nova\u{1f}r2", "completed", "b"),
+            (
+                "delegation",
+                "nova\u{1f}r3",
+                "input_required:7\u{1f}thread\u{1f}=5",
+                "c",
+            ),
+            (
+                "delegation",
+                "nova\u{1f}r4",
+                "native_awaiting_instruction:t:1\u{1f}thread\u{1f}-",
+                "d",
+            ),
+            (
+                "delegation",
+                "nova\u{1f}r5",
+                "proxy_continued:2\u{1f}thread\u{1f}-",
+                "e",
+            ),
+            (
+                "reminder",
+                "id\u{1f}o1",
+                "o1",
+                "Reminder: call Reminder: Ann",
+            ),
+            ("cron", "job-secret", "run", "f"),
+        ] {
+            outbox
+                .enqueue_source("tg", "42", None, content, kind, source, event)
+                .unwrap();
+        }
+        let notices: Vec<_> = outbox
+            .pending("tg", 0, 100)
+            .unwrap()
+            .iter()
+            .map(describe)
+            .collect();
+        let task = |request: &str, state: &str| {
+            serde_json::json!({
+                "kind": "delegation", "agent": "nova", "request_id": request, "state": state
+            })
+        };
+        let finished = |request: &str, outcome: &str| {
+            let mut notice = task(request, "finished");
+            notice["outcome"] = outcome.into();
+            notice
+        };
+        assert_eq!(
+            notices,
+            [
+                finished("r1", "partial"),
+                finished("r2", "completed"),
+                task("r3", "input_required"),
+                task("r4", "paused"),
+                task("r5", "continued"),
+                serde_json::json!({"kind": "reminder", "text": "call Reminder: Ann"}),
+                serde_json::json!({"kind": "cron"}),
+            ]
+        );
+    }
+
     fn queue_review_notice(state: &AppState) -> String {
         let data_dir = state.config.read().data_dir.clone();
         {
@@ -894,7 +982,9 @@ mod tests {
             .unwrap();
         let gateway = serve(state.clone()).await;
         let mut client = BridgeClient::connect(&gateway, TOKEN).await.unwrap();
-        assert_eq!(next(&mut client).await.unwrap().id, urgent);
+        let delivered = next(&mut client).await.unwrap();
+        assert_eq!(delivered.id, urgent);
+        assert_eq!(delivered.notice.unwrap().kind, "cron");
         assert_eq!(
             outbox.inspect("tg", &quiet).unwrap().unwrap()["delivery_state"],
             "accepted"
