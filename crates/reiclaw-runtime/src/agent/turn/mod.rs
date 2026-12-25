@@ -1341,6 +1341,7 @@ async fn run_tool_call_loop_turn(
         let PreparedToolCalls {
             mut ordered_results,
             mut executable_indices,
+            approved_indices,
             mut executable_calls,
         } = prepare_tool_calls(
             &ctx,
@@ -1414,8 +1415,11 @@ async fn run_tool_call_loop_turn(
         };
         let batch = execute_tools(
             &executable_calls,
-            &executable_indices,
-            iteration,
+            crate::agent::tool_execution::BatchOrigin {
+                iteration,
+                positions: &executable_indices,
+                approved: &approved_indices,
+            },
             allow_parallel_execution,
             dispatch,
             &meta,

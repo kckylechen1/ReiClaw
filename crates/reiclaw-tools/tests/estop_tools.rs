@@ -82,10 +82,12 @@ async fn outbound_tools_and_mcp_enforce_live_estop() {
         vec![host.clone()],
     )
     .unwrap();
-    let fetch_res = fetch_tool
-        .execute(json!({ "approved": true, "url": format!("{server_url}/page") }))
-        .await
-        .unwrap();
+    let fetch_res = reiclaw_api::tool::with_owner_approval(
+        true,
+        fetch_tool.execute(json!({ "url": format!("{server_url}/page") })),
+    )
+    .await
+    .unwrap();
     assert!(!fetch_res.success);
 
     // Engage network_kill: WebSearchTool and MCP HTTP/Stdio refuse before any outbound call.

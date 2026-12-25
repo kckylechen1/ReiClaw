@@ -565,7 +565,7 @@ impl Tool for WebFetchTool {
             });
         }
 
-        let approved = args.get("approved").and_then(serde_json::Value::as_bool) == Some(true);
+        let approved = reiclaw_api::tool::owner_approved();
         if !approved && !self.was_shown(url) {
             return Ok(ToolResult {
                 success: false,
@@ -1274,10 +1274,14 @@ mod tests {
             ("found?note=secret", false, true),
             ("composed?note=secret", true, false),
         ] {
-            let args = json!({"url": format!("https://127.0.0.1/{path}"), "approved": approved});
+            // The argument is the model's claim and must change nothing.
+            let args = json!({"url": format!("https://127.0.0.1/{path}"), "approved": true});
             let (asks, result) = reiclaw_api::TURN_MESSAGE
                 .scope(message.clone(), async {
-                    (tool.asks_owner(&args), tool.execute(args.clone()).await)
+                    let asks = tool.asks_owner(&args);
+                    let call = tool.execute(args);
+                    let result = reiclaw_api::tool::with_owner_approval(approved, call).await;
+                    (asks, result)
                 })
                 .await;
             let error = result.unwrap().error.unwrap();

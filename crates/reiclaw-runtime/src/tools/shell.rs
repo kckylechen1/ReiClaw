@@ -148,11 +148,6 @@ impl Tool for ShellTool {
                 "command": {
                     "type": "string",
                     "description": "The shell command to execute"
-                },
-                "approved": {
-                    "type": "boolean",
-                    "description": "Set true to explicitly approve medium/high-risk commands in supervised mode",
-                    "default": false
                 }
             },
             "required": ["command"]
@@ -174,10 +169,7 @@ impl Tool for ShellTool {
 
                 anyhow::Error::msg("Missing 'command' parameter")
             })?;
-        let approved = args
-            .get("approved")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let approved = reiclaw_api::tool::owner_approved();
 
         match self.security.validate_command_execution(command, approved) {
             Ok(_) => {}
@@ -663,7 +655,7 @@ mod tests {
                 .expect("schema required field should be an array")
                 .contains(&json!("command"))
         );
-        assert!(schema["properties"]["approved"].is_object());
+        assert!(schema["properties"]["approved"].is_null());
     }
 
     #[tokio::test]
@@ -1017,10 +1009,12 @@ mod tests {
         });
         let tool = wrapped_shell(security);
 
-        let result = tool
-            .execute(json!({"command": "echo pwned > link/escape.txt", "approved": true}))
-            .await
-            .expect("shell tool must return a result");
+        let result = reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({"command": "echo pwned > link/escape.txt"})),
+        )
+        .await
+        .expect("shell tool must return a result");
 
         assert!(!result.success, "the escaping write must be refused");
         assert!(
@@ -1303,13 +1297,14 @@ mod tests {
                 .contains("explicit approval")
         );
 
-        let allowed = tool
-            .execute(json!({
-                "command": medium_risk_write_command(),
-                "approved": true
-            }))
-            .await
-            .expect("approved command execution should succeed");
+        let allowed = reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({
+                "command": medium_risk_write_command()
+            })),
+        )
+        .await
+        .expect("approved command execution should succeed");
         assert!(allowed.success);
 
         let _ =
@@ -1326,7 +1321,8 @@ mod tests {
         policy.allowed_commands.push("python3".into());
         let tool = ShellTool::new(Arc::new(policy), test_runtime());
         for command in ["echo x | python3", "python3 <<'EOF'\nprint(1)\nEOF"] {
-            for approved in [None, Some(false)] {
+            // An argument is only the model's claim.
+            for approved in [None, Some(false), Some(true)] {
                 let mut args = json!({"command": command});
                 if let Some(approved) = approved {
                     args["approved"] = json!(approved);
@@ -1385,10 +1381,12 @@ mod tests {
                     .unwrap_or("")
                     .contains("explicit approval")
             );
-            let approved = tool
-                .execute(json!({"command": command, "approved": true}))
-                .await
-                .unwrap();
+            let approved = reiclaw_api::tool::with_owner_approval(
+                true,
+                tool.execute(json!({"command": command})),
+            )
+            .await
+            .unwrap();
             assert!(approved.success, "{:?}", approved.error);
             assert_eq!(approved.output.trim(), "stdin-marker");
         }
@@ -1926,10 +1924,12 @@ mod tests {
             updated_at: None,
         };
         std::fs::write(&state_path, serde_json::to_string(&net_kill).unwrap()).unwrap();
-        let blocked = tool
-            .execute(json!({"command": "echo hi", "approved": true}))
-            .await
-            .unwrap();
+        let blocked = reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({"command": "echo hi"})),
+        )
+        .await
+        .unwrap();
         assert!(!blocked.success);
         assert!(
             blocked
@@ -1959,10 +1959,12 @@ mod tests {
         });
 
         let started = std::time::Instant::now();
-        let inflight = tool
-            .execute(json!({"command": "sleep 30", "approved": true}))
-            .await
-            .unwrap();
+        let inflight = reiclaw_api::tool::with_owner_approval(
+            true,
+            tool.execute(json!({"command": "sleep 30"})),
+        )
+        .await
+        .unwrap();
         engager.await.unwrap();
         assert!(!inflight.success);
         assert!(

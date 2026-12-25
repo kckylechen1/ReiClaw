@@ -141,6 +141,10 @@ impl Tool for ArcToolRef {
         self.0.target_name()
     }
 
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        self.0.effective_args(args)
+    }
+
     fn asks_owner(&self, args: &serde_json::Value) -> bool {
         self.0.asks_owner(args)
     }
@@ -209,6 +213,10 @@ impl Tool for ArcDelegatingTool {
 
     fn target_name(&self) -> &str {
         self.inner.target_name()
+    }
+
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        self.inner.effective_args(args)
     }
 
     fn asks_owner(&self, args: &serde_json::Value) -> bool {

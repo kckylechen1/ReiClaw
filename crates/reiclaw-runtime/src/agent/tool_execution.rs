@@ -72,19 +72,23 @@ fn resolve_tool<'a>(
     activated.get_resolved(name).map(ResolvedTool::Activated)
 }
 
-/// The tool that receives the arguments of a call to `name`, and whether it
-/// wants the owner to approve this exact call.
+/// The tool that receives the arguments of a call to `name`, the arguments it
+/// will run with, and whether it wants the owner to approve this exact call.
 pub(crate) fn approval_target(
     dispatch: ToolDispatchContext<'_>,
     name: &str,
     args: &serde_json::Value,
-) -> (String, bool) {
+) -> (String, serde_json::Value, bool) {
     match resolve_tool(dispatch, name, None) {
         Some(resolved) => {
             let tool = resolved.tool();
-            (tool.target_name().to_string(), tool.asks_owner(args))
+            (
+                tool.target_name().to_string(),
+                tool.effective_args(args.clone()),
+                tool.asks_owner(args),
+            )
         }
-        None => (name.to_string(), false),
+        None => (name.to_string(), args.clone(), false),
     }
 }
 
@@ -254,7 +258,11 @@ pub(crate) async fn execute_one_tool(
         call_name,
         call_arguments,
         tool_call_id,
-        (0, 0),
+        CallOrigin {
+            iteration: 0,
+            index: 0,
+            approved: false,
+        },
         dispatch,
         meta,
         observer,
@@ -266,11 +274,19 @@ pub(crate) async fn execute_one_tool(
     .map(|completed| completed.outcome)
 }
 
+/// Where one call came from, and the owner's answer to it.
+#[derive(Clone, Copy)]
+struct CallOrigin {
+    iteration: usize,
+    index: usize,
+    approved: bool,
+}
+
 async fn execute_one_tool_with_provenance(
     call_name: &str,
     call_arguments: serde_json::Value,
     tool_call_id: Option<&str>,
-    (iteration, index): (usize, usize),
+    origin: CallOrigin,
     dispatch: ToolDispatchContext<'_>,
     meta: &TurnMeta<'_>,
     observer: &dyn Observer,
@@ -467,12 +483,15 @@ async fn execute_one_tool_with_provenance(
     let resolved_tool_name = tool.name().to_string();
     let tool_future = super::node_receipt::scope_call(
         meta.turn_id,
-        iteration,
-        index,
+        origin.iteration,
+        origin.index,
         &resolved_tool_name,
         &event_call_id,
-        tool.execute(call_arguments.clone())
-            .instrument(tool_span.clone()),
+        reiclaw_api::tool::with_owner_approval(
+            origin.approved,
+            tool.execute(call_arguments.clone()),
+        )
+        .instrument(tool_span.clone()),
     );
     tokio::pin!(tool_future);
     let execute = async {
@@ -705,12 +724,21 @@ pub fn should_execute_tools_in_parallel(
     true
 }
 
-// The retained positions are the original provider slots, even after
-// preparation and recovery filtering. Provider IDs need not be unique.
+/// Where a batch of calls came from. Positions are the original provider slots,
+/// even after preparation and recovery filtering, because provider IDs need not
+/// be unique.
+#[derive(Clone, Copy)]
+pub(crate) struct BatchOrigin<'a> {
+    pub iteration: usize,
+    /// One position per executable call.
+    pub positions: &'a [usize],
+    /// Positions the owner approved. Any other call runs unapproved.
+    pub approved: &'a std::collections::HashSet<usize>,
+}
+
 pub(crate) async fn execute_tools(
     tool_calls: &[ParsedToolCall],
-    original_indices: &[usize],
-    iteration: usize,
+    origin: BatchOrigin<'_>,
     allow_parallel: bool,
     dispatch: ToolDispatchContext<'_>,
     meta: &TurnMeta<'_>,
@@ -720,12 +748,12 @@ pub(crate) async fn execute_tools(
     event_tx: Option<&Sender<TurnEvent>>,
 ) -> Result<Vec<Option<CompletedToolExecution>>> {
     anyhow::ensure!(
-        tool_calls.len() == original_indices.len(),
+        tool_calls.len() == origin.positions.len(),
         "Every executable tool call must retain its original position"
     );
     let execute = |slot: usize| async move {
         let call = &tool_calls[slot];
-        let index = original_indices[slot];
+        let index = origin.positions[slot];
         // Preparation replaces a short name with the full one before approval.
         // They still differ here only if an earlier call of this round activated
         // the tool, so nobody has judged the tool that would run.
@@ -766,7 +794,11 @@ pub(crate) async fn execute_tools(
             &call.name,
             call.arguments.clone(),
             call.tool_call_id.as_deref(),
-            (iteration, index),
+            CallOrigin {
+                iteration: origin.iteration,
+                index,
+                approved: origin.approved.contains(&index),
+            },
             dispatch,
             meta,
             observer,
@@ -868,6 +900,92 @@ mod tests {
                 output: "executed via poisoned lock recovery".into(),
                 error: None,
             })
+        }
+    }
+
+    /// Reports whether its call runs with the owner's approval, and whether work
+    /// it spawns does.
+    struct ApprovalProbe;
+    reiclaw_api::tool_attribution!(ApprovalProbe, ::reiclaw_api::attribution::ToolKind::Plugin);
+
+    #[async_trait]
+    impl Tool for ApprovalProbe {
+        fn name(&self) -> &str {
+            "shell"
+        }
+        fn description(&self) -> &str {
+            "Reports owner approval"
+        }
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        async fn execute(
+            &self,
+            _args: serde_json::Value,
+        ) -> anyhow::Result<crate::tools::ToolResult> {
+            tokio::task::yield_now().await;
+            let spawned =
+                ::reiclaw_log::spawn!(async { reiclaw_api::tool::owner_approved() }).await?;
+            Ok(crate::tools::ToolResult {
+                success: true,
+                output: format!("{} {spawned}", reiclaw_api::tool::owner_approved()).into(),
+                error: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_approval_reaches_only_the_call_it_was_given_for() {
+        let tools: Vec<Box<dyn Tool>> = vec![Box::new(ApprovalProbe)];
+        let meta = crate::agent::turn::TurnMeta {
+            parent_agent_alias: None,
+            agent_alias: None,
+            turn_id: "test-turn-id",
+            channel_name: "test",
+        };
+        // Position 1 was filtered out before execution, so positions and slots differ.
+        let calls: Vec<_> = (0..3)
+            .map(|n| crate::agent::loop_::ParsedToolCall {
+                name: "shell".into(),
+                arguments: serde_json::json!({"command": n, "approved": true}),
+                tool_call_id: None,
+            })
+            .collect();
+        for parallel in [false, true] {
+            // The batch runs inside an approved call, as a nested turn would.
+            let slots = reiclaw_api::tool::with_owner_approval(
+                true,
+                super::execute_tools(
+                    &calls,
+                    super::BatchOrigin {
+                        iteration: 0,
+                        positions: &[0, 2, 3],
+                        approved: &std::collections::HashSet::from([2]),
+                    },
+                    parallel,
+                    ToolDispatchContext {
+                        tools_registry: &tools,
+                        activated_tools: None,
+                        excluded_tools: &[],
+                    },
+                    &meta,
+                    &NoopObserver,
+                    None,
+                    None,
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+            let seen: Vec<_> = slots
+                .into_iter()
+                .map(|slot| slot.unwrap().outcome.output)
+                .collect();
+            assert_eq!(
+                seen,
+                ["false false", "true false", "false false"],
+                "parallel: {parallel}"
+            );
         }
     }
 

@@ -353,15 +353,22 @@ pub trait Tool: Send + Sync + crate::attribution::Attributable {
     }
 
     /// The tool that receives this call's arguments. A wrapper with its own name
-    /// returns the inner tool's, so the runtime writes the owner's answer into
-    /// the arguments and never leaves one the model supplied.
+    /// returns the inner tool's, so the runtime knows whether the call can use
+    /// the owner's answer ([`owner_approved`]).
     fn target_name(&self) -> &str {
         self.name()
     }
 
+    /// The arguments this call will really run with. A wrapper that adds or fixes
+    /// arguments returns them here, so the owner approves the call that runs and
+    /// not only what the model wrote.
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        args
+    }
+
     /// Whether this call needs the owner's approval even if the policy approves
     /// the tool. A tool that returns true must also refuse the call itself unless
-    /// the runtime set `approved`, so a wrapper that does not forward this
+    /// [`owner_approved`] is true, so a wrapper that does not forward this
     /// method blocks the call instead of allowing it.
     fn asks_owner(&self, _args: &serde_json::Value) -> bool {
         false
@@ -406,6 +413,26 @@ pub const DEFAULT_TOOL_NAMES: &[&str] = &[
     "glob_search",
     "content_search",
 ];
+
+tokio::task_local! {
+    static OWNER_APPROVED: bool;
+}
+
+/// Whether the owner approved the tool call that is running now. The answer is
+/// never an argument, so neither the model nor a wrapper can supply it. Work a
+/// tool spawns, and any call made outside the dispatcher, is not approved.
+#[must_use]
+pub fn owner_approved() -> bool {
+    OWNER_APPROVED
+        .try_with(|approved| *approved)
+        .unwrap_or(false)
+}
+
+/// Run one tool call with the owner's answer. The dispatcher wraps every call,
+/// approved or not, so a nested call cannot inherit the answer to its parent.
+pub async fn with_owner_approval<F: std::future::Future>(approved: bool, call: F) -> F::Output {
+    OWNER_APPROVED.scope(approved, call).await
+}
 
 #[cfg(test)]
 mod tests {

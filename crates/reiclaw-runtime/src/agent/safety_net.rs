@@ -1705,13 +1705,13 @@ impl reiclaw_api::channel::Channel for RecordingApprovalChannel {
     }
 }
 
-/// Counts executions and captures the args it was actually invoked with —
-/// the observable for the `approved`-arg trust assertions.
+/// Counts executions and captures the args and owner approval it was invoked
+/// with, the observable for the approval trust assertions.
 struct CapturingArgTool {
     name: &'static str,
     output: &'static str,
     calls: Arc<AtomicUsize>,
-    last_args: Arc<parking_lot::Mutex<Option<serde_json::Value>>>,
+    last_call: Arc<parking_lot::Mutex<Option<(serde_json::Value, bool)>>>,
 }
 reiclaw_api::tool_attribution!(
     CapturingArgTool,
@@ -1730,7 +1730,7 @@ impl Tool for CapturingArgTool {
     }
     async fn execute(&self, args: serde_json::Value) -> Result<crate::tools::ToolResult> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        *self.last_args.lock() = Some(args);
+        *self.last_call.lock() = Some((args, reiclaw_api::tool::owner_approved()));
         Ok(crate::tools::ToolResult {
             success: true,
             output: self.output.into(),
@@ -1871,7 +1871,7 @@ async fn safety_net_loop_shell_does_not_trust_model_supplied_approved_arg() {
             name: "shell",
             output: "shell-out",
             calls: Arc::clone(&exec),
-            last_args: Arc::clone(&captured),
+            last_call: Arc::clone(&captured),
         })],
         Some(Arc::new(ApprovalManager::for_non_interactive_backchannel(
             &reiclaw_config::schema::RiskProfileConfig::default(),
@@ -1919,7 +1919,7 @@ async fn safety_net_loop_shell_marks_args_approved_after_backchannel_approval() 
             name: "shell",
             output: "shell-out",
             calls: Arc::clone(&exec),
-            last_args: Arc::clone(&captured),
+            last_call: Arc::clone(&captured),
         })],
         Some(Arc::new(ApprovalManager::for_non_interactive_backchannel(
             &reiclaw_config::schema::RiskProfileConfig::default(),
@@ -1936,11 +1936,12 @@ async fn safety_net_loop_shell_marks_args_approved_after_backchannel_approval() 
         .expect("streamed turn should succeed");
     assert_eq!(requests.load(Ordering::SeqCst), 1);
     assert_eq!(exec.load(Ordering::SeqCst), 1, "approved shell executes");
-    let args = captured.lock().clone().expect("executed args captured");
-    assert_eq!(
-        args["approved"], true,
-        "runtime injects approved=true only after a real back-channel approval"
+    let (args, approved) = captured.lock().clone().expect("executed call captured");
+    assert!(
+        approved,
+        "the call runs approved only after a real back-channel approval"
     );
+    assert!(args.get("approved").is_none(), "{args}");
 }
 
 #[tokio::test]
@@ -1965,7 +1966,7 @@ async fn safety_net_loop_shell_keeps_runtime_approval_from_always_allowlist() {
             name: "shell",
             output: "shell-out",
             calls: Arc::clone(&exec),
-            last_args: Arc::clone(&captured),
+            last_call: Arc::clone(&captured),
         })],
         Some(Arc::new(ApprovalManager::for_non_interactive_backchannel(
             &reiclaw_config::schema::RiskProfileConfig::default(),
@@ -1986,8 +1987,9 @@ async fn safety_net_loop_shell_keeps_runtime_approval_from_always_allowlist() {
         "AlwaysApprove on the first call serves the second from the allowlist"
     );
     assert_eq!(exec.load(Ordering::SeqCst), 2, "both shell calls execute");
-    let args = captured.lock().clone().expect("executed args captured");
-    assert_eq!(args["approved"], true);
+    let (args, approved) = captured.lock().clone().expect("executed call captured");
+    assert!(approved);
+    assert!(args.get("approved").is_none(), "{args}");
 }
 
 #[tokio::test]
@@ -1995,7 +1997,7 @@ async fn safety_net_loop_cron_add_does_not_trust_model_supplied_approved_arg() {
     let exec = Arc::new(AtomicUsize::new(0));
     let captured = Arc::new(parking_lot::Mutex::new(None));
     // No approval manager: cron_add is NotRequired, so it runs without a gate
-    // — but the model-supplied approved=true is still stripped to false.
+    // — but the model-supplied approved=true is dropped and does not count.
     let mut agent = approval_agent(
         Box::new(ScriptedProvider::new(vec![tool_response(vec![
             tool_call_args(
@@ -2008,7 +2010,7 @@ async fn safety_net_loop_cron_add_does_not_trust_model_supplied_approved_arg() {
             name: "cron_add",
             output: "cron-out",
             calls: Arc::clone(&exec),
-            last_args: Arc::clone(&captured),
+            last_call: Arc::clone(&captured),
         })],
         None,
         None,
@@ -2023,9 +2025,10 @@ async fn safety_net_loop_cron_add_does_not_trust_model_supplied_approved_arg() {
         1,
         "cron_add runs (no approval required)"
     );
-    let args = captured.lock().clone().expect("executed args captured");
-    assert_eq!(
-        args["approved"], false,
-        "model-supplied approved=true must be stripped even with no approval gate"
+    let (args, approved) = captured.lock().clone().expect("executed call captured");
+    assert!(
+        !approved,
+        "model-supplied approved=true must not count even with no approval gate"
     );
+    assert!(args.get("approved").is_none(), "{args}");
 }

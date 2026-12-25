@@ -179,7 +179,7 @@ impl Tool for SkillShellTool {
             });
         }
 
-        // Security validation — always requires explicit approval (approved=true)
+        // Security validation — always requires explicit approval
         // since skill tools are user-defined and should be treated as medium-risk.
         match self.security.validate_command_execution(&command, true) {
             Ok(_) => {}
@@ -516,6 +516,11 @@ impl Tool for SkillBuiltinTool {
 
     fn target_name(&self) -> &str {
         self.target_tool.target_name()
+    }
+
+    fn effective_args(&self, args: serde_json::Value) -> serde_json::Value {
+        self.target_tool
+            .effective_args(merge_locked_args(&self.locked_args, args))
     }
 
     fn asks_owner(&self, args: &serde_json::Value) -> bool {

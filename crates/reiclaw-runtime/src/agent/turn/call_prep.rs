@@ -26,6 +26,9 @@ mod preflight_tests;
 pub(crate) struct PreparedToolCalls {
     pub(crate) ordered_results: Vec<Option<(String, Option<String>, ToolExecutionOutcome)>>,
     pub(crate) executable_indices: Vec<usize>,
+    /// Original positions of the calls the owner approved. A position that is
+    /// missing here runs unapproved.
+    pub(crate) approved_indices: HashSet<usize>,
     pub(crate) executable_calls: Vec<ParsedToolCall>,
 }
 
@@ -93,6 +96,7 @@ pub(crate) async fn prepare_tool_calls(
     let mut ordered_results: Vec<Option<(String, Option<String>, ToolExecutionOutcome)>> =
         (0..tool_calls.len()).map(|_| None).collect();
     let mut executable_indices: Vec<usize> = Vec::new();
+    let mut approved_indices: HashSet<usize> = HashSet::new();
     let mut executable_calls: Vec<ParsedToolCall> = Vec::new();
     let mut prompt_approval_tool_signatures_this_round: HashSet<(String, String)> = HashSet::new();
 
@@ -268,14 +272,25 @@ pub(crate) async fn prepare_tool_calls(
 
         // Judge the call itself, not only the tool: a link the agent composed, or
         // a search that carries a credential, can disclose what it knows.
-        let (target_name, mut call_asks) = approval_target(dispatch, &tool_name, &tool_args);
+        let (target_name, mut effective_args, mut call_asks) =
+            approval_target(dispatch, &tool_name, &tool_args);
         call_asks |= target_name == "web_search_tool"
-            && super::redact::scrub_credentials_value(tool_args.clone()) != tool_args;
+            && super::redact::scrub_credentials_value(effective_args.clone()) != effective_args;
         let asks_owner = ctx
             .exec
             .approval
             .is_some_and(|mgr| mgr.asks_owner(&target_name, call_asks));
-        crate::agent::set_runtime_approved_arg(&target_name, &mut tool_args, false);
+        // These tools never read `approved` from their arguments. Drop a claim
+        // the model made, so the owner is not shown it and it cannot make two
+        // identical calls look different.
+        let uses_owner_approval = crate::agent::uses_owner_approval(&target_name);
+        if uses_owner_approval {
+            for args in [&mut tool_args, &mut effective_args] {
+                if let Some(args) = args.as_object_mut() {
+                    args.remove("approved");
+                }
+            }
+        }
 
         let requires_prompt = ctx.exec.approval.is_some_and(|mgr| {
             mgr.call_requirement(&tool_name, asks_owner) == ApprovalRequirement::Prompt
@@ -386,7 +401,8 @@ pub(crate) async fn prepare_tool_calls(
             idx,
             &tool_name,
             &call_id,
-            gate_tool_approval(ctx, &tool_name, &tool_args, iteration, asks_owner),
+            // The owner decides on, and the grant is bound to, what will run.
+            gate_tool_approval(ctx, &tool_name, &effective_args, iteration, asks_owner),
         )
         .await;
         let approved = match gate {
@@ -406,8 +422,7 @@ pub(crate) async fn prepare_tool_calls(
         };
         // `web_fetch` takes this only as an answer about this link. An approval of
         // the tool in general leaves the link to its own check.
-        let approved = approved && (call_asks || target_name != "web_fetch");
-        crate::agent::set_runtime_approved_arg(&target_name, &mut tool_args, approved);
+        let approved = approved && uses_owner_approval && (call_asks || target_name != "web_fetch");
 
         let signature = tool_call_signature(&tool_name, &tool_args);
         let dedup_exempt =
@@ -468,6 +483,9 @@ pub(crate) async fn prepare_tool_calls(
         }
 
         executable_indices.push(idx);
+        if approved {
+            approved_indices.insert(idx);
+        }
         // Pin the resolved id onto the executable call so the pending ToolCall
         // and the terminal ToolResult (both emitted by the executor at dispatch
         // and completion) share one correlation id, even for id-less
@@ -482,6 +500,7 @@ pub(crate) async fn prepare_tool_calls(
     Ok(PreparedToolCalls {
         ordered_results,
         executable_indices,
+        approved_indices,
         executable_calls,
     })
 }

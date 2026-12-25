@@ -36,10 +36,12 @@ async fn cross_host_redirect_cannot_open_an_unpinned_connection() {
         .respond_with(ResponseTemplate::new(200).set_body_string("unpinned target"))
         .mount(&server)
         .await;
-    let result = tool()
-        .execute(json!({"approved": true, "url": format!("{}/start", server.uri())}))
-        .await
-        .unwrap();
+    let result = reiclaw_api::tool::with_owner_approval(
+        true,
+        tool().execute(json!({"url": format!("{}/start", server.uri())})),
+    )
+    .await
+    .unwrap();
     assert!(
         !result.success,
         "cross-host redirect must be rejected: {result:?}"
@@ -281,19 +283,23 @@ async fn redirect_rejection_suppresses_firecrawl_but_normal_fallback_still_works
         api_url: firecrawl.uri(),
         ..Default::default()
     };
-    let rejected = tool
-        .execute(json!({"approved": true, "url": format!("{}/redirect", origin.uri())}))
-        .await
-        .unwrap();
+    let rejected = reiclaw_api::tool::with_owner_approval(
+        true,
+        tool.execute(json!({"url": format!("{}/redirect", origin.uri())})),
+    )
+    .await
+    .unwrap();
     assert!(
         !rejected.success,
         "policy rejection must not fall back: {rejected:?}"
     );
     assert!(firecrawl.received_requests().await.unwrap().is_empty());
-    let fallback = tool
-        .execute(json!({"approved": true, "url": format!("{}/short#note", origin.uri())}))
-        .await
-        .unwrap();
+    let fallback = reiclaw_api::tool::with_owner_approval(
+        true,
+        tool.execute(json!({"url": format!("{}/short#note", origin.uri())})),
+    )
+    .await
+    .unwrap();
     assert!(
         fallback.success,
         "ordinary fallback remains available: {fallback:?}"
@@ -320,9 +326,12 @@ async fn relative_links_start_from_the_address_after_a_redirect() {
         .mount(&server)
         .await;
     let tool = tool();
-    tool.execute(json!({"approved": true, "url": format!("{}/start", server.uri())}))
-        .await
-        .unwrap();
+    reiclaw_api::tool::with_owner_approval(
+        true,
+        tool.execute(json!({"url": format!("{}/start", server.uri())})),
+    )
+    .await
+    .unwrap();
     let asks = |page: &str| tool.asks_owner(&json!({"url": format!("{}{page}", server.uri())}));
     assert!(!asks("/docs/guide.html"));
     assert!(asks("/guide.html"));

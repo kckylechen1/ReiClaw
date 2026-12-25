@@ -357,8 +357,11 @@ async fn a_round_runs_an_activated_tool_only_under_the_name_that_was_approved() 
                 arguments: serde_json::json!({ "value": "ok" }),
                 tool_call_id: None,
             }],
-            &[0],
-            0,
+            crate::agent::tool_execution::BatchOrigin {
+                iteration: 0,
+                positions: &[0],
+                approved: &std::collections::HashSet::new(),
+            },
             false,
             ToolDispatchContext {
                 tools_registry: &[],
