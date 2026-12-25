@@ -428,7 +428,7 @@ pub async fn run(
                 let store_result = mem
                     .store(
                         &user_key,
-                        &effective_msg,
+                        &reiclaw_providers::multimodal::omit_inline_images(&effective_msg),
                         MemoryCategory::Conversation,
                         memory_session_id.as_deref(),
                     )

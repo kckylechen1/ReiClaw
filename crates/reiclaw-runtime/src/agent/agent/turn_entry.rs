@@ -200,7 +200,7 @@ impl Agent {
                 .memory
                 .store(
                     "user_msg",
-                    user_message,
+                    &reiclaw_providers::multimodal::omit_inline_images(user_message),
                     MemoryCategory::Conversation,
                     self.memory_session_id.as_deref(),
                 )

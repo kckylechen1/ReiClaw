@@ -69,6 +69,10 @@ const DEFAULT_NAMESPACE: &str = "default";
 /// Initial page size when growing a prefix scan to completeness.
 const DEFAULT_LIST_PAGE_SIZE: usize = 512;
 const MAX_LIST_GROW: usize = 1_048_576;
+/// Bytes of a query that are searched for. Search time grows faster than the
+/// query, and SQLite refuses a pattern above 50,000 bytes, so a pasted document
+/// would stall the search or fail it. The kernel already ranks by the first terms.
+const MAX_QUERY_BYTES: usize = 8 * 1024;
 
 /// Global rows use agent/key identity; session-bound Conversation rows use
 /// agent/session/key identity. Metadata remains authoritative for legacy rows.
@@ -1068,6 +1072,7 @@ impl MemoryCore {
             .await?;
         }
 
+        let query = &query[..query.floor_char_boundary(MAX_QUERY_BYTES)];
         let query_vec = self.compute_embedding(query).await;
         let store = self.store.clone();
         let db_path = self.db_path.clone();
@@ -2262,6 +2267,28 @@ mod tests {
                 .extend(texts.iter().map(|text| (*text).to_string()));
             Ok(texts.iter().map(|_| vec![0.2; self.dimensions()]).collect())
         }
+    }
+
+    #[tokio::test]
+    async fn a_pasted_document_is_searched_by_its_beginning() {
+        let (_tmp, mem) = temp_tachi();
+        let embedder = Arc::new(RecordingSoulEmbedding::default());
+        mem.store(
+            "vault",
+            "the orbital vault opens at noon",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.swap_embedder(embedder.clone());
+        let document: String = ('\u{4e00}'..'\u{9000}').cycle().take(20_000).collect();
+        let hits = mem
+            .recall(&format!("orbital vault {document}"), 5, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(embedder.inputs.lock()[0].len() <= MAX_QUERY_BYTES);
     }
 
     #[tokio::test]
