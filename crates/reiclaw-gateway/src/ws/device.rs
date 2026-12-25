@@ -158,6 +158,7 @@ pub(super) fn frame_operation(frame: &serde_json::Value) -> &'static str {
     match frame["type"].as_str() {
         Some("message" | "btw")
             if frame.get("source").is_none()
+                && frame.get("appearance").is_none()
                 && frame
                     .get("attachments")
                     .is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty)) =>

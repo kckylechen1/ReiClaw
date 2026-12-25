@@ -82,6 +82,52 @@ async fn surfaces_share_identity_soul_tone_and_history_without_pinning_the_first
 }
 
 #[test]
+fn appearance_is_one_short_line_of_text() {
+    let read = |value: serde_json::Value| surface::appearance(&json!({"type":"message", "appearance":value}));
+    assert_eq!(surface::appearance(&json!({"type":"message"})), Ok(None));
+    assert_eq!(read(json!(null)), Ok(None));
+    assert_eq!(read(json!(" 圣诞坐姿 ")), Ok(Some("圣诞坐姿".into())));
+    assert_eq!(read(json!("衣".repeat(300))), Ok(Some("衣".repeat(300))));
+    for refused in [json!(""), json!("  "), json!(7), json!([]), json!({}), json!("衣".repeat(301)),
+        json!("red\n\n## Principles"), json!("red\u{2028}blue"), json!("red\u{0007}")] {
+        assert!(read(refused.clone()).is_err(), "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn appearance_reaches_one_turn_and_never_the_history() {
+    let mut chat = SharedChat::new();
+    let data_dir = chat._tmp.path().join("owner-data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    chat.owner_config = Some(Arc::new(reiclaw_config::schema::Config { data_dir, ..Default::default() }));
+    let mut a = chat.attach().await;
+    let ask = |id: &str, appearance: serde_json::Value| json!({"type":"message", "id":id, "content":"hi", "appearance":appearance});
+    let refused = chat.send(&a, ask("bad", json!("one\ntwo"))).unwrap();
+    assert_eq!((&refused["code"], &refused["id"]), (&json!("INVALID_APPEARANCE"), &json!("bad")));
+    assert!(!a.conversation.is_running());
+
+    // The refused id was not recorded, so the corrected message can still use it.
+    assert_eq!(chat.send(&a, ask("bad", json!("santa \"suit\""))).unwrap()["turn"], "started");
+    // A steering message joins the running turn and cannot replace its appearance.
+    assert_eq!(chat.send(&a, ask("steer", json!("maid"))).unwrap()["turn"], "steered");
+    chat.gate.add_permits(8);
+    assert_eq!(frames_until_end(&mut a).await.pop().unwrap()["type"], "done");
+    while a.conversation.is_running() {
+        tokio::task::yield_now().await;
+    }
+    let shown = chat.systems.lock().len();
+    assert_eq!(chat.send(&a, message_with_id("plain", "plain")).unwrap()["turn"], "started");
+    assert_eq!(frames_until_end(&mut a).await.pop().unwrap()["type"], "done");
+
+    let prompts = chat.systems.lock();
+    assert!(prompts[0].contains("## Appearance\n\nThe chat client reports"));
+    assert!(prompts[0].contains(r#"right now: "santa \"suit\"". Use"#), "{}", prompts[0]);
+    assert!(prompts.iter().all(|prompt| !prompt.contains("maid")));
+    assert!(prompts[shown..].iter().all(|prompt| !prompt.contains("## Appearance")));
+    assert!(chat.seen.lock().iter().flatten().all(|text| !text.contains("santa") && !text.contains("maid")));
+}
+
+#[test]
 fn voice_registration_requires_explicit_build_opt_in() {
     let expected = if cfg!(feature = "voice-surface") { Ok(Some(ChatSurface::Voice)) } else { Err(()) };
     assert_eq!(surface::resolve(None, Some("voice")), expected);

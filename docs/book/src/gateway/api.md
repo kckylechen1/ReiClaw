@@ -242,6 +242,29 @@ WebSocket handshake has no equivalent surface register. This bounded extension
 implements the surface slice of #377/#380; surface-based recall and worker
 projection rules remain separate work.
 
+### Appearance
+
+A client that draws the agent, such as a desktop pet, may tell the agent how it looks on screen.
+Add an optional `appearance` to a `message` frame:
+
+```json
+{"type":"message","id":"r-43","content":"Do you like this outfit?","appearance":"Santa outfit, holding coffee, on the edge of the editor window"}
+```
+
+The value is one line of 1 to 300 characters without control characters or line breaks. Anything
+else is refused with `INVALID_APPEARANCE`, and nothing runs or is recorded. Null means omitted.
+
+The Gateway adds the text to the prompt of the turn that this message starts, as a quoted report from
+the client under `## Appearance`. The text is not saved in the conversation, session history or
+memory, and the next message carries its own. It describes the display only: it grants no authority
+and changes neither Identity, Soul nor Tone. A client must send text that it owns, such as an outfit
+name. It must not copy window titles or other content from outside.
+
+A message that joins a running turn as steering does not change that turn's appearance. `/btw`
+queries and messages with a `source` ignore the field, and negotiated turn controls do not carry it.
+A restricted bridge that sends it is refused with `BRIDGE_OPERATION_DENIED`. An older Gateway ignores
+the field.
+
 ### Non-Telegram turn controls (version 1)
 
 After the ordinary authenticated `connect` / `connected` exchange, opt in with
