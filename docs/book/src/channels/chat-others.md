@@ -28,8 +28,7 @@ Leftover sections tombstone at load with a structured warning.
   `output_modality` (`mirror`, `voice`, or `text`). See [Peer Groups](peer-groups.md)
   for the field reference.
 
-  Set it in the web dashboard at
-  [`/config/peer_groups`](http://127.0.0.1:42617/config/peer_groups).
+  Set it in `config.toml` or with `rei config set`.
 
 - **Webhook**; gateway ingress; see [Webhooks](./webhook.md).
 - **CLI / ACP**; always-on local surfaces.

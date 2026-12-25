@@ -7,8 +7,7 @@
 // Entity enumeration mirrors SectionNavigator.tsx exactly — same `shape`
 // dispatch, same endpoints (`getSections` / `getSectionPicker` / `getMapKeys`),
 // same URL construction — so deep links land on the identical form Config.tsx
-// already renders. There are NO hardcoded section keys here: everything is
-// driven by the server-emitted `shape`.
+// already renders. Only the sections this client edits are listed.
 //
 // The loader caches its result for the session (the config tree is stable
 // enough within a session, and re-fetching on every ⌘K open would be wasteful).
@@ -17,6 +16,7 @@
 // empty list so the palette keeps showing its nav destinations.
 
 import { getMapKeys, getSectionPicker, getSections, type SectionInfo } from "./api";
+import { managedSections } from "./managedSections";
 import { badgeIsGood } from "../components/sections/SectionPicker";
 
 /** A flat, jump-to-able config search target. */
@@ -102,10 +102,10 @@ async function loadEntities(section: SectionInfo): Promise<ConfigSearchItem[]> {
   return [];
 }
 
-// Build the full flat index: every section as a jump target, plus every
+// Build the full flat index: every managed section as a jump target, plus every
 // configured entity under map-shaped sections.
 async function build(): Promise<ConfigSearchItem[]> {
-  const { sections } = await getSections();
+  const sections = managedSections((await getSections()).sections);
 
   // Sections first (cheap, no extra fetch) so nav-like results are stable.
   const items: ConfigSearchItem[] = sections.map(sectionItem);

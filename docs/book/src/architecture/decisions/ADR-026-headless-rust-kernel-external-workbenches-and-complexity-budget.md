@@ -45,6 +45,24 @@ This record establishes the following relationships with prior ADRs without rewr
 - **Reconciles** [ADR-005](./ADR-005-pluggable-memory-backends.md) (default memory backend is now `memorycore` under [ADR-025](./ADR-025-long-context-sleep-memory-and-delegation-continuity.md) and `#745`; SQLite, PostgreSQL, Qdrant, and Lucid are retired), [ADR-010](./ADR-010-memory-authority-boundaries.md) (superseded by ADR-025), [ADR-011](./ADR-011-multi-agent-runtime-boundaries.md) (per-alias isolation and authorized peer communication stay; Amendment 1 replaces implicit detached peer starts with explicit execution ownership and correlated receipts), and [ADR-012](./ADR-012-generation-scoped-live-config-apply.md) (configuration is file-first; live apply does not justify an embedded dynamic web-form reflection stack).
 - **Preserves** Soul and User Model governance ([ADR-014](./ADR-014-reviewed-agentsoul-projection.md) through [ADR-018](./ADR-018-soul-character-model.md)), body/Node/Tachi authority ([ADR-017](./ADR-017-personal-agent-body-edges-and-delegation.md), with the work split amended by ADR-027), realtime voice carrier ([ADR-023](./ADR-023-realtime-voice-carrier-with-body-delegation.md)), Tachi provider broker end state ([ADR-024](./ADR-024-bounded-tachi-provider-broker.md) Amendment 1), and foreground/sleep memory ownership ([ADR-025](./ADR-025-long-context-sleep-memory-and-delegation-continuity.md)).
 
+### Amendment 2 (2026-12-24): the web client stays as a management page
+
+The owner accepted a narrower role for `web/` instead of waiting to delete all of it. AniPet became the
+daily entry point under [ADR-031](./ADR-031-chief-of-staff-role-and-desktop-companion.md), but it does not
+review Soul or the User Model, pair devices or edit settings. Something must keep doing that.
+
+- `web/` keeps chat (including the phone PWA), approvals, Soul and User Model review, pairing, and the
+  settings an owner changes often: agents, models, risk profiles, memory, tasks, Tachi and skills.
+- The generic editor for every configuration section is retired. Other settings are edited in
+  `config.toml` or with `rei config`. Section 3 already made the file the owner's configuration surface.
+- Deletion of the form stack follows its consumers. First the client stops offering unlisted sections.
+  Then fixed forms replace the schema-driven form for the listed ones. Then the Gateway endpoints, the
+  form metadata in `reiclaw-macros` and the related parts of `save.rs` go, except what the CLI still uses.
+- Changing settings still needs the owner key. This amendment does not relax any check.
+
+This replaces the S10 goal of removing `web/` entirely. The cutover checks in Acceptance still apply before
+any remaining page is removed.
+
 ## Context
 
 At the 2026-11-19 audit, after retiring `zeroclaw-channels`, 54 compat-preset model providers (`#734`), browser automation tools, knowledge graphs, and legacy config migrations, the ReiClaw repository carried ~500k LOC of Rust across 24 workspace crates (~218k non-test LOC) plus ~49.7k LOC of embedded React/TypeScript (`web/`). These are the historical campaign baseline, not a current inventory or a deletion quota.
