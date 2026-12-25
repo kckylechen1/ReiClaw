@@ -74,15 +74,6 @@ pub struct ConfigSectionsResult {
     pub sections: Vec<ConfigSectionEntry>,
 }
 
-/// Config readiness status for the dashboard.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConfigStatusResult {
-    pub needs_quickstart: bool,
-    pub reason: String,
-    pub has_partial_state: bool,
-    pub missing: Vec<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PickerItem {
     pub key: String,
@@ -159,57 +150,6 @@ fn error_response(err: ConfigApiError) -> Response {
 
 // ── Section + picker (mirrors the TUI flow) ──────────────────────────
 
-#[must_use]
-pub fn derive_section_status(cfg: &reiclaw_config::schema::Config) -> ConfigStatusResult {
-    let missing = quickstart_missing_requirements(cfg);
-    let ready = missing.is_empty();
-    let has_partial_state = !cfg.onboard_state.completed_sections.is_empty()
-        || cfg.providers.models.iter_entries().next().is_some()
-        || !cfg.risk_profiles.is_empty()
-        || !cfg.runtime_profiles.is_empty()
-        || !cfg.agents.is_empty();
-    let reason = if ready {
-        "has_dispatchable_agent"
-    } else if has_partial_state {
-        "incomplete_agent"
-    } else {
-        "fresh_install"
-    };
-    ConfigStatusResult {
-        needs_quickstart: !ready,
-        reason: reason.to_string(),
-        has_partial_state,
-        missing,
-    }
-}
-
-fn quickstart_missing_requirements(cfg: &reiclaw_config::schema::Config) -> Vec<String> {
-    let mut missing = Vec::new();
-    if cfg.providers.models.iter_entries().next().is_none() {
-        missing.push("Add a model provider.".to_string());
-    }
-    if cfg.agents.is_empty() {
-        missing.push("Create an agent.".to_string());
-        return missing;
-    }
-
-    let mut agent_aliases: Vec<&String> = cfg.agents.keys().collect();
-    agent_aliases.sort();
-    let mut has_dispatchable_agent = false;
-    for alias in agent_aliases {
-        let agent_missing = quickstart_agent_missing_requirements(cfg, alias, &cfg.agents[alias]);
-        if agent_missing.is_empty() {
-            has_dispatchable_agent = true;
-            break;
-        }
-        missing.extend(agent_missing);
-    }
-    if has_dispatchable_agent {
-        missing.clear();
-    }
-    missing
-}
-
 fn quickstart_agent_missing_requirements(
     cfg: &reiclaw_config::schema::Config,
     alias: &str,
@@ -261,11 +201,6 @@ fn quickstart_agent_missing_requirements(
     }
 
     missing
-}
-
-pub async fn handle_section_status(State(state): State<AppState>, _auth: PairedAuth) -> Response {
-    let cfg = state.config.read().clone();
-    axum::Json(derive_section_status(&cfg)).into_response()
 }
 
 /// All alias-reference choices an agent form needs, in one round-trip.
@@ -1119,85 +1054,37 @@ mod tests {
     }
 
     #[test]
-    fn derive_section_status_requires_dispatchable_agent() {
+    fn an_agent_reports_each_missing_requirement_in_turn() {
         let mut cfg = reiclaw_config::schema::Config::default();
-        let resp = derive_section_status(&cfg);
-        assert!(resp.needs_quickstart);
-        assert_eq!(resp.reason, "fresh_install");
-
         cfg.create_map_key("providers.models.openai", "default")
             .unwrap();
-        let resp = derive_section_status(&cfg);
-        assert!(
-            resp.needs_quickstart,
-            "provider configured without a bound agent must not flip needs_quickstart"
-        );
-        assert_eq!(resp.reason, "incomplete_agent");
-        assert!(resp.has_partial_state);
-
         cfg.create_map_key("risk_profiles", "default").unwrap();
         cfg.create_map_key("runtime_profiles", "default").unwrap();
         cfg.create_map_key("agents", "default").unwrap();
-        let resp = derive_section_status(&cfg);
-        assert!(
-            resp.needs_quickstart,
-            "agent without provider/profile bindings must still need onboarding"
-        );
-        assert_eq!(resp.reason, "incomplete_agent");
-        assert!(
-            resp.missing
-                .iter()
-                .any(|m| m == "Set a model provider for agent `default`.")
-        );
+        let missing = |cfg: &reiclaw_config::schema::Config| {
+            quickstart_agent_missing_requirements(cfg, "default", &cfg.agents["default"])
+        };
+        assert!(missing(&cfg).contains(&"Set a model provider for agent `default`.".to_string()));
 
         let agent = cfg.agents.get_mut("default").unwrap();
         agent.model_provider = "openai.default".into();
         agent.risk_profile = "default".into();
         agent.runtime_profile = "default".into();
-        let resp = derive_section_status(&cfg);
-        assert!(
-            resp.needs_quickstart,
-            "provider alias without a selected model must still need onboarding"
-        );
-        assert!(
-            resp.missing
-                .iter()
-                .any(|m| m == "Choose a model for model provider `openai.default`.")
+        assert_eq!(
+            missing(&cfg),
+            ["Choose a model for model provider `openai.default`."]
         );
 
         cfg.set_prop("providers.models.openai.default.model", "claude-sonnet")
             .unwrap();
-        let resp = derive_section_status(&cfg);
-        assert!(
-            resp.needs_quickstart,
-            "hosted provider alias without credential/auth must still need onboarding"
-        );
-        assert!(
-            resp.missing
-                .iter()
-                .any(|m| m == "Set credential/auth for model provider `openai.default`.")
+        assert_eq!(
+            missing(&cfg),
+            ["Set credential/auth for model provider `openai.default`."]
         );
 
         cfg.set_prop("providers.models.openai.default.api_key", "sk-test")
             .unwrap();
-        let resp = derive_section_status(&cfg);
-        assert!(!resp.needs_quickstart);
-        assert_eq!(resp.reason, "has_dispatchable_agent");
-        assert!(!resp.has_partial_state || resp.missing.is_empty());
-    }
-
-    #[test]
-    fn derive_section_status_completed_sections_without_dispatchable_agent_stays_pending() {
-        let mut cfg = reiclaw_config::schema::Config::default();
-        cfg.onboard_state
-            .completed_sections
-            .push("providers.models".into());
-        let resp = derive_section_status(&cfg);
-        assert!(
-            resp.needs_quickstart,
-            "completed_sections marker without a dispatchable agent must NOT flip the redirect"
-        );
-        assert_eq!(resp.reason, "incomplete_agent");
+        assert!(missing(&cfg).is_empty());
     }
 
     #[test]

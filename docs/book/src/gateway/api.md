@@ -1108,7 +1108,7 @@ Two endpoints answer the question "what can I do here?":
   Static per build; clients should cache against the `ETag` header.
   Its `Allow` header is `PATCH, OPTIONS`.
 - `OPTIONS /api/config/prop?path=<dotted>` returns the schema fragment for a
-  specific path with `Allow: GET, PUT, DELETE, OPTIONS`. Returns 404 if the
+  specific path with `Allow: GET, PUT, OPTIONS`. Returns 404 if the
   path doesn't exist in the schema.
 
 `OPTIONS` returns capabilities. `GET /api/config/prop` and `GET /api/config/list` return the user's current values. Forms in the dashboard issue `OPTIONS` once at load time to learn types and constraints, then `GET` to populate fields, then `PUT`/`PATCH` to write. The whole-config `GET /api/config` was retired by ADR-026 S8; clients read current values through the per-property surface, which carries field metadata and explicit secret handling.
@@ -1125,10 +1125,8 @@ returned.
 | `OPTIONS` | `/api/config` | Whole-config JSON Schema (capabilities, not values). |
 | `GET` | `/api/config/prop?path=...` | Read one field. Secrets return `{path, populated}` only. |
 | `PUT` | `/api/config/prop` | Write one field. Body: `{path, value, comment?}`. Secrets respond with `{path, populated: true}` only. |
-| `DELETE` | `/api/config/prop?path=...` | Reset one field to its default. Secrets respond with `{path, populated: false}`. |
 | `OPTIONS` | `/api/config/prop?path=...` | Per-field schema fragment. |
 | `GET` | `/api/config/list?prefix=...` | Enumerate every reachable path with type and category. Secret entries carry `{path, populated, is_secret: true}` and no value. |
-| `POST` | `/api/config/init?section=...` | Instantiate `None` nested sections with defaults. Dynamic-map aliases are not created here; use `POST /api/config/map-key`. |
 
 ## Atomic batch writes: JSON Patch
 
@@ -1140,6 +1138,10 @@ against an in-memory copy; once every operation has applied,
 state is persisted and swapped in. If any operation or final validation fails,
 on-disk and in-memory state are unchanged. Comment annotations are applied
 after the save on a non-fatal, best-effort basis.
+
+Writing a field of `tasks.reminder_target` or `tachi.result_notification` while
+that destination is unset creates it in the same save. Send `bridge` and
+`recipient` together: a partial destination is refused.
 
 `move` and `copy` return `400 op_not_supported` because safe reference-graph
 rewriting is not part of this surface. `test` against a `#[secret]` path is
@@ -1162,7 +1164,7 @@ Per-property reads never expose secret fields (those marked `#[secret]` or
 `GET /api/config/list` applies the same secret-field boundary.
 
 `PUT` and `PATCH` write the new secret value and respond with
-`{populated: true}`; `DELETE` clears it and responds with
+`{populated: true}`; a `PATCH` `remove` operation clears it and responds with
 `{populated: false}`. There is no HTTP path to retrieve a secret by any means.
 
 ## Unified owner review inbox

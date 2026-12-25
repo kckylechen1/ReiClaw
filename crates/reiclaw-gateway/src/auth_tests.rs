@@ -130,10 +130,6 @@ fn paired_routes(state: AppState) -> Router {
             get(api_sections::handle_catalog_models),
         )
         .route(
-            "/api/config/status",
-            get(api_sections::handle_section_status),
-        )
-        .route(
             "/api/config/agent-options",
             get(api_sections::handle_agent_options),
         )
@@ -175,7 +171,6 @@ async fn paired_extractors_cover_every_migrated_handler() {
         (Method::DELETE, "/api/skills/bundles/missing/skills/missing"),
         (Method::GET, "/api/config/catalog"),
         (Method::GET, "/api/config/catalog/models?provider=missing"),
-        (Method::GET, "/api/config/status"),
         (Method::GET, "/api/config/agent-options"),
         (Method::GET, "/api/config/sections"),
         (Method::GET, "/api/config/sections/missing"),
@@ -256,7 +251,7 @@ async fn config_method_retirement_preserves_public_options_and_paired_patch() {
         (
             "/api/config/prop?path=gateway.port",
             "PUT",
-            "GET, PUT, DELETE, OPTIONS",
+            "GET, PUT, OPTIONS",
         ),
     ] {
         let mut preflight = request(Method::OPTIONS, path, None);
