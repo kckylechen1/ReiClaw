@@ -9,16 +9,16 @@ use crate::platform;
 use crate::security::{AutonomyLevel, SecurityPolicy};
 use crate::tools;
 use crate::tools::scoped;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use reiclaw_api::ingress::{IngressContext, TurnOrigin};
 use reiclaw_config::schema::Config;
 use reiclaw_memory::{self, Memory};
-use reiclaw_providers::{ChatMessage, ModelProvider};
+use reiclaw_providers::ModelProvider;
 use std::sync::Arc;
 
 use super::{
     LoopKnobs, ResolvedAgentExecution, ResolvedIo, ResolvedModelAccess, ResolvedRuntimeKnobs,
-    ToolLoop, build_system_prompt_for_turn, compute_excluded_mcp_tools, resolved_agent_for_turn,
+    ToolLoop, build_system_prompt_for_turn, compute_excluded_mcp_tools, entry,
 };
 
 /// Process a single message through the full agent (with tools and memory).
@@ -118,48 +118,11 @@ async fn process(
 ) -> Result<String> {
     use ::reiclaw_log::Instrument;
     let peer_mode = peer.is_some();
-    let agent = resolved_agent_for_turn(&config, agent_alias)?;
-    crate::agent::thinking::validate_thinking_config(&agent.resolved.thinking);
-    let risk_profile = config
-        .risk_profile_for_agent(agent_alias)
-        .with_context(|| {
-            format!(
-                "agents.{agent_alias}.risk_profile does not name a configured risk_profiles entry"
-            )
-        })?
-        .clone();
-    let memory_composite = {
-        use reiclaw_config::multi_agent::MemoryBackendKind;
-        match agent.memory.backend {
-            MemoryBackendKind::Markdown => format!("markdown.{agent_alias}"),
-            MemoryBackendKind::None => "none".to_string(),
-            _ => {
-                let raw = config.memory.backend.trim();
-                if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
-                    "none".to_string()
-                } else {
-                    let (kind, alias) = raw.split_once('.').unwrap_or((raw, "default"));
-                    format!("{kind}.{alias}")
-                }
-            }
-        }
-    };
-    let __zc_alias = agent_alias.to_string();
-    let __zc_message = message.to_string();
-    let __zc_session_id = session_id.map(str::to_string);
-    let __zc_attribution_span =
-        ::reiclaw_log::attribution_span!(&crate::agent::AgentAttribution(__zc_alias.as_str()));
-    let __zc_scope_span = ::reiclaw_log::info_span!(
-        target: "zeroclaw_log_internal_scope",
-        "zeroclaw_scope",
-        risk_profile = %agent.risk_profile,
-        runtime_profile = %agent.runtime_profile,
-        memory_namespace = %memory_composite,
-    );
-    let __zc_body = async move {
-        let agent_alias: &str = __zc_alias.as_str();
-        let message: &str = __zc_message.as_str();
-        let session_id: Option<&str> = __zc_session_id.as_deref();
+    let turn_entry = entry::TurnEntry::resolve(&config, agent_alias)?;
+    let (attribution_span, scope_span) = turn_entry.spans();
+    let body = async move {
+        let agent = &turn_entry.agent;
+        let risk_profile = &turn_entry.risk_profile;
 
         // ── Effective per-agent runtime tunables ──────────────────────
         // Profile values (when set) override the agent's inline fields.
@@ -172,11 +135,8 @@ async fn process(
             Arc::from(observability::create_observer(&config.observability));
         let runtime: Arc<dyn platform::RuntimeAdapter> =
             Arc::from(platform::create_runtime(&config.runtime)?);
-        let task_identity = task_identity.or_else(|| {
-            runtime
-                .has_filesystem_access()
-                .then(|| crate::tools::task_context::TaskIdentity::capture(&config, agent_alias))
-        });
+        let task_identity =
+            entry::task_identity(task_identity, runtime.as_ref(), &config, agent_alias);
         let security = Arc::new(SecurityPolicy::for_agent(&config, agent_alias)?);
         let (provider_name, provider_alias, agent_model_provider) = match config
             .resolved_model_provider_for_agent(agent_alias)
@@ -197,7 +157,7 @@ async fn process(
             }
         };
         let approval_manager =
-            ApprovalManager::for_non_interactive(&risk_profile).with_store_at(&config.data_dir);
+            ApprovalManager::for_non_interactive(risk_profile).with_store_at(&config.data_dir);
         let mem: Arc<dyn Memory> = if peer_mode {
             Arc::new(reiclaw_memory::NoneMemory::new("none"))
         } else {
@@ -222,7 +182,7 @@ async fn process(
         let all_tools_result_pm = tools::all_tools_with_runtime(
             Arc::new(config.clone()),
             &security,
-            &risk_profile,
+            risk_profile,
             agent_alias,
             runtime.clone(),
             mem.clone(),
@@ -339,31 +299,14 @@ async fn process(
             &mcp_tool_names_pm,
         );
         {
-            let active_profile = &risk_profile;
+            let active_profile = risk_profile;
             if active_profile.level != AutonomyLevel::Full {
                 excluded_tools.extend(active_profile.excluded_tools.iter().cloned());
             }
         }
 
-        let bootstrap_max_chars = if eff_compact_context {
-            Some(crate::agent::system_prompt::COMPACT_BOOTSTRAP_MAX_CHARS)
-        } else {
-            None
-        };
-        let effective_message = message.to_string();
-        let thinking_level = agent.resolved.thinking.default_level;
-        let thinking_params = crate::agent::thinking::apply_thinking_level_with_config(
-            thinking_level,
-            &agent.resolved.thinking,
-        );
-        let effective_temperature: Option<f64> = agent_model_provider
-            .as_ref()
-            .and_then(|e| e.temperature)
-            .map(|t| {
-                crate::agent::thinking::clamp_temperature(
-                    t + thinking_params.temperature_adjustment,
-                )
-            });
+        let (thinking_params, effective_temperature) =
+            turn_entry.thinking(agent_model_provider.as_ref().and_then(|e| e.temperature));
 
         let agent_workspace = config.agent_workspace_dir(agent_alias);
         let system_prompt = if peer_mode {
@@ -378,8 +321,8 @@ async fn process(
                 &deferred_section,
                 &skills,
                 Some(&agent.identity),
-                bootstrap_max_chars,
-                &risk_profile,
+                turn_entry.bootstrap_max_chars(),
+                risk_profile,
                 model_provider.as_ref(),
                 &tools_registry,
                 &excluded_tools,
@@ -402,12 +345,7 @@ async fn process(
         // Pre-mint the turn id so the agent_turn bracket carries one
         // correlation id.
         let turn_id = uuid::Uuid::new_v4().to_string();
-        let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S %:z");
-        let enriched = format!("[{now}] {effective_message}");
-        let mut history = vec![
-            ChatMessage::system(&system_prompt),
-            ChatMessage::user(&enriched),
-        ];
+        let mut history = entry::opening_history(&system_prompt, message);
         let mut loop_knobs = LoopKnobs::default();
         if peer_mode {
             loop_knobs.max_iteration_behavior =
@@ -461,16 +399,13 @@ async fn process(
         }
         // This direct-message entry has no approval back-channel; gated tools
         // retain the non-interactive auto-deny from the resolved I/O above.
-        turn.memory = Some(crate::agent::memory_inject::TurnMemory {
-            handle: mem.as_ref(),
-            query: effective_message.clone(),
-            sessions: vec![session_id.map(str::to_string)],
-            suppress: peer_mode,
-            cfg: crate::agent::memory_inject::MemoryInjectConfig::from_memory_config(
-                &config.memory,
-                crate::agent::memory_inject::DEFAULT_RECALL_LIMIT,
-            ),
-        });
+        turn.memory = Some(entry::turn_memory(
+            mem.as_ref(),
+            &config,
+            message,
+            session_id.map(str::to_string),
+            peer_mode,
+        ));
         reiclaw_api::NATIVE_THINKING_OVERRIDE
             .scope(
                 thinking_params.native_thinking,
@@ -487,8 +422,7 @@ async fn process(
             )
             .await
     };
-    __zc_body
-        .instrument(__zc_scope_span)
-        .instrument(__zc_attribution_span)
+    body.instrument(scope_span)
+        .instrument(attribution_span)
         .await
 }
