@@ -376,6 +376,9 @@ enum TachiVaultStatus {
         initialized: bool,
         locked: bool,
         auto_unlock: bool,
+        /// Tachi reports that only its idle timer locked the vault, and that it
+        /// can unlock itself. A lock by the owner, or an unknown one, is not idle.
+        idle_locked: bool,
     },
     Offline {
         initialized: bool,
@@ -623,10 +626,14 @@ fn parse_tachi_vault_status(raw: &[u8]) -> Result<TachiVaultStatus> {
             .pointer("/secure_store/auto_unlock_available")
             .and_then(serde_json::Value::as_bool)
             == Some(true);
+        let manually_locked = status
+            .get("manually_locked")
+            .and_then(serde_json::Value::as_bool);
         return Ok(TachiVaultStatus::Daemon {
             initialized,
             locked,
             auto_unlock,
+            idle_locked: locked && auto_unlock && manually_locked == Some(false),
         });
     }
 
@@ -748,6 +755,7 @@ fn ensure_fallback_status_allowed(
             initialized: true,
             locked: false,
             auto_unlock: true,
+            ..
         } => Ok(()),
         TachiVaultStatus::Offline { initialized: true } if allow_offline => Ok(()),
         TachiVaultStatus::Daemon {
@@ -803,6 +811,18 @@ fn resolve_tachi_vault_ref(reference: &str) -> Result<String> {
             }
             Err(TachiVaultLeaseError::NotApiKey(lease_err)) => Err(lease_err.context(format!(
                 "Tachi Vault entry \"{reference}\" is not a leasable API key and automatic Keychain unlock is unavailable for direct store read (hint: store the vault master password in macOS Keychain under service `tachi-vault` / account `default` for non-api_key secrets)"
+            ))),
+            Err(TachiVaultLeaseError::RefusedOrProtocol(lease_err)) => Err(lease_err),
+        },
+        // Only ask the daemon. It unlocks itself, checks access and records the
+        // lease, and it refuses if the owner has locked the vault since. A
+        // secret that cannot be leased still needs an unlocked vault.
+        TachiVaultStatus::Daemon {
+            idle_locked: true, ..
+        } => match resolve_tachi_vault_lease(name, reference, "--stdin-password", deadline) {
+            Ok(secret) => Ok(secret),
+            Err(TachiVaultLeaseError::NotApiKey(lease_err)) => Err(lease_err.context(format!(
+                "Tachi Vault is locked and \"{reference}\" is not a leasable API key (hint: run `tachi vault unlock` first)"
             ))),
             Err(TachiVaultLeaseError::RefusedOrProtocol(lease_err)) => Err(lease_err),
         },
@@ -1655,6 +1675,60 @@ exit 98
             assert_eq!(
                 fs::read_to_string(&calls).unwrap().contains("vault get"),
                 expect_get_called
+            );
+        }
+    }
+
+    /// An idle lock is not the owner's refusal: the daemon decides. An owner
+    /// lock never reaches a lease, and neither case reads the store directly.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tachi_vault_idle_lock_asks_the_daemon_and_an_owner_lock_does_not() {
+        let _guard = crate::env_overrides::env_test_lock().await;
+        let tmp = TempDir::new().unwrap();
+        let _path = EnvValueGuard::set("PATH", tmp.path());
+        let calls = tmp.path().join("calls");
+        let _calls = EnvValueGuard::set("TACHI_TEST_CALLS", &calls);
+        let store = SecretStore::new(tmp.path(), true);
+        let status = |manual: bool, keychain: bool| {
+            format!(
+                r#"{{"initialized":true,"locked":true,"manually_locked":{manual},"secure_store":{{"auto_unlock_available":{keychain}}}}}"#
+            )
+        };
+        let leased = r#"{"leased":true,"env":{"REI_VAULT_SECRET":"synthetic-leased-secret"}}"#;
+        let get_out = r#"{"name":"TEST_KEY","revealed":true,"value":"synthetic-bypass-secret"}"#;
+        let lease_call =
+            "vault lease TEST_KEY --env-name REI_VAULT_SECRET --stdin-password --json\n";
+        let not_api_key = "Error: Vault name 'TEST_KEY' is token, not a credential; refusing to lease it as an API key";
+        let owner_locked = "Error: Vault manually locked. Run `tachi vault unlock` first.";
+
+        for (manual, keychain, stderr, exit, expected) in [
+            (false, true, "", 0, Ok("synthetic-leased-secret")),
+            // The owner locked it between the status check and the lease.
+            (false, true, owner_locked, 1, Err("locked")),
+            (false, true, not_api_key, 1, Err("tachi vault unlock")),
+            (false, false, "", 0, Err("refusing offline Keychain bypass")),
+            (true, true, "", 0, Err("refusing offline Keychain bypass")),
+        ] {
+            fs::write(&calls, "").unwrap();
+            let out = if exit == 0 { leased } else { "" };
+            let status = status(manual, keychain);
+            write_fake_tachi_with_stderr(tmp.path(), &status, out, stderr, exit, get_out, 0);
+            let result = store
+                .decrypt("vault:TEST_KEY")
+                .map_err(|e| format!("{e:#}"));
+            match expected {
+                Ok(secret) => assert_eq!(result.as_deref(), Ok(secret)),
+                Err(reason) => {
+                    let error = result.unwrap_err();
+                    assert!(error.contains(reason), "{status} {stderr}: {error}");
+                    assert!(!error.contains("synthetic-"), "{error}");
+                }
+            }
+            let asked = if manual || !keychain { "" } else { lease_call };
+            assert_eq!(
+                fs::read_to_string(&calls).unwrap(),
+                format!("vault status\n{asked}")
             );
         }
     }
