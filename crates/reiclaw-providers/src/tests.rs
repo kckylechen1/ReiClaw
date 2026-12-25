@@ -1287,3 +1287,32 @@ fn tachi_alias_can_be_selected_but_cannot_take_a_caller_key_or_routed_fallback()
     let error = build(None, &[route]).err().expect("route mixing rejected");
     assert!(error.to_string().contains("without model routes"));
 }
+
+#[tokio::test]
+async fn context_window_lookup_sends_the_configured_key() {
+    let models = |headers: axum::http::HeaderMap| async move {
+        let length = if headers["authorization"] == "Bearer key-fixture" {
+            4096
+        } else {
+            1
+        };
+        axum::Json(serde_json::json!({
+            "data": [{ "id": "model-fixture", "context_length": length }]
+        }))
+    };
+    let app = axum::Router::new().route("/models", axum::routing::get(models));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap());
+    let server = ::reiclaw_log::spawn!(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let config = reiclaw_config::schema::ModelProviderConfig {
+        model: Some("model-fixture".into()),
+        api_key: Some("key-fixture".into()),
+        uri: Some(uri),
+        ..Default::default()
+    };
+
+    assert_eq!(fetch_context_window("openai", &config).await, Some(4096));
+    server.abort();
+}

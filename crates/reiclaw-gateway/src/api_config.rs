@@ -3,7 +3,6 @@
 mod field_visibility;
 
 use axum::{
-    Json,
     extract::{ConnectInfo, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
@@ -599,123 +598,6 @@ async fn persist_and_swap(
         .pending_reload
         .store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(())
-}
-
-/// `POST /api/channels/bind` request body. The GUI/HTTP equivalent of
-/// `zeroclaw channel bind-<type> <identity> --alias <alias>`: authorize an
-/// operator-named identity on one channel alias without the in-chat
-/// `/bind <code>` round trip.
-#[derive(Debug, Deserialize)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-pub struct ChannelBindBody {
-    pub channel_type: String,
-    pub alias: String,
-    pub identity: String,
-}
-
-/// POST /api/channels/bind — add an inbound identity to a pairing channel's
-/// allowlist. Shares the exact bind core the CLI uses
-/// (`bind_channel_identity_into`), writes ONLY to
-/// `peer_groups.<type>_<alias>.external_peers`, and is gated by the same
-/// bearer auth as every other config write. Because the gateway and the
-/// running channels share one `Arc<RwLock<Config>>`, the swap makes the new
-/// peer live immediately — no daemon restart, and no `/bind` message.
-pub async fn handle_api_channel_bind(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<ChannelBindBody>,
-) -> Response {
-    if let Err(e) = require_auth(&state, &headers) {
-        return e.into_response();
-    }
-
-    // Serialize the whole read-mutate-swap section: acquired before the
-    // read-for-modify below and held through the swap at the end of this
-    // handler, so a concurrent config writer can't land between this
-    // handler's read and its `save()`/swap.
-    let _cfg_guard = Arc::clone(&state.config_write_lock).lock_owned().await;
-    let channel_type = body.channel_type.trim();
-    let alias = body.alias.trim();
-
-    // Closed-set gate: only telegram has an operator-bind surface on a live
-    // transport. wechat/line identity parsing still exists for legacy
-    // configs, but binding NEW identities for retired transports would
-    // write peer-group state nothing can ever deliver (#584).
-    if reiclaw_config::schema::is_retired_transport(channel_type)
-        || reiclaw_config::multi_agent::channel_identity_normalizer(channel_type).is_none()
-    {
-        return error_response(ConfigApiError::new(
-            ConfigApiCode::ValidationFailed,
-            format!(
-                "channel type `{channel_type}` does not support identity binding \
-                 (supported: telegram)"
-            ),
-        ));
-    }
-
-    let mut working = state.config.read().clone();
-
-    // Reject a phantom alias loudly (404) rather than minting a peer group the
-    // runtime never reads.
-    if !reiclaw_config::multi_agent::channel_alias_configured(&working, channel_type, alias) {
-        return error_response(ConfigApiError::new(
-            ConfigApiCode::PathNotFound,
-            format!("channel `{channel_type}.{alias}` is not configured"),
-        ));
-    }
-
-    let newly = match reiclaw_config::multi_agent::bind_channel_identity_into(
-        &mut working,
-        channel_type,
-        alias,
-        &body.identity,
-    ) {
-        Ok(added) => added,
-        Err(e) => {
-            return error_response(ConfigApiError::new(
-                ConfigApiCode::ValidationFailed,
-                e.to_string(),
-            ));
-        }
-    };
-
-    let group = format!("{channel_type}_{alias}");
-    let channel = format!("{channel_type}.{alias}");
-
-    if !newly {
-        return Json(serde_json::json!({
-            "saved": false,
-            "already_bound": true,
-            "group": group,
-            "channel": channel,
-        }))
-        .into_response();
-    }
-
-    // Persist with a full `save` (the same path the CLI bind uses), NOT the
-    // incremental `save_dirty` behind `persist_and_swap`: a direct peer-group
-    // mutation isn't dirty-tracked, so `save_dirty` would never write it to
-    // disk (the bind would vanish on restart), and `save` also correctly
-    // materializes a brand-new peer-group table. Then swap the shared
-    // in-memory config so the running channel authorizes the peer live.
-    if let Err(e) = working.save().await {
-        return error_response(ConfigApiError::new(
-            ConfigApiCode::ReloadFailed,
-            format!("save failed: {e}"),
-        ));
-    }
-    *state.config.write() = working;
-    state
-        .pending_reload
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-
-    Json(serde_json::json!({
-        "saved": true,
-        "already_bound": false,
-        "group": group,
-        "channel": channel,
-    }))
-    .into_response()
 }
 
 /// Fields the gateway owns end-to-end (mints, rotates, persists itself).
@@ -1906,98 +1788,6 @@ async fn rename_agent_cascade(
     .into_response()
 }
 
-pub async fn handle_refresh_context_window(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    axum::extract::Path((provider_type, alias)): axum::extract::Path<(String, String)>,
-) -> Response {
-    if let Err(e) = require_auth(&state, &headers) {
-        return e.into_response();
-    }
-
-    let path = format!("providers.models.{provider_type}.{alias}");
-
-    // Snapshot the alias before network I/O, including its TLS and header policy.
-    let provider_config = state
-        .config
-        .read()
-        .providers
-        .models
-        .find(&provider_type, &alias)
-        .cloned();
-    let Some(provider_config) = provider_config else {
-        return error_response(
-            ConfigApiError::new(
-                ConfigApiCode::PathNotFound,
-                format!("model provider '{provider_type}.{alias}' not found"),
-            )
-            .with_path(&path),
-        );
-    };
-
-    // Fetch context window from provider. No lock -- neither `config` nor
-    // `config_write_lock` -- is held across this await.
-    let context_window = match reiclaw_providers::fetch_context_window(
-        &provider_type,
-        &provider_config,
-    )
-    .await
-    {
-        Some(ctx) => ctx,
-        None => {
-            return error_response(
-                ConfigApiError::new(
-                    ConfigApiCode::InvalidFormat,
-                    format!("provider '{provider_type}' does not support context window auto-detection or fetch failed"),
-                )
-                .with_path(&path),
-            );
-        }
-    };
-
-    // The witness is acquired only now, spanning just the config mutation:
-    // read-for-modify, apply the fetched value, save, swap.
-    let _cfg_guard = Arc::clone(&state.config_write_lock).lock_owned().await;
-    let mut working = state.config.read().clone();
-
-    // Re-verify: a concurrent writer could have removed this entry while
-    // the un-witnessed fetch above was in flight.
-    if working.get_prop(&format!("{path}.model")).is_err() {
-        return error_response(
-            ConfigApiError::new(
-                ConfigApiCode::PathNotFound,
-                format!("model provider '{provider_type}.{alias}' not found"),
-            )
-            .with_path(&path),
-        );
-    }
-
-    if let Err(e) = working.set_prop_persistent(
-        &format!("{path}.context_window"),
-        &context_window.to_string(),
-    ) {
-        return error_response(
-            ConfigApiError::new(
-                ConfigApiCode::InternalError,
-                format!("failed to persist context_window: {e}"),
-            )
-            .with_path(&path),
-        );
-    }
-
-    working.mark_dirty(&format!("{path}.context_window"));
-    if let Err(e) = persist_and_swap(&state, working, &_cfg_guard, Some((peer, &headers))).await {
-        return e;
-    }
-
-    axum::Json(serde_json::json!({
-        "path": path,
-        "context_window": context_window,
-    }))
-    .into_response()
-}
-
 pub async fn handle_patch(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<AppState>,
@@ -2761,7 +2551,7 @@ mod tests {
             ConnectInfo(peer),
             State(state.clone()),
             headers.clone(),
-            Json(PropPutBody {
+            axum::Json(PropPutBody {
                 path: SHARED_TASK_DEVICES.into(),
                 value: serde_json::json!([]),
                 comment: None,
@@ -2778,7 +2568,7 @@ mod tests {
                 ConnectInfo(peer),
                 State(state.clone()),
                 headers.clone(),
-                Json(serde_json::json!([
+                axum::Json(serde_json::json!([
                     {"op":"replace", "path":"/gateway/host", "value":"localhost"},
                     {"op":"remove", "path":path}
                 ])),
@@ -5208,239 +4998,6 @@ mod tests {
         );
     }
 
-    fn config_with_telegram_alias(
-        tmp: &tempfile::TempDir,
-        alias: &str,
-    ) -> reiclaw_config::schema::Config {
-        let mut config = temp_config(tmp);
-        config.channels.telegram.insert(
-            alias.to_string(),
-            reiclaw_config::schema::TelegramConfig {
-                enabled: true,
-                bot_token: "test-token".to_string(),
-                api_base_url: reiclaw_config::schema::TELEGRAM_OFFICIAL_API_BASE_URL.to_string(),
-                ..Default::default()
-            },
-        );
-        config
-    }
-
-    /// Trust-boundary regression: the bind route must reject an
-    /// unauthenticated request before any config mutation. Pairing is
-    /// required and no token is presented, so the handler returns 401 and
-    /// leaves the peer group untouched.
-    #[tokio::test]
-    async fn channel_bind_rejects_unauthenticated_request() {
-        let tmp = tempfile::tempdir().unwrap();
-        let config = config_with_telegram_alias(&tmp, "alerts");
-        let mut state = test_state(config);
-        state.pairing = Arc::new(PairingGuard::new(true, &[]));
-
-        let (status, _json) = response_json(
-            handle_api_channel_bind(
-                axum::extract::State(state.clone()),
-                axum::http::HeaderMap::new(),
-                axum::Json(ChannelBindBody {
-                    channel_type: "telegram".to_string(),
-                    alias: "alerts".to_string(),
-                    identity: "123456789".to_string(),
-                }),
-            )
-            .await,
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert!(
-            state
-                .config
-                .read()
-                .channel_external_peers("telegram", "alerts")
-                .is_empty(),
-            "a rejected bind must not mutate the peer group"
-        );
-    }
-
-    /// Retired transports must not accept new identity binds: the peer
-    /// group would gate an identity nothing can ever deliver (#584).
-    #[tokio::test]
-    async fn channel_bind_rejects_retired_transport() {
-        let tmp = tempfile::tempdir().unwrap();
-        let config = config_with_telegram_alias(&tmp, "alerts");
-        config.save().await.unwrap();
-        let mut state = test_state(config);
-        state.pairing = Arc::new(PairingGuard::new(
-            true,
-            &[PairingGuard::token_hash("paired-fixture")],
-        ));
-        let mut headers = axum::http::HeaderMap::new();
-        headers.insert("authorization", "Bearer paired-fixture".parse().unwrap());
-
-        let before = serde_json::to_value(&*state.config.read()).unwrap();
-        let on_disk_before = std::fs::read(&state.config.read().config_path).unwrap();
-        for retired in ["wechat", "whatsapp", "whatsapp-web", "whatsapp_web"] {
-            let (status, json) = response_json(
-                handle_api_channel_bind(
-                    axum::extract::State(state.clone()),
-                    headers.clone(),
-                    axum::Json(ChannelBindBody {
-                        channel_type: retired.to_string(),
-                        alias: "alerts".to_string(),
-                        identity: "retired-id".to_string(),
-                    }),
-                )
-                .await,
-            )
-            .await;
-
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{retired}");
-            assert!(
-                json["message"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains("does not support identity binding"),
-                "expected retired-transport rejection for {retired}, got: {json}"
-            );
-            assert_eq!(serde_json::to_value(&*state.config.read()).unwrap(), before);
-            assert_eq!(
-                std::fs::read(&state.config.read().config_path).unwrap(),
-                on_disk_before
-            );
-        }
-    }
-
-    /// Trust-boundary regression: binding into a `[channels.telegram.<alias>]`
-    /// that does not exist must 404 rather than mint a peer group the runtime
-    /// never resolves authorization from.
-    #[tokio::test]
-    async fn channel_bind_phantom_alias_is_404() {
-        let tmp = tempfile::tempdir().unwrap();
-        let config = config_with_telegram_alias(&tmp, "alerts");
-        let state = test_state(config);
-
-        let (status, _json) = response_json(
-            handle_api_channel_bind(
-                axum::extract::State(state.clone()),
-                axum::http::HeaderMap::new(),
-                axum::Json(ChannelBindBody {
-                    channel_type: "telegram".to_string(),
-                    alias: "ghost".to_string(),
-                    identity: "123456789".to_string(),
-                }),
-            )
-            .await,
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert!(
-            state
-                .config
-                .read()
-                .channel_external_peers("telegram", "ghost")
-                .is_empty(),
-            "a phantom-alias bind must not create a peer group"
-        );
-    }
-
-    #[tokio::test]
-    async fn refresh_context_window_forwards_api_key() {
-        use http_body_util::BodyExt;
-        use tower::ServiceExt;
-        use wiremock::matchers::{header, method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        Mock::given(method("GET"))
-            .and(path("/models"))
-            .and(header("authorization", "Bearer test-api-key-123"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "data": [{
-                    "id": "llama-3.1-70b",
-                    "context_length": 4096
-                }]
-            })))
-            .expect(1)
-            .mount(&mock)
-            .await;
-
-        let (_tmp, path) = temp_config_path();
-        let mut cfg = reiclaw_config::schema::Config {
-            config_path: path.clone(),
-            ..Default::default()
-        };
-        cfg.providers.models.openai.insert(
-            "test".to_string(),
-            reiclaw_config::schema::OpenAIModelProviderConfig {
-                base: reiclaw_config::schema::ModelProviderConfig {
-                    model: Some("llama-3.1-70b".into()),
-                    api_key: Some("test-api-key-123".into()),
-                    uri: Some(mock.uri()),
-                    ..Default::default()
-                },
-            },
-        );
-        cfg.save().await.expect("initial save");
-
-        let state = crate::api::test_state(cfg);
-
-        let app = axum::Router::new()
-            .route(
-                "/api/config/model-providers/{type}/{alias}/refresh-context-window",
-                axum::routing::post(handle_refresh_context_window),
-            )
-            .with_state(state);
-
-        let response = app
-            .oneshot(
-                axum::http::Request::builder()
-                    .method("POST")
-                    .uri("/api/config/model-providers/openai/test/refresh-context-window")
-                    .extension(ConnectInfo(
-                        "127.0.0.1:12345".parse::<SocketAddr>().unwrap(),
-                    ))
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert!(
-            response.status().is_success(),
-            "expected 200, got {}",
-            response.status()
-        );
-
-        let body = response
-            .into_body()
-            .collect()
-            .await
-            .expect("response body")
-            .to_bytes();
-        let body_str = String::from_utf8(body.to_vec()).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&body_str).unwrap();
-
-        assert_eq!(json["path"], "providers.models.openai.test");
-        assert_eq!(json["context_window"], 4096);
-        assert!(
-            !body_str.contains("test-api-key-123"),
-            "API key leaked in response body"
-        );
-
-        let requests = mock.received_requests().await.unwrap();
-        assert_eq!(requests.len(), 1, "expected exactly one request to mock");
-        assert_eq!(
-            requests[0]
-                .headers
-                .get("authorization")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "Bearer test-api-key-123"
-        );
-    }
-
     #[tokio::test]
     async fn reminder_target_changes_require_operator_including_parent_removal() {
         use reiclaw_config::tasks::ReminderTargetConfig;
@@ -5604,7 +5161,7 @@ mod tests {
                     let mut headers = HeaderMap::new();
                     headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
                     let peer: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-                    handle_patch(ConnectInfo(peer), State(state), headers, Json(ops))
+                    handle_patch(ConnectInfo(peer), State(state), headers, axum::Json(ops))
                         .await
                         .status()
                 }

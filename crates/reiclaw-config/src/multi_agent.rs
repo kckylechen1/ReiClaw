@@ -172,8 +172,7 @@ pub fn channel_alias_configured(
 ///
 /// Returns `Ok(true)` when the identity was newly added, `Ok(false)` when it
 /// was already present. Pure config mutation — no disk write, no daemon
-/// restart — so it is the single core shared by the CLI
-/// (`bind_telegram_identity`) and the gateway bind endpoint. The `channel`
+/// restart. The CLI (`bind_telegram_identity`) saves the result. The `channel`
 /// field is the dotted `<type>.<alias>` ref so authorization stays scoped to
 /// the bound alias; a bare type would broaden the peer across every alias of
 /// that type.

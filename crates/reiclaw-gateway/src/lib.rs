@@ -409,7 +409,7 @@ pub struct AppState {
 
     /// Serializes the read-mutate-save-swap critical section of every HTTP
     /// handler that mutates `config` (per-property PUT/DELETE/PATCH, map-key
-    /// create/delete/rename, channel bind, section select,
+    /// create/delete/rename, section select,
     /// quickstart apply, cron settings patch, pairing-token persistence). A
     /// tokio mutex, not `parking_lot`, because the guard must survive the
     /// `.await` on config-save I/O. Mirrors
@@ -1428,10 +1428,6 @@ pub async fn run_gateway(
             post(api_config::handle_map_key).delete(api_config::handle_delete_map_key),
         )
         .route("/api/config/rename-map-key", post(api_config::handle_rename_map_key))
-        .route(
-            "/api/config/model-providers/{type}/{alias}/refresh-context-window",
-            post(api_config::handle_refresh_context_window),
-        )
         .route("/api/config/delete-plan", get(api_config::handle_delete_plan))
         .route("/api/config/catalog", get(api_sections::handle_catalog))
         .route(
@@ -1450,10 +1446,6 @@ pub async fn run_gateway(
         .route(
             "/api/config/sections/{section}/items/{key}",
             post(api_sections::handle_section_select),
-        )
-        .route(
-            "/api/channels/bind",
-            post(api_config::handle_api_channel_bind),
         )
         .route("/api/personality", get(api_personality::handle_index))
         .route(

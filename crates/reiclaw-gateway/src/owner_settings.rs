@@ -40,7 +40,6 @@ fn changes_settings(method: &Method, route: &str) -> bool {
     };
     let route = &route[start + "/api/".len()..];
     route == "config"
-        || route == "channels/bind"
         || route == "cron/settings"
         || route == "pairing/initiate"
         || route == "devices/{id}"
@@ -104,7 +103,6 @@ mod tests {
             (Method::PUT, "/api/config/prop"),
             (Method::PATCH, "/api/config"),
             (Method::POST, "/api/config/sections/{section}/items/{key}"),
-            (Method::POST, "/api/channels/bind"),
             (Method::PUT, "/api/personality/{filename}"),
             (Method::DELETE, "/api/skills/bundles/{alias}/skills/{name}"),
             (Method::PATCH, "/api/cron/settings"),
