@@ -42,6 +42,7 @@ impl OriginFixture {
                 session_id: "source-a".into(),
                 auth_subject: Some(reiclaw_config::tokens::hash_token(TOKEN)),
                 surface: None,
+                appearance: None,
                 bridge: None,
             },
             identity,

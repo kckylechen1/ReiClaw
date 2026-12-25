@@ -771,6 +771,7 @@ async fn device_wire_each_operation_is_closed_unless_granted() {
         json!({"type":"source_disposition", "source":"telegram:attacker"}),
         json!({"type":"message", "id":"source-claim", "content":"no", "source":{}}),
         json!({"type":"message", "id":"attachment-claim", "content":"no", "attachments":["bogus"]}),
+        json!({"type":"message", "id":"appearance-claim", "content":"no", "appearance":"a red coat"}),
         json!({"type":"future-capability"}),
     ] {
         device.send(frame).await;

@@ -237,6 +237,8 @@ pub(crate) struct TurnClaim {
     /// Reference to the canonical durable bridge input, when this is one.
     pub(crate) intake: Option<crate::ws::intake::Claim>,
     pub(crate) surface: Option<crate::ws::surface::ChatSurface>,
+    /// How the client showed the agent when it sent this message.
+    pub(crate) appearance: Option<String>,
     pub(crate) generation: u64,
     /// Session deletion invalidates admissions that have not run yet.
     pub(crate) reset_revision: u64,
@@ -443,6 +445,7 @@ impl<A> Conversation<A> {
             request_id: None,
             intake: None,
             surface: None,
+            appearance: None,
             generation,
             reset_revision: self.reset_revision(),
             turn_id,

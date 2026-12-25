@@ -802,6 +802,7 @@ async fn handle_socket(
         session_id,
         auth_subject,
         surface,
+        appearance: None,
         bridge: bridge_scope,
     };
 
@@ -1017,6 +1018,8 @@ struct WsTurnScope {
     // the socket that opened the conversation, if it was authenticated.
     auth_subject: Option<String>,
     surface: Option<ChatSurface>,
+    /// Set from the running claim. A socket has none of its own.
+    appearance: Option<String>,
     bridge: Option<device::Binding>,
 }
 
@@ -1302,6 +1305,7 @@ async fn build_ws_session(
         .await?
     };
     agent.add_prompt_section(Box::new(surface::Section));
+    agent.add_prompt_section(Box::new(surface::AppearanceSection));
     // Keep ONE ingress identity for the WebSocket turn: the turn span records
     // `channel = "wss"`, and observer events derive from `Agent.channel_name`,
     // so this must stay `wss` or a single turn is split across two names.
@@ -1793,6 +1797,12 @@ fn handle_message_frame(
         return handle_btw_frame(state, conversation, scope, parsed);
     }
     let original_input = content.clone();
+    let Ok(appearance) = surface::appearance(parsed) else {
+        return reject(
+            "Appearance must be one line of 1 to 300 characters",
+            "INVALID_APPEARANCE",
+        );
+    };
     let ids = match parsed.get("attachments") {
         None | Some(serde_json::Value::Null) => Vec::new(),
         Some(serde_json::Value::Array(ids))
@@ -1938,6 +1948,7 @@ fn handle_message_frame(
             claim.original_input = Some(original_input);
             claim.request_id = request_id.map(str::to_string);
             claim.surface = scope.surface;
+            claim.appearance = appearance;
             (ack("started"), Some(*claim))
         }
         Submitted::Steered => {
@@ -2288,6 +2299,7 @@ async fn run_ws_turns(
         cancel,
         mut steering,
         surface,
+        appearance,
     }) = next.take()
     {
         // Snapshot the admitted contract before any awaits or settlement.
@@ -2301,6 +2313,8 @@ async fn run_ws_turns(
                 .owns_request_for_turn(request, &turn_id)
         });
         scope.surface = surface;
+        // A late steering continuation has none: the display may have changed.
+        scope.appearance = appearance;
         let mut intake_started = intake.is_none();
         let mut allow_resume = false;
         let (late, outcome) = match state.session_queue.acquire(&scope.session_key).await {
@@ -2846,14 +2860,17 @@ async fn process_chat_message(
                     cost_tracking_context.clone(),
                     surface::CURRENT.scope(
                         scope.surface,
-                        agent
-                            .turn_streamed_with_steering_state(
-                                &content_owned,
-                                event_tx,
-                                Some(cancel_token.clone()),
-                                Some(&mut *steering_rx),
-                            )
-                            .instrument(span),
+                        surface::APPEARANCE.scope(
+                            scope.appearance.clone(),
+                            agent
+                                .turn_streamed_with_steering_state(
+                                    &content_owned,
+                                    event_tx,
+                                    Some(cancel_token.clone()),
+                                    Some(&mut *steering_rx),
+                                )
+                                .instrument(span),
+                        ),
                     ),
                 ),
             ),
@@ -4072,6 +4089,7 @@ mod tests {
                     session_id: "shared".into(),
                     auth_subject: None,
                     surface: None,
+                    appearance: None,
                     bridge: None,
                 },
                 gate: Arc::new(tokio::sync::Semaphore::new(0)),
@@ -4154,6 +4172,7 @@ mod tests {
                         }
                         let mut agent = builder.build()?;
                         agent.add_prompt_section(Box::new(surface::Section));
+                        agent.add_prompt_section(Box::new(surface::AppearanceSection));
                         Ok::<_, anyhow::Error>((
                             WsSession {
                                 agent,
