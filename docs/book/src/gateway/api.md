@@ -22,7 +22,7 @@ the live surface.
 | Personality and skills | `/api/personality*`, `/api/skills/*`, `GET /api/agents/{alias}/skills` |
 | Diagnostics | `GET /api/logs`, `GET /api/cost`, `GET /api/tools` |
 | Channels | `GET /api/channels` |
-| Config (settings page) | `/api/config*`, `POST /api/channels/bind` |
+| Config (settings page) | `/api/config*` |
 | Edge devices (`nodes` feature) | `GET /ws/nodes` (WebSocket), `POST /api/node-identities/pairing`, `POST /api/node-identities`, `DELETE /api/node-identities/{id}` |
 | Dashboard assets | `GET /_app/{*path}`, SPA fallback |
 
@@ -128,7 +128,7 @@ has operator authority, even if that token also appears in another class.
   without a credential is refused but not counted. An admitted operator has no
   request ceiling, except on Node identity routes, which share the `/pair` one.
 - A nonempty list also reserves settings changes for the owner: every write under
-  `/api/config`, `/api/personality` and `/api/skills`, plus `/api/channels/bind`,
+  `/api/config`, `/api/personality` and `/api/skills`, plus
   `/api/cron/settings`, `/api/pairing/initiate` and changes to `/api/devices/{id}`.
   A valid paired token receives `403` with code `owner_key_required` there, under
   the same lockout rules. Reading settings, chat, memory,
