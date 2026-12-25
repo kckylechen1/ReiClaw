@@ -627,6 +627,27 @@ Unknown operations or an unconfigured agent reject configuration validation.
 Omitting both `device` and `owner` preserves legacy owner-bridge behavior; it
 is **not** a safe way to disable a device credential.
 
+A device can present its own persona while it uses the same agent. Add an
+optional `persona` table to the device table:
+
+```toml
+[gateway.bridges.device_chat.device.persona]
+name = "Duck" # required
+self_description = "A small home robot."
+primary_language = "en"
+pronouns = "they/them"
+
+[gateway.bridges.device_chat.device.persona.tone]
+humor = "high" # dials left out are "medium"
+```
+
+The persona replaces the agent's Identity and Tone for that credential, in text
+and in the voice projection. Principles, the honesty line, permissions and tasks
+do not change. The text fields have the same limits as the agent's stored
+Identity, and an invalid persona rejects the configuration. A client cannot
+choose or change its persona. An edit applies when the device next opens its
+session. Without this table the device presents the agent's own Identity and Tone.
+
 Device policies require `gateway.require_pairing = true`. The chat route also
 fails closed if its live pairing guard still allows anonymous access, including
 on already-open sockets after an incompatible policy change. Enable owner

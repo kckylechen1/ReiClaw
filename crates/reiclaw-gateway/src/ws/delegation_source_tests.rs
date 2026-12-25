@@ -113,6 +113,7 @@ async fn ws_recent_task_filter_rechecks_original_namespace_and_pairing_conflicts
                     agent: "web".into(),
                     risk_profile: None,
                     operations: vec!["chat".into()],
+                    persona: None,
                 }),
                 ..Default::default()
             },
@@ -290,6 +291,7 @@ async fn ws_delegation_device_source_has_no_fact_grant_and_honors_revocation() {
                 agent: "web".into(),
                 risk_profile: Some("public-source".into()),
                 operations: vec!["chat".into()],
+                persona: None,
             }),
             ..Default::default()
         };

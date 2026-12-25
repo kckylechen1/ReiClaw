@@ -42,7 +42,7 @@ impl Agent {
             None,
             None,
             None,
-            false,
+            None,
         )
         .await
     }
@@ -64,7 +64,7 @@ impl Agent {
             None,
             None,
             None,
-            false,
+            None,
         )
         .await
     }
@@ -98,13 +98,14 @@ impl Agent {
             None,
             Some(live_config),
             Some(task_identity),
-            false,
+            None,
         )
         .await
     }
 
-    /// ADR-023 public device session. The alias and persona stay the same;
-    /// its executable policy is a private snapshot of the credential's profile.
+    /// ADR-023 public device session. The alias stays the same. The persona is
+    /// the agent's own unless the credential sets one (ADR-031). The executable
+    /// policy is a private snapshot of the credential's profile.
     pub async fn from_device_bridge_config(
         config: &Config,
         agent_alias: &str,
@@ -149,7 +150,7 @@ impl Agent {
             None,
             None,
             None,
-            true,
+            Some(device),
         )
         .await
     }
@@ -176,7 +177,7 @@ impl Agent {
             tui_env,
             None,
             None,
-            false,
+            None,
         )
         .await
     }
@@ -192,8 +193,10 @@ impl Agent {
         tui_env: Option<std::collections::HashMap<String, String>>,
         live_config: Option<Arc<parking_lot::RwLock<Config>>>,
         task_identity: Option<crate::tools::task_context::TaskIdentity>,
-        device_bound: bool,
+        device: Option<&reiclaw_config::bridge_access::GatewayDeviceBridgeConfig>,
     ) -> Result<Self> {
+        let device_bound = device.is_some();
+        let device_persona = device.and_then(|device| device.persona.as_ref());
         let agent_cfg = config
             .agent(agent_alias)
             .with_context(|| format!("agents.{agent_alias} is not configured"))?;
@@ -437,7 +440,11 @@ impl Agent {
         // picked up on the first turn instead of being missed.
         let soul_stamp = crate::agent::turn_context::soul_revision_stamp(config, agent_alias);
         let persona = if device_bound {
-            crate::agent::persona_projection::device_persona_projection(config, agent_alias)
+            crate::agent::persona_projection::device_persona_projection(
+                config,
+                agent_alias,
+                device_persona,
+            )
         } else {
             crate::agent::persona_projection::persona_projection(config, agent_alias)
         };
@@ -509,6 +516,7 @@ impl Agent {
             .build()?;
 
         agent.device_bound = device_bound;
+        agent.device_persona = device_persona.cloned();
         if device_bound {
             // Three tool rounds, or the alias's lower configured bound.
             agent.config.resolved.max_tool_iterations =

@@ -147,6 +147,7 @@ async fn three_surfaces_render_same_turn_without_changing_soul_or_shared_history
             device: Some(reiclaw_config::schema::GatewayDeviceBridgeConfig {
                         risk_profile: Some("public".into()),
                 agent: "web".into(), operations: vec!["chat".into()],
+                        persona: None,
             }),
         });
         config.agents.insert("web".into(), reiclaw_config::schema::AliasedAgentConfig { enabled: true, ..Default::default() });
@@ -269,6 +270,7 @@ fn intimate_affect_mode_rejects_device_bridges_and_voice_projection() {
             risk_profile: Some("public".into()),
             agent: "private_companion".into(),
             operations: vec!["chat".into()],
+            persona: None,
         }),
     };
     config.gateway.bridges.insert("speaker".into(), bridge.clone());

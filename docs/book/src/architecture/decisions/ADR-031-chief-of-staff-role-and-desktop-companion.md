@@ -146,11 +146,16 @@ AniPet stays in its own repository. ReiClaw owns the Gateway contracts it consum
 Changing persona changes how ReiClaw looks and sounds. It never changes what ReiClaw knows, may do or
 has promised.
 
-Soul is stored per agent today, and each agent has one Identity. The first version therefore needs no
-code: the owner sets the one configured agent's Identity and Tone to Ani through the existing
-operator path. A second persona needs its own reviewed Soul slice that adds a choice of Identity and
-Tone above the shared layers. Do not create a second agent alias for it, because an alias also
+Soul is stored per agent, and each agent has one Identity. The owner sets the one configured agent's
+Identity and Tone to Ani through the existing operator path. A second persona is a choice of Identity
+and Tone above the shared layers. Do not create a second agent alias for it, because an alias also
 separates sessions, tasks and permissions.
+
+**Amended 2026-12-25:** the owner asked for the robot to keep its own persona beside Ani. A
+[restricted device bridge](../../gateway/api.md#restricted-device-bridges) may now carry an
+owner-written persona. It replaces Identity and Tone for that credential and adds nothing to the Soul
+store. The client cannot select it, and the public device tier does not change. Device sessions still
+see no memory, User Model or Story.
 
 ### 4. The body can see work it did not start
 
@@ -234,6 +239,6 @@ Until slices 1–4 pass, new characters, harness costumes and screen understandi
 
 ## Not in scope
 
-- A second main agent, a persona for each harness, or switching between personas.
+- A second main agent, a persona for each harness, or switching personas inside one client.
 - The personal credential vault for accounts and payment details.
 - Changes to Soul, User Model, approval or voice authority.

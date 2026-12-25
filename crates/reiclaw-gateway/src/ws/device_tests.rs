@@ -377,6 +377,7 @@ impl DeviceFixture {
                         risk_profile: Some("public-device".into()),
                         agent: "device-agent".into(),
                         operations: operations.iter().map(|op| (*op).into()).collect(),
+                        persona: None,
                     }),
                 },
             );
@@ -434,6 +435,58 @@ impl DeviceFixture {
             .await;
         assert_eq!(client.until("ack").await["status"], "accepted");
         client.until("done").await;
+    }
+}
+
+#[tokio::test]
+async fn device_persona_changes_identity_and_tone_for_that_credential_only() {
+    use reiclaw_memory::companion::{SoulIdentity, SoulPrinciples, SoulProfileStore};
+    let fixture = DeviceFixture::new(&["chat"]).await;
+    let data_dir = {
+        let mut config = fixture.state.config.write();
+        let bridge = config.gateway.bridges.get_mut("device").unwrap();
+        bridge.device.as_mut().unwrap().persona = Some(
+            toml::from_str(
+                "name = 'Duck'\nself_description = 'A small robot.'\ntone = { humor = 'high' }",
+            )
+            .unwrap(),
+        );
+        config.data_dir.clone()
+    };
+    let soul = SoulProfileStore::shared(&data_dir).unwrap();
+    let identity = SoulIdentity {
+        name: "Desk".into(),
+        self_description: Some("A desk companion.".into()),
+        primary_language: None,
+        pronouns: None,
+    };
+    soul.set_identity("device-agent", identity, 0, 1).unwrap();
+    let principles = SoulPrinciples { items: vec!["Shared principle.".into()] };
+    soul.set_principles("device-agent", principles, 0, 1).unwrap();
+
+    let mut device = fixture.socket(DEVICE_TOKEN).await;
+    let mut owner = fixture.socket(OWNER_TOKEN).await;
+    // The prompt is projected again on every turn, so check the second one too.
+    for turn in ["one", "two"] {
+        for (client, own, other) in [
+            (&mut device, "You are Duck. A small robot.", "You are Desk."),
+            (&mut owner, "You are Desk. A desk companion.", "You are Duck."),
+        ] {
+            fixture.seen.lock().clear();
+            fixture.send_turn(client, turn, "Who are you?").await;
+            let request = fixture.seen.lock()[0].to_string();
+            assert!(request.contains(own) && !request.contains(other), "{request}");
+            assert!(request.contains("Shared principle."), "{request}");
+            assert!(
+                request.contains(reiclaw_runtime::agent::persona_projection::IDENTITY_HONESTY_LINE),
+                "{request}"
+            );
+            assert_eq!(
+                request.contains("Use natural wit without obscuring the answer."),
+                own.contains("Duck"),
+                "{request}"
+            );
+        }
     }
 }
 

@@ -41,6 +41,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
+use reiclaw_config::bridge_access::GatewayDevicePersonaConfig;
 use reiclaw_config::schema::Config;
 use reiclaw_memory::companion::{Scope, SoulProfile, SoulProfileStore, UserModelStore};
 
@@ -206,7 +207,23 @@ pub fn persona_projection(config: &Config, agent_alias: &str) -> PersonaProjecti
 
 /// Public device context: only governed Identity, Principles and Tone levels.
 /// Never reads the User Model or falls back to private workspace persona files.
-pub fn device_persona_projection(config: &Config, agent_alias: &str) -> PersonaProjection {
+///
+/// `persona` is the one the owner set on the device credential. It replaces
+/// Identity and Tone, and the agent's Principles stay (ADR-031).
+pub fn device_persona_projection(
+    config: &Config,
+    agent_alias: &str,
+    persona: Option<&GatewayDevicePersonaConfig>,
+) -> PersonaProjection {
+    let tone = persona.map_or_else(
+        || {
+            config
+                .persona_for_agent(agent_alias)
+                .copied()
+                .unwrap_or_default()
+        },
+        |persona| persona.tone,
+    );
     let profile = config
         .data_dir
         .is_dir()
@@ -219,24 +236,18 @@ pub fn device_persona_projection(config: &Config, agent_alias: &str) -> PersonaP
                 )
             })
         })
-        .and_then(Result::ok);
+        .and_then(Result::ok)
+        .and_then(|profile| match persona {
+            Some(persona) => Some(profile.presented_as(persona.identity().ok()?)),
+            None => Some(profile),
+        });
     let Some(profile) = profile else {
-        return degraded_projection(
-            config
-                .persona_for_agent(agent_alias)
-                .copied()
-                .unwrap_or_default(),
-            true,
-        );
+        return degraded_projection(tone, true);
     };
     PersonaProjection {
         section: project_character(&CharacterProjectionInput {
             soul: Some(&profile),
-            persona: config
-                .persona_for_agent(agent_alias)
-                .copied()
-                .unwrap_or_default()
-                .into(),
+            persona: tone.into(),
             affect: AffectContext {
                 device_bound: true,
                 ..Default::default()

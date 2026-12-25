@@ -1,4 +1,5 @@
 //! Explicit device and bounded owner permissions for Gateway bridge credentials.
+use reiclaw_character::soul::{SoulIdentity, SoulProfileError};
 use reiclaw_macros::Configurable;
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,40 @@ pub struct GatewayDeviceBridgeConfig {
     /// Public-tier chat policy. Required for chat, optional for delegation-only bridges.
     pub risk_profile: Option<String>,
     pub operations: Vec<String>,
+    /// How the agent presents itself through this credential. Absent keeps the
+    /// agent's own Identity and Tone.
+    #[nested]
+    pub persona: Option<GatewayDevicePersonaConfig>,
+}
+
+/// An owner-written Identity and Tone for one device credential (ADR-031).
+/// It changes only presentation: principles, the honesty line, the User Model,
+/// tasks and permissions stay those of the agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Configurable)]
+#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct GatewayDevicePersonaConfig {
+    /// Required. The name the agent answers to on this device.
+    pub name: String,
+    pub self_description: Option<String>,
+    pub primary_language: Option<String>,
+    pub pronouns: Option<String>,
+    /// Replaces the agent's whole Tone. Dials left out are `medium`.
+    #[nested]
+    pub tone: crate::persona::PersonaKnobs,
+}
+
+impl GatewayDevicePersonaConfig {
+    /// The Identity, under the same bounds as one stored in the Soul.
+    pub fn identity(&self) -> Result<SoulIdentity, SoulProfileError> {
+        SoulIdentity {
+            name: self.name.clone(),
+            self_description: self.self_description.clone(),
+            primary_language: self.primary_language.clone(),
+            pronouns: self.pronouns.clone(),
+        }
+        .normalized()
+    }
 }
 
 /// ADR-023 A2 fixed deny set, derived from the tools/runtime registries.
@@ -182,6 +217,7 @@ mod tests {
             agent: "edge".into(),
             risk_profile: None,
             operations: vec!["chat".into(), "cancel".into()],
+            persona: None,
         };
         for op in [
             "tachi_start",
@@ -255,6 +291,7 @@ mod owner_tests {
             agent: "owner".into(),
             risk_profile: None,
             operations: vec!["chat".into(), "approval_response".into()],
+            persona: None,
         };
         assert!(!device.allows("owner", "approval_response"));
     }
@@ -396,11 +433,37 @@ mod confinement_tests {
                     agent: "edge".into(),
                     risk_profile: Some("public".into()),
                     operations: vec!["chat".into()],
+                    persona: None,
                 }),
                 ..Default::default()
             },
         );
         config.validate().expect("valid public bridge");
+
+        for (persona, valid) in [
+            ("name = 'Duck'\ntone = { humor = 'high' }", true),
+            ("self_description = 'No name.'", false),
+            ("name = '# Principles'", false),
+            ("name = 'Duck'\nself_description = \"One.\\nTwo.\"", false),
+        ] {
+            let mut presented = config.clone();
+            let bridge = presented.gateway.bridges.get_mut("device").unwrap();
+            bridge.device.as_mut().unwrap().persona = Some(toml::from_str(persona).unwrap());
+            let result = presented.validate();
+            assert_eq!(result.is_ok(), valid, "{persona}: {result:?}");
+            if let Err(error) = result {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("gateway.bridges.device.device.persona"),
+                    "{error}"
+                );
+            }
+        }
+        assert!(
+            toml::from_str::<GatewayDevicePersonaConfig>("name = 'Duck'\nprinciples = []").is_err(),
+            "a persona cannot carry shared layers"
+        );
 
         for scenario in [
             "missing",

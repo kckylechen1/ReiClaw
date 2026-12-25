@@ -472,6 +472,24 @@ impl SoulProfile {
             .as_ref()
             .is_some_and(|head| head.source == SoulSource::Owner)
     }
+
+    /// Present this profile as another owner-written persona (ADR-031).
+    /// Identity and Tone belong to a persona; Principles and Story are shared
+    /// and stay. The result is for rendering and is never stored.
+    #[must_use]
+    pub fn presented_as(mut self, identity: SoulIdentity) -> Self {
+        self.identity = Some(SoulRevision {
+            revision: 0,
+            source: SoulSource::Owner,
+            created_at_unix: 0,
+            rolled_back_from: None,
+            proposal_id: None,
+            value: identity,
+        });
+        self.tone = None;
+        self.tone_exemplars = None;
+        self
+    }
 }
 
 /// Maximum proposals one agent may have waiting for owner review.
