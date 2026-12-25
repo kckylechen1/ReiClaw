@@ -155,7 +155,8 @@ separates sessions, tasks and permissions.
 [restricted device bridge](../../gateway/api.md#restricted-device-bridges) may now carry an
 owner-written persona. It replaces Identity and Tone for that credential and adds nothing to the Soul
 store. The client cannot select it, and the public device tier does not change. Device sessions still
-see no memory, User Model or Story.
+see no memory or Story, and no User Model beyond the facts that the owner already consented to share
+with a voice provider.
 
 ### 4. The body can see work it did not start
 

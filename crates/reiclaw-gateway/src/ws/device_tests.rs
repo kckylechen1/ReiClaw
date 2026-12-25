@@ -488,6 +488,34 @@ async fn device_persona_changes_identity_and_tone_for_that_credential_only() {
             );
         }
     }
+
+    // A changed persona ends the open session, so no old Agent keeps answering.
+    let rename = |name: &str| {
+        let mut config = fixture.state.config.write();
+        let bridge = config.gateway.bridges.get_mut("device").unwrap();
+        let access = bridge.device.as_mut().unwrap();
+        access.persona.as_mut().unwrap().name = name.into();
+        (access.clone(), config.clone())
+    };
+    rename("Goose");
+    fixture.seen.lock().clear();
+    device.send(json!({"type":"message", "id":"stale", "content":"Who are you?"})).await;
+    device.denied().await;
+    assert!(fixture.seen.lock().is_empty());
+    let mut device = fixture.socket(DEVICE_TOKEN).await;
+    fixture.send_turn(&mut device, "three", "Who are you?").await;
+    assert!(fixture.seen.lock()[0].to_string().contains("You are Goose."));
+
+    // Validation refuses this at load. The agent must refuse it too.
+    let (access, config) = rename("# Principles");
+    let built = reiclaw_runtime::agent::Agent::from_device_bridge_config(
+        &config,
+        "device-agent",
+        &fixture.workspace,
+        &access,
+    )
+    .await;
+    assert!(built.is_err_and(|error| error.to_string().contains("invalid device persona")));
 }
 
 #[cfg(feature = "memory-core")]

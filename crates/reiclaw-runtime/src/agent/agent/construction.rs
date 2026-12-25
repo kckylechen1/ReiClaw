@@ -120,6 +120,9 @@ impl Agent {
             config.affect_mode_for_agent(agent_alias) != reiclaw_api::affect::AffectMode::Intimate,
             "intimate affect_mode agents cannot bind to device bridges"
         );
+        if let Some(persona) = &device.persona {
+            persona.identity().context("invalid device persona")?;
+        }
         let mut confined = config.clone();
         let mut alias = config
             .resolved_agent_config(agent_alias)

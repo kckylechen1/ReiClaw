@@ -645,8 +645,10 @@ The persona replaces the agent's Identity and Tone for that credential, in text
 and in the voice projection. Principles, the honesty line, permissions and tasks
 do not change. The text fields have the same limits as the agent's stored
 Identity, and an invalid persona rejects the configuration. A client cannot
-choose or change its persona. An edit applies when the device next opens its
-session. Without this table the device presents the agent's own Identity and Tone.
+choose or change its persona. A live change ends the device's open session and
+applies when it reconnects. Edit this table in the configuration file, like the
+rest of the device table. Without this table the device presents the agent's own
+Identity and Tone.
 
 Device policies require `gateway.require_pairing = true`. The chat route also
 fails closed if its live pairing guard still allows anonymous access, including
