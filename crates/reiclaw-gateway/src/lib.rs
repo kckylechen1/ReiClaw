@@ -2385,7 +2385,7 @@ async fn handle_webhook(
             .mem
             .store(
                 &key,
-                message,
+                &reiclaw_providers::multimodal::omit_inline_images(message),
                 MemoryCategory::Conversation,
                 session_id.as_deref(),
             )

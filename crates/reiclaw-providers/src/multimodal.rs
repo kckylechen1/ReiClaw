@@ -376,6 +376,15 @@ pub fn quote_attachment_media_markers(text: &str) -> String {
         .collect()
 }
 
+/// Message text fit to be kept outside the request: a picture carried in the
+/// message itself (`[IMAGE:data:...]`) becomes `[media attachment]`. Pictures
+/// named by path or URL stay as written.
+pub fn omit_inline_images(text: &str) -> std::borrow::Cow<'_, str> {
+    static RE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\[IMAGE:\s*data:[^\]]*\]").unwrap());
+    RE.replace_all(text, "[media attachment]")
+}
+
 pub fn strip_media_markers(text: &str) -> String {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(&format!(

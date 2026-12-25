@@ -1956,3 +1956,14 @@ async fn tool_retention_leaves_unparseable_prompt_result_boundaries_unabridged()
         assert_eq!(prepared.messages[2].content, carrier);
     }
 }
+
+#[test]
+fn omit_inline_images_drops_only_embedded_pictures() {
+    assert_eq!(
+        omit_inline_images("what is this?\n[IMAGE:data:image/png;base64,iVBORw0KGgo=]"),
+        "what is this?\n[media attachment]"
+    );
+    for kept in ["no picture", "[IMAGE:/tmp/a.png]", "[IMAGE:<path>]"] {
+        assert_eq!(omit_inline_images(kept), kept);
+    }
+}

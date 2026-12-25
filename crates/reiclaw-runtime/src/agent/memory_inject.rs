@@ -377,6 +377,16 @@ pub async fn render_memory_context(
     turn: TurnMeta<'_>,
 ) -> String {
     let backend = mem.name().to_string();
+    // Search with what the user wrote. A picture arrives as megabytes of
+    // encoded text, which is no search term and would reach the embedder too.
+    let (words, pictures) = reiclaw_providers::multimodal::parse_image_markers(user_msg);
+    let user_msg = if pictures.is_empty() {
+        user_msg
+    } else {
+        words.as_str()
+    };
+    // An empty query means "most recent", which a lone picture does not ask for.
+    let nothing_to_search = !pictures.is_empty() && user_msg.is_empty();
     let query_summary = make_query_summary(user_msg);
     let read_policy = if exclude_conversation {
         reiclaw_api::memory_traits::MemoryReadPolicy::NonConversation
@@ -400,9 +410,11 @@ pub async fn render_memory_context(
     let start = Instant::now();
     let mut entries: Vec<MemoryEntry> = Vec::new();
     let mut seen_keys: HashSet<String> = HashSet::new();
-    let mut any_ok = false;
+    let mut any_ok = nothing_to_search;
     // A turn with no session scopes still recalls once, unscoped.
-    let scopes: &[Option<&str>] = if sessions.is_empty() {
+    let scopes: &[Option<&str>] = if nothing_to_search {
+        &[]
+    } else if sessions.is_empty() {
         &[None]
     } else {
         sessions
@@ -555,6 +567,7 @@ mod tests {
         fail: bool,
         recalls: std::sync::atomic::AtomicUsize,
         recorded_limits: Mutex<Vec<usize>>,
+        queries: Mutex<Vec<String>>,
     }
 
     impl FixtureMemory {
@@ -570,6 +583,7 @@ mod tests {
                 fail: false,
                 recalls: std::sync::atomic::AtomicUsize::new(0),
                 recorded_limits: Mutex::new(Vec::new()),
+                queries: Mutex::new(Vec::new()),
             }
         }
 
@@ -579,6 +593,7 @@ mod tests {
                 fail: true,
                 recalls: std::sync::atomic::AtomicUsize::new(0),
                 recorded_limits: Mutex::new(Vec::new()),
+                queries: Mutex::new(Vec::new()),
             }
         }
     }
@@ -597,7 +612,7 @@ mod tests {
 
         async fn recall(
             &self,
-            _query: &str,
+            query: &str,
             limit: usize,
             session_id: Option<&str>,
             _since: Option<&str>,
@@ -605,6 +620,7 @@ mod tests {
         ) -> anyhow::Result<Vec<MemoryEntry>> {
             self.recalls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.queries.lock().push(query.to_string());
             self.recorded_limits.lock().push(limit);
             if self.fail {
                 anyhow::bail!("backend down");
@@ -809,6 +825,38 @@ mod tests {
         assert!(context.contains("- user_preference: prefers concise answers"));
         assert!(context.ends_with(&format!("{MEMORY_CONTEXT_CLOSE}\n\n")));
         assert_eq!(observer.recalls.lock().as_slice(), &[(1, true)]);
+    }
+
+    #[tokio::test]
+    async fn pictures_are_not_searched_for() {
+        let picture = format!("[IMAGE:data:image/jpeg;base64,{}]", "QUJD".repeat(1000));
+        for (message, searched) in [
+            (
+                format!("what is she wearing?\n{picture}"),
+                vec!["what is she wearing?"],
+            ),
+            (picture, vec![]),
+        ] {
+            let mem = FixtureMemory::with(vec![]);
+            let observer = RecordingObserver::default();
+            render_memory_context(
+                &mem,
+                &observer,
+                &message,
+                &[],
+                &MemoryInjectConfig::default(),
+                false,
+                TurnMeta {
+                    parent_agent_alias: None,
+                    agent_alias: None,
+                    turn_id: "t",
+                    channel_name: "test",
+                },
+            )
+            .await;
+            assert_eq!(*mem.queries.lock(), searched);
+            assert_eq!(observer.recalls.lock().as_slice(), &[(0, true)]);
+        }
     }
 
     #[tokio::test]

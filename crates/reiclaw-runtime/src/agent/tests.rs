@@ -852,6 +852,26 @@ async fn auto_save_stores_only_user_messages_in_memory() {
 }
 
 #[tokio::test]
+async fn auto_save_leaves_picture_data_out_of_memory() {
+    let Some((mem, _tmp)) = try_memorycore_memory() else {
+        return;
+    };
+    let model_provider = Box::new(ScriptedModelProvider::new(vec![text_response("a coat")]));
+    let mut agent = build_agent_with_memory(model_provider, vec![], mem.clone(), true);
+
+    // The message is saved before the model is chosen, so the outcome of the
+    // turn does not matter to a provider that cannot see.
+    let _ = agent
+        .turn("what is this?\n[IMAGE:data:image/png;base64,iVBORw0KGgo=]")
+        .await;
+
+    assert_eq!(
+        mem.get("user_msg").await.unwrap().unwrap().content,
+        "what is this?\n[media attachment]"
+    );
+}
+
+#[tokio::test]
 async fn auto_save_disabled_does_not_store() {
     let Some((mem, _tmp)) = try_memorycore_memory() else {
         return;
