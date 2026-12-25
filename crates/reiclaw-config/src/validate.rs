@@ -1423,6 +1423,15 @@ impl Config {
                         "gateway.bridges.{name}.device.risk_profile: {reason}"
                     );
                 }
+                if let Some(persona) = &device.persona
+                    && let Err(reason) = persona.identity()
+                {
+                    validation_bail!(
+                        InvalidFormat,
+                        format!("gateway.bridges.{name}.device.persona"),
+                        "gateway.bridges.{name}.device.persona: {reason}"
+                    );
+                }
                 for (other_name, other) in &self.gateway.bridges {
                     if other_name != name && crate::bridge_access::namespaces_overlap(bridge, other)
                     {

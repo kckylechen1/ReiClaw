@@ -285,6 +285,7 @@ impl Fixture {
                         "tachi_result".into(),
                         "tachi_cancel".into(),
                     ],
+                    persona: None,
                 }),
                 ..Default::default()
             },

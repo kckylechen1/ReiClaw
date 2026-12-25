@@ -242,6 +242,7 @@ mod tests {
                     agent: "intimate_a".into(),
                     operations: vec!["chat".into()],
                     risk_profile: Some("public".into()),
+                    persona: None,
                 }),
             },
         );

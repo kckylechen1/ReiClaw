@@ -1,13 +1,20 @@
 //! Attachment-scoped bridge identity. Live reductions apply immediately;
 //! widening policy or removing a restriction never elevates an old socket.
 use super::*;
-use reiclaw_config::schema::{Config, GatewayBridgeConfig};
+use reiclaw_config::schema::{Config, GatewayBridgeConfig, GatewayDeviceBridgeConfig};
 
 #[derive(Clone)]
 pub(super) struct Binding {
     pub name: String,
     pub initial: GatewayBridgeConfig,
+    /// What this attachment was admitted with. A live change ends it.
     pub profile: Option<serde_json::Value>,
+}
+
+/// The risk profile and persona of a device. `None` when the profile is invalid.
+fn snapshot(device: &GatewayDeviceBridgeConfig, config: &Config) -> Option<serde_json::Value> {
+    let profile = device.validated_profile(config).ok()?;
+    serde_json::to_value((profile, &device.persona)).ok()
 }
 
 impl Binding {
@@ -15,8 +22,7 @@ impl Binding {
         let profile = initial
             .device
             .as_ref()
-            .and_then(|device| device.validated_profile(config).ok())
-            .and_then(|profile| serde_json::to_value(profile).ok());
+            .and_then(|device| snapshot(device, config));
         Self {
             name,
             initial,
@@ -46,8 +52,7 @@ impl Binding {
             let current_profile = current
                 .device
                 .as_ref()
-                .and_then(|device| device.validated_profile(config).ok())
-                .and_then(|profile| serde_json::to_value(profile).ok());
+                .and_then(|device| snapshot(device, config));
             if self.profile.is_none()
                 || self.profile != current_profile
                 || self.initial.device.as_ref().map(|d| &d.risk_profile)

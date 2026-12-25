@@ -150,6 +150,8 @@ pub struct Agent {
     /// the end of the system prompt. Empty when nothing applies.
     user_model_section: String,
     device_bound: bool,
+    /// The persona the owner set on the device credential, if any.
+    device_persona: Option<reiclaw_config::bridge_access::GatewayDevicePersonaConfig>,
     #[cfg(test)]
     turn_datetime: Option<Arc<dyn Fn() -> jiff::ZonedDateTime + Send + Sync>>,
 }
@@ -789,6 +791,7 @@ impl AgentBuilder {
             turn_context: self.turn_context,
             user_model_section: String::new(),
             device_bound: false,
+            device_persona: None,
             channel_name: self.channel_name.unwrap_or_else(|| "agent".to_string()),
             #[cfg(test)]
             turn_datetime: self.turn_datetime,
@@ -1423,6 +1426,7 @@ impl Agent {
                 crate::agent::persona_projection::device_persona_projection(
                     &config,
                     &self.agent_alias,
+                    self.device_persona.as_ref(),
                 ),
             );
             self.user_model_section.clear();

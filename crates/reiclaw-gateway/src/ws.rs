@@ -468,8 +468,18 @@ async fn handle_socket(
         let config = state.config.read().clone();
         let alias = agent_alias.clone();
         let key = session_key.clone();
+        let persona = bridge_scope
+            .as_ref()
+            .and_then(|binding| binding.initial.device.as_ref())
+            .and_then(|device| device.persona.clone());
         let result = tokio::task::spawn_blocking(move || {
-            voice_projection::build(&config, &alias, &key, voice_provider.as_deref())
+            voice_projection::build(
+                &config,
+                &alias,
+                &key,
+                voice_provider.as_deref(),
+                persona.as_ref(),
+            )
         })
         .await
         .unwrap_or(Err(voice_projection::Error::Unavailable));

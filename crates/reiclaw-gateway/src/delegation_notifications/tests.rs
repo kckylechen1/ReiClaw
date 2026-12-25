@@ -3305,6 +3305,7 @@ fn paired_source_authorizer_rechecks_credential_policy_and_stable_identity() {
                     agent: "butler".into(),
                     risk_profile: None,
                     operations: vec!["tachi_start".into()],
+                    persona: None,
                 });
             }
             "unknown-source-prefix" => {

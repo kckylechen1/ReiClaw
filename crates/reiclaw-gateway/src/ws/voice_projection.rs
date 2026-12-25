@@ -3,6 +3,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use reiclaw_config::bridge_access::GatewayDevicePersonaConfig;
 use reiclaw_config::schema::Config;
 use reiclaw_memory::companion::{
     ApplicabilityContext, SOUL_PROFILE_DB_FILE, SoulProfileStore,
@@ -93,6 +94,7 @@ pub(super) fn build(
     alias: &str,
     session: &str,
     carrier: Option<&str>,
+    persona: Option<&GatewayDevicePersonaConfig>,
 ) -> Result<VoiceProjection, Error> {
     let provider = provider(carrier)?;
     validate_alias(config, alias)?;
@@ -121,12 +123,23 @@ pub(super) fn build(
     if !profile.identity_is_owner_authored() {
         return Err(Error::OwnerIdentityRequired);
     }
+    // Match device_persona_projection: the credential's persona replaces
+    // Identity and Tone only.
+    let (profile, tone) = match persona {
+        Some(persona) => {
+            let identity = persona
+                .identity()
+                .map_err(|_| Error::InvalidDeviceProfile)?;
+            (profile.presented_as(identity), persona.tone)
+        }
+        None => {
+            let tone = resolve_effective_tone(config, alias, Some(&profile)).0;
+            (profile, tone)
+        }
+    };
     let identity = render_identity(&profile).ok_or(Error::OwnerIdentityRequired)?;
     let principles = render_principles(&profile).unwrap_or_default();
-    let tone = resolve_effective_tone(config, alias, Some(&profile))
-        .0
-        .to_prompt_section()
-        .unwrap_or_default();
+    let tone = tone.to_prompt_section().unwrap_or_default();
     let context = ApplicabilityContext::new(alias, super::WS_CHANNEL_KEY, session);
     let heads = UserModelStore::shared(&config.data_dir)
         .and_then(|store| store.voice_export_heads(&context, provider, now))

@@ -362,6 +362,33 @@ async fn voice_projection_real_handshake_equals_persona_bytes_and_excludes_priva
 }
 
 #[tokio::test]
+async fn voice_projection_uses_the_persona_of_its_credential() {
+    let fixture = DeviceFixture::new(&["chat"]).await;
+    owner_soul(&fixture);
+    let persona = reiclaw_config::bridge_access::GatewayDevicePersonaConfig {
+        name: "Duck".into(),
+        ..Default::default()
+    };
+    let config = {
+        let mut config = fixture.state.config.write();
+        let bridge = config.gateway.bridges.get_mut("device").unwrap();
+        bridge.device.as_mut().unwrap().persona = Some(persona.clone());
+        config.clone()
+    };
+    let mut socket = voice_socket(&fixture, "moss-live").await;
+    let start = socket.next().await.unwrap();
+    let field = |name: &str| start["voice_projection"][name].as_str().unwrap();
+    assert!(field("identity").contains("You are Duck."));
+    assert!(field("principles").contains("Keep private things private."));
+    // Voice and text of one credential must agree.
+    let text = device_persona_projection(&config, "device-agent", Some(&persona));
+    assert_eq!(
+        [field("identity"), field("principles"), field("tone")].join("\n\n") + "\n",
+        text.section.unwrap()
+    );
+}
+
+#[tokio::test]
 async fn voice_projection_rejects_each_unavailable_identity_before_session_start() {
     for scenario in [
         "missing",
