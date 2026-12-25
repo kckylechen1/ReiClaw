@@ -29,10 +29,13 @@ const MAX_APPEARANCE_CHARS: usize = 300;
 pub(super) fn appearance(frame: &serde_json::Value) -> Result<Option<String>, ()> {
     let text = match frame.get("appearance") {
         None | Some(serde_json::Value::Null) => return Ok(None),
-        Some(value) => value.as_str().ok_or(())?.trim(),
+        Some(value) => value.as_str().ok_or(())?,
     };
     let line_break = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
-    if text.is_empty() || text.chars().count() > MAX_APPEARANCE_CHARS || text.contains(line_break) {
+    if text.trim().is_empty()
+        || text.chars().count() > MAX_APPEARANCE_CHARS
+        || text.contains(line_break)
+    {
         return Err(());
     }
     Ok(Some(text.to_owned()))

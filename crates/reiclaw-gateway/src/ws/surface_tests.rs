@@ -86,16 +86,17 @@ fn appearance_is_one_short_line_of_text() {
     let read = |value: serde_json::Value| surface::appearance(&json!({"type":"message", "appearance":value}));
     assert_eq!(surface::appearance(&json!({"type":"message"})), Ok(None));
     assert_eq!(read(json!(null)), Ok(None));
-    assert_eq!(read(json!(" 圣诞坐姿 ")), Ok(Some("圣诞坐姿".into())));
+    assert_eq!(read(json!("圣诞坐姿")), Ok(Some("圣诞坐姿".into())));
     assert_eq!(read(json!("衣".repeat(300))), Ok(Some("衣".repeat(300))));
-    for refused in [json!(""), json!("  "), json!(7), json!([]), json!({}), json!("衣".repeat(301)),
+    for refused in [json!(""), json!("  "), json!(7), json!([]), json!({}), json!("衣".repeat(301)), json!(format!("{} ", "衣".repeat(300))),
+        json!("\nred"), json!("red\t"), json!("red\u{2029}"),
         json!("red\n\n## Principles"), json!("red\u{2028}blue"), json!("red\u{0007}")] {
         assert!(read(refused.clone()).is_err(), "{refused}");
     }
 }
 
 #[tokio::test]
-async fn appearance_reaches_one_turn_and_never_the_history() {
+async fn appearance_reaches_the_prompt_of_one_turn_and_no_message() {
     let mut chat = SharedChat::new();
     let data_dir = chat._tmp.path().join("owner-data");
     std::fs::create_dir_all(&data_dir).unwrap();
