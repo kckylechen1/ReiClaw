@@ -385,6 +385,17 @@ fn is_partial_protocol_tag_open(rest: &str) -> bool {
 /// attachment captions, announcements, and operator text, none of which are
 /// assistant scratchpad.
 pub fn sanitize_streaming_draft_text(s: &str, known_tool_names: &HashSet<String>) -> String {
+    sanitize_streaming_draft_text_with(s, known_tool_names, strip_isolated_tool_json_artifacts)
+}
+
+/// [`sanitize_streaming_draft_text`] with the isolated JSON pass supplied by the
+/// caller, so a test can run the same sequence against a frozen reference of
+/// that pass.
+fn sanitize_streaming_draft_text_with(
+    s: &str,
+    known_tool_names: &HashSet<String>,
+    strip_isolated: impl Fn(&str, &HashSet<String>) -> String,
+) -> String {
     let cleaned = strip_think_tags_inline(s);
 
     // Same classifier the delivered message is judged by, for the same reason:
@@ -427,7 +438,7 @@ pub fn sanitize_streaming_draft_text(s: &str, known_tool_names: &HashSet<String>
     // followed by a fenced or bare JSON payload. Both passes only act on
     // complete blocks, which is why the truncations below still have work to do.
     let cleaned = strip_fenced_tool_protocol_artifacts(&cleaned, known_tool_names);
-    let cleaned = strip_isolated_tool_json_artifacts(&cleaned, known_tool_names);
+    let cleaned = strip_isolated(&cleaned, known_tool_names);
 
     let cleaned = truncate_at_unclosed_protocol_fence(&cleaned, known_tool_names);
     let cleaned = truncate_at_incomplete_protocol_json(&cleaned);
@@ -1050,18 +1061,45 @@ fn is_line_isolated_json_segment(message: &str, start: usize, end: usize) -> boo
     message[line_start..start].trim().is_empty() && message[end..line_end].trim().is_empty()
 }
 
-fn is_inside_markdown_code_fence(message: &str, index: usize) -> bool {
-    // This intentionally uses a lightweight fence parity check. The sanitizer only
-    // needs to avoid re-processing JSON in ordinary triple-backtick fences that
-    // `strip_fenced_tool_protocol_artifacts` already handles; it is not a full
-    // Markdown parser for inline code spans or longer fence runs.
-    let mut in_fence = false;
-    let mut cursor = 0usize;
-    while let Some(rel_pos) = message[cursor..index].find("```") {
-        in_fence = !in_fence;
-        cursor += rel_pos + 3;
+/// Lightweight fence parity for the candidate positions of one message,
+/// visited left to right.
+///
+/// This intentionally stays the same parity check as before: the sanitizer only
+/// needs to avoid re-processing JSON in ordinary triple-backtick fences that
+/// `strip_fenced_tool_protocol_artifacts` already handles; it is not a full
+/// Markdown parser for inline code spans or longer fence runs. Each call scans
+/// the original message from the previous candidate to this one, so a pass
+/// scans the message once instead of once per candidate. A candidate starts
+/// with `{` or `[`, so a backtick run never crosses a candidate position and
+/// each verdict equals a scan from byte zero.
+#[derive(Default)]
+struct FenceParity {
+    scanned_to: usize,
+    inside: bool,
+    /// Bytes examined by [`Self::is_inside`], for the test that pins the single scan.
+    #[cfg(test)]
+    scanned_bytes: usize,
+}
+
+impl FenceParity {
+    fn is_inside(&mut self, message: &str, index: usize) -> bool {
+        debug_assert!(
+            index >= self.scanned_to,
+            "candidates must be visited left to right"
+        );
+        let from = self.scanned_to;
+        let mut cursor = from;
+        while let Some(rel_pos) = message[cursor..index].find("```") {
+            self.inside = !self.inside;
+            cursor += rel_pos + 3;
+        }
+        self.scanned_to = index;
+        #[cfg(test)]
+        {
+            self.scanned_bytes += index - from;
+        }
+        self.inside
     }
-    in_fence
 }
 
 fn isolated_malformed_tool_protocol_segment_end(
@@ -1170,6 +1208,7 @@ pub fn strip_isolated_tool_json_artifacts(
     let mut cleaned = String::with_capacity(message.len());
     let mut cursor = 0usize;
     let mut saw_tool_call_payload = false;
+    let mut fence = FenceParity::default();
 
     while cursor < message.len() {
         let Some(rel_start) = message[cursor..].find(['{', '[']) else {
@@ -1179,7 +1218,7 @@ pub fn strip_isolated_tool_json_artifacts(
 
         let start = cursor + rel_start;
         cleaned.push_str(&message[cursor..start]);
-        if is_inside_markdown_code_fence(message, start) {
+        if fence.is_inside(message, start) {
             let Some(ch) = message[start..].chars().next() else {
                 break;
             };
@@ -1591,5 +1630,421 @@ mod streaming_draft_tests {
             "the closing prose must survive: {:?}",
             frames.last().unwrap()
         );
+    }
+}
+
+/// The fence check and the isolated JSON pass as they were before the fence
+/// parity kept its scan position, frozen so the differential tests below
+/// compare against that behavior instead of a shared code path. It calls no
+/// production code that the change touched.
+#[cfg(test)]
+mod fence_parity_reference {
+    use super::*;
+
+    pub(super) fn is_inside_markdown_code_fence(message: &str, index: usize) -> bool {
+        let mut in_fence = false;
+        let mut cursor = 0usize;
+        while let Some(rel_pos) = message[cursor..index].find("```") {
+            in_fence = !in_fence;
+            cursor += rel_pos + 3;
+        }
+        in_fence
+    }
+
+    pub(super) fn strip_isolated_tool_json_artifacts(
+        message: &str,
+        known_tool_names: &HashSet<String>,
+    ) -> String {
+        let mut cleaned = String::with_capacity(message.len());
+        let mut cursor = 0usize;
+        let mut saw_tool_call_payload = false;
+
+        while cursor < message.len() {
+            let Some(rel_start) = message[cursor..].find(['{', '[']) else {
+                cleaned.push_str(&message[cursor..]);
+                break;
+            };
+
+            let start = cursor + rel_start;
+            cleaned.push_str(&message[cursor..start]);
+            if is_inside_markdown_code_fence(message, start) {
+                let Some(ch) = message[start..].chars().next() else {
+                    break;
+                };
+                cleaned.push(ch);
+                cursor = start + ch.len_utf8();
+                continue;
+            }
+
+            let candidate = &message[start..];
+            let mut stream =
+                serde_json::Deserializer::from_str(candidate).into_iter::<serde_json::Value>();
+
+            if let Some(Ok(value)) = stream.next() {
+                let consumed = stream.byte_offset();
+                if consumed > 0 {
+                    let end = start + consumed;
+                    if is_line_isolated_json_segment(message, start, end)
+                        && let Some((replacement, marks_tool_call)) = sanitize_tool_json_value(
+                            &value,
+                            known_tool_names,
+                            saw_tool_call_payload,
+                        )
+                    {
+                        if marks_tool_call {
+                            saw_tool_call_payload = true;
+                        }
+                        if !replacement.trim().is_empty() {
+                            cleaned.push_str(replacement.trim());
+                        }
+                        cursor = end;
+                        continue;
+                    }
+                }
+            }
+
+            if let Some(end) =
+                isolated_malformed_tool_protocol_segment_end(message, start, known_tool_names)
+            {
+                cursor = end;
+                continue;
+            }
+
+            let Some(ch) = message[start..].chars().next() else {
+                break;
+            };
+            cleaned.push(ch);
+            cursor = start + ch.len_utf8();
+        }
+
+        let mut result = cleaned.replace("\r\n", "\n");
+        while result.contains("\n\n\n") {
+            result = result.replace("\n\n\n", "\n\n");
+        }
+        result.trim().to_string()
+    }
+}
+
+#[cfg(test)]
+mod fence_parity_tests {
+    use super::fence_parity_reference as reference;
+    use super::*;
+
+    fn candidates(message: &str) -> impl Iterator<Item = usize> + '_ {
+        message
+            .char_indices()
+            .filter(|(_, ch)| *ch == '{' || *ch == '[')
+            .map(|(index, _)| index)
+    }
+
+    /// The verdict at every candidate, scanning left to right as the pass
+    /// does, and the bytes examined to reach them.
+    fn parity_at_candidates(message: &str) -> (Vec<bool>, usize) {
+        let mut parity = FenceParity::default();
+        let verdicts = candidates(message)
+            .map(|index| parity.is_inside(message, index))
+            .collect();
+        (verdicts, parity.scanned_bytes)
+    }
+
+    fn assert_same_verdicts(message: &str) {
+        let (verdicts, _) = parity_at_candidates(message);
+        for (index, &verdict) in candidates(message).zip(&verdicts) {
+            assert_eq!(
+                verdict,
+                reference::is_inside_markdown_code_fence(message, index),
+                "{message:?} at byte {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn fence_parity_matches_a_scan_from_the_start() {
+        // Exhaustive over the characters that decide fence parity.
+        let alphabet = ['`', '{', '[', '\n', 'a'];
+        let mut checked = 0usize;
+        for len in 0..=7usize {
+            let mut indexes = vec![0usize; len];
+            loop {
+                let message: String = indexes.iter().map(|&i| alphabet[i]).collect();
+                assert_same_verdicts(&message);
+                checked += 1;
+                let mut position = 0;
+                while position < len {
+                    indexes[position] += 1;
+                    if indexes[position] < alphabet.len() {
+                        break;
+                    }
+                    indexes[position] = 0;
+                    position += 1;
+                }
+                if position == len {
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            checked,
+            (0..=7).map(|len| 5usize.pow(len as u32)).sum::<usize>()
+        );
+
+        // Longer runs, and multibyte characters next to the delimiters.
+        for run in 1..=12 {
+            let ticks = "`".repeat(run);
+            for message in [
+                format!("{ticks}{{[{ticks}[{ticks}"),
+                format!("{ticks}json\n{{\"a\": \"{ticks}\"}}\n{ticks}\n[1, 2] {{"),
+                format!("中文{ticks}{{\"键\": \"值\"}} 日本語 [①]\n{ticks}["),
+                format!("```\n{{\n```\n[1]\n```\n{{}}"),
+            ] {
+                assert_same_verdicts(&message);
+            }
+        }
+    }
+
+    #[test]
+    fn fence_parity_scans_the_message_once() {
+        let message = "```json\n{\"a\": \"```\"}\n```\n[1, 2, 3] {\"b\": [1]} 中文 {".repeat(50);
+        let last = message.rfind(['{', '[']).unwrap();
+        let (_, scanned) = parity_at_candidates(&message);
+        assert_eq!(
+            scanned, last,
+            "every byte before the last candidate is examined exactly once"
+        );
+        assert_eq!(parity_at_candidates("no candidate here").1, 0);
+    }
+
+    fn fixtures() -> Vec<String> {
+        [
+            "Intro\n{\"name\":\"memory_store\",\"arguments\":{\"v\":\"```\"}}\n{\"name\":\"memory_store\",\"arguments\":{}}\nDone",
+            "Intro\n{\"name\":\"memory_store\",\"arguments\":{}}\n more words",
+            "Intro {\"name\":\"memory_store\",\"arguments\":{}}\n{\"name\":\"memory_store\",\"arguments\":{}}\nDone now",
+            "Use this:\n```json\n{\"name\": \"cron_add\", \"arguments\": {\"schedule\": {\"kind\": \"after\", \"after_seconds\": 600}}}\n```\nthen text",
+            "## Notes\n\n```json\n{\"id\": 1, \"tags\": [\"a\", \"b\"], \"nested\": {\"ok\": true}}\n```\n\n- item\n",
+            "pub fn handle(&self, input: &str) -> Result<(), Error> {\n    self.sink.write(input.as_bytes())?;\n    Ok(())\n}\n",
+            "inline `{\"a\": 1}` code and a `````` run, then [link](https://example.com/a?b=c)",
+            "````\n{\n```\n[1]\n```\r\n{\"c\": \"\\r\\n\"}\r\n",
+            // A long tool payload whose value holds one fence marker, then a
+            // candidate far after it: a pass that skipped the consumed bytes
+            // would judge that candidate as outside a fence.
+            "Start\n{\"name\":\"memory_store\",\"arguments\":{\"content\":\"```python\\nprint(1)\\n and then a \
+             long tail of ordinary words that pushes the next candidate past the marker, far enough that \
+             no short lookback reaches the fence marker inside the consumed value, and then some more \
+             words so that even a long lookback skips it entirely\"}}\n\
+             {\"name\":\"memory_store\",\"arguments\":{}}\nEnd",
+            // Candidates on both sides of a fence.
+            "```json\n{\"a\": 1}\n```\n{\"name\":\"memory_store\",\"arguments\":{}}\nDone",
+            // A malformed tool envelope with a fence marker in its value, then
+            // candidates on the lines after it: a pass that skipped the
+            // malformed segment would judge them as outside a fence.
+            "Note\n{\"tool_calls\": [{\"function_call\": {\"name\": \"memory_store\", \"arguments\": {\"content\": \"```unterminated\n\
+             {\"name\":\"memory_store\",\"arguments\":{}}\n{\"name\":\"memory_store\",\"arguments\":{}}\nEnd",
+            "中文 {\"键\": \"值\"} 日本語 [①]\t\n",
+            "<think>{\"a\":1}</think> visible {\"b\": 2}",
+            "<tool_result>{\"output\": \"```\"}</tool_result> after [1]",
+            "{\"name\":\"memory_store\",\"arguments\":{\"content\":\"sk-proj-",
+        ]
+        .iter()
+        .map(|fixture| fixture.to_string())
+        .collect()
+    }
+
+    fn tool_sets() -> Vec<HashSet<String>> {
+        vec![
+            HashSet::new(),
+            known_tool_names(["memory_store", "cron_add"]),
+            known_tool_names(["other_tool"]),
+        ]
+    }
+
+    fn char_boundaries(text: &str) -> impl Iterator<Item = usize> + '_ {
+        text.char_indices()
+            .map(|(index, _)| index)
+            .chain(std::iter::once(text.len()))
+    }
+
+    #[test]
+    fn isolated_json_pass_matches_the_frozen_reference_for_every_prefix() {
+        for fixture in fixtures() {
+            for split in char_boundaries(&fixture) {
+                let prefix = &fixture[..split];
+                for names in tool_sets() {
+                    assert_eq!(
+                        strip_isolated_tool_json_artifacts(prefix, &names),
+                        reference::strip_isolated_tool_json_artifacts(prefix, &names),
+                        "{fixture:?} up to byte {split}, tools {names:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_draft_matches_the_frozen_reference_for_every_prefix() {
+        for fixture in fixtures() {
+            for split in char_boundaries(&fixture) {
+                let prefix = &fixture[..split];
+                for names in tool_sets() {
+                    assert_eq!(
+                        sanitize_streaming_draft_text(prefix, &names),
+                        sanitize_streaming_draft_text_with(
+                            prefix,
+                            &names,
+                            reference::strip_isolated_tool_json_artifacts
+                        ),
+                        "{fixture:?} up to byte {split}, tools {names:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// [`OutboundStreamRedactor::push`] with the frozen reference of the
+    /// isolated JSON pass; every other step is the same code.
+    struct ReferenceRedactor {
+        received: String,
+        released: String,
+        halted: bool,
+        known_tool_names: HashSet<String>,
+        leak_detection: LeakDetectionConfig,
+        content_format: OutboundContentFormat,
+    }
+
+    impl ReferenceRedactor {
+        fn push(&mut self, delta: &str) -> Option<String> {
+            if self.halted {
+                return None;
+            }
+            self.received.push_str(delta);
+            let view = sanitize_streaming_draft_text_with(
+                &self.received,
+                &self.known_tool_names,
+                reference::strip_isolated_tool_json_artifacts,
+            );
+            let view = if self.leak_detection.enabled {
+                match scan_outbound_leaks(&view, &self.leak_detection, self.content_format) {
+                    LeakResult::Clean => view,
+                    LeakResult::Detected { redacted, .. } => redacted,
+                }
+            } else {
+                view
+            };
+            if !view.starts_with(self.released.as_str()) {
+                if self.released.starts_with(view.as_str()) {
+                    return None;
+                }
+                self.halted = true;
+                return None;
+            }
+            let end = stable_stream_end(&view);
+            if end <= self.released.len() {
+                return None;
+            }
+            let piece = view[self.released.len()..end].to_string();
+            self.released.push_str(&piece);
+            Some(piece)
+        }
+    }
+
+    type Trace = Vec<(Option<String>, bool, String)>;
+
+    fn production_trace(
+        names: &HashSet<String>,
+        leak_detection: &LeakDetectionConfig,
+        format: OutboundContentFormat,
+        deltas: &[&str],
+    ) -> Trace {
+        let mut redactor = OutboundStreamRedactor::new(names.clone(), leak_detection, format);
+        deltas
+            .iter()
+            .map(|delta| {
+                let piece = redactor.push(delta);
+                (piece, redactor.halted, redactor.released.clone())
+            })
+            .collect()
+    }
+
+    fn reference_trace(
+        names: &HashSet<String>,
+        leak_detection: &LeakDetectionConfig,
+        format: OutboundContentFormat,
+        deltas: &[&str],
+    ) -> Trace {
+        let mut redactor = ReferenceRedactor {
+            received: String::new(),
+            released: String::new(),
+            halted: false,
+            known_tool_names: names.clone(),
+            leak_detection: leak_detection.clone(),
+            content_format: format,
+        };
+        deltas
+            .iter()
+            .map(|delta| {
+                let piece = redactor.push(delta);
+                (piece, redactor.halted, redactor.released.clone())
+            })
+            .collect()
+    }
+
+    /// Every partition that matters for a fixture: whole, every two-part
+    /// split, one character per delta, and a few characters per delta from a
+    /// fixed seed.
+    fn partitions(fixture: &str) -> Vec<Vec<&str>> {
+        let mut out = vec![vec![fixture]];
+        for split in char_boundaries(fixture).filter(|&split| split > 0 && split < fixture.len()) {
+            out.push(vec![&fixture[..split], &fixture[split..]]);
+        }
+        out.push(
+            fixture
+                .char_indices()
+                .map(|(index, ch)| &fixture[index..index + ch.len_utf8()])
+                .collect(),
+        );
+        let bounds: Vec<usize> = char_boundaries(fixture).collect();
+        let mut word_sized = Vec::new();
+        let mut state = 7u64;
+        let mut position = 0usize;
+        while position + 1 < bounds.len() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let size = 1 + (state >> 33) % 5;
+            let next = (position + size as usize).min(bounds.len() - 1);
+            word_sized.push(&fixture[bounds[position]..bounds[next]]);
+            position = next;
+        }
+        out.push(word_sized);
+        out
+    }
+
+    #[test]
+    fn released_pieces_match_the_frozen_reference_under_every_partition() {
+        let on = LeakDetectionConfig {
+            enabled: true,
+            ..LeakDetectionConfig::default()
+        };
+        let off = LeakDetectionConfig {
+            enabled: false,
+            ..LeakDetectionConfig::default()
+        };
+        for fixture in fixtures() {
+            for names in tool_sets() {
+                for leak_detection in [&on, &off] {
+                    for format in [
+                        OutboundContentFormat::Markdown,
+                        OutboundContentFormat::PlainText,
+                    ] {
+                        for deltas in partitions(&fixture) {
+                            assert_eq!(
+                                production_trace(&names, leak_detection, format, &deltas),
+                                reference_trace(&names, leak_detection, format, &deltas),
+                                "{fixture:?} with {} deltas, tools {names:?}, leak detection {}",
+                                deltas.len(),
+                                leak_detection.enabled
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
