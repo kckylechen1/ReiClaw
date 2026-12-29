@@ -1595,3 +1595,7 @@ async fn device_profile_reload_revokes_the_old_agent_snapshot() {
     client.denied().await;
     assert_eq!(fixture.seen.lock().len(), 1);
 }
+
+mod activity_tests {
+    include!("activity_tests.rs");
+}

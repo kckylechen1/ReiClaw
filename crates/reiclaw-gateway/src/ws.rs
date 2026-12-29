@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use surface::ChatSurface;
 
+pub mod activity;
 mod checkpoint_history;
 mod correction;
 mod device;
@@ -106,6 +107,8 @@ pub async fn handle_ws_chat(
     State(state): State<AppState>,
     Query(params): Query<WsQuery>,
     headers: HeaderMap,
+    access: Option<axum::Extension<activity::Access>>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     if !device::authenticated_mode(&state, &state.config.read()) {
@@ -274,6 +277,16 @@ pub async fn handle_ws_chat(
     let session_id = params.session_id;
     let session_name = params.name;
     let session_cwd = params.cwd.or(params.workspace_dir);
+    let access = access
+        .filter(|_| {
+            peer.is_some_and(|axum::Extension(axum::extract::ConnectInfo(addr))| {
+                addr.ip().is_loopback()
+            }) && !["forwarded", "x-forwarded-for", "x-real-ip", "origin"]
+                .iter()
+                .any(|key| headers.contains_key(*key))
+        })
+        .map(|axum::Extension(grant)| grant)
+        .unwrap_or_default();
     let shutdown = state.shutdown_tx.subscribe();
     ws.on_upgrade(move |socket| async move {
         // Cover the entire lifetime, including a client that never sends its
@@ -294,6 +307,7 @@ pub async fn handle_ws_chat(
             voice_provider,
             auth_subject,
             bridge_scope,
+            access,
             ) => {},
         }
     })
@@ -340,6 +354,7 @@ async fn handle_socket(
     auth_subject: Option<String>,
     // Set when a bridge token opened the socket: the sessions it may use.
     bridge_scope: Option<device::Binding>,
+    access: activity::Access,
 ) {
     let (mut sender, mut receiver) = socket.split();
 
@@ -832,6 +847,7 @@ async fn handle_socket(
     let mut next_text = first_msg_fallback;
     let mut turn_negotiated = false;
     let mut steering_negotiated = false;
+    let mut activity_queries = futures_util::stream::FuturesUnordered::new();
 
     loop {
         let text = match next_text.take() {
@@ -845,6 +861,13 @@ async fn handle_socket(
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                     Some(Ok(_)) => continue,
                 },
+
+                Some(frame) = activity_queries.next(), if !activity_queries.is_empty() => {
+                    if sender.send(Message::Text(serde_json::Value::to_string(&frame).into())).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
 
                 // ── Conversation frame (turn output, approvals) ───────
                 frame = subscription.frames.recv() => {
@@ -940,9 +963,30 @@ async fn handle_socket(
             break;
         }
 
-        let extension = turn_negotiated
-            || serde_json::from_str::<serde_json::Value>(&text)
-                .is_ok_and(|frame| frame["type"] == "turn_control");
+        let frame = (!turn_negotiated)
+            .then(|| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .flatten();
+        if let Some(query) = frame.as_ref().and_then(activity::parse) {
+            let frame = match query {
+                Ok(query) if activity_queries.is_empty() => {
+                    let ack = query.ack();
+                    activity_queries.push(access.answer(&state, &scope, &agent_alias, query));
+                    ack
+                }
+                Ok(query) => query.error("An activity query is already running."),
+                Err(error) => error,
+            };
+            if sender
+                .send(Message::Text(frame.to_string().into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        let extension =
+            turn_negotiated || frame.is_some_and(|frame| frame["type"] == "turn_control");
         let lifecycle_guard = lifecycle.lock().await;
         let (reply, start) = if extension {
             turn_control::handle(
