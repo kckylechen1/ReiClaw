@@ -60,12 +60,8 @@ async fn stopped_broker_is_typed_only_before_send_and_never_replayed() {
         conversation: Uuid::new_v4(),
         turn: Uuid::new_v4(),
     };
-    assert!(
-        !receipt(&path, &binding)
-            .await
-            .unwrap_err()
-            .is::<InferenceUnavailable>()
-    );
+    let recovery = receipt(&path, &binding).await.unwrap_err();
+    assert!(!recovery.is::<InferenceUnavailable>());
     let error = invoke(
         &path,
         binding.conversation,
@@ -79,7 +75,7 @@ async fn stopped_broker_is_typed_only_before_send_and_never_replayed() {
     .unwrap();
     let error = super::super::no_replay(error);
     assert!(crate::traits::ProviderNoReplay::in_chain(&error));
-    let cause = &error.downcast_ref::<InferenceUnavailable>().unwrap().0;
+    let cause = &error.downcast_ref::<InferenceUnavailable>().unwrap().cause;
     assert!(cause.is::<std::io::Error>());
     assert!(error.to_string().contains("inference-unavailable"));
 }

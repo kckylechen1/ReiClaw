@@ -1,5 +1,6 @@
 //! Version 1 uses a fresh private socket for each operation. Only `invoke` can
 //! send upstream. A broken invocation may be followed by a receipt read only.
+use super::{InferenceUnavailable, ProviderNoReplay};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -42,11 +43,6 @@ pub async fn connect_private(path: &Path) -> Result<UnixStream> {
     Ok(socket)
 }
 
-/// The local broker could not be reached before handing off an invocation.
-#[derive(Debug, thiserror::Error)]
-#[error("Tachi inference-unavailable: {0}")]
-pub struct InferenceUnavailable(#[source] pub anyhow::Error);
-
 // Never classify a failed receipt lookup after a possible send as a fresh
 // availability failure. Keep protocol, privacy and broker refusals distinct.
 fn before_send(error: anyhow::Error) -> anyhow::Error {
@@ -65,7 +61,11 @@ fn before_send(error: anyhow::Error) -> anyhow::Error {
             )
         })
     {
-        InferenceUnavailable(error).into()
+        InferenceUnavailable {
+            cause: error,
+            no_replay: ProviderNoReplay("Tachi invocation was not sent".into()),
+        }
+        .into()
     } else {
         error
     }

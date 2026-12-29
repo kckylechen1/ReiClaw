@@ -337,11 +337,23 @@ impl ProviderNoReplay {
     }
 }
 
+/// The broker could not be reached before handing off an invocation.
+#[derive(Debug, thiserror::Error)]
+#[error("inference-unavailable: {cause}")]
+pub struct InferenceUnavailable {
+    pub cause: anyhow::Error,
+    #[source]
+    pub no_replay: ProviderNoReplay,
+}
+
 /// Errors that can occur during streaming.
 #[derive(Debug, thiserror::Error)]
 pub enum StreamError {
     #[error("{0}")]
     NoReplay(#[from] ProviderNoReplay),
+
+    #[error("{0}")]
+    InferenceUnavailable(#[from] InferenceUnavailable),
 
     #[error("HTTP error: {0}")]
     Http(String),
