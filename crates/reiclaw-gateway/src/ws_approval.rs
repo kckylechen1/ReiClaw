@@ -56,6 +56,17 @@ impl PendingApproval {
         }
     }
 
+    /// Inspect original string values too. JSON escaping (e.g. a newline)
+    /// can change word boundaries used by credential detectors.
+    pub(crate) fn unredacted(&self, policy: &reiclaw_config::schema::LeakDetectionConfig) -> bool {
+        use super::ws::{redact_frame_text, redact_frame_value};
+        self.arguments.as_ref().is_some_and(|raw| {
+            serde_json::to_string(raw).is_ok_and(|json| json == self.arguments_summary)
+                && redact_frame_text(&self.arguments_summary, policy) == self.arguments_summary
+                && redact_frame_value(raw.clone(), policy) == *raw
+        })
+    }
+
     pub(crate) fn remaining_secs(&self) -> Option<u64> {
         let remaining = self
             .deadline
@@ -202,15 +213,8 @@ impl Channel for WsApprovalChannel {
             // shortened or redacted prompt cannot authorize different bytes.
             let subject = correction::approval_subject(raw).filter(|subject| {
                 !subject.is_empty()
-                    && entry.arguments.is_some()
-                    && serde_json::to_string(raw)
-                        .is_ok_and(|json| json == request.arguments_summary)
                     && self.questions.as_ref().is_some_and(|port| {
-                        let config = port.config.read();
-                        super::ws::redact_frame_text(
-                            &request.arguments_summary,
-                            &config.security.leak_detection,
-                        ) == request.arguments_summary
+                        entry.unredacted(&port.config.read().security.leak_detection)
                     })
             });
             if subject.is_none() {

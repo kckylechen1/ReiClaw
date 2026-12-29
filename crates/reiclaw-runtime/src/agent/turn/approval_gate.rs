@@ -57,6 +57,11 @@ pub(crate) async fn gate_tool_approval(
         approval_requirement = ApprovalRequirement::NotRequired;
     }
 
+    if tool_name == "tachi_start"
+        && !reiclaw_tools::tachi_delegation::correction::admit_start(tool_args)
+    {
+        return correction_denied();
+    }
     let next_turn = is_operator_instruction(tool_name, tool_args);
     if next_turn {
         let Some(mgr) = ctx.exec.approval else {

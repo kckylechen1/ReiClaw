@@ -140,7 +140,17 @@ impl TachiStaffSettings {
             harnesses: config
                 .harnesses
                 .iter()
-                .map(|(name, profile)| (name.trim().to_string(), profile.trim().to_string()))
+                .map(|(name, profile)| {
+                    // Tachi resolves profiles case-insensitively. Canonicalize the
+                    // reserved name before the brief check and request digest.
+                    let profile = profile.trim();
+                    let profile = if profile.eq_ignore_ascii_case(RESEARCH_PROFILE) {
+                        RESEARCH_PROFILE
+                    } else {
+                        profile
+                    };
+                    (name.trim().to_string(), profile.to_string())
+                })
                 .collect(),
         })
     }

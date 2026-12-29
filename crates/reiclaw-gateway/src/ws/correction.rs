@@ -38,7 +38,9 @@ pub(super) async fn scope<F: std::future::Future>(state: &AppState, future: F) -
             let config = live.read();
             let route = &config.tachi;
             let profile = route.harnesses.get(harness)?;
-            (profile.trim() == reiclaw_tools::tachi_staff::RESEARCH_PROFILE
+            (profile
+                .trim()
+                .eq_ignore_ascii_case(reiclaw_tools::tachi_staff::RESEARCH_PROFILE)
                 && route
                     .project
                     .as_deref()

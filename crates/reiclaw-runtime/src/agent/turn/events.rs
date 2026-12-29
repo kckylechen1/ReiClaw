@@ -73,7 +73,13 @@ pub(crate) async fn emit_tool_call_pending(
             name: call.name.clone(),
             // UI-facing turn event: rendering-boundary scrub, same contract as
             // execute_one_tool. The tool itself still receives raw arguments.
-            args: scrub_credentials_value(call.arguments.clone()),
+            args: if call.name == "tachi_start"
+                && reiclaw_tools::tachi_delegation::correction::research_turn()
+            {
+                serde_json::json!({})
+            } else {
+                scrub_credentials_value(call.arguments.clone())
+            },
         })
         .await;
 }

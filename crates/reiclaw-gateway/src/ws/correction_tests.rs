@@ -26,6 +26,14 @@ pub(super) fn provider(input: &[Value]) -> Option<Value> {
                 "research":{"decision":"Select a reader","ruled_out":"Old formats","stop_when":"Both specifications agree"}});
             if user.contains("private") {
                 args["research"]["decision"] = json!("## Identity private sentinel");
+            } else if user.contains("multiline") {
+                args["research"]["decision"] = json!(format!("Select a reader\nzc_{}", "a".repeat(64)));
+            }
+            if user.contains("uppercase") || (!first && !user.contains("repeat")) {
+                args.as_object_mut().unwrap().remove("research");
+                if !user.contains("uppercase") {
+                    args["harness"] = json!("reviewer");
+                }
             }
             return Some(
                 json!({"output":[{"type":"function_call","name":"tachi_start",
@@ -680,6 +688,15 @@ async fn correction_never_replays_a_lost_receipt_even_on_a_later_revision() {
 
 #[tokio::test]
 async fn research_is_private_single_use_and_rechecks_the_live_profile() {
+    for (case, prompts, starts) in [
+        ("uppercase", 0, 0),
+        ("multiline", 0, 0),
+        ("private", 0, 0),
+        ("deny", 1, 0),
+        ("remap", 1, 0),
+        ("approve", 1, 1),
+        ("repeat", 1, 1),
+    ] {
     let fixture = DeviceFixture::new(&[]).await;
     let staff = TestStaffPeer::new().await;
     configure_delegation(&fixture, &staff);
@@ -688,19 +705,13 @@ async fn research_is_private_single_use_and_rechecks_the_live_profile() {
         config.gateway.bridges.clear();
         config.tachi.project = Some("research-project".into());
     }
-    for (case, prompts, starts) in [
-        ("private", 0, 0),
-        ("deny", 1, 0),
-        ("remap", 1, 0),
-        ("approve", 1, 1),
-    ] {
         fixture
             .state
             .config
             .write()
             .tachi
             .harnesses
-            .insert("research".into(), "codex_sol_research".into());
+            .insert("research".into(), "CODEX_SOL_RESEARCH".into());
         let mut chat = socket(&fixture, OWNER_TOKEN, case).await;
         ask(
             &mut chat,
@@ -736,7 +747,7 @@ async fn research_is_private_single_use_and_rechecks_the_live_profile() {
                     ))
                     .await;
                 }
-                Some("tool_call") => assert_eq!(frame["args"], json!({})),
+                Some("tool_call") if case != "uppercase" => assert_eq!(frame["args"], json!({})),
                 Some("done") => break,
                 Some("error") => panic!("{frame}"),
                 _ => {}

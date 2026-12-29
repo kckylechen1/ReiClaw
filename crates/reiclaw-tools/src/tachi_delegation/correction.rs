@@ -70,6 +70,7 @@ type ResearchRoute = dyn Fn(&str, &str) -> Option<String> + Send + Sync;
 struct Turn {
     allowed: Box<LivePolicy>,
     state: RefCell<State>,
+    first_start_is_research: std::cell::OnceCell<bool>,
     research_route: Box<ResearchRoute>,
 }
 
@@ -98,10 +99,29 @@ pub async fn scope_with_research<F: std::future::Future>(
             allowed: Box::new(allowed),
             research_route: Box::new(research_route),
             state: RefCell::new(State::Empty),
+            first_start_is_research: std::cell::OnceCell::new(),
         },
         CONFIRM_OPERATOR_INSTRUCTION.scope(confirm, future),
     )
     .await
+}
+
+/// Reserve the kind of start at the approval gate, before even a denied
+/// prompt. A later model call cannot drop the brief and switch harnesses.
+/// Ordinary turns keep their existing approval policy.
+pub fn admit_start(args: &Value) -> bool {
+    let research = args.get("research").is_some();
+    TURN.try_with(|turn| {
+        let first = &turn.first_start_is_research;
+        first.set(research).is_ok() || (!research && first.get() == Some(&false))
+    })
+    .unwrap_or(!research)
+}
+
+/// A rejected switch to ordinary work can repeat the private question.
+pub fn research_turn() -> bool {
+    TURN.try_with(|turn| turn.first_start_is_research.get() == Some(&true))
+        .unwrap_or(false)
 }
 
 fn source(alias: &str, route: &str) -> Option<DelegationOrigin> {

@@ -536,7 +536,7 @@ impl<A> Conversation<A> {
         &self,
         request_id: &str,
         decision: ChannelApprovalResponse,
-        correction_allowed: impl FnOnce(&str, &str) -> bool,
+        correction_allowed: impl FnOnce(&str, &PendingApproval) -> bool,
     ) -> bool {
         let mut pending = self.pending_approvals.lock();
         let Some(entry) = pending.get(request_id) else {
@@ -546,7 +546,7 @@ impl<A> Conversation<A> {
             && (!matches!(
                 decision,
                 ChannelApprovalResponse::Approve | ChannelApprovalResponse::Deny
-            ) || !correction_allowed(subject, &entry.arguments_summary))
+            ) || !correction_allowed(subject, entry))
         {
             return false;
         }
