@@ -366,22 +366,9 @@ export interface ListResponseEntry {
   is_secret: boolean;
   /** Variants for `kind === 'enum'` fields (drives <select> options). */
   enum_variants?: string[];
-  /**
-   * Alias namespace for `kind === 'alias-ref'` fields (drives the resolved
-   * picker). Emitted by the schema-driven `PropKind::AliasRef` backend from
-   * zeroclaw-labs/zeroclaw#7594; absent on backends that predate it, in which
-   * case FieldForm falls back to its per-section alias maps.
-   */
-  alias_source?: string;
   section?: string;
   /** Tab grouping from `ConfigTab` enum. Absent when `ConfigTab::None`. */
   tab?: string;
-  /**
-   * Surface hint from the schema's `#[multiline]` attribute: render a
-   * multi-line text area (e.g. a PEM key body) instead of a single-line
-   * input. Absent/false on single-line fields.
-   */
-  multiline?: boolean;
 }
 
 export interface DriftEntry {
@@ -1097,13 +1084,7 @@ export interface ResolveAliasSourceResponse {
   values: string[];
 }
 
-/**
- * Resolve the live alias values for a schema-declared `alias_source`
- * namespace. Backs the generic `kind === 'alias-ref'` picker introduced by
- * zeroclaw-labs/zeroclaw#7594. The endpoint only exists on backends that
- * declare `PropKind::AliasRef`; callers must gate on `entry.alias_source`
- * being present so this is never hit on older daemons.
- */
+/** Resolve the live alias values for a namespace selected by the form. */
 export function resolveAliasSource(
   source: string,
 ): Promise<ResolveAliasSourceResponse> {

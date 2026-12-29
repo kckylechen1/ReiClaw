@@ -77,8 +77,6 @@ impl AliasSource {
 pub trait HasPropKind {
     const PROP_KIND: PropKind;
 
-    const ALIAS_SOURCE: Option<AliasSource> = None;
-
     /// Terminal field names whose values must be redacted when this type is
     /// displayed as an object/object-array prop. Most prop kinds have no
     /// nested secret surface; Configurable object-array element types can
@@ -120,34 +118,27 @@ impl HasPropKind for Vec<String> {
 // strings too.
 impl HasPropKind for crate::providers::ModelProviderRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::ModelProviders);
 }
 impl HasPropKind for Vec<crate::providers::ModelProviderRef> {
     const PROP_KIND: PropKind = PropKind::StringArray;
 }
 impl HasPropKind for crate::providers::TtsProviderRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::TtsProviders);
 }
 impl HasPropKind for crate::providers::TranscriptionProviderRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::TranscriptionProviders);
 }
 impl HasPropKind for crate::providers::ChannelRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::Channels);
 }
 impl HasPropKind for crate::providers::RiskProfileRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::RiskProfiles);
 }
 impl HasPropKind for crate::providers::PersonaRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::Personas);
 }
 impl HasPropKind for crate::providers::CardRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::Cards);
 }
 // Serialized as one prefixed string (`model:<type>.<alias>` /
 // `harness:<name>`), so the dashboard edits it as free text rather than an
@@ -160,7 +151,6 @@ impl HasPropKind for Vec<crate::card::ToolGrant> {
 }
 impl HasPropKind for crate::providers::RuntimeProfileRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::RuntimeProfiles);
 }
 impl HasPropKind for Vec<crate::providers::ChannelRef> {
     const PROP_KIND: PropKind = PropKind::StringArray;
@@ -171,7 +161,6 @@ impl HasPropKind for Vec<crate::providers::ChannelRef> {
 // MemoryBackendKind are enums.
 impl HasPropKind for crate::multi_agent::AgentAlias {
     const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::Agents);
 }
 impl HasPropKind for crate::multi_agent::PeerGroupName {
     const PROP_KIND: PropKind = PropKind::String;
@@ -262,12 +251,6 @@ pub struct PropFieldInfo {
     /// Tab grouping for this field. `ConfigTab::None` when the field has
     /// no tab annotation (flat display, no tab bar).
     pub tab: ConfigTab,
-    /// Alias namespace for `PropKind::AliasRef` fields; `None` otherwise.
-    pub alias_source: Option<AliasSource>,
-    /// Whether this field is marked `#[multiline]`, a hint that surfaces
-    /// should render a multi-line text area (e.g. a PEM key body) rather
-    /// than a single-line input.
-    pub multiline: bool,
 }
 
 impl PropFieldInfo {
@@ -886,69 +869,6 @@ pub struct MapKeySection {
     /// resource key like `gpt-4.1` into a bogus alias `gpt-4` plus a
     /// nonsense tail `1`.
     pub resource_key: bool,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ConfigFieldEntry {
-    pub path: String,
-    pub category: String,
-    pub kind: PropKind,
-    pub type_hint: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<serde_json::Value>,
-    pub populated: bool,
-    pub is_secret: bool,
-    #[serde(default)]
-    pub is_env_overridden: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub enum_variants: Vec<String>,
-    pub description: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub section: Option<String>,
-    /// Tab grouping. `ConfigTab::None` = no tab grouping (flat display).
-    #[serde(default, skip_serializing_if = "ConfigTab::is_none")]
-    pub tab: ConfigTab,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alias_source: Option<AliasSource>,
-    /// Surface hint from `#[multiline]`: render a multi-line text area
-    /// instead of a single-line input.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub multiline: bool,
-}
-
-impl ConfigFieldEntry {
-    /// Convert a [`PropFieldInfo`] (server-side introspection) into its wire
-    /// representation. Secrets are masked (value omitted). The caller supplies
-    /// `is_env_overridden` from `Config::prop_is_env_overridden`.
-    pub fn from_prop_field(info: PropFieldInfo, is_env_overridden: bool) -> Self {
-        let populated = info.display_value != crate::traits::UNSET_DISPLAY;
-        let is_sensitive = info.is_secret || info.derived_from_secret;
-        let value = if is_sensitive {
-            None
-        } else {
-            Some(serde_json::Value::String(info.display_value))
-        };
-        let enum_variants = info.enum_variants.map(|f| f()).unwrap_or_default();
-        let section = crate::sections::Section::from_key(info.name.split('.').next().unwrap_or(""))
-            .map(|s| s.as_str().to_string());
-
-        Self {
-            path: info.name,
-            category: info.category.to_string(),
-            kind: info.kind,
-            type_hint: info.type_hint.to_string(),
-            value,
-            populated,
-            is_secret: is_sensitive,
-            is_env_overridden,
-            enum_variants,
-            description: info.description.to_string(),
-            section,
-            tab: info.tab,
-            alias_source: info.alias_source,
-            multiline: info.multiline,
-        }
-    }
 }
 
 #[cfg(test)]
