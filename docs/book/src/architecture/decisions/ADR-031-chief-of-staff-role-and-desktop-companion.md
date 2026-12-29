@@ -38,6 +38,9 @@ Tachi. `tachi history` already did. The decision is unchanged, and slice 3 reuse
 Amended by the owner on 2026-12-23 after the first live setup: AniPet asks for approval itself, the
 voice entry is labelled as a trial and the body uses the owner's one Tachi daemon.
 
+Amended by the owner on 2026-12-29: AniPet skin packs and Codex pet export may proceed in the AniPet
+repository before slices 1–4 pass. They change appearance only and touch no Gateway contract.
+
 ## Context
 
 ADR-030 calls the body a brain and dispatcher. "Brain" sets no limit on what belongs in it. A chief
@@ -220,7 +223,9 @@ waiting-for-you, names its evidence and says what it cannot see. The owner answe
 one." The body resolves which task is meant, starts or continues it once through the correct path and
 reports the result once.
 
-Until slices 1–4 pass, new characters, harness costumes and screen understanding wait.
+Until slices 1–4 pass, new characters, harness costumes and screen understanding wait in ReiClaw.
+Appearance work that stays inside AniPet, such as skin packs and Codex pet export, may proceed
+because it changes no Gateway contract, persona rule or authority.
 
 ## Consequences
 
