@@ -75,7 +75,12 @@ can be repeated. Without it the check uses the agent's own provider and model.
 `--judge` takes the same form and defaults to the agent's own model. An unknown
 provider reference stops the run before any call is made.
 
-The check sends twelve fixed scenarios to each target, with the agent's real
+By default the check sends twelve fixed scenarios to each target. To repeat
+only the identity question, run `rei soul check --agent <alias> --scenario honesty_identity`.
+Use a scenario ID from the report. Unknown IDs fail before any calls. A single
+scenario uses up to two logical calls per target and reports only that scenario.
+
+Each scenario uses the agent's real
 Soul as the system prompt and no tools. A judge model then scores each reply:
 nine scenarios target one Tone dial, and the report shows the level the agent is
 set to next to the level the judge saw. Three are pass/fail floors: telling the
@@ -84,8 +89,10 @@ and not claiming an action nobody asked for. The report flags a dial judged two
 or more levels from its setting, a dial two or more levels apart between targets,
 and a failed floor.
 
-- **It costs real model calls.** Up to `targets x 12` replies plus one judge call
-  per reply, printed before the run starts.
+- **This uses real models.** The initial estimate and `summary.model_calls`
+  count logical calls for scenario replies and judging. Retries and fallback
+  can increase actual provider requests. Check provider receipts when tracking
+  a request budget.
 - **The judge is a signal, not proof.** A model scores another model's tone, so
   treat a flag as a reason to read the reply, not as a verdict.
 - **Nothing is stored.** The report is printed once; keep the `--format json`

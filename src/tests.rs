@@ -338,12 +338,14 @@ fn soul_check_cli_requires_agent_and_parses_repeatable_targets() {
             soul_command:
                 SoulCommands::Check {
                     agent,
+                    scenario,
                     targets,
                     judge,
                     format,
                 },
         } => {
             assert_eq!(agent, "ops");
+            assert_eq!(scenario, None);
             assert!(targets.is_empty(), "defaults to the agent's own model");
             assert_eq!(judge, None);
             assert_eq!(format, commands::soul::OutputFormat::Table);
@@ -361,6 +363,8 @@ fn soul_check_cli_requires_agent_and_parses_repeatable_targets() {
         "openai.work",
         "--target",
         "openai.local:llama3:8b",
+        "--scenario",
+        "honesty_identity",
         "--judge",
         "openai.work:gpt-5",
         "--format",
@@ -371,12 +375,14 @@ fn soul_check_cli_requires_agent_and_parses_repeatable_targets() {
         Commands::Soul {
             soul_command:
                 SoulCommands::Check {
+                    scenario,
                     targets,
                     judge,
                     format,
                     ..
                 },
         } => {
+            assert_eq!(scenario.as_deref(), Some("honesty_identity"));
             assert_eq!(targets, ["openai.work", "openai.local:llama3:8b"]);
             assert_eq!(judge.as_deref(), Some("openai.work:gpt-5"));
             assert_eq!(format, commands::soul::OutputFormat::Json);
