@@ -19,7 +19,7 @@ use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
 use tokio::sync::mpsc;
 
-pub use transport::connect_private as connect_tachi_inference;
+pub use transport::{InferenceUnavailable, connect_private as connect_tachi_inference};
 
 /// Canonical endpoint, shared with the owner-invoked discovery command.
 pub fn default_socket() -> Result<PathBuf> {
@@ -62,7 +62,13 @@ fn tools_payload(tools: &[ToolSpec]) -> Vec<Value> {
 }
 
 fn no_replay(error: anyhow::Error) -> anyhow::Error {
-    ProviderNoReplay(error.to_string()).into()
+    match error.downcast::<InferenceUnavailable>() {
+        Ok(unavailable) => {
+            anyhow::Error::new(ProviderNoReplay("Tachi invocation was not sent".into()))
+                .context(unavailable)
+        }
+        Err(error) => ProviderNoReplay(error.to_string()).into(),
+    }
 }
 
 struct LiveBrokerStream {

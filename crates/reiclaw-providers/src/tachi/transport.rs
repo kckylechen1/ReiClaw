@@ -42,6 +42,35 @@ pub async fn connect_private(path: &Path) -> Result<UnixStream> {
     Ok(socket)
 }
 
+/// The local broker could not be reached before handing off an invocation.
+#[derive(Debug, thiserror::Error)]
+#[error("Tachi inference-unavailable: {0}")]
+pub struct InferenceUnavailable(#[source] pub anyhow::Error);
+
+// Never classify a failed receipt lookup after a possible send as a fresh
+// availability failure. Keep protocol, privacy and broker refusals distinct.
+fn before_send(error: anyhow::Error) -> anyhow::Error {
+    use std::io::ErrorKind;
+    if error.is::<tokio::time::error::Elapsed>()
+        || error.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                ErrorKind::NotFound
+                    | ErrorKind::ConnectionRefused
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
+                    | ErrorKind::UnexpectedEof
+            )
+        })
+    {
+        InferenceUnavailable(error).into()
+    } else {
+        error
+    }
+}
+
 /// A broker refusal. The real broker deliberately groups locked, unavailable,
 /// or unauthorized credentials under the same `credential_denied` code.
 #[derive(Debug, thiserror::Error)]
@@ -293,7 +322,9 @@ pub(super) async fn invoke_with_events(
         Ok::<_, anyhow::Error>((binding, admitted))
     })
     .await
-    .context("Tachi admission timed out")??;
+    .context("Tachi admission timed out")
+    .and_then(|r| r)
+    .map_err(before_send)?;
     record(&binding, None)?;
     let mut request = binding.request("invoke");
     request["call"] = call;
@@ -326,7 +357,7 @@ pub(super) async fn invoke_with_events(
             }
             Err(error) => {
                 unsent.settle()?;
-                return Err(error);
+                return Err(before_send(error));
             }
         }
     };
