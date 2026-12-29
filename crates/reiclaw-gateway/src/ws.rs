@@ -1148,6 +1148,13 @@ fn socket_frame<'a>(
         &config.security.leak_detection,
     );
     prompt["one_shot"] = true.into();
+    // Keep the structured brief on the private approval frame only. The
+    // ordinary tool-call event and the shared replay ring carry no brief.
+    if let Some(args) = &entry.arguments
+        && args.get("research").is_some()
+    {
+        prompt["arguments"] = args.clone();
+    }
     Some(std::borrow::Cow::Owned(prompt.to_string()))
 }
 

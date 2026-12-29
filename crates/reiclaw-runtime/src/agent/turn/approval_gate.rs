@@ -19,7 +19,7 @@ pub(crate) enum ApprovalGateOutcome {
 }
 
 fn correction_denied() -> ApprovalGateOutcome {
-    let reason = "Next turn denied. Obtain a current status and fresh approval in the originating operator's paired chat. Do not start another task.".to_string();
+    let reason = "Instruction denied. Check the task status before a correction. Obtain fresh approval in the originating operator's paired chat. Do not start another task.".to_string();
     ApprovalGateOutcome::Deny(ToolExecutionOutcome {
         output: reason.clone(),
         success: false,

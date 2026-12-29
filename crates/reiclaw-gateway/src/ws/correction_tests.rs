@@ -17,6 +17,23 @@ fn waiting(revision: u64) -> Value {
 pub(super) fn provider(input: &[Value]) -> Option<Value> {
     let last = input.last()?;
     let user = input.iter().rev().find(|item| item["role"] == "user")?["content"].to_string();
+    if user.contains("research-probe") {
+        if last["role"] == "user" || last["call_id"] == "first-research" {
+            let first = last["role"] == "user";
+            let mut args = json!({"request_id":if first {"read-1"} else {"read-2"},
+                "harness":"research","task":"Which reader supports this format?",
+                "staffing_reason":"explicit_user_request",
+                "research":{"decision":"Select a reader","ruled_out":"Old formats","stop_when":"Both specifications agree"}});
+            if user.contains("private") {
+                args["research"]["decision"] = json!("## Identity private sentinel");
+            }
+            return Some(
+                json!({"output":[{"type":"function_call","name":"tachi_start",
+                "call_id":if first {"first-research"} else {"second-research"},"arguments":args.to_string()}]}),
+            );
+        }
+        return Some(json!({"output_text":"No further work."}));
+    }
     if last["role"] == "user" && user.contains("known-task-probe") {
         let (name, args) = if user.contains("cancel") {
             (
@@ -659,4 +676,74 @@ async fn correction_never_replays_a_lost_receipt_even_on_a_later_revision() {
     assert!(warned, "status must expose the unresolved instruction");
     assert_eq!(staff.count("status"), 3);
     staff.assert_only_instruction(INSTRUCTION);
+}
+
+#[tokio::test]
+async fn research_is_private_single_use_and_rechecks_the_live_profile() {
+    let fixture = DeviceFixture::new(&[]).await;
+    let staff = TestStaffPeer::new().await;
+    configure_delegation(&fixture, &staff);
+    {
+        let mut config = fixture.state.config.write();
+        config.gateway.bridges.clear();
+        config.tachi.project = Some("research-project".into());
+    }
+    for (case, prompts, starts) in [
+        ("private", 0, 0),
+        ("deny", 1, 0),
+        ("remap", 1, 0),
+        ("approve", 1, 1),
+    ] {
+        fixture
+            .state
+            .config
+            .write()
+            .tachi
+            .harnesses
+            .insert("research".into(), "codex_sol_research".into());
+        let mut chat = socket(&fixture, OWNER_TOKEN, case).await;
+        ask(
+            &mut chat,
+            &format!("research-probe {case} conversation sentinel"),
+        )
+        .await;
+        let mut seen = 0;
+        loop {
+            let frame = chat.next().await.unwrap();
+            match frame["type"].as_str() {
+                Some("approval_request") => {
+                    seen += 1;
+                    assert_eq!(seen, 1, "never prompt twice per turn");
+                    assert_eq!(frame["one_shot"], true);
+                    assert_eq!(
+                        frame["arguments"]["research"]["decision"],
+                        "Select a reader"
+                    );
+                    assert_eq!(frame["arguments"]["request_id"], "read-1");
+                    assert_eq!(frame["arguments_summary"], frame["arguments"].to_string());
+                    if case == "remap" {
+                        fixture
+                            .state
+                            .config
+                            .write()
+                            .tachi
+                            .harnesses
+                            .insert("research".into(), "different-profile".into());
+                    }
+                    chat.send(decision(
+                        &frame,
+                        if case == "deny" { "deny" } else { "approve" },
+                    ))
+                    .await;
+                }
+                Some("tool_call") => assert_eq!(frame["args"], json!({})),
+                Some("done") => break,
+                Some("error") => panic!("{frame}"),
+                _ => {}
+            }
+        }
+        assert_eq!(seen, prompts, "{case}");
+        assert_eq!(staff.count("preflight"), starts, "{case}");
+        assert_eq!(staff.count("start"), starts, "{case}");
+    }
 }

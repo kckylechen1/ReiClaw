@@ -2074,3 +2074,43 @@ async fn delegation_heals_unresolved_claim_via_submission_id_without_resubmittin
         "recovery must never resubmit start"
     );
 }
+
+#[tokio::test]
+async fn research_preflight_never_exposes_a_question_to_an_unverified_profile() {
+    use reiclaw_tools::tachi_staff::RESEARCH_PROFILE;
+    let check = AtomicUsize::new(0);
+    let (fake, endpoint) = serve(move |_, args| {
+        assert_eq!(args, &json!({"action":"preflight","worker":"codex","profile":"codex_sol_research","format":"json"}));
+        let mut contract = json!({"backend":"codex","writable":false,"max_turns":1,
+            "lifetime_timeout_secs":900, "turn_timeout_secs":900});
+        match check.fetch_add(1, Ordering::SeqCst) {
+            0 => return Reply::ToolError("unknown dispatch profile".into()),
+            1 => contract["writable"] = json!(true),
+            2 => contract["max_turns"] = json!(2),
+            _ => contract["lifetime_timeout_secs"] = json!(1200),
+        }
+        Reply::Ok(json!({
+            "profile":{"resolved":"codex_sol_research"},
+            "transport":"acp_native", "adapter_available":true,
+            "filesystem_confinement":{"available":true}, "profile_contract":contract
+        }))
+    }).await;
+    let mut route = config(&endpoint);
+    route
+        .harnesses
+        .insert("research".into(), RESEARCH_PROFILE.into());
+    let client = TachiStaffClient::from_config(&route, "home").unwrap();
+    for _ in 0..4 {
+        let error = client
+            .start(
+                "research",
+                "question sentinel",
+                StaffingReason::ExplicitUserRequest,
+                &StaffRefs::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TachiStaffError::Unavailable(_)), "{error}");
+    }
+    assert_eq!(fake.calls().len(), 4);
+}

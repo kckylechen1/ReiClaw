@@ -46,10 +46,11 @@ pub type DelegationSourceFilter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// for transcript/memory access, or substitute them for the approval subject.
 pub type DelegationTaskPeers = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
-/// A next-turn instruction always needs a private one-shot decision. Field
+/// A next turn or a research brief needs a private one-shot decision. Field
 /// presence selects the stricter policy, including for malformed values.
 pub fn is_operator_instruction(name: &str, args: &serde_json::Value) -> bool {
-    name == "tachi_start" && args.get("continue_at_revision").is_some()
+    name == "tachi_start"
+        && (args.get("continue_at_revision").is_some() || args.get("research").is_some())
 }
 
 tokio::task_local! {

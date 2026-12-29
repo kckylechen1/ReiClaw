@@ -202,6 +202,7 @@ impl Channel for WsApprovalChannel {
             // shortened or redacted prompt cannot authorize different bytes.
             let subject = correction::approval_subject(raw).filter(|subject| {
                 !subject.is_empty()
+                    && entry.arguments.is_some()
                     && serde_json::to_string(raw)
                         .is_ok_and(|json| json == request.arguments_summary)
                     && self.questions.as_ref().is_some_and(|port| {

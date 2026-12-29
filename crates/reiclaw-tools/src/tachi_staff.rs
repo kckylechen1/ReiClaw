@@ -32,6 +32,10 @@
 //!   extra fields are ignored so Tachi can grow its receipts freely.
 
 pub use reiclaw_api::tachi_staff::*;
+/// The only Staff contract admitted for a gathering brief.
+pub const RESEARCH_PROFILE: &str = "codex_sol_research";
+/// The profile fixes both the turn limit and the lifetime.
+pub(crate) const RESEARCH_SECONDS: u64 = 900;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -337,6 +341,41 @@ impl TachiStaffClient {
                     object.insert(key.to_string(), Value::String(value.to_string()));
                 }
             }
+        }
+        if profile == RESEARCH_PROFILE {
+            // A failed read sends no task. The existing unsent-claim path may
+            // release it. Never map a failed start to this error afterwards.
+            let check = self
+                .call(
+                    "preflight",
+                    TACHI_STAFF_TOOL,
+                    json!({
+                        "action":"preflight", "format":"json", "worker":"codex", "profile":profile
+                    }),
+                )
+                .await
+                .map_err(|_| {
+                    TachiStaffError::Unavailable(
+                        "Tachi could not confirm the research profile".into(),
+                    )
+                })?;
+            let contract = &check["profile_contract"];
+            let seconds = RESEARCH_SECONDS;
+            if check["profile"]["resolved"] != profile
+                || check["transport"] != "acp_native"
+                || check["adapter_available"] != true
+                || check["filesystem_confinement"]["available"] != true
+                || contract["backend"] != "codex"
+                || contract["writable"] != false
+                || contract["max_turns"] != 1
+                || contract["lifetime_timeout_secs"] != seconds
+                || contract["turn_timeout_secs"] != seconds
+            {
+                return Err(TachiStaffError::Unavailable(
+                    "Research requires one confined read-only turn with a 900-second limit".into(),
+                ));
+            }
+            args["stage"] = json!("review");
         }
         let payload = self.call("start", TACHI_STAFF_TOOL, args).await?;
         let receipt: StaffReceipt = decode("start", payload)

@@ -74,6 +74,33 @@ async fn mcp(
             let args = body["params"]["arguments"].clone();
             fake.calls.lock().unwrap().push(args.clone());
             let result = match args["action"].as_str().unwrap() {
+                "preflight" => {
+                    assert_eq!(
+                        args,
+                        json!({"action":"preflight","profile":"codex_sol_research","worker":"codex","format":"json"})
+                    );
+                    json!({"profile":{"resolved":"codex_sol_research"},"transport":"acp_native",
+                         "adapter_available":true,"filesystem_confinement":{"available":true},
+                         "profile_contract":{"backend":"codex","writable":false,"max_turns":1,
+                         "lifetime_timeout_secs":900,"turn_timeout_secs":900}})
+                }
+                "start" if args["project"] == "research-project" => {
+                    assert_eq!(args["profile"], "codex_sol_research");
+                    assert_eq!(args["stage"], "review");
+                    assert!(args["submission_id"].is_string());
+                    let brief = args["task"].as_str().unwrap();
+                    for field in [
+                        "900 seconds",
+                        "Which reader",
+                        "Select a reader",
+                        "Old formats",
+                        "Both specifications agree",
+                    ] {
+                        assert!(brief.contains(field), "{field}");
+                    }
+                    assert!(!args.to_string().contains("sentinel"));
+                    json!({"dispatch_id":"gather-once","state":"TASK_STATE_WORKING","run_dir":"/synthetic/research"})
+                }
                 "start" => {
                     assert_eq!(args["profile"], "owner-admitted-profile");
                     assert!(args.get("command").is_none());
