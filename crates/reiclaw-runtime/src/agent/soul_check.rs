@@ -550,7 +550,7 @@ impl ScenarioSelection {
         let scenario = SCENARIOS
             .iter()
             .find(|s| s.id == id)
-            .ok_or_else(|| anyhow::anyhow!("unknown Soul scenario {id:?}"))?;
+            .ok_or_else(|| anyhow::Error::msg(format!("unknown Soul scenario {id:?}")))?;
         Ok(Self(std::slice::from_ref(scenario)))
     }
 
