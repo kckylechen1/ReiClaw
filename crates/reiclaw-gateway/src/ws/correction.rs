@@ -7,7 +7,8 @@ use reiclaw_tools::tachi_delegation::{correction, route_fingerprint};
 
 pub(super) async fn scope<F: std::future::Future>(state: &AppState, future: F) -> F::Output {
     let config = state.config.clone();
-    correction::scope(
+    let live = config.clone();
+    correction::scope_with_research(
         move |alias, route| {
             let current = config.read();
             let Some(profile) = current.risk_profile_for_agent(alias) else {
@@ -32,6 +33,19 @@ pub(super) async fn scope<F: std::future::Future>(state: &AppState, future: F) -
                 })
                 && policy.enforce_estop_tool("tachi_staff").is_ok()
                 && policy.enforce_estop_network(endpoint.host()).is_ok()
+        },
+        move |alias, harness| {
+            let config = live.read();
+            let route = &config.tachi;
+            let profile = route.harnesses.get(harness)?;
+            (profile
+                .trim()
+                .eq_ignore_ascii_case(reiclaw_tools::tachi_staff::RESEARCH_PROFILE)
+                && route
+                    .project
+                    .as_deref()
+                    .is_some_and(|project| !project.trim().is_empty()))
+            .then(|| route_fingerprint(route, alias))
         },
         future,
     )

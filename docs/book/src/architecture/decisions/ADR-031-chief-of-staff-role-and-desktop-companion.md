@@ -238,10 +238,12 @@ because it changes no Gateway contract, persona rule or authority.
   unavailable instead of guessing.
 - Research quality depends on the body's configured model and on opening sources, which costs time.
 
-## Open questions
+## Owner decisions on 2026-12-29
 
-1. Which harnesses does the owner enable first for the activity view?
-2. What default budget should one deep research job have?
+1. Start with Codex and Claude Code for activity. The owner opts into each reader separately.
+   Only task metadata is in scope. Viewing a task grants no control of its session.
+2. Use one read-only gathering job per research question, limited to 15 minutes. On timeout,
+   give the checked part of the answer and identify missing evidence. Do not automatically retry.
 
 ## Not in scope
 

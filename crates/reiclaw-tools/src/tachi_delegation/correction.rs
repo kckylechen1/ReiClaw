@@ -1,9 +1,9 @@
-//! One user-authored next turn on a supervised native run. Canonical status
+//! Private approval for a supervised next turn or a research brief. Live policy
 //! and a redeemed approval belong to the same foreground turn. Neither can
 //! be supplied by the model, restored from history, or inherited by a worker.
 use super::*;
 pub use reiclaw_api::delegation_request::is_operator_instruction as is_correction;
-use reiclaw_api::delegation_request::{CONFIRM_OPERATOR_INSTRUCTION, DelegationOrigin};
+use reiclaw_api::delegation_request::{DelegationOrigin, scope_operator_instructions};
 use reiclaw_api::review::{OWNER_CORRECTION_CONTEXT, UserMessageSource};
 use reiclaw_infra::session_sqlite::{DispatchBindingRow, ProxyContinuationAdmission};
 use std::cell::RefCell;
@@ -24,19 +24,53 @@ struct Observation {
     route: String,
 }
 
+enum Target {
+    Next(Arc<Observation>),
+    Research {
+        alias: String,
+        harness: String,
+        route: String,
+        origin: DelegationOrigin,
+    },
+}
+
+impl Target {
+    fn current(&self) -> bool {
+        match self {
+            Self::Next(seen) => seen.current(),
+            Self::Research {
+                alias,
+                harness,
+                route,
+                origin,
+            } => {
+                source(alias, route).as_ref() == Some(origin)
+                    && TURN
+                        .try_with(|turn| {
+                            (turn.research_route)(alias, harness).as_ref() == Some(route)
+                        })
+                        .unwrap_or(false)
+            }
+        }
+    }
+}
+
 enum State {
     Empty,
     Observed(Arc<Observation>),
-    Prompted(Arc<Observation>, String),
-    Approved(Arc<Observation>, String),
+    Prompted(Arc<Target>, String),
+    Approved(Arc<Target>, String),
     Spent,
 }
 
 type LivePolicy = dyn Fn(&str, &str) -> bool + Send + Sync;
 
+type ResearchRoute = dyn Fn(&str, &str) -> Option<String> + Send + Sync;
+
 struct Turn {
     allowed: Box<LivePolicy>,
     state: RefCell<State>,
+    research_route: Box<ResearchRoute>,
 }
 
 tokio::task_local! {
@@ -49,12 +83,23 @@ pub async fn scope<F: std::future::Future>(
     allowed: impl Fn(&str, &str) -> bool + Send + Sync + 'static,
     future: F,
 ) -> F::Output {
+    scope_with_research(allowed, |_, _| None, future).await
+}
+
+/// Use the same foreground source and live policy for a bounded gathering job.
+/// The profile mapping is checked again at each HTTP write, including after preflight.
+pub async fn scope_with_research<F: std::future::Future>(
+    allowed: impl Fn(&str, &str) -> bool + Send + Sync + 'static,
+    research_route: impl Fn(&str, &str) -> Option<String> + Send + Sync + 'static,
+    future: F,
+) -> F::Output {
     TURN.scope(
         Turn {
             allowed: Box::new(allowed),
+            research_route: Box::new(research_route),
             state: RefCell::new(State::Empty),
         },
-        CONFIRM_OPERATOR_INSTRUCTION.scope(confirm, future),
+        scope_operator_instructions(confirm, future),
     )
     .await
 }
@@ -72,6 +117,23 @@ fn source(alias: &str, route: &str) -> Option<DelegationOrigin> {
     (matches!(origin.scope, DelegationOriginScope::SessionFacts { .. })
         && visible(&origin.session_key))
     .then_some(origin)
+}
+
+pub(super) fn research_grant(
+    alias: &str,
+    route: &str,
+    args: &Value,
+) -> Option<impl Fn() -> bool + Send + Sync + 'static + use<>> {
+    let target = take(args)?;
+    let Target::Research {
+        alias: approved,
+        route: admitted,
+        ..
+    } = target.as_ref()
+    else {
+        return None;
+    };
+    (alias == approved && route == admitted && target.current()).then_some(move || target.current())
 }
 
 fn visible(key: &str) -> bool {
@@ -173,18 +235,60 @@ pub(super) fn observe(
     .ok()?
 }
 
-/// Before displaying any details, require the unchanged, complete operator text
-/// and the exact reference returned by the status read in this turn.
+/// Resolve the paired owner before showing a private prompt. Corrections
+/// require the exact instruction and reference observed in this turn.
 pub fn approval_subject(args: &Value) -> Option<String> {
+    let owner = OWNER_CORRECTION_CONTEXT
+        .try_with(|resolve| resolve())
+        .ok()??;
+    if args.get("research").is_some() {
+        let start: StartArgs = serde_json::from_value(args.clone()).ok()?;
+        start.research.as_ref()?.prepare(&start).ok()?;
+        let alias = owner.agent_alias;
+        let harness = start.harness.trim().to_owned();
+        let route = TURN
+            .try_with(|turn| (turn.research_route)(&alias, &harness))
+            .ok()??;
+        let origin = source(&alias, &route)?;
+        if owner.ingress.source != UserMessageSource::Operator
+            || owner.session_key != origin.session_key
+            || !valid_request_id(&start.request_id)
+            || crate::tachi_admission::scan_text(&start.request_id).is_err()
+        {
+            return None;
+        }
+        let DelegationOriginScope::SessionFacts {
+            operator_subject, ..
+        } = &origin.scope
+        else {
+            return None;
+        };
+        let subject = operator_subject.clone();
+        return TURN
+            .try_with(|turn| {
+                let mut state = turn.state.borrow_mut();
+                if !matches!(*state, State::Empty | State::Observed(_)) {
+                    return None;
+                }
+                *state = State::Prompted(
+                    Arc::new(Target::Research {
+                        alias,
+                        harness,
+                        route,
+                        origin,
+                    }),
+                    hash(args),
+                );
+                Some(subject)
+            })
+            .ok()?;
+    }
     let next: NextTurn = serde_json::from_value(args.clone()).ok()?;
     let observation = TURN
         .try_with(|turn| match &*turn.state.borrow() {
             State::Observed(seen) => Some(seen.clone()),
             _ => None,
         })
-        .ok()??;
-    let owner = OWNER_CORRECTION_CONTEXT
-        .try_with(|resolve| resolve())
         .ok()??;
     if owner.ingress.source != UserMessageSource::Operator
         || owner.agent_alias != observation.row.agent_alias
@@ -211,7 +315,7 @@ pub fn approval_subject(args: &Value) -> Option<String> {
     // Spend the prompt now. Denial, expiry or a second model attempt
     // cannot generate another question in this user turn.
     TURN.try_with(|turn| {
-        *turn.state.borrow_mut() = State::Prompted(observation, hash(args));
+        *turn.state.borrow_mut() = State::Prompted(Arc::new(Target::Next(observation)), hash(args));
     })
     .ok()?;
     Some(subject)
@@ -234,7 +338,7 @@ fn confirm(args: &Value) -> bool {
     .unwrap_or(false)
 }
 
-fn take(args: &Value) -> Option<Arc<Observation>> {
+fn take(args: &Value) -> Option<Arc<Target>> {
     TURN.try_with(|turn| {
         let mut state = turn.state.borrow_mut();
         let State::Approved(seen, digest) = &*state else {
@@ -259,7 +363,8 @@ pub(super) async fn execute(
             "A current paired operator and a fresh approval of this exact next turn are required. Do not start another task.",
         )
     };
-    let Some(seen) = take(&args) else {
+    let approved = take(&args);
+    let Some(Target::Next(seen)) = approved.as_deref() else {
         return Ok(denied());
     };
     let next: NextTurn = serde_json::from_value(args)?;

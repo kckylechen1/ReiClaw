@@ -164,6 +164,43 @@ Use immediate status reads to keep chat and voice responsive.
 Status and watch preserve Tachi's `read_projection`: a canonical working receipt
 can coexist with orphaned execution, unavailable control, and unknown outcome.
 
+### Ask for a research brief
+
+For a long comparison, use one gathering job. The owner must already have enabled
+project-bound Tachi delegation and mapped a harness alias such as `research` to
+`codex_sol_research` under `[tachi.harnesses]`. This profile must be installed in
+the local Tachi daemon. An unsupported or unavailable profile stops the request
+before the question is sent. There is no automatic fallback.
+
+In paired text chat the body can propose the following `tachi_start` arguments.
+
+```json
+{
+  "request_id": "format-1",
+  "harness": "research",
+  "staffing_reason": "explicit_user_request",
+  "task": "Which reader supports both file formats?",
+  "research": {
+    "decision": "Choose the reader for the importer",
+    "ruled_out": "Converting files on a third-party server",
+    "stop_when": "Both formats have a documented version and a test case"
+  }
+}
+```
+
+Review the whole brief on the initiating client. Approval is private and valid
+once, even under full autonomy. Never include personal details, chat history,
+Soul or User Model content. Each field of the brief and the question can contain
+up to 4096 bytes. The assembled task must fit in 16384 bytes. Other context,
+task links and profile overrides are rejected. The profile confines writes and
+does not inject Tachi tools. Native host reads and network access remain possible.
+
+Tachi limits the job to a single read-only turn of at most 900 seconds. Keep
+chat available. After a result notice, use the same request ID with
+`tachi_result`. Check the sources behind the conclusion with authorized tools.
+Distinguish verified claims from open questions and report partial evidence
+on timeout. The existing notification does not run a new model turn by itself.
+
 ### Continue a task on another paired device
 
 Pair each browser or installed client separately. On each device open

@@ -1110,7 +1110,7 @@ fn correction_allowed(
     scope: &WsTurnScope,
     config: &reiclaw_config::schema::Config,
     subject: &str,
-    summary: &str,
+    entry: &crate::ws_approval::PendingApproval,
 ) -> bool {
     scope.bridge.is_none()
         && scope.surface != Some(ChatSurface::Voice)
@@ -1118,7 +1118,7 @@ fn correction_allowed(
         && state.pairing.tokens().iter().any(|token| token == subject)
         && device::authenticated_mode(state, config)
         && operator_source_allowed(config, &scope.session_key, subject)
-        && redact_frame_text(summary, &config.security.leak_detection) == summary
+        && entry.unredacted(&config.security.leak_detection)
 }
 
 /// Shared rings retain just an id for a correction. A reset, cancellation,
@@ -1137,7 +1137,7 @@ fn socket_frame<'a>(
     let entry = pending.get(id)?;
     let remaining = entry.remaining_secs()?;
     let subject = entry.correction_subject.as_deref()?;
-    if !correction_allowed(state, scope, &config, subject, &entry.arguments_summary) {
+    if !correction_allowed(state, scope, &config, subject, entry) {
         return None;
     }
     let mut prompt = approval_request_ws_frame(
@@ -1148,6 +1148,13 @@ fn socket_frame<'a>(
         &config.security.leak_detection,
     );
     prompt["one_shot"] = true.into();
+    // Keep the structured brief on the private approval frame only. The
+    // ordinary tool-call event and the shared replay ring carry no brief.
+    if let Some(args) = &entry.arguments
+        && args.get("research").is_some()
+    {
+        prompt["arguments"] = args.clone();
+    }
     Some(std::borrow::Cow::Owned(prompt.to_string()))
 }
 
@@ -1492,7 +1499,7 @@ fn turn_event_ws_frame(
         }),
         reiclaw_api::agent::TurnEvent::ToolCall { id, name, args } => {
             // This event also feeds negotiated turn replay. The full
-            // correction belongs only in the private approval prompt.
+            // instruction belongs only in the private approval prompt.
             let args = if reiclaw_tools::tachi_delegation::correction::is_correction(&name, &args) {
                 serde_json::json!({})
             } else {
@@ -1640,8 +1647,8 @@ fn handle_client_text(
             }
             // Only an operation-authorized subscriber may answer; first answer counts.
             let config = state.config.read();
-            if !conversation.resolve_approval(request_id, decision, |subject, summary| {
-                correction_allowed(state, scope, &config, subject, summary)
+            if !conversation.resolve_approval(request_id, decision, |subject, entry| {
+                correction_allowed(state, scope, &config, subject, entry)
             }) {
                 ::reiclaw_log::record!(
                     DEBUG,
