@@ -1414,13 +1414,15 @@ impl Config {
             )?;
         }
 
-        // Keep the supported version explicit even when no bookkeeping path
-        // was dirty. Admission already rejected other disk generations above;
-        // updating this key preserves its position in the existing document.
-        doc.as_table_mut().insert(
-            "schema_version",
-            toml_edit::value(i64::from(crate::current::CURRENT_SCHEMA_VERSION)),
-        );
+        // Replacing an unchanged value discards its inline comment.
+        let version = i64::from(crate::current::CURRENT_SCHEMA_VERSION);
+        let saved = doc
+            .get("schema_version")
+            .and_then(toml_edit::Item::as_integer);
+        if saved != Some(version) {
+            doc.as_table_mut()
+                .insert("schema_version", toml_edit::value(version));
+        }
 
         let toml_str = ensure_blank_line_before_sections(&doc.to_string());
 

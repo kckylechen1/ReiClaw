@@ -5144,7 +5144,7 @@ async fn save_dirty_retains_current_schema_version_and_explicit_values() {
     let config_path = tmp.path().join("config.toml");
     std::fs::write(
         &config_path,
-        "schema_version = 3\n[observability]\nbackend = \"none\"\n",
+        "schema_version = 3  # Keep this version\n[observability]\nbackend = \"none\"\n",
     )
     .unwrap();
     let mut config = Config {
@@ -5161,7 +5161,11 @@ async fn save_dirty_retains_current_schema_version_and_explicit_values() {
         crate::current::CURRENT_SCHEMA_VERSION
     );
     assert_eq!(reloaded.observability.backend, ObservabilityBackend::Log);
-    assert!(written.trim_start().starts_with("schema_version ="));
+    assert!(
+        written
+            .trim_start()
+            .starts_with("schema_version = 3  # Keep this version\n")
+    );
 }
 
 #[test]
