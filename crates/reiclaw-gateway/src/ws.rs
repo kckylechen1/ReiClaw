@@ -278,12 +278,15 @@ pub async fn handle_ws_chat(
     let session_name = params.name;
     let session_cwd = params.cwd.or(params.workspace_dir);
     let access = access
-        .filter(|_| {
-            peer.is_some_and(|axum::Extension(axum::extract::ConnectInfo(addr))| {
-                addr.ip().is_loopback()
-            }) && !["forwarded", "x-forwarded-for", "x-real-ip", "origin"]
-                .iter()
-                .any(|key| headers.contains_key(*key))
+        .filter(|axum::Extension(grant)| {
+            bridge_scope.is_none()
+                && grant.proves_key(&headers)
+                && peer.is_some_and(|axum::Extension(axum::extract::ConnectInfo(addr))| {
+                    addr.ip().is_loopback()
+                })
+                && !["forwarded", "x-forwarded-for", "x-real-ip", "origin"]
+                    .iter()
+                    .any(|key| headers.contains_key(*key))
         })
         .map(|axum::Extension(grant)| grant)
         .unwrap_or_default();
@@ -645,7 +648,7 @@ async fn handle_socket(
                         if cp.cwd.is_some() {
                             requested_cwd = cp.cwd;
                         }
-                        let ack = serde_json::json!({
+                        let mut ack = serde_json::json!({
                             "type": "connected",
                             "owner_bridge_cancel": bridge_scope.as_ref().is_some_and(|binding|
                                 binding.initial.owner.is_some() && binding.allows(&state.config.read(), &agent_alias, &session_id, "cancel")),
@@ -655,6 +658,15 @@ async fn handle_socket(
                             "surface_version": surface::VERSION,
                             "surface": surface,
                         });
+                        if access.allows(
+                            &state,
+                            &agent_alias,
+                            auth_subject.as_deref(),
+                            &session_key,
+                            surface,
+                        ) {
+                            ack["harness_activity"] = serde_json::Value::Bool(true);
+                        }
                         let _ = sender.send(Message::Text(ack.to_string().into())).await;
                     } else {
                         // Not a connect message — fall through to normal processing

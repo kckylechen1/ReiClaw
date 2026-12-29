@@ -269,8 +269,12 @@ it with `UNSUPPORTED_FIELD`. A restricted bridge that sends it on a `message` fr
 
 ### Local harness activity
 
-On a direct local desktop connection, send an ordinary chat message before negotiating turn
-controls. Use `/activity codex` or `/activity claude` with a message ID.
+Use a direct loopback WebSocket connection. Send the local key in exactly one
+`X-ReiClaw-Activity-Key` upgrade header alongside ordinary pairing. After `connect`, require
+`"harness_activity": true` in `connected`. If absent, keep the command on the client. Older
+Gateways may treat it as model input. This flag indicates Gateway admission only. Each
+harness still requires separate Tachi consent. Before negotiating turn controls, send
+`/activity codex` or `/activity claude` as an ordinary message with an ID.
 
 ```json
 {"type":"message","id":"r-44","content":"/activity codex"}
@@ -290,7 +294,15 @@ Access is off by default. To opt in, the owner must do all of the following.
    one-time bearer in Tachi Vault or 1Password.
 3. At Gateway startup set `REICLAW_TACHI_ACTIVITY_DEVICE_ID` to that device UUID and
    `REICLAW_TACHI_ACTIVITY_TOKEN_REF` to the `vault:` or `op://` reference. Plaintext is refused.
-   Remove either setting and restart to close access. Tachi can revoke the client independently.
+4. Keep a separate random 32-byte key in the local desktop client's Keychain. Encode it as
+   64 lowercase hexadecimal characters. Set `REICLAW_TACHI_ACTIVITY_CLIENT_KEY_SHA256` at
+   Gateway startup to the SHA-256 hex digest of that exact ASCII string without a newline.
+   Never reuse pairing, operator, bridge or daemon credentials. Never proxy this connection,
+   sync the key to another device or log the upgrade headers. A relay carrying both valid
+   credentials can impersonate the local client.
+
+Remove any of the three settings and restart to close access. Tachi can revoke the enrolled
+client independently.
 
 Leave delegation disabled for activity alone. In that mode the only supported address is the
 default local daemon at `127.0.0.1:6919`. A non-default disabled endpoint blocks activity.
@@ -303,8 +315,9 @@ Each query covers up to 20 recent entries for one harness across workspaces. Tac
 disabled tools, unreadable sessions and partial scans. An offline daemon or revoked credential
 makes the view unavailable. Quiet sessions can still be running. Open the original session
 to check its outcome or continue. The view has no control operations. Claude titles are
-omitted because Tachi v1 can substitute summaries. ReiClaw only receives the metadata report.
-Tachi's Claude reader can parse session rows internally when collecting metadata.
+omitted because legacy reports can substitute summaries. Claude requests require
+`require_metadata_only=true`. Older Tachi daemons reject this flag and Claude activity
+stays unavailable. The Gateway never retries with the legacy reader.
 
 ### Non-Telegram turn controls (version 1)
 

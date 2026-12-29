@@ -21,6 +21,10 @@ impl DeviceWire {
     }
 
     async fn upgrade_path(address: std::net::SocketAddr, path: &str, token: &str) -> (u16, Self) {
+        Self::upgrade_with_headers(address, path, token, "").await
+    }
+
+    async fn upgrade_with_headers(address: std::net::SocketAddr, path: &str, token: &str, headers: &str) -> (u16, Self) {
         let mut stream = tokio::time::timeout(LIMIT, tokio::net::TcpStream::connect(address))
             .await
             .unwrap()
@@ -31,7 +35,7 @@ impl DeviceWire {
             "reiclaw.v1"
         };
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer {token}\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer {token}\r\n{headers}\r\n"
         );
         tokio::time::timeout(LIMIT, stream.write_all(request.as_bytes()))
             .await

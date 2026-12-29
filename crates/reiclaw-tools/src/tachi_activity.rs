@@ -128,7 +128,13 @@ pub async fn read(endpoint: &str, harness: &str, bearer: &str) -> Option<String>
         url.set_host(Some("127.0.0.1")).ok()?;
     }
     url.set_path("/harness-activity");
-    url.set_query(Some(&format!("harness={harness}&limit={LIMIT}")));
+    // Older daemons reject the required flag. Never retry Claude on the legacy reader.
+    let metadata = if harness == "claude" {
+        "&require_metadata_only=true"
+    } else {
+        ""
+    };
+    url.set_query(Some(&format!("harness={harness}&limit={LIMIT}{metadata}")));
     let client = reiclaw_http::build_client_configured(|builder| {
         builder
             .no_proxy()
@@ -192,6 +198,27 @@ mod tests {
                 .is_none()
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn claude_requires_metadata_only_without_legacy_fallback() {
+        let server = MockServer::start().await;
+        Mock::given(query_param("harness", "claude"))
+            .and(query_param("require_metadata_only", "true"))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(
+            read(
+                &format!("{}/mcp", server.uri()),
+                "claude",
+                &format!("tha_{}", "a".repeat(64))
+            )
+            .await
+            .is_none()
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[test]

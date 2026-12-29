@@ -1,6 +1,10 @@
 //! Private side query. Never publish a response on the shared conversation.
 use super::{AppState, ChatSurface, WsTurnScope, operator_source_allowed, redact_frame_text};
-use reiclaw_config::{schema::Config, security::SecretStore};
+use reiclaw_config::{
+    schema::Config,
+    security::SecretStore,
+    tokens::{constant_time_eq, hash_token},
+};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
@@ -9,6 +13,7 @@ pub struct Access(Option<Arc<Grant>>);
 
 struct Grant {
     device_id: String,
+    client_key_hash: String,
     endpoint: String,
     delegation_enabled: bool,
     resolve: Box<dyn Fn() -> Option<String> + Send + Sync>,
@@ -25,10 +30,79 @@ fn endpoint(config: &Config) -> Option<&str> {
     }
 }
 
+fn valid_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 impl Access {
+    pub(super) fn proves_key(&self, headers: &axum::http::HeaderMap) -> bool {
+        let mut keys = headers.get_all("x-reiclaw-activity-key").iter();
+        let Some(key) = keys.next().and_then(|v| v.to_str().ok()) else {
+            return false;
+        };
+        keys.next().is_none()
+            && valid_hex(key)
+            && self
+                .0
+                .as_ref()
+                .is_some_and(|grant| constant_time_eq(&grant.client_key_hash, &hash_token(key)))
+    }
+
+    pub(super) fn allows(
+        &self,
+        state: &AppState,
+        agent: &str,
+        subject: Option<&str>,
+        session: &str,
+        surface: Option<ChatSurface>,
+    ) -> bool {
+        let (Some(grant), Some(subject)) = (&self.0, subject) else {
+            return false;
+        };
+        let config = state.config.read();
+        let paired = state.pairing.tokens();
+        let reused =
+            |hash: &str| constant_time_eq(&grant.client_key_hash, &hash.to_ascii_lowercase());
+        matches!(surface, None | Some(ChatSurface::Web | ChatSurface::Cli))
+            && config.gateway.require_pairing
+            && state.pairing.require_pairing()
+            && paired.iter().any(|token| token == subject)
+            && !paired.iter().any(|hash| reused(hash))
+            && !config
+                .gateway
+                .operator
+                .token_hashes
+                .iter()
+                .any(|hash| reused(hash))
+            && !config
+                .gateway
+                .bridges
+                .values()
+                .any(|bridge| reused(&bridge.token_hash))
+            && state
+                .device_registry
+                .as_ref()
+                .is_some_and(|r| r.matches_device(subject, &grant.device_id))
+            && operator_source_allowed(&config, session, subject)
+            && config.agents.get(agent).is_some_and(|a| a.enabled)
+            && config.affect_mode_for_agent(agent) != reiclaw_api::affect::AffectMode::Intimate
+            && config.tachi.enabled == grant.delegation_enabled
+            && endpoint(&config) == Some(grant.endpoint.as_str())
+            && crate::api_review::tachi_estop_allows(&config, "harness_activity")
+    }
+
     pub(crate) fn from_env(config: &Config) -> Self {
         let grant = || {
             let device_id = std::env::var("REICLAW_TACHI_ACTIVITY_DEVICE_ID").ok()?;
+            let client_key_hash = std::env::var("REICLAW_TACHI_ACTIVITY_CLIENT_KEY_SHA256")
+                .ok()?
+                .to_ascii_lowercase();
+            if !valid_hex(&client_key_hash) {
+                return None;
+            }
             let reference = std::env::var("REICLAW_TACHI_ACTIVITY_TOKEN_REF").ok()?;
             if !SecretStore::is_external_secret_ref(&reference)
                 || uuid::Uuid::parse_str(&device_id).ok()?.to_string() != device_id
@@ -38,6 +112,7 @@ impl Access {
             let store = SecretStore::new(config.config_path.parent()?, true);
             Some(Arc::new(Grant {
                 device_id,
+                client_key_hash,
                 endpoint: endpoint(config)?.to_owned(),
                 delegation_enabled: config.tachi.enabled,
                 resolve: Box::new(move || store.decrypt_existing(&reference).ok()),
@@ -57,7 +132,16 @@ impl Access {
         let Some(grant) = &self.0 else {
             return denied();
         };
-        let allowed = || grant.allows(state, scope, agent);
+        let allowed = || {
+            scope.bridge.is_none()
+                && self.allows(
+                    state,
+                    agent,
+                    scope.auth_subject.as_deref(),
+                    &scope.session_key,
+                    scope.surface,
+                )
+        };
         if !allowed() {
             return denied();
         }
@@ -84,33 +168,6 @@ impl Access {
         };
         let safe = redact_frame_text(&text, &state.config.read().security.leak_detection);
         json!({"type":"btw_response","id":query.id,"full_response":safe,"content":safe})
-    }
-}
-
-impl Grant {
-    fn allows(&self, state: &AppState, scope: &WsTurnScope, agent: &str) -> bool {
-        let Some(subject) = scope.auth_subject.as_deref() else {
-            return false;
-        };
-        let config = state.config.read();
-        scope.bridge.is_none()
-            && matches!(
-                scope.surface,
-                None | Some(ChatSurface::Web | ChatSurface::Cli)
-            )
-            && config.gateway.require_pairing
-            && state.pairing.require_pairing()
-            && state.pairing.tokens().iter().any(|token| token == subject)
-            && state
-                .device_registry
-                .as_ref()
-                .is_some_and(|r| r.matches_device(subject, &self.device_id))
-            && operator_source_allowed(&config, &scope.session_key, subject)
-            && config.agents.get(agent).is_some_and(|a| a.enabled)
-            && config.affect_mode_for_agent(agent) != reiclaw_api::affect::AffectMode::Intimate
-            && config.tachi.enabled == self.delegation_enabled
-            && endpoint(&config) == Some(self.endpoint.as_str())
-            && crate::api_review::tachi_estop_allows(&config, "harness_activity")
     }
 }
 
@@ -174,6 +231,7 @@ impl Access {
         Self(Some(Arc::new(Grant {
             device_id,
             endpoint,
+            client_key_hash: hash_token(&"a".repeat(64)),
             delegation_enabled: true,
             resolve: Box::new(|| Some(format!("tha_{}", "a".repeat(64)))),
         })))

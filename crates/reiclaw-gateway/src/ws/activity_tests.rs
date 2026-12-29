@@ -4,6 +4,25 @@ use wiremock::{
     matchers::{method, path, query_param},
 };
 
+async fn connect(fixture: &DeviceFixture, token: &str, headers: &str, granted: bool) -> DeviceWire {
+    let (status, mut socket) = DeviceWire::upgrade_with_headers(
+        fixture.address,
+        &format!("/ws/chat?agent=device-agent&session_id={SESSION}"),
+        token,
+        headers,
+    )
+    .await;
+    assert_eq!(status, 101);
+    socket.until("session_start").await;
+    socket.send(json!({"type":"connect"})).await;
+    let frame = socket.until("connected").await;
+    assert_eq!(
+        frame.get("harness_activity"),
+        granted.then_some(&Value::Bool(true))
+    );
+    socket
+}
+
 #[tokio::test]
 async fn activity_is_private_to_the_granted_socket_and_rechecks_device_authority() {
     let server = MockServer::start().await;
@@ -69,8 +88,19 @@ async fn activity_is_private_to_the_granted_socket_and_rechecks_device_authority
         .await
         .unwrap();
     }));
-    let mut owner = fixture.socket(OWNER_TOKEN).await;
-    let mut other = fixture.socket(DEVICE_TOKEN).await;
+    let key = format!("X-ReiClaw-Activity-Key: {}\r\n", "a".repeat(64));
+    for headers in [
+        String::new(),
+        format!("X-ReiClaw-Activity-Key: {}\r\n", "b".repeat(64)),
+        key.repeat(2),
+        format!("{key}Forwarded: for=example\r\n"),
+    ] {
+        let mut forwarded = connect(&fixture, OWNER_TOKEN, &headers, false).await;
+        forwarded.send(query.clone()).await;
+        assert_eq!(forwarded.until("btw_error").await["id"], "activity-1");
+    }
+    let mut owner = connect(&fixture, OWNER_TOKEN, &key, true).await;
+    let mut other = connect(&fixture, DEVICE_TOKEN, &key, false).await;
     let mut forged = query.clone();
     forged["source"] = json!("owner");
     owner.send(forged).await;
@@ -91,6 +121,7 @@ async fn activity_is_private_to_the_granted_socket_and_rechecks_device_authority
     let registry = Arc::clone(registry);
     Mock::given(method("GET"))
         .and(query_param("harness", "claude"))
+        .and(query_param("require_metadata_only", "true"))
         .respond_with(move |_: &wiremock::Request| {
             registry.revoke(&device_id).unwrap();
             ResponseTemplate::new(200).set_body_json(json!({
