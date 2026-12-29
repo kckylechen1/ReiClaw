@@ -60,6 +60,37 @@ tokio::task_local! {
     /// Installed by the foreground host only. Bind a redeemed one-shot
     /// decision to the exact arguments. This callback never runs a tool.
     pub static CONFIRM_OPERATOR_INSTRUCTION: fn(&serde_json::Value) -> bool;
+    static FIRST_START_IS_RESEARCH: std::cell::OnceCell<bool>;
+}
+
+/// Bind start admission and one-shot decisions to the same foreground turn.
+/// This scope carries no client, route or authority to start a worker.
+pub async fn scope_operator_instructions<F: std::future::Future>(
+    confirm: fn(&serde_json::Value) -> bool,
+    future: F,
+) -> F::Output {
+    FIRST_START_IS_RESEARCH
+        .scope(
+            std::cell::OnceCell::new(),
+            CONFIRM_OPERATOR_INSTRUCTION.scope(confirm, future),
+        )
+        .await
+}
+
+/// Reserve the kind of start before prompting. A denied brief cannot be retried
+/// as an ordinary task. Outside this scope ordinary work keeps its own policy.
+pub fn admit_start(args: &serde_json::Value) -> bool {
+    let research = args.get("research").is_some();
+    FIRST_START_IS_RESEARCH
+        .try_with(|first| first.set(research).is_ok() || (!research && first.get() == Some(&false)))
+        .unwrap_or(!research)
+}
+
+/// A rejected switch to ordinary work can repeat the private question.
+pub fn research_turn() -> bool {
+    FIRST_START_IS_RESEARCH
+        .try_with(|first| first.get() == Some(&true))
+        .unwrap_or(false)
 }
 
 /// True only while a message sent with a live paired credential runs in chat,

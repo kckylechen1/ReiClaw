@@ -8,7 +8,7 @@ use crate::agent::tool_execution::ToolExecutionOutcome;
 use crate::approval::store::AuditDecision;
 use crate::approval::{ApprovalRequest, ApprovalRequirement, ApprovalResponse};
 use reiclaw_api::delegation_request::{
-    CONFIRM_OPERATOR_INSTRUCTION, is_operator_instruction, owner_is_chatting,
+    CONFIRM_OPERATOR_INSTRUCTION, admit_start, is_operator_instruction, owner_is_chatting,
 };
 use std::time::Duration;
 
@@ -57,9 +57,7 @@ pub(crate) async fn gate_tool_approval(
         approval_requirement = ApprovalRequirement::NotRequired;
     }
 
-    if tool_name == "tachi_start"
-        && !reiclaw_tools::tachi_delegation::correction::admit_start(tool_args)
-    {
+    if tool_name == "tachi_start" && !admit_start(tool_args) {
         return correction_denied();
     }
     let next_turn = is_operator_instruction(tool_name, tool_args);
