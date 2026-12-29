@@ -22,7 +22,7 @@ pub enum PropKind {
     Float,
     /// An enum or other serde-serializable type (parsed as TOML string).
     Enum,
-    /// A reference to a configured alias; `alias_source` names the namespace.
+    /// A reference to a configured alias.
     AliasRef,
     /// A `Vec<String>` field; set via comma-separated input.
     StringArray,

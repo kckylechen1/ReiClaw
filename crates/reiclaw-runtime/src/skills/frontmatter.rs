@@ -80,8 +80,6 @@ impl SkillFrontmatter {
                 derived_from_secret: false,
                 credential_class: None,
                 tab: reiclaw_api::config_metadata::ConfigTab::None,
-                alias_source: None,
-                multiline: false,
             },
         ]
     }
@@ -109,8 +107,6 @@ fn field(
         derived_from_secret: false,
         credential_class: None,
         tab: reiclaw_api::config_metadata::ConfigTab::None,
-        alias_source: None,
-        multiline: false,
     }
 }
 
