@@ -5,7 +5,6 @@ import type {
   CronRun,
   MemoryEntry,
   CostSummary,
-  HealthSnapshot,
   Session,
   ChannelDetail,
   SessionMessagesResponse,
@@ -309,12 +308,6 @@ export async function getPublicHealth(): Promise<{
 export function getStatus(agent?: string): Promise<StatusResponse> {
   const qs = agent ? `?agent=${encodeURIComponent(agent)}` : "";
   return apiFetch<StatusResponse>(`/api/status${qs}`);
-}
-
-export function getHealth(): Promise<HealthSnapshot> {
-  return apiFetch<HealthSnapshot | { health: HealthSnapshot }>(
-    "/api/health",
-  ).then((data) => unwrapField(data, "health"));
 }
 
 // ---------------------------------------------------------------------------
@@ -665,13 +658,6 @@ export interface SkillFrontmatter {
   slash_options?: SkillSlashOption[];
 }
 
-export interface SkillBundleEntry {
-  alias: string;
-  directory: string;
-  include: string[];
-  exclude: string[];
-}
-
 export interface SkillEntry {
   bundle: string;
   name: string;
@@ -742,10 +728,6 @@ export interface SkillCreateRequest {
   frontmatter: SkillFrontmatter;
   body?: string;
   no_scaffold?: boolean;
-}
-
-export function listSkillBundles(): Promise<{ bundles: SkillBundleEntry[] }> {
-  return apiFetch("/api/skills/bundles");
 }
 
 /** One kind's capability row from the backend slash-option kind registry. The
@@ -1462,15 +1444,6 @@ export function getCost(from?: Date, to?: Date): Promise<CostSummary> {
   );
 }
 
-/** Cost summary filtered to a single agent alias. Backed by the same
- * `/api/cost` endpoint as {@link getCost} via `?agent=<alias>`. */
-export function getCostForAgent(alias: string): Promise<CostSummary> {
-  const url = `/api/cost?agent=${encodeURIComponent(alias)}`;
-  return apiFetch<CostSummary | { cost: CostSummary }>(url).then((data) =>
-    unwrapField(data, "cost"),
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Attachments
 // ---------------------------------------------------------------------------
@@ -1544,10 +1517,6 @@ export function getSessions(signal?: AbortSignal): Promise<Session[]> {
       return Array.isArray(result) ? result : [];
     },
   );
-}
-
-export function getSession(id: string): Promise<Session> {
-  return apiFetch<Session>(`/api/sessions/${encodeURIComponent(id)}`);
 }
 
 /** Load persisted gateway WebSocket chat transcript for the dashboard Agent Chat. */
