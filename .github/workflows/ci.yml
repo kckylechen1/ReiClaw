@@ -206,10 +206,10 @@ jobs:
     name: ${{ matrix.label }} ${{ matrix.target }}
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
-    # First-party PRs use the disposable local VM for the Darwin target.
-    # Hosted ARM keeps cache warming off the single PR VM. Fork PRs and
-    # merge groups also stay on hosted runners.
-    runs-on: ${{ matrix.target == 'aarch64-apple-darwin' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'reiclaw-macos-vm' || matrix.os }}
+    # Hosted macos-26-intel runs Check aarch64-apple-darwin across first-party
+    # PRs, forks, merge groups, and master pushes so master warms the same
+    # cache that PRs restore.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -219,7 +219,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             cmd: build
             label: Build
-          - os: macos-26
+          - os: macos-26-intel
             target: aarch64-apple-darwin
             cmd: check
             label: Check
@@ -254,19 +254,13 @@ jobs:
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
           # Gateway's build script runs npm ci from web/. Only share
           # content-addressed bytes, excluding request metadata and logs.
-          # The PR VM skips the shared cache below and keeps its own npm cache.
-          if [[ "$RUNNER_ENVIRONMENT" != self-hosted ]]; then
-            echo "npm_config_cache=$PWD/.ci-npm" >> "$GITHUB_ENV"
-          fi
+          echo "npm_config_cache=$PWD/.ci-npm" >> "$GITHUB_ENV"
 
           # Hash the active compiler, not other toolchains in the image.
           compiler="$(rustc -vV | shasum -a 256 | cut -d ' ' -f 1)"
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
-      # Downloading the shared archive to the local PR VM took about four
-      # minutes, while its cold check with local sources took under three.
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         id: rust-cache
-        if: runner.environment != 'self-hosted'
         with:
           cache-on-failure: true
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
@@ -281,16 +275,6 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          # On a cache miss the disposable PR VM can already have public
-          # sources. Use only missing dependency directories from that VM.
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            for part in registry git; do
-              if [[ ! -e "$CARGO_HOME/$part" && -d "$HOME/.cargo/$part" ]]; then
-                ln -s "$HOME/.cargo/$part" "$CARGO_HOME/$part"
-              fi
-            done
-          fi
-
           # Cargo fingerprints absolute source paths. Its metadata must also
           # report dependencies outside the checkout to the post-job cleanup.
           # Only the archive entries above stay relative. Every guest is fresh.
