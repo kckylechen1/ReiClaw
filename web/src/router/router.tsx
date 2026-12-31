@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout, { PHONE_CHAT_MEDIA } from '../components/layout/Layout';
-import { AgentChat, AgentsList, Config, Cron, Dashboard, Logs, Monitor, Pairing, Skills, Review } from './lazyPages';
+import { AgentChat, AgentsList, Config, Cron, Dashboard, Logs, Monitor, Pairing, Quickstart, Skills, Review } from './lazyPages';
 
 function RouteFallback() {
   return (
@@ -44,6 +44,7 @@ export const Router = () => (
         <Route path="/logs" element={<Logs />} />
         <Route path="/monitor" element={<Monitor />} />
         <Route path="/pairing" element={<Pairing />} />
+        <Route path="/quickstart" element={<Quickstart />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

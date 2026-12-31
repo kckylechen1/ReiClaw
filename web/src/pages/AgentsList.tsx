@@ -134,12 +134,19 @@ function EmptyState() {
       <p className="text-sm mb-4 text-pc-text-muted">
         {t('agents_list.empty_hint')}
       </p>
-      <Link to="/config/agents" className="inline-block">
-        <Button variant="primary" size="md">
-          <Plus className="h-4 w-4" />
-          {t('agents_list.open_config')}
-        </Button>
-      </Link>
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <Link to="/quickstart" className="inline-block">
+          <Button variant="primary" size="md">
+            <Plus className="h-4 w-4" />
+            {t('quickstart.start_cta')}
+          </Button>
+        </Link>
+        <Link to="/config/agents" className="inline-block">
+          <Button variant="ghost" size="md">
+            {t('agents_list.open_config')}
+          </Button>
+        </Link>
+      </div>
     </div>
   );
 }

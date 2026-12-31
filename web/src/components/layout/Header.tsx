@@ -27,6 +27,7 @@ const sectionTitles: Record<string, string> = {
   memory: 'nav.memory',
   logs: 'nav.logs',
   pairing: 'nav.pairing',
+  quickstart: 'nav.quickstart',
 };
 
 // Derive the i18n title key from the matched route/section so every page —

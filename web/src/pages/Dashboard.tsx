@@ -152,7 +152,7 @@ import EntityEnabledToggle from "@/components/EntityEnabledToggle";
 import { useSSE } from "@/hooks/useSSE";
 import { usePolling } from "@/hooks/usePolling";
 import { t } from "@/lib/i18n";
-import { StatCard, PageHeader, ConfirmDialog } from "@/components/ui";
+import { Button, StatCard, PageHeader, ConfirmDialog } from "@/components/ui";
 
 type TabId =
   | "overview"
@@ -2952,11 +2952,23 @@ function AgentsSection() {
           style={{ borderColor: "var(--pc-border)" }}
         >
           <p
-            className="text-sm font-medium mb-2"
+            className="text-sm font-medium mb-1.5"
             style={{ color: "var(--pc-text-primary)" }}
           >
             {t("dashboard.no_agents_configured")}
           </p>
+          <p
+            className="text-xs mb-4"
+            style={{ color: "var(--pc-text-muted)" }}
+          >
+            {t("dashboard.no_agents_hint")}
+          </p>
+          <Link to="/quickstart" className="inline-block">
+            <Button variant="primary" size="md">
+              {t("quickstart.start_cta")}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </Link>
         </div>
       ) : (
         <div className="rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface overflow-hidden">
