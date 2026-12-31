@@ -4,7 +4,13 @@ import { Info } from 'lucide-react';
 /// Small info affordance that reveals help text on hover or focus. Text comes
 /// from the backend-generated field descriptions (Rust `///` docs); this only
 /// renders whatever string it is handed.
-export function HelpTip({ text, children }: { text?: string | null; children?: ReactNode }) {
+export function HelpTip({
+  text,
+  children,
+}: {
+  text?: string | null;
+  children?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   if (!text) return children ? <>{children}</> : null;
   return (

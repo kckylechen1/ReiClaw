@@ -25,7 +25,11 @@ export default function EntityLink({
 }: EntityLinkProps) {
   const path = entityConfigPath(kind, id);
   if (!path) {
-    return <span className={className} style={style} title={title}>{children ?? id}</span>;
+    return (
+      <span className={className} style={style} title={title}>
+        {children ?? id}
+      </span>
+    );
   }
   const onClick: MouseEventHandler = stopPropagation
     ? (e) => e.stopPropagation()
@@ -46,7 +50,10 @@ export default function EntityLink({
         .filter(Boolean)
         .join(' ')}
       style={{ color: 'var(--pc-text-link)', ...style }}
-      title={title ?? `${t('entity_link.open_prefix')}${kind}${t('entity_link.config_sep')}${id}`}
+      title={
+        title ??
+        `${t('entity_link.open_prefix')}${kind}${t('entity_link.config_sep')}${id}`
+      }
       onClick={onClick}
     >
       {children ?? id}

@@ -31,12 +31,15 @@ interface ReloadDaemonButtonProps {
 type State =
   | { kind: 'idle' }
   | { kind: 'confirming' }
-  | { kind: 'reloading' }       // POST /admin/reload sent
-  | { kind: 'waiting'; since: number }  // polling /health
-  | { kind: 'back' }            // /health answered after reload
+  | { kind: 'reloading' } // POST /admin/reload sent
+  | { kind: 'waiting'; since: number } // polling /health
+  | { kind: 'back' } // /health answered after reload
   | { kind: 'error'; message: string };
 
-export default function ReloadDaemonButton({ onReloaded, timeoutMs = 30_000 }: ReloadDaemonButtonProps) {
+export default function ReloadDaemonButton({
+  onReloaded,
+  timeoutMs = 30_000,
+}: ReloadDaemonButtonProps) {
   const [state, setState] = useState<State>({ kind: 'idle' });
   const reloadAvailable = useReloadAvailable();
 
@@ -58,7 +61,10 @@ export default function ReloadDaemonButton({ onReloaded, timeoutMs = 30_000 }: R
           : e instanceof Error
             ? e.message
             : String(e);
-      setState({ kind: 'error', message: `${t('reload_btn.request_failed_prefix')}${msg}` });
+      setState({
+        kind: 'error',
+        message: `${t('reload_btn.request_failed_prefix')}${msg}`,
+      });
       return;
     }
 
@@ -146,7 +152,10 @@ export default function ReloadDaemonButton({ onReloaded, timeoutMs = 30_000 }: R
                 className="text-lg font-semibold flex items-center gap-2"
                 style={{ color: 'var(--pc-text-primary)' }}
               >
-                <RotateCw className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
+                <RotateCw
+                  className="h-5 w-5"
+                  style={{ color: 'var(--pc-accent)' }}
+                />
                 {t('reload_btn.modal_title')}
               </h3>
               <button
@@ -158,10 +167,11 @@ export default function ReloadDaemonButton({ onReloaded, timeoutMs = 30_000 }: R
               </button>
             </div>
 
-            <div className="space-y-3 text-sm" style={{ color: 'var(--pc-text-secondary)' }}>
-              <p>
-                {t('reload_btn.body_intro')}
-              </p>
+            <div
+              className="space-y-3 text-sm"
+              style={{ color: 'var(--pc-text-secondary)' }}
+            >
+              <p>{t('reload_btn.body_intro')}</p>
               <ul className="list-disc pl-5 space-y-1">
                 <li>{t('reload_btn.effect_gateway')}</li>
                 <li>{t('reload_btn.effect_channels')}</li>
@@ -171,9 +181,7 @@ export default function ReloadDaemonButton({ onReloaded, timeoutMs = 30_000 }: R
               <p style={{ color: 'var(--pc-text-muted)' }}>
                 {t('reload_btn.body_when')}
               </p>
-              <p>
-                {t('reload_btn.body_inflight')}
-              </p>
+              <p>{t('reload_btn.body_inflight')}</p>
             </div>
 
             <div className="flex justify-end gap-3 mt-6">

@@ -5,7 +5,11 @@ import AgentCard from '@/components/AgentCard';
 import AgentDrawer from '@/components/AgentDrawer';
 import { Button, PageHeader } from '@/components/ui';
 import { t } from '@/lib/i18n';
-import { loadAgentSummaries, toggleAgentEnabled, type AgentSummary } from '@/lib/agents';
+import {
+  loadAgentSummaries,
+  toggleAgentEnabled,
+  type AgentSummary,
+} from '@/lib/agents';
 
 interface AgentSummariesState {
   loading: boolean;
@@ -31,7 +35,8 @@ export default function AgentsList() {
       .catch((err: unknown) =>
         setState({
           loading: false,
-          error: err instanceof Error ? err.message : t('agents_list.load_failed'),
+          error:
+            err instanceof Error ? err.message : t('agents_list.load_failed'),
           agents: [],
         }),
       );
@@ -54,7 +59,10 @@ export default function AgentsList() {
     } catch (err) {
       setState((s) => ({
         ...s,
-        error: err instanceof Error ? err.message : `${t('agents_list.toggle_failed_prefix')}${agent.alias}`,
+        error:
+          err instanceof Error
+            ? err.message
+            : `${t('agents_list.toggle_failed_prefix')}${agent.alias}`,
       }));
     } finally {
       setToggling((prev) => {
@@ -68,7 +76,7 @@ export default function AgentsList() {
   const selectedAgent =
     selectedAlias === null
       ? null
-      : state.agents.find((a) => a.alias === selectedAlias) ?? null;
+      : (state.agents.find((a) => a.alias === selectedAlias) ?? null);
 
   return (
     <div className="p-6 max-w-6xl mx-auto">

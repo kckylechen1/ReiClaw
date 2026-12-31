@@ -74,8 +74,10 @@ export function effectiveApprovalState({
   autoApproveSet: ReadonlySet<string>;
   alwaysAskSet: ReadonlySet<string>;
 }): ApprState {
-  if (alwaysAskSet.has(APPROVAL_WILDCARD) || alwaysAskSet.has(name)) return 'ask';
-  if (autoApproveSet.has(APPROVAL_WILDCARD) || autoApproveSet.has(name)) return 'auto';
+  if (alwaysAskSet.has(APPROVAL_WILDCARD) || alwaysAskSet.has(name))
+    return 'ask';
+  if (autoApproveSet.has(APPROVAL_WILDCARD) || autoApproveSet.has(name))
+    return 'auto';
   return 'inherit';
 }
 
@@ -83,7 +85,9 @@ export function effectiveApprovalState({
  *  Unknown or empty values fall back to `supervised` - the runtime default and
  *  the only level under which the per-tool approval lists are live, so an
  *  unreadable level never silently hides a real prompt state. */
-export function normalizeAutonomyLevel(raw: string | null | undefined): AutonomyLevel {
+export function normalizeAutonomyLevel(
+  raw: string | null | undefined,
+): AutonomyLevel {
   if (raw === 'full') return 'full';
   if (raw === 'readonly') return 'readonly';
   return 'supervised';
@@ -201,7 +205,10 @@ export function applyCustomPermission(
   const name = rawName.trim();
   if (name.length === 0 || name === NONE_SENTINEL) return null;
 
-  if (isApprovalOnlyWildcard(name) && (target === 'deny' || target === 'allow')) {
+  if (
+    isApprovalOnlyWildcard(name) &&
+    (target === 'deny' || target === 'allow')
+  ) {
     return null;
   }
 

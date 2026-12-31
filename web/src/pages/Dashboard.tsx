@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
-import { deleteChat } from "@/lib/chatSessions";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { deleteChat } from '@/lib/chatSessions';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Clock,
   Globe,
@@ -25,7 +25,7 @@ import {
   Brain,
   Search,
   ArrowRight,
-} from "lucide-react";
+} from 'lucide-react';
 import type {
   StatusResponse,
   CostSummary,
@@ -34,7 +34,7 @@ import type {
   ChannelReadinessState,
   SessionMessageRow,
   ProcessStats,
-} from "@/types/api";
+} from '@/types/api';
 import {
   getStatus,
   getCost,
@@ -47,11 +47,11 @@ import {
   deleteMemory,
   getMapKeys,
   listProps,
-} from "@/lib/api";
-import { resolveModelToProviderType } from "@/lib/configuredModels";
-import DoctorFixModal from "@/components/DoctorFixModal";
+} from '@/lib/api';
+import { resolveModelToProviderType } from '@/lib/configuredModels';
+import DoctorFixModal from '@/components/DoctorFixModal';
 
-type CostWindow = "today" | "7d" | "30d" | "month" | "all";
+type CostWindow = 'today' | '7d' | '30d' | 'month' | 'all';
 
 /**
  * A component's `last_error` is sometimes a config path (e.g.
@@ -65,7 +65,7 @@ type CostWindow = "today" | "7d" | "30d" | "month" | "all";
 // URL key. Mirrors the key derivation in Config.tsx `wireTabSpecs` so a deep
 // link lands on the same tab the config page renders (shared convention).
 function tabSlug(tabLabel: string): string {
-  return tabLabel.toLowerCase().replace(/\s+/g, "-");
+  return tabLabel.toLowerCase().replace(/\s+/g, '-');
 }
 
 function healthFixTarget(
@@ -81,7 +81,7 @@ function healthFixTarget(
   const agent = err.match(/^\s*agents\.([a-z0-9_-]+)(?:\.([a-z0-9_.-]+))?/i);
   if (agent?.[1]) {
     const alias = agent[1];
-    const field = agent[2] ?? "";
+    const field = agent[2] ?? '';
     // Deep-link the field's tab by reading its backend `ConfigTab` metadata
     // (via the entry index) rather than pattern-matching the field name, so a
     // re-tabbed or newly added field routes correctly with no change here.
@@ -90,7 +90,7 @@ function healthFixTarget(
     const tabLabel = field
       ? tabForPath?.(`agents.${alias}.${field}`)
       : undefined;
-    const tab = tabLabel ? `?tab=${tabSlug(tabLabel)}` : "";
+    const tab = tabLabel ? `?tab=${tabSlug(tabLabel)}` : '';
     return {
       prefix: `agents.${alias}`,
       entity: `agents.${alias}`,
@@ -98,7 +98,9 @@ function healthFixTarget(
     };
   }
   // providers.models.<type>.<alias>
-  const prov = err.match(/^\s*providers\.models\.([a-z0-9_-]+)\.([a-z0-9_-]+)/i);
+  const prov = err.match(
+    /^\s*providers\.models\.([a-z0-9_-]+)\.([a-z0-9_-]+)/i,
+  );
   if (prov?.[1] && prov[2]) {
     return {
       prefix: `providers.models.${prov[1]}.${prov[2]}`,
@@ -112,55 +114,50 @@ function healthFixTarget(
 function costWindowBounds(window: CostWindow): { from?: Date; to?: Date } {
   const now = new Date();
   switch (window) {
-    case "today": {
+    case 'today': {
       const start = new Date(now);
       start.setHours(0, 0, 0, 0);
       const end = new Date(start);
       end.setDate(end.getDate() + 1);
       return { from: start, to: end };
     }
-    case "7d": {
+    case '7d': {
       const from = new Date(now);
       from.setDate(from.getDate() - 7);
       return { from };
     }
-    case "30d": {
+    case '30d': {
       const from = new Date(now);
       from.setDate(from.getDate() - 30);
       return { from };
     }
-    case "month": {
+    case 'month': {
       const from = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
       const to = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, 0);
       return { from, to };
     }
-    case "all":
+    case 'all':
     default:
       return {};
   }
 }
-import type { MemoryEntry } from "@/types/api";
+import type { MemoryEntry } from '@/types/api';
 import {
   loadAgentSummaries,
   toggleAgentEnabled,
   type AgentSummary,
-} from "@/lib/agents";
-import AgentCard from "@/components/AgentCard";
-import AgentDrawer from "@/components/AgentDrawer";
-import EntityLink from "@/components/EntityLink";
-import EntityEnabledToggle from "@/components/EntityEnabledToggle";
-import { useSSE } from "@/hooks/useSSE";
-import { usePolling } from "@/hooks/usePolling";
-import { t } from "@/lib/i18n";
-import { StatCard, PageHeader, ConfirmDialog } from "@/components/ui";
+} from '@/lib/agents';
+import AgentCard from '@/components/AgentCard';
+import AgentDrawer from '@/components/AgentDrawer';
+import EntityLink from '@/components/EntityLink';
+import EntityEnabledToggle from '@/components/EntityEnabledToggle';
+import { useSSE } from '@/hooks/useSSE';
+import { usePolling } from '@/hooks/usePolling';
+import { t } from '@/lib/i18n';
+import { StatCard, PageHeader, ConfirmDialog } from '@/components/ui';
 
 type TabId =
-  | "overview"
-  | "sessions"
-  | "channels"
-  | "memories"
-  | "health"
-  | "cost";
+  'overview' | 'sessions' | 'channels' | 'memories' | 'health' | 'cost';
 
 function formatUptime(seconds: number): string {
   const d = Math.floor(seconds / 86400);
@@ -176,8 +173,8 @@ function formatUSD(value: number): string {
 }
 
 function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "—";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let v = bytes;
   let i = 0;
   while (v >= 1024 && i < units.length - 1) {
@@ -199,31 +196,31 @@ function ProcessRamCard({ process }: { process?: ProcessStats }) {
         <div
           className="p-2 rounded-2xl"
           style={{
-            background: "rgba(var(--pc-accent-rgb), 0.08)",
-            color: "#fbbf24",
+            background: 'rgba(var(--pc-accent-rgb), 0.08)',
+            color: '#fbbf24',
           }}
         >
           <MemoryStick className="h-5 w-5" />
         </div>
         <span
           className="text-xs uppercase tracking-wider font-medium"
-          style={{ color: "var(--pc-text-muted)" }}
+          style={{ color: 'var(--pc-text-muted)' }}
         >
-          {t("dashboard.ram.label")}
+          {t('dashboard.ram.label')}
         </span>
       </div>
       <p
         className="text-lg font-semibold truncate"
-        style={{ color: "var(--pc-text-primary)" }}
+        style={{ color: 'var(--pc-text-primary)' }}
       >
-        {supported ? formatBytes(process!.rss_bytes) : "—"}
+        {supported ? formatBytes(process!.rss_bytes) : '—'}
       </p>
-      <p className="text-sm truncate" style={{ color: "var(--pc-text-muted)" }}>
+      <p className="text-sm truncate" style={{ color: 'var(--pc-text-muted)' }}>
         {pct !== null
-          ? `${pct.toFixed(pct < 1 ? 2 : 1)}% ${t("dashboard.ram.of")} ${formatBytes(process!.system_ram_total_bytes)}`
+          ? `${pct.toFixed(pct < 1 ? 2 : 1)}% ${t('dashboard.ram.of')} ${formatBytes(process!.system_ram_total_bytes)}`
           : supported
-            ? t("dashboard.ram.resident")
-            : t("dashboard.ram.unsupported")}
+            ? t('dashboard.ram.resident')
+            : t('dashboard.ram.unsupported')}
       </p>
     </div>
   );
@@ -239,31 +236,31 @@ function ProcessCpuCard({ process }: { process?: ProcessStats }) {
         <div
           className="p-2 rounded-2xl"
           style={{
-            background: "rgba(var(--pc-accent-rgb), 0.08)",
-            color: "#a78bfa",
+            background: 'rgba(var(--pc-accent-rgb), 0.08)',
+            color: '#a78bfa',
           }}
         >
           <Cpu className="h-5 w-5" />
         </div>
         <span
           className="text-xs uppercase tracking-wider font-medium"
-          style={{ color: "var(--pc-text-muted)" }}
+          style={{ color: 'var(--pc-text-muted)' }}
         >
-          {t("dashboard.cpu.label")}
+          {t('dashboard.cpu.label')}
         </span>
       </div>
       <p
         className="text-lg font-semibold truncate"
-        style={{ color: "var(--pc-text-primary)" }}
+        style={{ color: 'var(--pc-text-primary)' }}
       >
-        {supported ? `${pct.toFixed(1)}%` : "—"}
+        {supported ? `${pct.toFixed(1)}%` : '—'}
       </p>
-      <p className="text-sm truncate" style={{ color: "var(--pc-text-muted)" }}>
+      <p className="text-sm truncate" style={{ color: 'var(--pc-text-muted)' }}>
         {supported
           ? ncpu > 0
-            ? `${ncpu} ${t("dashboard.cpu.cores")} · ${(pct / ncpu).toFixed(1)}% ${t("dashboard.cpu.normalized")}`
-            : t("dashboard.cpu.across_all_cores")
-          : t("dashboard.cpu.unsupported")}
+            ? `${ncpu} ${t('dashboard.cpu.cores')} · ${(pct / ncpu).toFixed(1)}% ${t('dashboard.cpu.normalized')}`
+            : t('dashboard.cpu.across_all_cores')
+          : t('dashboard.cpu.unsupported')}
       </p>
     </div>
   );
@@ -274,12 +271,12 @@ function formatLocalDateTime(iso: string): string {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
     return d.toLocaleString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
     });
   } catch {
     return iso;
@@ -290,13 +287,13 @@ function formatRelative(iso: string): string {
   try {
     const diff = Date.now() - new Date(iso).getTime();
     const seconds = Math.floor(diff / 1000);
-    if (seconds < 60) return `${seconds}${t("dashboard.rel.seconds_ago")}`;
+    if (seconds < 60) return `${seconds}${t('dashboard.rel.seconds_ago')}`;
     const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes}${t("dashboard.rel.minutes_ago")}`;
+    if (minutes < 60) return `${minutes}${t('dashboard.rel.minutes_ago')}`;
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}${t("dashboard.rel.hours_ago")}`;
+    if (hours < 24) return `${hours}${t('dashboard.rel.hours_ago')}`;
     const days = Math.floor(hours / 24);
-    return `${days}${t("dashboard.rel.days_ago")}`;
+    return `${days}${t('dashboard.rel.days_ago')}`;
   } catch {
     return iso;
   }
@@ -304,43 +301,43 @@ function formatRelative(iso: string): string {
 
 function healthColor(status: string): string {
   switch (status.toLowerCase()) {
-    case "ok":
-    case "healthy":
-      return "var(--color-status-success)";
-    case "warn":
-    case "warning":
-    case "degraded":
-      return "var(--color-status-warning)";
+    case 'ok':
+    case 'healthy':
+      return 'var(--color-status-success)';
+    case 'warn':
+    case 'warning':
+    case 'degraded':
+      return 'var(--color-status-warning)';
     default:
-      return "var(--color-status-error)";
+      return 'var(--color-status-error)';
   }
 }
 
 function healthBorder(status: string): string {
   switch (status.toLowerCase()) {
-    case "ok":
-    case "healthy":
-      return "rgba(0, 230, 138, 0.2)";
-    case "warn":
-    case "warning":
-    case "degraded":
-      return "rgba(255, 170, 0, 0.2)";
+    case 'ok':
+    case 'healthy':
+      return 'rgba(0, 230, 138, 0.2)';
+    case 'warn':
+    case 'warning':
+    case 'degraded':
+      return 'rgba(255, 170, 0, 0.2)';
     default:
-      return "rgba(255, 68, 102, 0.2)";
+      return 'rgba(255, 68, 102, 0.2)';
   }
 }
 
 function healthBg(status: string): string {
   switch (status.toLowerCase()) {
-    case "ok":
-    case "healthy":
-      return "rgba(0, 230, 138, 0.05)";
-    case "warn":
-    case "warning":
-    case "degraded":
-      return "rgba(255, 170, 0, 0.05)";
+    case 'ok':
+    case 'healthy':
+      return 'rgba(0, 230, 138, 0.05)';
+    case 'warn':
+    case 'warning':
+    case 'degraded':
+      return 'rgba(255, 170, 0, 0.05)';
     default:
-      return "rgba(255, 68, 102, 0.05)";
+      return 'rgba(255, 68, 102, 0.05)';
   }
 }
 
@@ -368,10 +365,9 @@ function readinessLabel(state: ChannelReadinessState): string {
 
 // Label keys resolved at render; the second tuple element is the readiness
 // field the row reads.
-const CHANNEL_READINESS_ROWS: Array<[
-  string,
-  'enabled' | 'bound_to_agent' | 'authenticated' | 'listening',
-]> = [
+const CHANNEL_READINESS_ROWS: Array<
+  [string, 'enabled' | 'bound_to_agent' | 'authenticated' | 'listening']
+> = [
   ['dashboard.readiness.enabled', 'enabled'],
   ['dashboard.readiness.agent', 'bound_to_agent'],
   ['dashboard.readiness.authenticated', 'authenticated'],
@@ -385,27 +381,27 @@ const CHANNEL_READINESS_ROWS: Array<[
 const STATUS_CARDS = [
   {
     icon: Clock,
-    accent: "#34d399",
-    labelKey: "dashboard.uptime",
+    accent: '#34d399',
+    labelKey: 'dashboard.uptime',
     getValue: (s: StatusResponse) => formatUptime(s.uptime_seconds),
-    getSub: (_s: StatusResponse) => t("dashboard.since_last_restart"),
+    getSub: (_s: StatusResponse) => t('dashboard.since_last_restart'),
   },
   {
     icon: Globe,
-    accent: "#a78bfa",
-    labelKey: "dashboard.gateway_port",
+    accent: '#a78bfa',
+    labelKey: 'dashboard.gateway_port',
     getValue: (s: StatusResponse) => `:${s.gateway_port}`,
-    getSub: (_s: StatusResponse) => "",
+    getSub: (_s: StatusResponse) => '',
   },
 ];
 
 const TABS: { id: TabId; labelKey: string; icon: typeof LayoutDashboard }[] = [
-  { id: "overview", labelKey: "dashboard.tab_overview", icon: LayoutDashboard },
-  { id: "sessions", labelKey: "dashboard.tab_sessions", icon: Users },
-  { id: "channels", labelKey: "dashboard.tab_channels", icon: Wifi },
-  { id: "memories", labelKey: "dashboard.tab_memories", icon: Brain },
-  { id: "health", labelKey: "dashboard.tab_health", icon: Heart },
-  { id: "cost", labelKey: "dashboard.tab_cost", icon: DollarSign },
+  { id: 'overview', labelKey: 'dashboard.tab_overview', icon: LayoutDashboard },
+  { id: 'sessions', labelKey: 'dashboard.tab_sessions', icon: Users },
+  { id: 'channels', labelKey: 'dashboard.tab_channels', icon: Wifi },
+  { id: 'memories', labelKey: 'dashboard.tab_memories', icon: Brain },
+  { id: 'health', labelKey: 'dashboard.tab_health', icon: Heart },
+  { id: 'cost', labelKey: 'dashboard.tab_cost', icon: DollarSign },
 ];
 
 // ---------------------------------------------------------------------------
@@ -445,7 +441,7 @@ function OverviewTab({
   const [fieldTabs, setFieldTabs] = useState<Map<string, string>>(new Map());
   useEffect(() => {
     let cancelled = false;
-    void listProps("agents")
+    void listProps('agents')
       .then((resp) => {
         if (cancelled) return;
         const index = new Map<string, string>();
@@ -481,20 +477,20 @@ function OverviewTab({
                 </div>
                 <span
                   className="text-xs uppercase tracking-wider font-medium"
-                  style={{ color: "var(--pc-text-muted)" }}
+                  style={{ color: 'var(--pc-text-muted)' }}
                 >
                   {t(labelKey)}
                 </span>
               </div>
               <p
                 className="text-lg font-semibold truncate"
-                style={{ color: "var(--pc-text-primary)" }}
+                style={{ color: 'var(--pc-text-primary)' }}
               >
                 {getValue(status)}
               </p>
               <p
                 className="text-sm truncate"
-                style={{ color: "var(--pc-text-muted)" }}
+                style={{ color: 'var(--pc-text-muted)' }}
               >
                 {getSub(status)}
               </p>
@@ -511,46 +507,46 @@ function OverviewTab({
           <div className="flex items-center gap-2 mb-5">
             <DollarSign
               className="h-5 w-5"
-              style={{ color: "var(--pc-accent)" }}
+              style={{ color: 'var(--pc-accent)' }}
             />
             <h2
               className="text-sm font-semibold uppercase tracking-wider"
-              style={{ color: "var(--pc-text-primary)" }}
+              style={{ color: 'var(--pc-text-primary)' }}
             >
-              {t("dashboard.cost_overview")}
+              {t('dashboard.cost_overview')}
             </h2>
           </div>
           <div className="space-y-4">
             {[
               {
-                label: t("dashboard.session_label"),
+                label: t('dashboard.session_label'),
                 value: cost.session_cost_usd,
-                color: "var(--pc-accent)",
+                color: 'var(--pc-accent)',
               },
               {
-                label: t("dashboard.daily_label"),
+                label: t('dashboard.daily_label'),
                 value: cost.daily_cost_usd,
-                color: "#34d399",
+                color: '#34d399',
               },
               {
-                label: t("dashboard.monthly_label"),
+                label: t('dashboard.monthly_label'),
                 value: cost.monthly_cost_usd,
-                color: "#a78bfa",
+                color: '#a78bfa',
               },
             ].map(({ label, value, color }) => (
               <div key={label}>
                 <div className="flex justify-between text-sm mb-1.5">
-                  <span style={{ color: "var(--pc-text-muted)" }}>{label}</span>
+                  <span style={{ color: 'var(--pc-text-muted)' }}>{label}</span>
                   <span
                     className="font-medium font-mono"
-                    style={{ color: "var(--pc-text-primary)" }}
+                    style={{ color: 'var(--pc-text-primary)' }}
                   >
                     {formatUSD(value)}
                   </span>
                 </div>
                 <div
                   className="w-full h-1.5 rounded-full overflow-hidden"
-                  style={{ background: "var(--pc-hover)" }}
+                  style={{ background: 'var(--pc-hover)' }}
                 >
                   <div
                     className="h-full rounded-full progress-bar-animated transition-all duration-700 ease-out"
@@ -565,25 +561,25 @@ function OverviewTab({
           </div>
           <div
             className="mt-5 pt-4 border-t flex justify-between text-sm"
-            style={{ borderColor: "var(--pc-border)" }}
+            style={{ borderColor: 'var(--pc-border)' }}
           >
-            <span style={{ color: "var(--pc-text-muted)" }}>
-              {t("dashboard.total_tokens_label")}
+            <span style={{ color: 'var(--pc-text-muted)' }}>
+              {t('dashboard.total_tokens_label')}
             </span>
             <span
               className="font-mono"
-              style={{ color: "var(--pc-text-primary)" }}
+              style={{ color: 'var(--pc-text-primary)' }}
             >
               {cost.total_tokens.toLocaleString()}
             </span>
           </div>
           <div className="flex justify-between text-sm mt-1">
-            <span style={{ color: "var(--pc-text-muted)" }}>
-              {t("dashboard.requests_label")}
+            <span style={{ color: 'var(--pc-text-muted)' }}>
+              {t('dashboard.requests_label')}
             </span>
             <span
               className="font-mono"
-              style={{ color: "var(--pc-text-primary)" }}
+              style={{ color: 'var(--pc-text-primary)' }}
             >
               {cost.request_count.toLocaleString()}
             </span>
@@ -593,12 +589,12 @@ function OverviewTab({
         {/* Active Channels */}
         <div className="card p-5 animate-slide-in-up">
           <div className="flex items-center gap-2 mb-5">
-            <Radio className="h-5 w-5" style={{ color: "var(--pc-accent)" }} />
+            <Radio className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
             <h2
               className="text-sm font-semibold uppercase tracking-wider"
-              style={{ color: "var(--pc-text-primary)" }}
+              style={{ color: 'var(--pc-text-primary)' }}
             >
-              {t("dashboard.channels")}
+              {t('dashboard.channels')}
             </h2>
             <button
               onClick={() => setShowAllChannels((v) => !v)}
@@ -606,31 +602,31 @@ function OverviewTab({
               style={
                 showAllChannels
                   ? {
-                      background: "rgba(var(--pc-accent-rgb), 0.1)",
-                      borderColor: "rgba(var(--pc-accent-rgb), 0.3)",
-                      color: "var(--pc-accent-light)",
+                      background: 'rgba(var(--pc-accent-rgb), 0.1)',
+                      borderColor: 'rgba(var(--pc-accent-rgb), 0.3)',
+                      color: 'var(--pc-accent-light)',
                     }
                   : {
-                      background: "rgba(0, 230, 138, 0.08)",
-                      borderColor: "rgba(0, 230, 138, 0.25)",
-                      color: "#34d399",
+                      background: 'rgba(0, 230, 138, 0.08)',
+                      borderColor: 'rgba(0, 230, 138, 0.25)',
+                      color: '#34d399',
                     }
               }
               aria-label={
                 showAllChannels
-                  ? t("dashboard.filter_active")
-                  : t("dashboard.filter_all")
+                  ? t('dashboard.filter_active')
+                  : t('dashboard.filter_all')
               }
             >
               {showAllChannels
-                ? t("dashboard.filter_all")
-                : t("dashboard.filter_active")}
+                ? t('dashboard.filter_all')
+                : t('dashboard.filter_active')}
             </button>
           </div>
           <div className="space-y-2 overflow-y-auto max-h-48 pr-1">
             {Object.entries(status.channels).length === 0 ? (
-              <p className="text-sm" style={{ color: "var(--pc-text-faint)" }}>
-                {t("dashboard.no_channels")}
+              <p className="text-sm" style={{ color: 'var(--pc-text-faint)' }}>
+                {t('dashboard.no_channels')}
               </p>
             ) : (
               (() => {
@@ -641,9 +637,9 @@ function OverviewTab({
                   return (
                     <p
                       className="text-sm"
-                      style={{ color: "var(--pc-text-faint)" }}
+                      style={{ color: 'var(--pc-text-faint)' }}
                     >
-                      {t("dashboard.no_active_channels")}
+                      {t('dashboard.no_active_channels')}
                     </p>
                   );
                 }
@@ -653,12 +649,12 @@ function OverviewTab({
                     kind="channel"
                     id={name}
                     className="flex items-center justify-between py-2.5 px-3 rounded-xl transition-all hover:opacity-90"
-                    style={{ background: "var(--pc-bg-elevated)" }}
-                    title={`${t("dashboard.open_config_prefix")}channels.${name}${t("dashboard.open_config_suffix")}`}
+                    style={{ background: 'var(--pc-bg-elevated)' }}
+                    title={`${t('dashboard.open_config_prefix')}channels.${name}${t('dashboard.open_config_suffix')}`}
                   >
                     <span
                       className="text-sm font-mono font-medium"
-                      style={{ color: "var(--pc-text-primary)" }}
+                      style={{ color: 'var(--pc-text-primary)' }}
                     >
                       {name}
                     </span>
@@ -668,20 +664,20 @@ function OverviewTab({
                         style={
                           active
                             ? {
-                                background: "var(--color-status-success)",
+                                background: 'var(--color-status-success)',
                                 boxShadow:
-                                  "0 0 6px var(--color-status-success)",
+                                  '0 0 6px var(--color-status-success)',
                               }
-                            : { background: "var(--pc-text-faint)" }
+                            : { background: 'var(--pc-text-faint)' }
                         }
                       />
                       <span
                         className="text-xs"
-                        style={{ color: "var(--pc-text-muted)" }}
+                        style={{ color: 'var(--pc-text-muted)' }}
                       >
                         {active
-                          ? t("dashboard.active")
-                          : t("dashboard.inactive")}
+                          ? t('dashboard.active')
+                          : t('dashboard.inactive')}
                       </span>
                     </span>
                   </EntityLink>
@@ -695,13 +691,13 @@ function OverviewTab({
           <div className="flex items-center gap-2 mb-5">
             <Activity
               className="h-5 w-5"
-              style={{ color: "var(--pc-accent)" }}
+              style={{ color: 'var(--pc-accent)' }}
             />
             <h2
               className="text-sm font-semibold uppercase tracking-wider"
-              style={{ color: "var(--pc-text-primary)" }}
+              style={{ color: 'var(--pc-text-primary)' }}
             >
-              {t("dashboard.component_health")}
+              {t('dashboard.component_health')}
             </h2>
           </div>
           {(() => {
@@ -711,15 +707,15 @@ function OverviewTab({
             // Component Health is for process-level supervisors only
             // (gateway, daemon, scheduler, ...).
             const entries = Object.entries(components).filter(
-              ([name]) => !name.startsWith("channel:"),
+              ([name]) => !name.startsWith('channel:'),
             );
             if (entries.length === 0) {
               return (
                 <p
                   className="text-sm"
-                  style={{ color: "var(--pc-text-faint)" }}
+                  style={{ color: 'var(--pc-text-faint)' }}
                 >
-                  {t("dashboard.no_components")}
+                  {t('dashboard.no_components')}
                 </p>
               );
             }
@@ -751,7 +747,7 @@ function OverviewTab({
                         />
                         <span
                           className="text-sm font-medium font-mono break-all"
-                          style={{ color: "var(--pc-text-primary)" }}
+                          style={{ color: 'var(--pc-text-primary)' }}
                         >
                           {display}
                         </span>
@@ -759,58 +755,60 @@ function OverviewTab({
                           className="ml-auto text-[10px] uppercase font-medium px-1.5 py-0.5 rounded-full flex-shrink-0"
                           style={{
                             color: healthColor(comp.status),
-                            background: "transparent",
+                            background: 'transparent',
                             border: `1px solid ${healthBorder(comp.status)}`,
                           }}
                         >
                           {comp.status}
                         </span>
                       </div>
-                      {lastErr ? (
-                        (() => {
-                          const fix = healthFixTarget(lastErr, (p) =>
-                            fieldTabs.get(p),
-                          );
-                          return (
-                            <div className="mt-1 flex items-start gap-2">
-                              <p
-                                className="flex-1 text-[11px] font-mono break-words"
-                                style={{ color: "var(--color-status-error)" }}
-                                title={lastErr}
-                              >
-                                ⚠{" "}
-                                {lastErr.length > 120
-                                  ? lastErr.slice(0, 117) + "…"
-                                  : lastErr}
-                              </p>
-                              {fix && (
-                                <button
-                                  type="button"
-                                  onClick={() => setHealthFix(fix)}
-                                  className="inline-flex h-6 flex-shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-pc-border bg-transparent px-2 text-[11px] font-medium text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base cursor-pointer"
+                      {lastErr
+                        ? (() => {
+                            const fix = healthFixTarget(lastErr, (p) =>
+                              fieldTabs.get(p),
+                            );
+                            return (
+                              <div className="mt-1 flex items-start gap-2">
+                                <p
+                                  className="flex-1 text-[11px] font-mono break-words"
+                                  style={{ color: 'var(--color-status-error)' }}
+                                  title={lastErr}
                                 >
-                                  {t("dashboard.fix")}
-                                  <ArrowRight className="h-3 w-3" />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()
-                      ) : null}
+                                  ⚠{' '}
+                                  {lastErr.length > 120
+                                    ? lastErr.slice(0, 117) + '…'
+                                    : lastErr}
+                                </p>
+                                {fix && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setHealthFix(fix)}
+                                    className="inline-flex h-6 flex-shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-pc-border bg-transparent px-2 text-[11px] font-medium text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base cursor-pointer"
+                                  >
+                                    {t('dashboard.fix')}
+                                    <ArrowRight className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()
+                        : null}
                       <div
                         className="flex items-center gap-3 text-[11px] mt-0.5"
-                        style={{ color: "var(--pc-text-muted)" }}
+                        style={{ color: 'var(--pc-text-muted)' }}
                       >
                         {lastOk && (
-                          <span title={`${t("dashboard.last_ok_title")} ${lastOk}`}>
-                            {t("dashboard.ok_prefix")} {formatRelative(lastOk)}
+                          <span
+                            title={`${t('dashboard.last_ok_title')} ${lastOk}`}
+                          >
+                            {t('dashboard.ok_prefix')} {formatRelative(lastOk)}
                           </span>
                         )}
                         {comp.restart_count > 0 && (
                           <span
-                            style={{ color: "var(--color-status-warning)" }}
+                            style={{ color: 'var(--color-status-warning)' }}
                           >
-                            {t("dashboard.restarts")}: {comp.restart_count}
+                            {t('dashboard.restarts')}: {comp.restart_count}
                           </span>
                         )}
                       </div>
@@ -823,14 +821,13 @@ function OverviewTab({
         </div>
       </div>
 
-
       {/* Component Health "fix in place" modal — same editor as the Doctor page.
           Opens when an error row with a parseable config entity is actioned. */}
       <DoctorFixModal
         open={healthFix !== null}
-        prefix={healthFix?.prefix ?? ""}
-        entity={healthFix?.entity ?? ""}
-        href={healthFix?.href ?? ""}
+        prefix={healthFix?.prefix ?? ''}
+        entity={healthFix?.entity ?? ''}
+        href={healthFix?.href ?? ''}
         onClose={() => setHealthFix(null)}
       />
     </>
@@ -842,20 +839,20 @@ function OverviewTab({
 // ---------------------------------------------------------------------------
 
 type SessionSort =
-  | "activity-desc"
-  | "activity-asc"
-  | "created-desc"
-  | "created-asc"
-  | "messages-desc"
-  | "messages-asc";
+  | 'activity-desc'
+  | 'activity-asc'
+  | 'created-desc'
+  | 'created-asc'
+  | 'messages-desc'
+  | 'messages-asc';
 
 const SESSION_SORT_OPTIONS: { value: SessionSort; labelKey: string }[] = [
-  { value: "activity-desc", labelKey: "dashboard.sort.recent_activity" },
-  { value: "activity-asc", labelKey: "dashboard.sort.oldest_activity" },
-  { value: "created-desc", labelKey: "dashboard.sort.newest_first" },
-  { value: "created-asc", labelKey: "dashboard.sort.oldest_first" },
-  { value: "messages-desc", labelKey: "dashboard.sort.busiest" },
-  { value: "messages-asc", labelKey: "dashboard.sort.quietest" },
+  { value: 'activity-desc', labelKey: 'dashboard.sort.recent_activity' },
+  { value: 'activity-asc', labelKey: 'dashboard.sort.oldest_activity' },
+  { value: 'created-desc', labelKey: 'dashboard.sort.newest_first' },
+  { value: 'created-asc', labelKey: 'dashboard.sort.oldest_first' },
+  { value: 'messages-desc', labelKey: 'dashboard.sort.busiest' },
+  { value: 'messages-asc', labelKey: 'dashboard.sort.quietest' },
 ];
 
 function isSessionSort(v: string): v is SessionSort {
@@ -867,14 +864,14 @@ function SessionsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const agentFilter = searchParams.get("agent") ?? "";
-  const channelFilter = searchParams.get("channel") ?? "";
-  const searchQuery = searchParams.get("q") ?? "";
-  const sortRaw = searchParams.get("sort") ?? "";
+  const agentFilter = searchParams.get('agent') ?? '';
+  const channelFilter = searchParams.get('channel') ?? '';
+  const searchQuery = searchParams.get('q') ?? '';
+  const sortRaw = searchParams.get('sort') ?? '';
   const sortBy: SessionSort = isSessionSort(sortRaw)
     ? sortRaw
-    : "activity-desc";
-  const setFilter = (key: "agent" | "channel" | "q" | "sort", value: string) =>
+    : 'activity-desc';
+  const setFilter = (key: 'agent' | 'channel' | 'q' | 'sort', value: string) =>
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -884,11 +881,11 @@ function SessionsTab() {
       },
       { replace: true },
     );
-  const setAgentFilter = (v: string) => setFilter("agent", v);
-  const setChannelFilter = (v: string) => setFilter("channel", v);
-  const setSearchQuery = (v: string) => setFilter("q", v);
+  const setAgentFilter = (v: string) => setFilter('agent', v);
+  const setChannelFilter = (v: string) => setFilter('channel', v);
+  const setSearchQuery = (v: string) => setFilter('q', v);
   const setSortBy = (v: SessionSort) =>
-    setFilter("sort", v === "activity-desc" ? "" : v);
+    setFilter('sort', v === 'activity-desc' ? '' : v);
   const [inspect, setInspect] = useState<{
     session: Session;
     messages: SessionMessageRow[] | null;
@@ -900,7 +897,7 @@ function SessionsTab() {
   const [pendingDelete, setPendingDelete] = useState<Session | null>(null);
 
   const { events } = useSSE({
-    filterTypes: ["session_update", "session_created", "session_closed"],
+    filterTypes: ['session_update', 'session_created', 'session_closed'],
     autoConnect: true,
   });
 
@@ -946,11 +943,11 @@ function SessionsTab() {
         const haystack = [
           s.session_id,
           s.session_key,
-          s.name ?? "",
-          s.agent_alias ?? "",
-          s.channel_id ?? "",
+          s.name ?? '',
+          s.agent_alias ?? '',
+          s.channel_id ?? '',
         ]
-          .join(" ")
+          .join(' ')
           .toLowerCase();
         if (!haystack.includes(needle)) return false;
       }
@@ -959,17 +956,17 @@ function SessionsTab() {
     const sorted = [...filtered];
     sorted.sort((a, b) => {
       switch (sortBy) {
-        case "activity-asc":
+        case 'activity-asc':
           return a.last_activity.localeCompare(b.last_activity);
-        case "created-desc":
+        case 'created-desc':
           return b.created_at.localeCompare(a.created_at);
-        case "created-asc":
+        case 'created-asc':
           return a.created_at.localeCompare(b.created_at);
-        case "messages-desc":
+        case 'messages-desc':
           return b.message_count - a.message_count;
-        case "messages-asc":
+        case 'messages-asc':
           return a.message_count - b.message_count;
-        case "activity-desc":
+        case 'activity-desc':
         default:
           return b.last_activity.localeCompare(a.last_activity);
       }
@@ -1003,7 +1000,10 @@ function SessionsTab() {
     setPendingDelete(null);
     setDeleting(session.session_key);
     try {
-      if (session.agent_alias && session.session_key === `gw_${session.session_id}`)
+      if (
+        session.agent_alias &&
+        session.session_key === `gw_${session.session_id}`
+      )
         await deleteChat(session.agent_alias, session.session_id);
       else await deleteSession(session.session_key);
       setSessions((prev) =>
@@ -1025,12 +1025,12 @@ function SessionsTab() {
           <div
             className="h-6 w-6 border-2 rounded-full animate-spin"
             style={{
-              borderColor: "var(--pc-border)",
-              borderTopColor: "var(--pc-accent)",
+              borderColor: 'var(--pc-border)',
+              borderTopColor: 'var(--pc-accent)',
             }}
           />
-          <span className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
-            {t("dashboard.loading_sessions")}
+          <span className="text-sm" style={{ color: 'var(--pc-text-muted)' }}>
+            {t('dashboard.loading_sessions')}
           </span>
         </div>
       </div>
@@ -1042,12 +1042,12 @@ function SessionsTab() {
       <div
         className="rounded-2xl border p-4"
         style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
+          background: 'var(--color-status-error-alpha-08)',
+          borderColor: 'var(--color-status-error-alpha-20)',
+          color: 'var(--color-status-error)',
         }}
       >
-        {t("dashboard.load_sessions_error")}: {error}
+        {t('dashboard.load_sessions_error')}: {error}
       </div>
     );
   }
@@ -1055,51 +1055,51 @@ function SessionsTab() {
   return (
     <div className="card p-5 animate-slide-in-up space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
-        <Users className="h-5 w-5" style={{ color: "var(--pc-accent)" }} />
+        <Users className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
         <h2
           className="text-sm font-semibold uppercase tracking-wider"
-          style={{ color: "var(--pc-text-primary)" }}
+          style={{ color: 'var(--pc-text-primary)' }}
         >
-          {t("dashboard.sessions_title")}
+          {t('dashboard.sessions_title')}
         </h2>
         <span
           className="text-xs font-mono px-2 py-0.5 rounded-full"
           style={{
-            background: "rgba(var(--pc-accent-rgb), 0.1)",
-            color: "var(--pc-accent)",
+            background: 'rgba(var(--pc-accent-rgb), 0.1)',
+            color: 'var(--pc-accent)',
           }}
         >
           {visible.length}
-          {visible.length !== sessions.length ? ` / ${sessions.length}` : ""}
+          {visible.length !== sessions.length ? ` / ${sessions.length}` : ''}
         </span>
 
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           <div className="relative">
             <Search
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t("dashboard.search_placeholder")}
+              placeholder={t('dashboard.search_placeholder')}
               className="input-electric pl-7 pr-2 py-1 text-xs w-40"
-              title={t("dashboard.session_search_title")}
-              aria-label={t("dashboard.session_search_aria")}
+              title={t('dashboard.session_search_title')}
+              aria-label={t('dashboard.session_search_aria')}
             />
           </div>
           <div className="relative">
             <ArrowUpDown
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SessionSort)}
               className="input-electric pl-7 pr-6 py-1 text-xs appearance-none cursor-pointer"
-              title={t("dashboard.session_sort_title")}
-              aria-label={t("dashboard.session_sort_title")}
+              title={t('dashboard.session_sort_title')}
+              aria-label={t('dashboard.session_sort_title')}
             >
               {SESSION_SORT_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -1111,15 +1111,15 @@ function SessionsTab() {
           <div className="relative">
             <Bot
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <select
               value={agentFilter}
               onChange={(e) => setAgentFilter(e.target.value)}
               className="input-electric pl-7 pr-6 py-1 text-xs appearance-none cursor-pointer"
-              title={t("dashboard.filter_agent_title")}
+              title={t('dashboard.filter_agent_title')}
             >
-              <option value="">{t("dashboard.all_agents")}</option>
+              <option value="">{t('dashboard.all_agents')}</option>
               {knownAgents.map((a) => (
                 <option key={a} value={a}>
                   {a}
@@ -1130,15 +1130,15 @@ function SessionsTab() {
           <div className="relative">
             <Filter
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <select
               value={channelFilter}
               onChange={(e) => setChannelFilter(e.target.value)}
               className="input-electric pl-7 pr-6 py-1 text-xs appearance-none cursor-pointer"
-              title={t("dashboard.filter_channel_title")}
+              title={t('dashboard.filter_channel_title')}
             >
-              <option value="">{t("dashboard.all_channels")}</option>
+              <option value="">{t('dashboard.all_channels')}</option>
               {knownChannels.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -1152,11 +1152,11 @@ function SessionsTab() {
       {visible.length === 0 ? (
         <p
           className="text-sm py-8 text-center"
-          style={{ color: "var(--pc-text-faint)" }}
+          style={{ color: 'var(--pc-text-faint)' }}
         >
           {sessions.length === 0
-            ? t("dashboard.no_sessions")
-            : t("dashboard.no_sessions_match")}
+            ? t('dashboard.no_sessions')
+            : t('dashboard.no_sessions_match')}
         </p>
       ) : (
         <div className="space-y-2 overflow-y-auto max-h-[32rem]">
@@ -1165,15 +1165,15 @@ function SessionsTab() {
               key={session.session_key}
               className="flex items-center justify-between py-3 px-4 rounded-xl"
               style={{
-                background: "var(--pc-bg-elevated)",
-                border: "1px solid transparent",
+                background: 'var(--pc-bg-elevated)',
+                border: '1px solid transparent',
               }}
             >
               <div className="flex-1 min-w-0">
                 <div className="flex items-start gap-2 mb-1 flex-wrap">
                   <span
                     className="text-sm font-medium font-mono break-all"
-                    style={{ color: "var(--pc-text-primary)" }}
+                    style={{ color: 'var(--pc-text-primary)' }}
                   >
                     {session.session_id}
                   </span>
@@ -1183,10 +1183,10 @@ function SessionsTab() {
                       id={session.agent_alias}
                       className="text-[10px] font-medium px-2 py-0.5 rounded-full flex-shrink-0 hover:underline"
                       style={{
-                        background: "rgba(var(--pc-accent-rgb), 0.10)",
-                        color: "var(--pc-accent-light)",
+                        background: 'rgba(var(--pc-accent-rgb), 0.10)',
+                        color: 'var(--pc-accent-light)',
                       }}
-                      title={`${t("dashboard.open_config_prefix")}agents.${session.agent_alias}${t("dashboard.open_config_suffix")}`}
+                      title={`${t('dashboard.open_config_prefix')}agents.${session.agent_alias}${t('dashboard.open_config_suffix')}`}
                     >
                       {session.agent_alias}
                     </EntityLink>
@@ -1197,10 +1197,10 @@ function SessionsTab() {
                       id={session.channel_id}
                       className="text-[10px] font-mono px-2 py-0.5 rounded-full flex-shrink-0 hover:underline"
                       style={{
-                        background: "rgba(167, 139, 250, 0.10)",
-                        color: "#a78bfa",
+                        background: 'rgba(167, 139, 250, 0.10)',
+                        color: '#a78bfa',
                       }}
-                      title={`${t("dashboard.open_config_prefix")}channels.${session.channel_id}${t("dashboard.open_config_suffix")}`}
+                      title={`${t('dashboard.open_config_prefix')}channels.${session.channel_id}${t('dashboard.open_config_suffix')}`}
                     >
                       {session.channel_id}
                     </EntityLink>
@@ -1208,7 +1208,7 @@ function SessionsTab() {
                 </div>
                 <div
                   className="flex items-center gap-3 text-xs"
-                  style={{ color: "var(--pc-text-muted)" }}
+                  style={{ color: 'var(--pc-text-muted)' }}
                 >
                   <span className="flex items-center gap-1">
                     <MessageSquare className="h-3 w-3" />
@@ -1222,8 +1222,8 @@ function SessionsTab() {
                   type="button"
                   onClick={() => openInspect(session)}
                   className="p-1.5 rounded-lg hover:bg-[var(--pc-hover)]"
-                  title={t("dashboard.view_messages")}
-                  style={{ color: "var(--pc-text-muted)" }}
+                  title={t('dashboard.view_messages')}
+                  style={{ color: 'var(--pc-text-muted)' }}
                 >
                   <Eye className="h-4 w-4" />
                 </button>
@@ -1232,8 +1232,8 @@ function SessionsTab() {
                   onClick={() => setPendingDelete(session)}
                   disabled={deleting === session.session_key}
                   className="p-1.5 rounded-lg hover:bg-[var(--pc-hover)] disabled:opacity-50"
-                  title={t("dashboard.delete_session")}
-                  style={{ color: "var(--color-status-error)" }}
+                  title={t('dashboard.delete_session')}
+                  style={{ color: 'var(--color-status-error)' }}
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -1246,7 +1246,7 @@ function SessionsTab() {
       {inspect && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.5)" }}
+          style={{ background: 'rgba(0,0,0,0.5)' }}
           onClick={() => setInspect(null)}
         >
           <div
@@ -1257,13 +1257,13 @@ function SessionsTab() {
               <div className="min-w-0">
                 <p
                   className="text-xs uppercase tracking-wider mb-1"
-                  style={{ color: "var(--pc-text-faint)" }}
+                  style={{ color: 'var(--pc-text-faint)' }}
                 >
-                  {t("dashboard.session_label")}
+                  {t('dashboard.session_label')}
                 </p>
                 <p
                   className="text-sm font-mono break-all"
-                  style={{ color: "var(--pc-text-primary)" }}
+                  style={{ color: 'var(--pc-text-primary)' }}
                 >
                   {inspect.session.session_id}
                 </p>
@@ -1274,8 +1274,8 @@ function SessionsTab() {
                       id={inspect.session.agent_alias}
                       className="text-[10px] font-medium px-2 py-0.5 rounded-full hover:underline"
                       style={{
-                        background: "rgba(var(--pc-accent-rgb), 0.10)",
-                        color: "var(--pc-accent-light)",
+                        background: 'rgba(var(--pc-accent-rgb), 0.10)',
+                        color: 'var(--pc-accent-light)',
                       }}
                     >
                       {inspect.session.agent_alias}
@@ -1287,8 +1287,8 @@ function SessionsTab() {
                       id={inspect.session.channel_id}
                       className="text-[10px] font-mono px-2 py-0.5 rounded-full hover:underline"
                       style={{
-                        background: "rgba(167, 139, 250, 0.10)",
-                        color: "#a78bfa",
+                        background: 'rgba(167, 139, 250, 0.10)',
+                        color: '#a78bfa',
                       }}
                     >
                       {inspect.session.channel_id}
@@ -1303,22 +1303,22 @@ function SessionsTab() {
                     onClick={() => setInspectNewestFirst((v) => !v)}
                     className="text-[10px] font-medium px-2 py-1 rounded-lg hover:bg-[var(--pc-hover)] border"
                     style={{
-                      color: "var(--pc-text-muted)",
-                      borderColor: "var(--pc-border)",
+                      color: 'var(--pc-text-muted)',
+                      borderColor: 'var(--pc-border)',
                     }}
-                    title={t("dashboard.flip_transcript")}
+                    title={t('dashboard.flip_transcript')}
                   >
                     {inspectNewestFirst
-                      ? t("dashboard.newest_first_short")
-                      : t("dashboard.oldest_first_short")}
+                      ? t('dashboard.newest_first_short')
+                      : t('dashboard.oldest_first_short')}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setInspect(null)}
                   className="p-1 rounded-lg hover:bg-[var(--pc-hover)]"
-                  style={{ color: "var(--pc-text-muted)" }}
-                  title={t("common.close")}
+                  style={{ color: 'var(--pc-text-muted)' }}
+                  title={t('common.close')}
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1328,23 +1328,23 @@ function SessionsTab() {
               {inspect.error ? (
                 <p
                   className="text-sm"
-                  style={{ color: "var(--color-status-error)" }}
+                  style={{ color: 'var(--color-status-error)' }}
                 >
                   {inspect.error}
                 </p>
               ) : inspect.messages === null ? (
                 <p
                   className="text-sm"
-                  style={{ color: "var(--pc-text-muted)" }}
+                  style={{ color: 'var(--pc-text-muted)' }}
                 >
-                  {t("dashboard.loading_transcript")}
+                  {t('dashboard.loading_transcript')}
                 </p>
               ) : inspect.messages.length === 0 ? (
                 <p
                   className="text-sm"
-                  style={{ color: "var(--pc-text-faint)" }}
+                  style={{ color: 'var(--pc-text-faint)' }}
                 >
-                  {t("dashboard.no_persisted_messages")}
+                  {t('dashboard.no_persisted_messages')}
                 </p>
               ) : (
                 (inspectNewestFirst
@@ -1354,19 +1354,19 @@ function SessionsTab() {
                   <div
                     key={i}
                     className="rounded-xl px-3 py-2"
-                    style={{ background: "var(--pc-bg-elevated)" }}
+                    style={{ background: 'var(--pc-bg-elevated)' }}
                   >
                     <div className="flex items-baseline justify-between gap-3 mb-1">
                       <p
                         className="text-[10px] uppercase tracking-wider font-mono"
-                        style={{ color: "var(--pc-text-faint)" }}
+                        style={{ color: 'var(--pc-text-faint)' }}
                       >
                         {m.role}
                       </p>
                       {m.created_at && (
                         <p
                           className="text-[10px] font-mono whitespace-nowrap"
-                          style={{ color: "var(--pc-text-faint)" }}
+                          style={{ color: 'var(--pc-text-faint)' }}
                           title={m.created_at}
                         >
                           {formatLocalDateTime(m.created_at)}
@@ -1375,9 +1375,13 @@ function SessionsTab() {
                     </div>
                     <p
                       className="text-sm whitespace-pre-wrap break-words"
-                      style={{ color: "var(--pc-text-primary)" }}
+                      style={{ color: 'var(--pc-text-primary)' }}
                     >
-                      {m.has_attachments && <span className="block text-xs text-pc-text-secondary">Attachments</span>}
+                      {m.has_attachments && (
+                        <span className="block text-xs text-pc-text-secondary">
+                          Attachments
+                        </span>
+                      )}
                       {m.content}
                     </p>
                   </div>
@@ -1391,9 +1395,9 @@ function SessionsTab() {
       <ConfirmDialog
         open={pendingDelete !== null}
         danger
-        title={t("common.delete")}
-        message={`${t("dashboard.confirm_delete_session_prefix")} ${pendingDelete?.session_id ?? ""}${t("dashboard.confirm_delete_suffix")}`}
-        confirmLabel={t("common.delete")}
+        title={t('common.delete')}
+        message={`${t('dashboard.confirm_delete_session_prefix')} ${pendingDelete?.session_id ?? ''}${t('dashboard.confirm_delete_suffix')}`}
+        confirmLabel={t('common.delete')}
         onConfirm={() => {
           // Close the dialog first (capturing the target): a confirm clicked
           // while an earlier delete is still in flight would otherwise hit
@@ -1419,7 +1423,7 @@ function ChannelsTab() {
   const [error, setError] = useState<string | null>(null);
 
   const { events } = useSSE({
-    filterTypes: ["channel_update", "channel_status"],
+    filterTypes: ['channel_update', 'channel_status'],
     autoConnect: true,
   });
 
@@ -1452,12 +1456,12 @@ function ChannelsTab() {
           <div
             className="h-6 w-6 border-2 rounded-full animate-spin"
             style={{
-              borderColor: "var(--pc-border)",
-              borderTopColor: "var(--pc-accent)",
+              borderColor: 'var(--pc-border)',
+              borderTopColor: 'var(--pc-accent)',
             }}
           />
-          <span className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
-            {t("dashboard.loading_channels")}
+          <span className="text-sm" style={{ color: 'var(--pc-text-muted)' }}>
+            {t('dashboard.loading_channels')}
           </span>
         </div>
       </div>
@@ -1469,12 +1473,12 @@ function ChannelsTab() {
       <div
         className="rounded-2xl border p-4"
         style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
+          background: 'var(--color-status-error-alpha-08)',
+          borderColor: 'var(--color-status-error-alpha-20)',
+          color: 'var(--color-status-error)',
         }}
       >
-        {t("dashboard.load_channels_error")}: {error}
+        {t('dashboard.load_channels_error')}: {error}
       </div>
     );
   }
@@ -1484,9 +1488,9 @@ function ChannelsTab() {
       <div className="card p-5 animate-slide-in-up">
         <p
           className="text-sm py-8 text-center"
-          style={{ color: "var(--pc-text-faint)" }}
+          style={{ color: 'var(--pc-text-faint)' }}
         >
-          {t("dashboard.no_channels_detail")}
+          {t('dashboard.no_channels_detail')}
         </p>
       </div>
     );
@@ -1503,12 +1507,12 @@ function ChannelsTab() {
             background: healthBg(channel.health),
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.transform = "translateY(-2px)";
+            e.currentTarget.style.transform = 'translateY(-2px)';
             e.currentTarget.style.boxShadow = `0 4px 12px ${healthBorder(channel.health)}`;
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.transform = "translateY(0)";
-            e.currentTarget.style.boxShadow = "none";
+            e.currentTarget.style.transform = 'translateY(0)';
+            e.currentTarget.style.boxShadow = 'none';
           }}
         >
           {/* Header */}
@@ -1518,7 +1522,7 @@ function ChannelsTab() {
                 className="p-2 rounded-2xl flex-shrink-0"
                 style={{
                   background: `rgba(var(--pc-accent-rgb), 0.08)`,
-                  color: "var(--pc-accent)",
+                  color: 'var(--pc-accent)',
                 }}
               >
                 <Radio className="h-5 w-5" />
@@ -1528,30 +1532,30 @@ function ChannelsTab() {
                   kind="channel"
                   id={channel.name}
                   className="text-sm font-semibold font-mono break-all hover:underline"
-                  title={`${t("dashboard.open_config_prefix")}channels.${channel.name}${t("dashboard.open_config_suffix")}`}
+                  title={`${t('dashboard.open_config_prefix')}channels.${channel.name}${t('dashboard.open_config_suffix')}`}
                 >
-                  <span style={{ color: "var(--pc-text-primary)" }}>
+                  <span style={{ color: 'var(--pc-text-primary)' }}>
                     {channel.name}
                   </span>
                 </EntityLink>
                 <span
                   className="text-xs block"
-                  style={{ color: "var(--pc-text-muted)" }}
+                  style={{ color: 'var(--pc-text-muted)' }}
                 >
                   {channel.owning_agent ? (
                     <>
-                      {t("dashboard.owned_by")}{" "}
+                      {t('dashboard.owned_by')}{' '}
                       <EntityLink
                         kind="agent"
                         id={channel.owning_agent}
                         className="hover:underline font-mono"
-                        title={`${t("dashboard.open_config_prefix")}agents.${channel.owning_agent}${t("dashboard.open_config_suffix")}`}
+                        title={`${t('dashboard.open_config_prefix')}agents.${channel.owning_agent}${t('dashboard.open_config_suffix')}`}
                       >
                         {channel.owning_agent}
                       </EntityLink>
                     </>
                   ) : (
-                    t("dashboard.no_owning_agent")
+                    t('dashboard.no_owning_agent')
                   )}
                 </span>
               </div>
@@ -1579,15 +1583,20 @@ function ChannelsTab() {
               listener supervisor's state. */}
           <div
             className="pt-3 border-t space-y-2"
-            style={{ borderColor: "var(--pc-border)" }}
+            style={{ borderColor: 'var(--pc-border)' }}
           >
             {channel.readiness ? (
               <>
                 {CHANNEL_READINESS_ROWS.map(([labelKey, key]) => {
                   const value = channel.readiness?.[key];
                   return value ? (
-                    <div key={key} className="flex justify-between gap-3 text-xs">
-                      <span style={{ color: "var(--pc-text-muted)" }}>{t(labelKey)}</span>
+                    <div
+                      key={key}
+                      className="flex justify-between gap-3 text-xs"
+                    >
+                      <span style={{ color: 'var(--pc-text-muted)' }}>
+                        {t(labelKey)}
+                      </span>
                       <span style={{ color: readinessColor(value) }}>
                         {readinessLabel(value)}
                       </span>
@@ -1597,8 +1606,8 @@ function ChannelsTab() {
               </>
             ) : null}
             <div className="flex justify-between text-xs">
-              <span style={{ color: "var(--pc-text-muted)" }}>
-                {t("dashboard.health")}
+              <span style={{ color: 'var(--pc-text-muted)' }}>
+                {t('dashboard.health')}
               </span>
               <span style={{ color: healthColor(channel.health) }}>
                 {channel.health}
@@ -1610,7 +1619,7 @@ function ChannelsTab() {
                   <p
                     key={requirement}
                     className="text-xs leading-snug"
-                    style={{ color: "var(--color-status-warning)" }}
+                    style={{ color: 'var(--color-status-warning)' }}
                   >
                     {requirement}
                   </p>
@@ -1623,7 +1632,7 @@ function ChannelsTab() {
                   <p
                     key={note}
                     className="text-xs leading-snug"
-                    style={{ color: "var(--pc-text-muted)" }}
+                    style={{ color: 'var(--pc-text-muted)' }}
                   >
                     {note}
                   </p>
@@ -1642,43 +1651,43 @@ function ChannelsTab() {
 // ---------------------------------------------------------------------------
 
 const TAB_IDS: TabId[] = [
-  "overview",
-  "sessions",
-  "channels",
-  "memories",
-  "health",
-  "cost",
+  'overview',
+  'sessions',
+  'channels',
+  'memories',
+  'health',
+  'cost',
 ];
 
 function parseTab(raw: string | null): TabId {
   if (raw && (TAB_IDS as string[]).includes(raw)) return raw as TabId;
-  return "overview";
+  return 'overview';
 }
 
 export default function Dashboard() {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [cost, setCost] = useState<CostSummary | null>(null);
-  const [costWindow, setCostWindow] = useState<CostWindow>("today");
+  const [costWindow, setCostWindow] = useState<CostWindow>('today');
   const [error, setError] = useState<string | null>(null);
   const [showAllChannels, setShowAllChannels] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = parseTab(searchParams.get("tab"));
+  const activeTab = parseTab(searchParams.get('tab'));
   const setActiveTab = (id: TabId) => {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (id === "overview") next.delete("tab");
-        else next.set("tab", id);
+        if (id === 'overview') next.delete('tab');
+        else next.set('tab', id);
         // Filters belong to specific tabs; drop them when leaving so deep
         // links don't drag a stale agent= into the wrong tab.
-        if (id !== "sessions" && id !== "memories") {
-          next.delete("agent");
+        if (id !== 'sessions' && id !== 'memories') {
+          next.delete('agent');
         }
-        if (id !== "sessions") {
-          next.delete("channel");
+        if (id !== 'sessions') {
+          next.delete('channel');
         }
-        if (id !== "memories") {
-          next.delete("category");
+        if (id !== 'memories') {
+          next.delete('category');
         }
         return next;
       },
@@ -1712,12 +1721,12 @@ export default function Dashboard() {
         <div
           className="rounded-2xl border p-4"
           style={{
-            background: "var(--color-status-error-alpha-08)",
-            borderColor: "var(--color-status-error-alpha-20)",
-            color: "var(--color-status-error)",
+            background: 'var(--color-status-error-alpha-08)',
+            borderColor: 'var(--color-status-error-alpha-20)',
+            color: 'var(--color-status-error)',
           }}
         >
-          {t("dashboard.load_error")}: {error}
+          {t('dashboard.load_error')}: {error}
         </div>
       </div>
     );
@@ -1729,8 +1738,8 @@ export default function Dashboard() {
         <div
           className="h-8 w-8 border-2 rounded-full animate-spin"
           style={{
-            borderColor: "var(--pc-border)",
-            borderTopColor: "var(--pc-accent)",
+            borderColor: 'var(--pc-border)',
+            borderTopColor: 'var(--pc-accent)',
           }}
         />
       </div>
@@ -1746,9 +1755,9 @@ export default function Dashboard() {
           button keeps its size (flex-shrink-0) so labels never get clipped. */}
       <div
         className="flex items-center gap-1 p-1 rounded-2xl overflow-x-auto"
-        style={{ background: "var(--pc-bg-elevated)" }}
+        style={{ background: 'var(--pc-bg-elevated)' }}
         role="tablist"
-        aria-label={t("nav.dashboard")}
+        aria-label={t('nav.dashboard')}
       >
         {TABS.map(({ id, labelKey, icon: Icon }) => (
           <button
@@ -1760,23 +1769,23 @@ export default function Dashboard() {
             style={
               activeTab === id
                 ? {
-                    background: "var(--pc-bg-primary)",
-                    color: "var(--pc-accent)",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.1)",
+                    background: 'var(--pc-bg-primary)',
+                    color: 'var(--pc-accent)',
+                    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
                   }
                 : {
-                    background: "transparent",
-                    color: "var(--pc-text-muted)",
+                    background: 'transparent',
+                    color: 'var(--pc-text-muted)',
                   }
             }
             onMouseEnter={(e) => {
               if (activeTab !== id) {
-                e.currentTarget.style.color = "var(--pc-text-primary)";
+                e.currentTarget.style.color = 'var(--pc-text-primary)';
               }
             }}
             onMouseLeave={(e) => {
               if (activeTab !== id) {
-                e.currentTarget.style.color = "var(--pc-text-muted)";
+                e.currentTarget.style.color = 'var(--pc-text-muted)';
               }
             }}
           >
@@ -1787,7 +1796,7 @@ export default function Dashboard() {
       </div>
 
       {/* Tab Content */}
-      {activeTab === "overview" && (
+      {activeTab === 'overview' && (
         <OverviewTab
           status={status}
           cost={cost}
@@ -1795,11 +1804,11 @@ export default function Dashboard() {
           setShowAllChannels={setShowAllChannels}
         />
       )}
-      {activeTab === "sessions" && <SessionsTab />}
-      {activeTab === "channels" && <ChannelsTab />}
-      {activeTab === "memories" && <MemoriesTab />}
-      {activeTab === "health" && <HealthTab status={status} />}
-      {activeTab === "cost" && (
+      {activeTab === 'sessions' && <SessionsTab />}
+      {activeTab === 'channels' && <ChannelsTab />}
+      {activeTab === 'memories' && <MemoriesTab />}
+      {activeTab === 'health' && <HealthTab status={status} />}
+      {activeTab === 'cost' && (
         <CostTab
           cost={cost}
           window={costWindow}
@@ -1817,13 +1826,13 @@ export default function Dashboard() {
 function HealthTab({ status }: { status: StatusResponse }) {
   const components = status.health?.components ?? {};
   const entries = Object.entries(components).filter(
-    ([name]) => !name.startsWith("channel:"),
+    ([name]) => !name.startsWith('channel:'),
   );
   if (entries.length === 0) {
     return (
       <div className="card p-5 animate-slide-in-up">
-        <p className="text-sm" style={{ color: "var(--pc-text-faint)" }}>
-          {t("dashboard.no_components")}
+        <p className="text-sm" style={{ color: 'var(--pc-text-faint)' }}>
+          {t('dashboard.no_components')}
         </p>
       </div>
     );
@@ -1832,12 +1841,12 @@ function HealthTab({ status }: { status: StatusResponse }) {
   return (
     <div className="card p-5 animate-slide-in-up">
       <div className="flex items-center gap-2 mb-5">
-        <Activity className="h-5 w-5" style={{ color: "var(--pc-accent)" }} />
+        <Activity className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
         <h2
           className="text-sm font-semibold uppercase tracking-wider"
-          style={{ color: "var(--pc-text-primary)" }}
+          style={{ color: 'var(--pc-text-primary)' }}
         >
-          {t("dashboard.component_health")}
+          {t('dashboard.component_health')}
         </h2>
       </div>
       <div className="space-y-2">
@@ -1863,7 +1872,7 @@ function HealthTab({ status }: { status: StatusResponse }) {
                 />
                 <span
                   className="text-sm font-medium font-mono break-all"
-                  style={{ color: "var(--pc-text-primary)" }}
+                  style={{ color: 'var(--pc-text-primary)' }}
                 >
                   {name}
                 </span>
@@ -1871,7 +1880,7 @@ function HealthTab({ status }: { status: StatusResponse }) {
                   className="ml-auto text-[10px] uppercase font-medium px-1.5 py-0.5 rounded-full flex-shrink-0"
                   style={{
                     color: healthColor(comp.status),
-                    background: "transparent",
+                    background: 'transparent',
                     border: `1px solid ${healthBorder(comp.status)}`,
                   }}
                 >
@@ -1881,7 +1890,7 @@ function HealthTab({ status }: { status: StatusResponse }) {
               {lastErr && (
                 <p
                   className="text-[11px] mt-1 font-mono break-words"
-                  style={{ color: "var(--color-status-error)" }}
+                  style={{ color: 'var(--color-status-error)' }}
                   title={lastErr}
                 >
                   ⚠ {lastErr}
@@ -1889,16 +1898,16 @@ function HealthTab({ status }: { status: StatusResponse }) {
               )}
               <div
                 className="flex items-center gap-3 text-[11px] mt-0.5"
-                style={{ color: "var(--pc-text-muted)" }}
+                style={{ color: 'var(--pc-text-muted)' }}
               >
                 {lastOk && (
-                  <span title={`${t("dashboard.last_ok_title")} ${lastOk}`}>
-                    {t("dashboard.ok_prefix")} {formatRelative(lastOk)}
+                  <span title={`${t('dashboard.last_ok_title')} ${lastOk}`}>
+                    {t('dashboard.ok_prefix')} {formatRelative(lastOk)}
                   </span>
                 )}
                 {comp.restart_count > 0 && (
-                  <span style={{ color: "var(--color-status-warning)" }}>
-                    {t("dashboard.restarts")}: {comp.restart_count}
+                  <span style={{ color: 'var(--color-status-warning)' }}>
+                    {t('dashboard.restarts')}: {comp.restart_count}
                   </span>
                 )}
               </div>
@@ -1917,11 +1926,11 @@ function HealthTab({ status }: { status: StatusResponse }) {
 // Cost dashboard: per-day totals plus per-agent and per-model rollups
 // with input / output / cached token splits. Both rollups are daily-scoped
 const COST_WINDOW_OPTIONS: { value: CostWindow; labelKey: string }[] = [
-  { value: "today", labelKey: "dashboard.cost.today" },
-  { value: "7d", labelKey: "dashboard.cost.last_7_days" },
-  { value: "30d", labelKey: "dashboard.cost.last_30_days" },
-  { value: "month", labelKey: "dashboard.cost.this_month" },
-  { value: "all", labelKey: "dashboard.cost.all_time" },
+  { value: 'today', labelKey: 'dashboard.cost.today' },
+  { value: '7d', labelKey: 'dashboard.cost.last_7_days' },
+  { value: '30d', labelKey: 'dashboard.cost.last_30_days' },
+  { value: 'month', labelKey: 'dashboard.cost.this_month' },
+  { value: 'all', labelKey: 'dashboard.cost.all_time' },
 ];
 
 function CostTab({
@@ -1944,7 +1953,7 @@ function CostTab({
     : costWindow;
 
   const openModelRates = async (modelId: string) => {
-    const map = await resolveModelToProviderType("models").catch(() => null);
+    const map = await resolveModelToProviderType('models').catch(() => null);
     const type = map?.[modelId];
     if (!type) return;
     navigate(`/config/providers.models/${encodeURIComponent(type)}?tab=costs`);
@@ -1955,9 +1964,9 @@ function CostTab({
       <div className="flex items-center gap-2">
         <label
           className="text-xs uppercase tracking-wider"
-          style={{ color: "var(--pc-text-secondary)" }}
+          style={{ color: 'var(--pc-text-secondary)' }}
         >
-          {t("dashboard.cost.window")}
+          {t('dashboard.cost.window')}
         </label>
         <select
           value={costWindow}
@@ -1974,19 +1983,19 @@ function CostTab({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="card p-5 animate-slide-in-up">
           <div className="flex items-center gap-2 mb-5">
-            <Bot className="h-5 w-5" style={{ color: "var(--pc-accent)" }} />
+            <Bot className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
             <h2
               className="text-sm font-semibold uppercase tracking-wider"
-              style={{ color: "var(--pc-text-primary)" }}
+              style={{ color: 'var(--pc-text-primary)' }}
             >
-              {t("dashboard.cost.spend_by_agent")} · {windowLabel}
+              {t('dashboard.cost.spend_by_agent')} · {windowLabel}
             </h2>
           </div>
           {byAgent.length === 0 ? (
-            <p className="text-sm" style={{ color: "var(--pc-text-faint)" }}>
-              {t("dashboard.cost.no_per_agent_pre")}{" "}
+            <p className="text-sm" style={{ color: 'var(--pc-text-faint)' }}>
+              {t('dashboard.cost.no_per_agent_pre')}{' '}
               <code>[cost].track_per_agent</code>
-              {t("dashboard.cost.no_per_agent_post")}
+              {t('dashboard.cost.no_per_agent_post')}
             </p>
           ) : (
             <ul className="space-y-2 text-sm">
@@ -1997,7 +2006,7 @@ function CostTab({
                   <li
                     key={row.agent_alias}
                     className="flex flex-col gap-1 rounded-xl px-3 py-2"
-                    style={{ background: "var(--pc-bg-elevated)" }}
+                    style={{ background: 'var(--pc-bg-elevated)' }}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <EntityLink
@@ -2010,26 +2019,31 @@ function CostTab({
                       </EntityLink>
                       <span
                         className="font-mono"
-                        style={{ color: "var(--pc-text-primary)" }}
+                        style={{ color: 'var(--pc-text-primary)' }}
                       >
                         {formatUSD(row.cost_usd)}
                       </span>
                     </div>
                     <div
                       className="flex items-center gap-3 text-xs flex-wrap"
-                      style={{ color: "var(--pc-text-muted)" }}
+                      style={{ color: 'var(--pc-text-muted)' }}
                     >
-                      <span>{row.request_count} {t("dashboard.cost.exchanges")}</span>
                       <span>
-                        {row.input_tokens.toLocaleString()} {t("dashboard.cost.input_tokens")}
+                        {row.request_count} {t('dashboard.cost.exchanges')}
+                      </span>
+                      <span>
+                        {row.input_tokens.toLocaleString()}{' '}
+                        {t('dashboard.cost.input_tokens')}
                       </span>
                       {row.cached_input_tokens > 0 && (
                         <span>
-                          {row.cached_input_tokens.toLocaleString()} {t("dashboard.cost.cached")}
+                          {row.cached_input_tokens.toLocaleString()}{' '}
+                          {t('dashboard.cost.cached')}
                         </span>
                       )}
                       <span>
-                        {row.output_tokens.toLocaleString()} {t("dashboard.cost.output_tokens")}
+                        {row.output_tokens.toLocaleString()}{' '}
+                        {t('dashboard.cost.output_tokens')}
                       </span>
                     </div>
                   </li>
@@ -2042,18 +2056,18 @@ function CostTab({
           <div className="flex items-center gap-2 mb-5">
             <DollarSign
               className="h-5 w-5"
-              style={{ color: "var(--pc-accent)" }}
+              style={{ color: 'var(--pc-accent)' }}
             />
             <h2
               className="text-sm font-semibold uppercase tracking-wider"
-              style={{ color: "var(--pc-text-primary)" }}
+              style={{ color: 'var(--pc-text-primary)' }}
             >
-              {t("dashboard.cost.spend_by_model")} · {windowLabel}
+              {t('dashboard.cost.spend_by_model')} · {windowLabel}
             </h2>
           </div>
           {byModel.length === 0 ? (
-            <p className="text-sm" style={{ color: "var(--pc-text-faint)" }}>
-              {t("dashboard.cost.no_model_usage")}
+            <p className="text-sm" style={{ color: 'var(--pc-text-faint)' }}>
+              {t('dashboard.cost.no_model_usage')}
             </p>
           ) : (
             <ul className="space-y-2 text-sm">
@@ -2064,7 +2078,7 @@ function CostTab({
                   <li
                     key={row.model}
                     className="flex flex-col gap-1 rounded-xl px-3 py-2"
-                    style={{ background: "var(--pc-bg-elevated)" }}
+                    style={{ background: 'var(--pc-bg-elevated)' }}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <button
@@ -2072,35 +2086,40 @@ function CostTab({
                         onClick={() => void openModelRates(row.model)}
                         className="font-mono break-all hover:underline text-left"
                         style={{
-                          color: "var(--pc-text-primary)",
-                          background: "transparent",
+                          color: 'var(--pc-text-primary)',
+                          background: 'transparent',
                         }}
-                        title={`${t("dashboard.cost.open_rate_sheet_title")} ${row.model}`}
+                        title={`${t('dashboard.cost.open_rate_sheet_title')} ${row.model}`}
                       >
                         {row.model}
                       </button>
                       <span
                         className="font-mono"
-                        style={{ color: "var(--pc-text-primary)" }}
+                        style={{ color: 'var(--pc-text-primary)' }}
                       >
                         {formatUSD(row.cost_usd)}
                       </span>
                     </div>
                     <div
                       className="flex items-center gap-3 text-xs flex-wrap"
-                      style={{ color: "var(--pc-text-muted)" }}
+                      style={{ color: 'var(--pc-text-muted)' }}
                     >
-                      <span>{row.request_count} {t("dashboard.cost.exchanges")}</span>
                       <span>
-                        {row.input_tokens.toLocaleString()} {t("dashboard.cost.input_tokens")}
+                        {row.request_count} {t('dashboard.cost.exchanges')}
+                      </span>
+                      <span>
+                        {row.input_tokens.toLocaleString()}{' '}
+                        {t('dashboard.cost.input_tokens')}
                       </span>
                       {row.cached_input_tokens > 0 && (
                         <span>
-                          {row.cached_input_tokens.toLocaleString()} {t("dashboard.cost.cached")}
+                          {row.cached_input_tokens.toLocaleString()}{' '}
+                          {t('dashboard.cost.cached')}
                         </span>
                       )}
                       <span>
-                        {row.output_tokens.toLocaleString()} {t("dashboard.cost.output_tokens")}
+                        {row.output_tokens.toLocaleString()}{' '}
+                        {t('dashboard.cost.output_tokens')}
                       </span>
                     </div>
                   </li>
@@ -2120,13 +2139,13 @@ function CostTab({
 // for creating new rows; this tab is the cross-agent inspection surface.
 // ---------------------------------------------------------------------------
 
-type MemorySort = "newest" | "oldest" | "key-asc" | "key-desc";
+type MemorySort = 'newest' | 'oldest' | 'key-asc' | 'key-desc';
 
 const MEMORY_SORT_OPTIONS: { value: MemorySort; labelKey: string }[] = [
-  { value: "newest", labelKey: "dashboard.mem.sort.newest" },
-  { value: "oldest", labelKey: "dashboard.mem.sort.oldest" },
-  { value: "key-asc", labelKey: "dashboard.mem.sort.key_asc" },
-  { value: "key-desc", labelKey: "dashboard.mem.sort.key_desc" },
+  { value: 'newest', labelKey: 'dashboard.mem.sort.newest' },
+  { value: 'oldest', labelKey: 'dashboard.mem.sort.oldest' },
+  { value: 'key-asc', labelKey: 'dashboard.mem.sort.key_asc' },
+  { value: 'key-desc', labelKey: 'dashboard.mem.sort.key_desc' },
 ];
 
 function isMemorySort(v: string): v is MemorySort {
@@ -2138,11 +2157,11 @@ function MemoriesTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const agentFilter = searchParams.get("agent") ?? "";
-  const categoryFilter = searchParams.get("category") ?? "";
-  const searchQuery = searchParams.get("q") ?? "";
-  const sortRaw = searchParams.get("sort") ?? "";
-  const sortBy: MemorySort = isMemorySort(sortRaw) ? sortRaw : "newest";
+  const agentFilter = searchParams.get('agent') ?? '';
+  const categoryFilter = searchParams.get('category') ?? '';
+  const searchQuery = searchParams.get('q') ?? '';
+  const sortRaw = searchParams.get('sort') ?? '';
+  const sortBy: MemorySort = isMemorySort(sortRaw) ? sortRaw : 'newest';
   // Debounced query so each keystroke doesn't fire a recall request to the
   // backend (which then hits the configured memory store — markdown read,
   // tachi search, etc.).
@@ -2157,10 +2176,10 @@ function MemoriesTab() {
   const [pendingDelete, setPendingDelete] = useState<MemoryEntry | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showAddForm, setShowAddForm] = useState(false);
-  const [formKey, setFormKey] = useState("");
-  const [formContent, setFormContent] = useState("");
-  const [formCategory, setFormCategory] = useState("");
-  const [formAgent, setFormAgent] = useState("");
+  const [formKey, setFormKey] = useState('');
+  const [formContent, setFormContent] = useState('');
+  const [formCategory, setFormCategory] = useState('');
+  const [formAgent, setFormAgent] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -2172,7 +2191,7 @@ function MemoriesTab() {
       return next;
     });
 
-  const setFilter = (key: "agent" | "category" | "q" | "sort", value: string) =>
+  const setFilter = (key: 'agent' | 'category' | 'q' | 'sort', value: string) =>
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -2182,9 +2201,9 @@ function MemoriesTab() {
       },
       { replace: true },
     );
-  const setSearchQuery = (v: string) => setFilter("q", v);
+  const setSearchQuery = (v: string) => setFilter('q', v);
   const setSortBy = (v: MemorySort) =>
-    setFilter("sort", v === "newest" ? "" : v);
+    setFilter('sort', v === 'newest' ? '' : v);
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -2208,7 +2227,7 @@ function MemoriesTab() {
   }, [reload]);
 
   useEffect(() => {
-    getMapKeys("agents")
+    getMapKeys('agents')
       .then((r) => setKnownAgents(r.keys))
       .catch(() => {
         /* dropdown stays empty; filter still works as a typed value */
@@ -2225,13 +2244,13 @@ function MemoriesTab() {
     const sorted = [...entries];
     sorted.sort((a, b) => {
       switch (sortBy) {
-        case "oldest":
+        case 'oldest':
           return a.timestamp.localeCompare(b.timestamp);
-        case "key-asc":
+        case 'key-asc':
           return a.key.localeCompare(b.key);
-        case "key-desc":
+        case 'key-desc':
           return b.key.localeCompare(a.key);
-        case "newest":
+        case 'newest':
         default:
           return b.timestamp.localeCompare(a.timestamp);
       }
@@ -2261,7 +2280,7 @@ function MemoriesTab() {
 
   const handleAdd = async () => {
     if (!formKey.trim() || !formContent.trim()) {
-      setFormError(t("dashboard.mem.error_key_content_required"));
+      setFormError(t('dashboard.mem.error_key_content_required'));
       return;
     }
     setSubmitting(true);
@@ -2274,10 +2293,10 @@ function MemoriesTab() {
         formAgent.trim() || undefined,
       );
       setShowAddForm(false);
-      setFormKey("");
-      setFormContent("");
-      setFormCategory("");
-      setFormAgent("");
+      setFormKey('');
+      setFormContent('');
+      setFormCategory('');
+      setFormAgent('');
       reload();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : String(e));
@@ -2293,12 +2312,12 @@ function MemoriesTab() {
           <div
             className="h-6 w-6 border-2 rounded-full animate-spin"
             style={{
-              borderColor: "var(--pc-border)",
-              borderTopColor: "var(--pc-accent)",
+              borderColor: 'var(--pc-border)',
+              borderTopColor: 'var(--pc-accent)',
             }}
           />
-          <span className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
-            {t("dashboard.mem.loading")}
+          <span className="text-sm" style={{ color: 'var(--pc-text-muted)' }}>
+            {t('dashboard.mem.loading')}
           </span>
         </div>
       </div>
@@ -2310,9 +2329,9 @@ function MemoriesTab() {
       <div
         className="rounded-2xl border p-4"
         style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
+          background: 'var(--color-status-error-alpha-08)',
+          borderColor: 'var(--color-status-error-alpha-20)',
+          color: 'var(--color-status-error)',
         }}
       >
         {error}
@@ -2323,24 +2342,24 @@ function MemoriesTab() {
   return (
     <div className="card p-5 animate-slide-in-up space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
-        <Brain className="h-5 w-5" style={{ color: "var(--pc-accent)" }} />
+        <Brain className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
         <h2
           className="text-sm font-semibold uppercase tracking-wider"
-          style={{ color: "var(--pc-text-primary)" }}
+          style={{ color: 'var(--pc-text-primary)' }}
         >
-          {t("dashboard.mem.heading")}
+          {t('dashboard.mem.heading')}
         </h2>
         <span
           className="text-xs font-mono px-2 py-0.5 rounded-full"
           style={{
-            background: "rgba(var(--pc-accent-rgb), 0.1)",
-            color: "var(--pc-accent)",
+            background: 'rgba(var(--pc-accent-rgb), 0.1)',
+            color: 'var(--pc-accent)',
           }}
         >
           {visibleEntries.length}
           {visibleEntries.length !== entries.length
             ? ` / ${entries.length}`
-            : ""}
+            : ''}
         </span>
         <button
           type="button"
@@ -2355,39 +2374,39 @@ function MemoriesTab() {
             setFormAgent(agentFilter);
           }}
           className="btn-electric text-xs ml-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg"
-          title={t("dashboard.mem.add_title")}
+          title={t('dashboard.mem.add_title')}
         >
           <Plus className="h-3 w-3" />
-          {t("dashboard.add_memory")}
+          {t('dashboard.add_memory')}
         </button>
 
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           <div className="relative">
             <Search
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t("dashboard.search_placeholder")}
+              placeholder={t('dashboard.search_placeholder')}
               className="input-electric pl-7 pr-2 py-1 text-xs w-40"
-              title={t("dashboard.mem.search_title")}
-              aria-label={t("dashboard.mem.search_aria")}
+              title={t('dashboard.mem.search_title')}
+              aria-label={t('dashboard.mem.search_aria')}
             />
           </div>
           <div className="relative">
             <ArrowUpDown
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as MemorySort)}
               className="input-electric pl-7 pr-6 py-1 text-xs appearance-none cursor-pointer"
-              title={t("dashboard.mem.sort_title")}
-              aria-label={t("dashboard.mem.sort_aria")}
+              title={t('dashboard.mem.sort_title')}
+              aria-label={t('dashboard.mem.sort_aria')}
             >
               {MEMORY_SORT_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -2399,15 +2418,15 @@ function MemoriesTab() {
           <div className="relative">
             <Bot
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <select
               value={agentFilter}
-              onChange={(e) => setFilter("agent", e.target.value)}
+              onChange={(e) => setFilter('agent', e.target.value)}
               className="input-electric pl-7 pr-6 py-1 text-xs appearance-none cursor-pointer"
-              title={t("dashboard.filter_agent_title")}
+              title={t('dashboard.filter_agent_title')}
             >
-              <option value="">{t("dashboard.all_agents")}</option>
+              <option value="">{t('dashboard.all_agents')}</option>
               {knownAgents.map((a) => (
                 <option key={a} value={a}>
                   {a}
@@ -2418,15 +2437,15 @@ function MemoriesTab() {
           <div className="relative">
             <Filter
               className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-              style={{ color: "var(--pc-text-faint)" }}
+              style={{ color: 'var(--pc-text-faint)' }}
             />
             <select
               value={categoryFilter}
-              onChange={(e) => setFilter("category", e.target.value)}
+              onChange={(e) => setFilter('category', e.target.value)}
               className="input-electric pl-7 pr-6 py-1 text-xs appearance-none cursor-pointer"
-              title={t("dashboard.mem.filter_category_title")}
+              title={t('dashboard.mem.filter_category_title')}
             >
-              <option value="">{t("dashboard.mem.all_categories")}</option>
+              <option value="">{t('dashboard.mem.all_categories')}</option>
               {knownCategories.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -2440,9 +2459,9 @@ function MemoriesTab() {
       {visibleEntries.length === 0 ? (
         <p
           className="text-sm py-8 text-center"
-          style={{ color: "var(--pc-text-faint)" }}
+          style={{ color: 'var(--pc-text-faint)' }}
         >
-          {t("dashboard.mem.no_match")}
+          {t('dashboard.mem.no_match')}
         </p>
       ) : (
         <div className="space-y-2 overflow-y-auto max-h-[32rem]">
@@ -2450,13 +2469,13 @@ function MemoriesTab() {
             <div
               key={entry.id}
               className="flex items-center justify-between gap-3 py-3 px-4 rounded-xl"
-              style={{ background: "var(--pc-bg-elevated)" }}
+              style={{ background: 'var(--pc-bg-elevated)' }}
             >
               <div className="flex-1 min-w-0">
                 <div className="flex items-start gap-2 mb-1 flex-wrap">
                   <span
                     className="text-sm font-medium font-mono break-all"
-                    style={{ color: "var(--pc-text-primary)" }}
+                    style={{ color: 'var(--pc-text-primary)' }}
                   >
                     {entry.key}
                   </span>
@@ -2466,10 +2485,10 @@ function MemoriesTab() {
                       id={entry.agent_alias}
                       className="text-[10px] font-medium px-2 py-0.5 rounded-full flex-shrink-0 hover:underline"
                       style={{
-                        background: "rgba(var(--pc-accent-rgb), 0.10)",
-                        color: "var(--pc-accent-light)",
+                        background: 'rgba(var(--pc-accent-rgb), 0.10)',
+                        color: 'var(--pc-accent-light)',
                       }}
-                      title={`${t("dashboard.open_config_prefix")}agents.${entry.agent_alias}${t("dashboard.open_config_suffix")}`}
+                      title={`${t('dashboard.open_config_prefix')}agents.${entry.agent_alias}${t('dashboard.open_config_suffix')}`}
                     >
                       {entry.agent_alias}
                     </EntityLink>
@@ -2478,8 +2497,8 @@ function MemoriesTab() {
                     <span
                       className="text-[10px] font-mono px-2 py-0.5 rounded-full flex-shrink-0"
                       style={{
-                        background: "rgba(167, 139, 250, 0.10)",
-                        color: "#a78bfa",
+                        background: 'rgba(167, 139, 250, 0.10)',
+                        color: '#a78bfa',
                       }}
                     >
                       {entry.category}
@@ -2493,7 +2512,7 @@ function MemoriesTab() {
                 />
                 <p
                   className="text-[10px] font-mono mt-1"
-                  style={{ color: "var(--pc-text-faint)" }}
+                  style={{ color: 'var(--pc-text-faint)' }}
                   title={entry.timestamp}
                 >
                   {formatLocalDateTime(entry.timestamp)}
@@ -2504,8 +2523,8 @@ function MemoriesTab() {
                 onClick={() => setPendingDelete(entry)}
                 disabled={deleting === entry.id}
                 className="p-1.5 rounded-lg hover:bg-[var(--pc-hover)] disabled:opacity-50 flex-shrink-0"
-                title={t("dashboard.mem.delete")}
-                style={{ color: "var(--color-status-error)" }}
+                title={t('dashboard.mem.delete')}
+                style={{ color: 'var(--color-status-error)' }}
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -2517,7 +2536,7 @@ function MemoriesTab() {
       {showAddForm && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.5)" }}
+          style={{ background: 'rgba(0,0,0,0.5)' }}
           onClick={() => setShowAddForm(false)}
         >
           <div
@@ -2527,15 +2546,15 @@ function MemoriesTab() {
             <div className="flex items-center justify-between mb-4">
               <h3
                 className="text-lg font-semibold"
-                style={{ color: "var(--pc-text-primary)" }}
+                style={{ color: 'var(--pc-text-primary)' }}
               >
-                {t("dashboard.add_memory")}
+                {t('dashboard.add_memory')}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
                 className="p-1 rounded-lg hover:bg-[var(--pc-hover)]"
-                style={{ color: "var(--pc-text-muted)" }}
+                style={{ color: 'var(--pc-text-muted)' }}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2544,9 +2563,9 @@ function MemoriesTab() {
               <div
                 className="mb-4 rounded-xl border p-3 text-sm"
                 style={{
-                  background: "var(--color-status-error-alpha-08)",
-                  borderColor: "var(--color-status-error-alpha-20)",
-                  color: "var(--color-status-error)",
+                  background: 'var(--color-status-error-alpha-08)',
+                  borderColor: 'var(--color-status-error-alpha-20)',
+                  color: 'var(--color-status-error)',
                 }}
               >
                 {formError}
@@ -2556,31 +2575,31 @@ function MemoriesTab() {
               <div>
                 <label
                   className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
+                  style={{ color: 'var(--pc-text-secondary)' }}
                 >
-                  {t("dashboard.mem.field_key")}{" "}
-                  <span style={{ color: "var(--color-status-error)" }}>*</span>
+                  {t('dashboard.mem.field_key')}{' '}
+                  <span style={{ color: 'var(--color-status-error)' }}>*</span>
                 </label>
                 <input
                   type="text"
                   value={formKey}
                   onChange={(e) => setFormKey(e.target.value)}
-                  placeholder={t("dashboard.mem.key_placeholder")}
+                  placeholder={t('dashboard.mem.key_placeholder')}
                   className="input-electric w-full px-3 py-2.5 text-sm"
                 />
               </div>
               <div>
                 <label
                   className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
+                  style={{ color: 'var(--pc-text-secondary)' }}
                 >
-                  {t("dashboard.mem.field_content")}{" "}
-                  <span style={{ color: "var(--color-status-error)" }}>*</span>
+                  {t('dashboard.mem.field_content')}{' '}
+                  <span style={{ color: 'var(--color-status-error)' }}>*</span>
                 </label>
                 <textarea
                   value={formContent}
                   onChange={(e) => setFormContent(e.target.value)}
-                  placeholder={t("dashboard.mem.content_placeholder")}
+                  placeholder={t('dashboard.mem.content_placeholder')}
                   rows={4}
                   className="input-electric w-full px-3 py-2.5 text-sm resize-none"
                 />
@@ -2588,31 +2607,31 @@ function MemoriesTab() {
               <div>
                 <label
                   className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
+                  style={{ color: 'var(--pc-text-secondary)' }}
                 >
-                  {t("dashboard.mem.field_category")}
+                  {t('dashboard.mem.field_category')}
                 </label>
                 <input
                   type="text"
                   value={formCategory}
                   onChange={(e) => setFormCategory(e.target.value)}
-                  placeholder={t("dashboard.mem.category_placeholder")}
+                  placeholder={t('dashboard.mem.category_placeholder')}
                   className="input-electric w-full px-3 py-2.5 text-sm"
                 />
               </div>
               <div>
                 <label
                   className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
+                  style={{ color: 'var(--pc-text-secondary)' }}
                 >
-                  {t("dashboard.mem.field_agent")}
+                  {t('dashboard.mem.field_agent')}
                 </label>
                 <select
                   value={formAgent}
                   onChange={(e) => setFormAgent(e.target.value)}
                   className="input-electric w-full px-3 py-2.5 text-sm appearance-none cursor-pointer"
                 >
-                  <option value="">{t("dashboard.mem.install_wide")}</option>
+                  <option value="">{t('dashboard.mem.install_wide')}</option>
                   {knownAgents.map((a) => (
                     <option key={a} value={a}>
                       {a}
@@ -2621,9 +2640,9 @@ function MemoriesTab() {
                 </select>
                 <p
                   className="text-[11px] mt-1"
-                  style={{ color: "var(--pc-text-faint)" }}
+                  style={{ color: 'var(--pc-text-faint)' }}
                 >
-                  {t("dashboard.mem.agent_hint")}
+                  {t('dashboard.mem.agent_hint')}
                 </p>
               </div>
             </div>
@@ -2633,7 +2652,7 @@ function MemoriesTab() {
                 onClick={() => setShowAddForm(false)}
                 className="btn-secondary px-4 py-2 text-sm font-medium"
               >
-                {t("dashboard.mem.cancel")}
+                {t('dashboard.mem.cancel')}
               </button>
               <button
                 type="button"
@@ -2641,7 +2660,9 @@ function MemoriesTab() {
                 disabled={submitting}
                 className="btn-electric px-4 py-2 text-sm font-medium disabled:opacity-50"
               >
-                {submitting ? t("dashboard.mem.saving") : t("dashboard.mem.save")}
+                {submitting
+                  ? t('dashboard.mem.saving')
+                  : t('dashboard.mem.save')}
               </button>
             </div>
           </div>
@@ -2651,9 +2672,9 @@ function MemoriesTab() {
       <ConfirmDialog
         open={pendingDelete !== null}
         danger
-        title={t("common.delete")}
-        message={`${t("dashboard.mem.confirm_delete_prefix")} ${pendingDelete?.key ?? ""}${t("dashboard.confirm_delete_suffix")}`}
-        confirmLabel={t("common.delete")}
+        title={t('common.delete')}
+        message={`${t('dashboard.mem.confirm_delete_prefix')} ${pendingDelete?.key ?? ''}${t('dashboard.confirm_delete_suffix')}`}
+        confirmLabel={t('common.delete')}
         onConfirm={() => {
           // Close the dialog first (capturing the target): a confirm clicked
           // while an earlier delete is still in flight would otherwise hit
@@ -2695,7 +2716,7 @@ function MemoryContent({
     <>
       <p
         className="text-sm whitespace-pre-wrap break-words"
-        style={{ color: "var(--pc-text-secondary)" }}
+        style={{ color: 'var(--pc-text-secondary)' }}
       >
         {display}
       </p>
@@ -2704,11 +2725,11 @@ function MemoryContent({
           type="button"
           onClick={onToggle}
           className="text-[11px] mt-1 hover:underline"
-          style={{ color: "var(--pc-accent)" }}
+          style={{ color: 'var(--pc-accent)' }}
         >
           {expanded
-            ? t("dashboard.mem.collapse")
-            : `${t("dashboard.mem.expand")} (${content.length.toLocaleString()} ${t("dashboard.mem.chars")}, ${newlines + 1} ${t("dashboard.mem.lines")})`}
+            ? t('dashboard.mem.collapse')
+            : `${t('dashboard.mem.expand')} (${content.length.toLocaleString()} ${t('dashboard.mem.chars')}, ${newlines + 1} ${t('dashboard.mem.lines')})`}
         </button>
       )}
     </>
@@ -2720,10 +2741,10 @@ function truncateForPreview(content: string): string {
   // dropped lines, the `…` reflects real omission. Then char-limit if the
   // newline slice is still too wide; the slice + `…` always means there's
   // more behind the cut.
-  const lines = content.split("\n");
+  const lines = content.split('\n');
   const slicedByNewline = lines.length > MEMORY_PREVIEW_NEWLINES;
   const byNewline = slicedByNewline
-    ? lines.slice(0, MEMORY_PREVIEW_NEWLINES).join("\n")
+    ? lines.slice(0, MEMORY_PREVIEW_NEWLINES).join('\n')
     : content;
   if (byNewline.length > MEMORY_PREVIEW_CHARS) {
     return `${byNewline.slice(0, MEMORY_PREVIEW_CHARS).trimEnd()}…`;
@@ -2739,8 +2760,8 @@ function truncateForPreview(content: string): string {
 // ---------------------------------------------------------------------------
 
 function formatMetricUsd(value: number): string {
-  if (value <= 0) return "$0";
-  if (value < 0.01) return "<$0.01";
+  if (value <= 0) return '$0';
+  if (value < 0.01) return '<$0.01';
   // Below $100 keep cents; the prior `< 1` and `< 100` branches were identical.
   if (value < 100) return `$${value.toFixed(2)}`;
   return `$${Math.round(value).toLocaleString()}`;
@@ -2762,44 +2783,44 @@ function DashboardMetrics({ agents }: { agents: AgentSummary[] }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
       <StatCard
-        label={t("dash.metric.agents")}
+        label={t('dash.metric.agents')}
         value={total}
         sublabel={
           total === 0
-            ? t("dash.metric.agents.none")
-            : `${enabled} ${t("dash.metric.agents.enabled_sub")}`
+            ? t('dash.metric.agents.none')
+            : `${enabled} ${t('dash.metric.agents.enabled_sub')}`
         }
         icon={<Bot className="h-5 w-5" />}
         tone="neutral"
       />
       <StatCard
-        label={t("dash.metric.enabled")}
+        label={t('dash.metric.enabled')}
         value={`${enabled}/${total}`}
-        sublabel={t("dash.metric.enabled.sub")}
+        sublabel={t('dash.metric.enabled.sub')}
         icon={<Activity className="h-5 w-5" />}
-        tone={enabled > 0 ? "ok" : "neutral"}
+        tone={enabled > 0 ? 'ok' : 'neutral'}
       />
       <StatCard
-        label={t("dash.metric.sessions")}
+        label={t('dash.metric.sessions')}
         value={totalSessions.toLocaleString()}
-        sublabel={t("dash.metric.sessions.sub")}
+        sublabel={t('dash.metric.sessions.sub')}
         icon={<MessageSquare className="h-5 w-5" />}
         tone="neutral"
       />
       <StatCard
-        label={t("dash.metric.memories")}
+        label={t('dash.metric.memories')}
         value={totalMemories.toLocaleString()}
-        sublabel={t("dash.metric.memories.sub")}
+        sublabel={t('dash.metric.memories.sub')}
         icon={<Brain className="h-5 w-5" />}
         tone="neutral"
       />
       <StatCard
-        label={t("dash.metric.spend")}
-        value={trackedSpend.length === 0 ? "—" : formatMetricUsd(totalSpend)}
+        label={t('dash.metric.spend')}
+        value={trackedSpend.length === 0 ? '—' : formatMetricUsd(totalSpend)}
         sublabel={
           trackedSpend.length === 0
-            ? t("dash.metric.spend.untracked")
-            : t("dash.metric.spend.sub")
+            ? t('dash.metric.spend.untracked')
+            : t('dash.metric.spend.sub')
         }
         icon={<DollarSign className="h-5 w-5" />}
         tone="neutral"
@@ -2827,7 +2848,7 @@ function AgentsSection() {
       .then(setAgents)
       .catch((err: unknown) =>
         setError(
-          err instanceof Error ? err.message : t("dashboard.load_agents_error"),
+          err instanceof Error ? err.message : t('dashboard.load_agents_error'),
         ),
       );
   }, []);
@@ -2846,7 +2867,7 @@ function AgentsSection() {
       setError(
         err instanceof Error
           ? err.message
-          : `${t("dashboard.toggle_agent_error_prefix")} ${agent.alias}`,
+          : `${t('dashboard.toggle_agent_error_prefix')} ${agent.alias}`,
       );
     } finally {
       setToggling((prev) => {
@@ -2883,17 +2904,17 @@ function AgentsSection() {
   return (
     <section className="space-y-6">
       <PageHeader
-        title={t("dash.title")}
-        description={t("dash.subtitle")}
+        title={t('dash.title')}
+        description={t('dash.subtitle')}
         actions={
           <Link
             to="/agents"
             className="text-xs flex items-center gap-1 hover:underline"
-            style={{ color: "var(--pc-text-muted)" }}
+            style={{ color: 'var(--pc-text-muted)' }}
           >
             {hiddenCount > 0
-              ? `${t("dash.view_all")} (${sortedAgents!.length})`
-              : t("dash.view_all")}
+              ? `${t('dash.view_all')} (${sortedAgents!.length})`
+              : t('dash.view_all')}
             <ChevronRight className="h-3 w-3" />
           </Link>
         }
@@ -2906,16 +2927,16 @@ function AgentsSection() {
       <header className="flex items-center gap-2">
         <h2
           className="text-sm font-semibold uppercase tracking-wider"
-          style={{ color: "var(--pc-text-secondary)" }}
+          style={{ color: 'var(--pc-text-secondary)' }}
         >
-          {t("dash.agents_heading")}
+          {t('dash.agents_heading')}
         </h2>
         {sortedAgents && sortedAgents.length > 0 && (
           <span
             className="text-xs font-mono px-2 py-0.5 rounded-full"
             style={{
-              background: "rgba(var(--pc-accent-rgb), 0.1)",
-              color: "var(--pc-accent)",
+              background: 'rgba(var(--pc-accent-rgb), 0.1)',
+              color: 'var(--pc-accent)',
             }}
           >
             {sortedAgents.length}
@@ -2927,9 +2948,9 @@ function AgentsSection() {
         <div
           className="mb-3 px-3 py-2 rounded-xl border text-xs"
           style={{
-            background: "var(--color-status-error-alpha-08)",
-            borderColor: "var(--color-status-error-alpha-20)",
-            color: "var(--color-status-error)",
+            background: 'var(--color-status-error-alpha-08)',
+            borderColor: 'var(--color-status-error-alpha-20)',
+            color: 'var(--color-status-error)',
           }}
         >
           {error}
@@ -2940,22 +2961,22 @@ function AgentsSection() {
         <div
           className="rounded-2xl border p-6 text-center text-sm"
           style={{
-            borderColor: "var(--pc-border)",
-            color: "var(--pc-text-muted)",
+            borderColor: 'var(--pc-border)',
+            color: 'var(--pc-text-muted)',
           }}
         >
-          {t("dashboard.loading_agents")}
+          {t('dashboard.loading_agents')}
         </div>
       ) : agents.length === 0 ? (
         <div
           className="rounded-2xl border-2 border-dashed p-6 text-center"
-          style={{ borderColor: "var(--pc-border)" }}
+          style={{ borderColor: 'var(--pc-border)' }}
         >
           <p
             className="text-sm font-medium mb-2"
-            style={{ color: "var(--pc-text-primary)" }}
+            style={{ color: 'var(--pc-text-primary)' }}
           >
-            {t("dashboard.no_agents_configured")}
+            {t('dashboard.no_agents_configured')}
           </p>
         </div>
       ) : (
@@ -2973,10 +2994,10 @@ function AgentsSection() {
               to="/agents"
               className="flex items-center justify-center gap-1.5 px-4 py-3 text-sm font-medium border-t border-pc-border text-pc-text-muted transition-colors hover:bg-[var(--pc-hover)] hover:text-pc-text"
             >
-              {t("dash.view_all")} · {hiddenCount}{" "}
+              {t('dash.view_all')} · {hiddenCount}{' '}
               {hiddenCount === 1
-                ? t("dashboard.more_agent")
-                : t("dashboard.more_agents")}
+                ? t('dashboard.more_agent')
+                : t('dashboard.more_agents')}
               <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           )}

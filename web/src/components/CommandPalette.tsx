@@ -15,7 +15,10 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { t } from '@/lib/i18n';
-import { loadConfigSearchItems, type ConfigSearchItem } from '@/lib/configSearch';
+import {
+  loadConfigSearchItems,
+  type ConfigSearchItem,
+} from '@/lib/configSearch';
 
 // Navigation destinations mirror the Sidebar's grouped nav. They're
 // re-declared locally (rather than imported from Sidebar) to keep the palette
@@ -29,14 +32,54 @@ interface Destination {
 }
 
 const DESTINATIONS: Destination[] = [
-  { to: '/', icon: LayoutDashboard, labelKey: 'nav.dashboard', groupKey: 'nav.group.home' },
-  { to: '/agents', icon: MessageSquare, labelKey: 'nav.agents', groupKey: 'nav.group.chat' },
-  { to: '/config', icon: Settings, labelKey: 'nav.config', groupKey: 'nav.group.configure' },
-  { to: '/config/agents', icon: Bot, labelKey: 'nav.agent', groupKey: 'nav.group.configure' },
-  { to: '/skills', icon: Sparkles, labelKey: 'nav.skills', groupKey: 'nav.group.configure' },
-  { to: '/cron', icon: Clock, labelKey: 'nav.cron', groupKey: 'nav.group.configure' },
-  { to: '/logs', icon: Activity, labelKey: 'nav.logs', groupKey: 'nav.group.operations' },
-  { to: '/monitor', icon: Radar, labelKey: 'nav.monitor', groupKey: 'nav.group.operations' },
+  {
+    to: '/',
+    icon: LayoutDashboard,
+    labelKey: 'nav.dashboard',
+    groupKey: 'nav.group.home',
+  },
+  {
+    to: '/agents',
+    icon: MessageSquare,
+    labelKey: 'nav.agents',
+    groupKey: 'nav.group.chat',
+  },
+  {
+    to: '/config',
+    icon: Settings,
+    labelKey: 'nav.config',
+    groupKey: 'nav.group.configure',
+  },
+  {
+    to: '/config/agents',
+    icon: Bot,
+    labelKey: 'nav.agent',
+    groupKey: 'nav.group.configure',
+  },
+  {
+    to: '/skills',
+    icon: Sparkles,
+    labelKey: 'nav.skills',
+    groupKey: 'nav.group.configure',
+  },
+  {
+    to: '/cron',
+    icon: Clock,
+    labelKey: 'nav.cron',
+    groupKey: 'nav.group.configure',
+  },
+  {
+    to: '/logs',
+    icon: Activity,
+    labelKey: 'nav.logs',
+    groupKey: 'nav.group.operations',
+  },
+  {
+    to: '/monitor',
+    icon: Radar,
+    labelKey: 'nav.monitor',
+    groupKey: 'nav.group.operations',
+  },
 ];
 
 // The three result buckets, rendered in this order with their own headers.
@@ -177,14 +220,21 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   // Filter + sort + bucket + cap. The flat `results` list (header rows
   // interleaved) is what we render; `items` (no headers) is the keyboard-
   // navigable subset and `extraCount` feeds the "+N more" hint.
-  const { rows, items: flatItems, extraCount } = useMemo(() => {
+  const {
+    rows,
+    items: flatItems,
+    extraCount,
+  } = useMemo(() => {
     const q = query.trim().toLowerCase();
 
     // Score + filter, preserving each item's natural order as a tiebreak.
     const scored = allItems
       .map((item, idx) => ({ item, idx, score: q ? matchScore(item, q) : 0 }))
-      .filter((s): s is { item: PaletteItem; idx: number; score: number } => s.score !== null);
-    scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+      .filter(
+        (s): s is { item: PaletteItem; idx: number; score: number } =>
+          s.score !== null,
+      );
+    scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
 
     const matched = scored.map((s) => s.item);
     const capped = matched.slice(0, MAX_RESULTS);
@@ -222,7 +272,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   // If config items arrive (or otherwise shrink the list), clamp the selection.
   useEffect(() => {
-    setSelected((s) => (results.length === 0 ? 0 : Math.min(s, results.length - 1)));
+    setSelected((s) =>
+      results.length === 0 ? 0 : Math.min(s, results.length - 1),
+    );
   }, [results.length]);
 
   // On open: remember the focused element, focus the input. On close: restore.
@@ -254,7 +306,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll when result count changes so highlighted row stays visible
   useEffect(() => {
     if (!open) return;
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-cmdk-index="${selected}"]`);
+    const el = listRef.current?.querySelector<HTMLElement>(
+      `[data-cmdk-index="${selected}"]`,
+    );
     el?.scrollIntoView({ block: 'nearest' });
   }, [selected, open, results.length]);
 
@@ -271,7 +325,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelected((s) => (results.length ? (s - 1 + results.length) % results.length : 0));
+      setSelected((s) =>
+        results.length ? (s - 1 + results.length) % results.length : 0,
+      );
       return;
     }
     if (e.key === 'Enter') {
@@ -284,9 +340,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     if (e.key === 'Tab') {
       const root = dialogRef.current;
       if (!root) return;
-      const focusable = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (n) => n.offsetParent !== null || n === document.activeElement,
-      );
+      const focusable = Array.from(
+        root.querySelectorAll<HTMLElement>(FOCUSABLE),
+      ).filter((n) => n.offsetParent !== null || n === document.activeElement);
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (!first || !last) {
@@ -330,7 +386,10 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       >
         {/* Search input */}
         <div className="flex items-center gap-2.5 border-b border-pc-border px-3.5">
-          <Search className="h-4 w-4 shrink-0 text-pc-text-muted" aria-hidden="true" />
+          <Search
+            className="h-4 w-4 shrink-0 text-pc-text-muted"
+            aria-hidden="true"
+          />
           <input
             ref={inputRef}
             type="text"
@@ -388,7 +447,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
                   onMouseMove={() => setSelected(i)}
                   className={[
                     'flex w-full items-center gap-3 rounded-[var(--radius-md)] px-3 py-2 text-left text-sm transition-colors',
-                    isSel ? 'bg-pc-accent/10 text-pc-text' : 'text-pc-text-secondary',
+                    isSel
+                      ? 'bg-pc-accent/10 text-pc-text'
+                      : 'text-pc-text-secondary',
                   ].join(' ')}
                 >
                   <Icon
@@ -400,7 +461,10 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
                     {d.sublabel}
                   </span>
                   {isSel && (
-                    <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-pc-text-muted" aria-hidden="true" />
+                    <CornerDownLeft
+                      className="h-3.5 w-3.5 shrink-0 text-pc-text-muted"
+                      aria-hidden="true"
+                    />
                   )}
                 </button>
               );
@@ -408,7 +472,8 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
           {extraCount > 0 && (
             <div className="px-3 py-2 text-center text-[11px] text-pc-text-faint">
-              {t('nav.cmdk.more_prefix')}{extraCount} {t('nav.cmdk.more_suffix')}
+              {t('nav.cmdk.more_prefix')}
+              {extraCount} {t('nav.cmdk.more_suffix')}
             </div>
           )}
         </div>
@@ -416,16 +481,24 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
         {/* Footer hint */}
         <div className="flex items-center gap-3 border-t border-pc-border px-3.5 py-2 text-[11px] text-pc-text-faint">
           <span className="flex items-center gap-1">
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">↑</kbd>
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">↓</kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              ↑
+            </kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              ↓
+            </kbd>
             {t('nav.cmdk.hint.navigate')}
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">↵</kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              ↵
+            </kbd>
             {t('nav.cmdk.hint.open')}
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">esc</kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              esc
+            </kbd>
             {t('nav.cmdk.hint.dismiss')}
           </span>
         </div>

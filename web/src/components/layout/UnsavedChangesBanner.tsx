@@ -72,9 +72,15 @@ export default function UnsavedChangesBanner() {
       setWarnings(resp.warnings ?? []);
     } catch (e) {
       if (e instanceof ApiError) {
-        const env = e.envelope as { code?: string; message?: string; path?: string };
+        const env = e.envelope as {
+          code?: string;
+          message?: string;
+          path?: string;
+        };
         const label = env.path ? ` (${env.path})` : '';
-        setError(`[${env.code ?? 'error'}] ${env.message ?? 'save failed'}${label}`);
+        setError(
+          `[${env.code ?? 'error'}] ${env.message ?? 'save failed'}${label}`,
+        );
       } else {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -88,10 +94,17 @@ export default function UnsavedChangesBanner() {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="text-sm text-pc-text">
           <span className="font-semibold text-status-warning">
-            {dirtyCount} {dirtyCount === 1 ? t('unsaved_banner.unsaved_change') : t('unsaved_banner.unsaved_changes')}
+            {dirtyCount}{' '}
+            {dirtyCount === 1
+              ? t('unsaved_banner.unsaved_change')
+              : t('unsaved_banner.unsaved_changes')}
           </span>
           {sectionList && (
-            <span className="text-pc-text-secondary"> {t('unsaved_banner.in_sections_prefix')}{sectionList}</span>
+            <span className="text-pc-text-secondary">
+              {' '}
+              {t('unsaved_banner.in_sections_prefix')}
+              {sectionList}
+            </span>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -119,11 +132,7 @@ export default function UnsavedChangesBanner() {
           </Button>
         </div>
       </div>
-      {error && (
-        <p className="text-xs text-status-error">
-          {error}
-        </p>
-      )}
+      {error && <p className="text-xs text-status-error">{error}</p>}
       {warnings.length > 0 && (
         <ul className="text-xs flex flex-col gap-0.5 text-pc-text-secondary">
           {warnings.map((w, i) => (

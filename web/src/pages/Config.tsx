@@ -7,9 +7,19 @@
 //   /config/:section/:type       — alias list for a provider/channel type
 //   /config/:section/:type/:alias — field form for a specific alias
 
-import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Check, ChevronRight, MessageSquare, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  MessageSquare,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   ApiError,
   deleteMapKey,
@@ -23,28 +33,28 @@ import {
   type DriftEntry,
   type PickerItem,
   type SectionInfo,
-} from "../lib/api";
+} from '../lib/api';
 import FieldForm, {
   clearFieldFormCatalogCaches,
-} from "../components/sections/FieldForm";
-import PersonalityEditor from "../components/sections/PersonalityEditor";
-import SkillsBundleEditor from "../components/sections/SkillsBundleEditor";
-import ReloadDaemonButton from "../components/sections/ReloadDaemonButton";
+} from '../components/sections/FieldForm';
+import PersonalityEditor from '../components/sections/PersonalityEditor';
+import SkillsBundleEditor from '../components/sections/SkillsBundleEditor';
+import ReloadDaemonButton from '../components/sections/ReloadDaemonButton';
 import SectionPicker, {
   badgeIsGood,
   badgeTone,
-} from "../components/sections/SectionPicker";
-import SectionNavigator from "../components/sections/SectionNavigator";
-import AddEntityDialog from "../components/sections/AddEntityDialog";
+} from '../components/sections/SectionPicker';
+import SectionNavigator from '../components/sections/SectionNavigator';
+import AddEntityDialog from '../components/sections/AddEntityDialog';
 import SectionTabs, {
   type SectionTabSpec,
-} from "../components/sections/SectionTabs";
+} from '../components/sections/SectionTabs';
 import CostRatesEditor, {
   type CostRatesCategory,
-} from "../components/sections/CostRatesEditor";
-import { Badge, Button, Card, PageHeader } from "@/components/ui";
-import { t } from "@/lib/i18n";
-import { managedSections } from "@/lib/managedSections";
+} from '../components/sections/CostRatesEditor';
+import { Badge, Button, Card, PageHeader } from '@/components/ui';
+import { t } from '@/lib/i18n';
+import { managedSections } from '@/lib/managedSections';
 
 export default function Config() {
   // URL params drive the view. No internal mode state for picker/form —
@@ -59,7 +69,7 @@ export default function Config() {
   } = useParams<{ section?: string; type?: string; alias?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const lockedSection = location.pathname.startsWith("/setup/")
+  const lockedSection = location.pathname.startsWith('/setup/')
     ? sectionParam
     : undefined;
   const [sections, setSections] = useState<SectionInfo[]>([]);
@@ -103,7 +113,7 @@ export default function Config() {
           setError(`[${e.envelope.code}] ${e.envelope.message}`);
         } else {
           setError(
-            `${t("config.load_sections_error")}${e instanceof Error ? e.message : String(e)}`,
+            `${t('config.load_sections_error')}${e instanceof Error ? e.message : String(e)}`,
           );
         }
       })
@@ -178,8 +188,8 @@ export default function Config() {
         <div
           className="h-8 w-8 border-2 rounded-full animate-spin"
           style={{
-            borderColor: "var(--pc-border)",
-            borderTopColor: "var(--pc-accent)",
+            borderColor: 'var(--pc-border)',
+            borderTopColor: 'var(--pc-accent)',
           }}
         />
       </div>
@@ -201,8 +211,8 @@ export default function Config() {
   // Server-emitted shape (from `WizardSection::shape()` in the Rust
   // config crate) decides whether this section needs a type→alias picker
   // or a flat alias list — no hardcoded section keys on the client.
-  const needsAliasTier = activeSection?.shape === "typed_family_map";
-  const isOneTierAliasSection = activeSection?.shape === "one_tier_alias_map";
+  const needsAliasTier = activeSection?.shape === 'typed_family_map';
+  const isOneTierAliasSection = activeSection?.shape === 'one_tier_alias_map';
 
   const mainContent = (() => {
     if (!activeSection) return null;
@@ -234,7 +244,7 @@ export default function Config() {
             className="self-start"
           >
             <ArrowLeft className="h-4 w-4" />
-            {t("common.back")}
+            {t('common.back')}
           </Button>
           <FieldForm
             key={`${reloadKey}-${fieldsPrefix}`}
@@ -251,8 +261,8 @@ export default function Config() {
     // (agents). The URL's :type slot carries the alias directly.
     if (typeParam && isOneTierAliasSection) {
       const fieldsPrefix = `${activeSection.key}.${typeParam}`;
-      const isAgent = activeSection.key === "agents";
-      const isSkillBundle = activeSection.key === "skill_bundles";
+      const isAgent = activeSection.key === 'agents';
+      const isSkillBundle = activeSection.key === 'skill_bundles';
 
       const form = () => (
         <FieldForm
@@ -264,12 +274,12 @@ export default function Config() {
         />
       );
       const tabs: SectionTabSpec[] = [
-        { key: "settings", label: t("config.tab_settings"), render: form },
+        { key: 'settings', label: t('config.tab_settings'), render: form },
       ];
       if (isAgent) {
         tabs.push({
-          key: "personality",
-          label: t("config.tab_personality"),
+          key: 'personality',
+          label: t('config.tab_personality'),
           render: () => (
             <PersonalityEditor
               key={`${reloadKey}-${typeParam}-personality`}
@@ -279,8 +289,8 @@ export default function Config() {
         });
       } else if (isSkillBundle) {
         tabs.push({
-          key: "skills",
-          label: t("config.tab_skills"),
+          key: 'skills',
+          label: t('config.tab_skills'),
           render: () => (
             <SkillsBundleEditor
               key={`${reloadKey}-${typeParam}-skills`}
@@ -302,13 +312,14 @@ export default function Config() {
               className="self-start"
             >
               <ArrowLeft className="h-4 w-4" />
-              {t("config.back_to")}{activeSection.label}
+              {t('config.back_to')}
+              {activeSection.label}
             </Button>
             {isAgent && (
               <Link to={`/agent/${encodeURIComponent(typeParam)}`}>
                 <Button variant="ghost" size="sm">
                   <MessageSquare className="h-4 w-4" />
-                  {t("config.open_chat")}
+                  {t('config.open_chat')}
                 </Button>
               </Link>
             )}
@@ -342,10 +353,14 @@ export default function Config() {
         return (
           <SectionTabs
             tabs={[
-              { key: "aliases", label: t("config.tab_aliases"), render: () => aliasListPane },
               {
-                key: "costs",
-                label: t("config.tab_costs"),
+                key: 'aliases',
+                label: t('config.tab_aliases'),
+                render: () => aliasListPane,
+              },
+              {
+                key: 'costs',
+                label: t('config.tab_costs'),
                 render: () => (
                   <CostRatesEditor
                     category={costsCategory}
@@ -375,7 +390,8 @@ export default function Config() {
             className="self-start"
           >
             <ArrowLeft className="h-4 w-4" />
-            {t("config.back_to")}{activeSection.label}
+            {t('config.back_to')}
+            {activeSection.label}
           </Button>
           <FieldForm
             key={`${reloadKey}-${typeParam}`}
@@ -402,7 +418,7 @@ export default function Config() {
               `/config/${encodeURIComponent(activeSection.key)}/${encodeURIComponent(alias)}`,
             );
           }}
-          onBack={() => navigate("/config")}
+          onBack={() => navigate('/config')}
         />
       );
     }
@@ -428,8 +444,8 @@ export default function Config() {
                 // Two-tier paths (providers/channels) still navigate
                 // through the type slot because their alias forms live
                 // under `<section>.<type>.<alias>`.
-                const target = resp.fields_prefix.includes(".")
-                  ? `/config/${resp.fields_prefix.split(".").map(encodeURIComponent).join("/")}`
+                const target = resp.fields_prefix.includes('.')
+                  ? `/config/${resp.fields_prefix.split('.').map(encodeURIComponent).join('/')}`
                   : `/config/${encodeURIComponent(resp.fields_prefix)}`;
                 navigate(target, {
                   state: { fieldsPrefix: resp.fields_prefix },
@@ -456,9 +472,9 @@ export default function Config() {
 
   // Breadcrumb segments
   const crumbs: Array<{ label: string; url?: string }> = [
-    { label: t("config.breadcrumb"), url: "/config" },
+    { label: t('config.breadcrumb'), url: '/config' },
     {
-      label: activeSection?.label ?? "",
+      label: activeSection?.label ?? '',
       url: activeSection
         ? `/config/${encodeURIComponent(activeSection.key)}`
         : undefined,
@@ -469,7 +485,7 @@ export default function Config() {
       label: typeParam,
       url:
         typeParam && aliasParam
-          ? `/config/${encodeURIComponent(sectionParam ?? "")}/${encodeURIComponent(typeParam)}`
+          ? `/config/${encodeURIComponent(sectionParam ?? '')}/${encodeURIComponent(typeParam)}`
           : undefined,
     });
   if (aliasParam) crumbs.push({ label: aliasParam });
@@ -480,7 +496,8 @@ export default function Config() {
   // used by the navigator for highlight, not as a selection).
   const hasSelection = Boolean(sectionParam);
   // An old link can name a section this client no longer edits.
-  const unmanaged = hasSelection && !sections.some((s) => s.key === sectionParam);
+  const unmanaged =
+    hasSelection && !sections.some((s) => s.key === sectionParam);
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -499,7 +516,7 @@ export default function Config() {
           // Mobile: single-column. Show the navigator when nothing is
           // selected; once an entity is open the detail pane takes over and
           // the navigator hides (a "back to list" button returns here).
-          className={hasSelection ? "hidden md:flex" : "flex"}
+          className={hasSelection ? 'hidden md:flex' : 'flex'}
         />
       )}
 
@@ -516,7 +533,7 @@ export default function Config() {
       )}
 
       <main
-        className={`flex-1 overflow-y-auto p-6 ${hasSelection ? "" : "hidden md:block"}`}
+        className={`flex-1 overflow-y-auto p-6 ${hasSelection ? '' : 'hidden md:block'}`}
       >
         {!hasSelection || unmanaged ? (
           // Empty state — no entity selected. Calm placeholder in the detail
@@ -528,78 +545,78 @@ export default function Config() {
                   the proposed new keys cfg.empty.title / cfg.empty.body
                   (reported back to the owner of i18n.ts). */}
               <p className="text-sm font-medium text-pc-text-secondary">
-                {t(unmanaged ? "config.unmanaged_title" : "config.empty_title")}
+                {t(unmanaged ? 'config.unmanaged_title' : 'config.empty_title')}
               </p>
               <p className="text-xs mt-1 text-pc-text-muted">
-                {t(unmanaged ? "config.unmanaged_body" : "config.empty_body")}
+                {t(unmanaged ? 'config.unmanaged_body' : 'config.empty_body')}
               </p>
             </div>
           </div>
         ) : (
           activeSection && (
-          <div className="flex flex-col gap-4 max-w-3xl min-h-full">
-            {/* Mobile-only: return to the navigator (single-column nav↔detail). */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="md:hidden self-start"
-              onClick={() => navigate("/config")}
-            >
-              <ArrowLeft className="h-4 w-4" />
-              {t("config.all_settings")}
-            </Button>
-            {/* Layout note: every wrapper between <main> (the scroll
+            <div className="flex flex-col gap-4 max-w-3xl min-h-full">
+              {/* Mobile-only: return to the navigator (single-column nav↔detail). */}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="md:hidden self-start"
+                onClick={() => navigate('/config')}
+              >
+                <ArrowLeft className="h-4 w-4" />
+                {t('config.all_settings')}
+              </Button>
+              {/* Layout note: every wrapper between <main> (the scroll
                 container) and FieldForm's save bar uses flex-1 + min-h-0
                 so the form stretches to the viewport bottom. Without
                 that chain, the save bar's `sticky bottom-0` anchors
                 to a content-height column and floats mid-viewport
                 instead of pinning to the bottom of the scroll area. */}
-            {/* Config header: section title + breadcrumb trail (as the
+              {/* Config header: section title + breadcrumb trail (as the
                 description slot) + the page-level actions. ReloadDaemonButton
                 keeps its own confirm modal — only the surrounding chrome is
                 restyled. */}
-            <PageHeader
-              title={activeSection.label}
-              description={
-                <span className="flex items-center gap-1.5 flex-wrap text-pc-text-muted">
-                  {crumbs.map((crumb, i) => (
-                    <span key={i} className="flex items-center gap-1.5">
-                      {i > 0 && (
-                        <ChevronRight className="h-3 w-3 text-pc-text-faint" />
-                      )}
-                      {crumb.url && i < crumbs.length - 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => navigate(crumb.url!)}
-                          className="text-pc-text-secondary hover:text-pc-text transition-colors"
-                        >
-                          {crumb.label}
-                        </button>
-                      ) : (
-                        <span className="text-pc-text font-medium">
-                          {crumb.label}
-                        </span>
-                      )}
-                    </span>
-                  ))}
-                </span>
-              }
-              actions={
-                <>
-                  <ReloadDaemonButton
-                    onReloaded={() => {
-                      goToSection(activeSection.key);
-                      fetchDrift();
-                      setReloadKey((n) => n + 1);
-                      setNavRefresh((n) => n + 1);
-                    }}
-                  />
-                </>
-              }
-            />
+              <PageHeader
+                title={activeSection.label}
+                description={
+                  <span className="flex items-center gap-1.5 flex-wrap text-pc-text-muted">
+                    {crumbs.map((crumb, i) => (
+                      <span key={i} className="flex items-center gap-1.5">
+                        {i > 0 && (
+                          <ChevronRight className="h-3 w-3 text-pc-text-faint" />
+                        )}
+                        {crumb.url && i < crumbs.length - 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(crumb.url!)}
+                            className="text-pc-text-secondary hover:text-pc-text transition-colors"
+                          >
+                            {crumb.label}
+                          </button>
+                        ) : (
+                          <span className="text-pc-text font-medium">
+                            {crumb.label}
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                }
+                actions={
+                  <>
+                    <ReloadDaemonButton
+                      onReloaded={() => {
+                        goToSection(activeSection.key);
+                        fetchDrift();
+                        setReloadKey((n) => n + 1);
+                        setNavRefresh((n) => n + 1);
+                      }}
+                    />
+                  </>
+                }
+              />
 
-            <div className="flex-1 min-h-0 flex flex-col">{mainContent}</div>
-          </div>
+              <div className="flex-1 min-h-0 flex flex-col">{mainContent}</div>
+            </div>
           )
         )}
       </main>
@@ -616,22 +633,22 @@ function ConfigAliasHelpBox() {
   return (
     <div
       className="rounded-[var(--radius-md)] border border-pc-border px-3 py-2 text-xs text-pc-text-secondary"
-      style={{ background: "var(--pc-bg-surface-subtle)" }}
+      style={{ background: 'var(--pc-bg-surface-subtle)' }}
     >
       <p className="mb-1">
-        <strong>{t("config.alias_help_term")}</strong>{" "}
-        {t("config.alias_help_intro")}{" "}
+        <strong>{t('config.alias_help_term')}</strong>{' '}
+        {t('config.alias_help_intro')}{' '}
         <code>
-          {"<type>"}.{"<alias>"}
+          {'<type>'}.{'<alias>'}
         </code>
-        {t("config.alias_help_examples_pre")}{" "}
-        <code>work</code> {t("config.alias_help_examples_mid")}{" "}
-        <code>personal</code> {t("config.alias_help_examples_post")}
+        {t('config.alias_help_examples_pre')} <code>work</code>{' '}
+        {t('config.alias_help_examples_mid')} <code>personal</code>{' '}
+        {t('config.alias_help_examples_post')}
       </p>
       <p className="mb-0">
-        {t("config.alias_help_rules")}{" "}
-        <strong>{t("config.alias_help_no_rename")}</strong>{" "}
-        {t("config.alias_help_rename_advice")}
+        {t('config.alias_help_rules')}{' '}
+        <strong>{t('config.alias_help_no_rename')}</strong>{' '}
+        {t('config.alias_help_rename_advice')}
       </p>
     </div>
   );
@@ -639,17 +656,17 @@ function ConfigAliasHelpBox() {
 
 function suggestConfigAlias(aliases: string[]): string {
   const used = new Set(aliases);
-  if (!used.has("default")) return "default";
+  if (!used.has('default')) return 'default';
   for (let i = 2; i < 100; i += 1) {
     const candidate = `default_${i}`;
     if (!used.has(candidate)) return candidate;
   }
-  return "default_100";
+  return 'default_100';
 }
 
 function validateConfigAlias(alias: string): string | null {
   if (/^(?!_)(?!.*__)(?!.*_$)[a-z0-9_]{1,63}$/.test(alias)) return null;
-  return t("config.alias_validation_error");
+  return t('config.alias_validation_error');
 }
 
 function AliasListView({
@@ -672,7 +689,7 @@ function AliasListView({
 }) {
   const [aliases, setAliases] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [newAlias, setNewAlias] = useState("");
+  const [newAlias, setNewAlias] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [aliasError, setAliasError] = useState<string | null>(null);
 
@@ -725,14 +742,9 @@ function AliasListView({
 
   return (
     <div className="flex flex-col gap-4">
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onBack}
-        className="self-start"
-      >
+      <Button variant="ghost" size="sm" onClick={onBack} className="self-start">
         <ArrowLeft className="h-4 w-4" />
-        {t("common.back")}
+        {t('common.back')}
       </Button>
 
       {sectionHelp && (
@@ -754,13 +766,16 @@ function AliasListView({
           <div
             className="h-8 w-8 border-2 rounded-full animate-spin"
             style={{
-              borderColor: "var(--pc-border)",
-              borderTopColor: "var(--pc-accent)",
+              borderColor: 'var(--pc-border)',
+              borderTopColor: 'var(--pc-accent)',
             }}
           />
         </div>
       ) : (
-        <Card padded={false} className="divide-y divide-pc-border overflow-hidden">
+        <Card
+          padded={false}
+          className="divide-y divide-pc-border overflow-hidden"
+        >
           {aliases.map((alias) => (
             <AliasRow
               key={alias}
@@ -785,7 +800,7 @@ function AliasListView({
                 setAliases((prev) => prev.map((a) => (a === alias ? to : a)));
                 if (warnings.length > 0) {
                   setError(
-                    `${t("config.rename_warnings_prefix")} ${warnings.join("; ")}`,
+                    `${t('config.rename_warnings_prefix')} ${warnings.join('; ')}`,
                   );
                 }
               }}
@@ -805,7 +820,7 @@ function AliasListView({
                   setAliasError(null);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void submit();
+                  if (e.key === 'Enter') void submit();
                 }}
               />
               <Button
@@ -814,13 +829,13 @@ function AliasListView({
                 onClick={() => void submit()}
                 className="flex-shrink-0"
               >
-                {t("config.add")}
+                {t('config.add')}
               </Button>
             </div>
             {aliasError && (
               <p
                 className="text-xs"
-                style={{ color: "var(--color-status-error)" }}
+                style={{ color: 'var(--color-status-error)' }}
               >
                 {aliasError}
               </p>
@@ -849,7 +864,9 @@ function AliasRow({
 }) {
   // Pencil renames in place (reference-rewrite cascade); trash opens a delete
   // cascade preview — what gets scrubbed / what blocks it — before committing.
-  const [mode, setMode] = useState<"idle" | "renaming" | "confirm-delete">("idle");
+  const [mode, setMode] = useState<'idle' | 'renaming' | 'confirm-delete'>(
+    'idle',
+  );
   const [renameValue, setRenameValue] = useState(alias);
   const [plan, setPlan] = useState<DeletePlan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -864,12 +881,12 @@ function AliasRow({
   const startRename = (e: React.MouseEvent) => {
     e.stopPropagation();
     setRenameValue(alias);
-    setMode("renaming");
+    setMode('renaming');
   };
   const commitRename = () => {
     const to = renameValue.trim();
     if (!to || to === alias) {
-      setMode("idle");
+      setMode('idle');
       return;
     }
     setBusy(true);
@@ -878,19 +895,19 @@ function AliasRow({
       .catch((err) => onDeleteError(toErr(err)))
       .finally(() => {
         setBusy(false);
-        setMode("idle");
+        setMode('idle');
       });
   };
 
   const startDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
     setPlan(null);
-    setMode("confirm-delete");
+    setMode('confirm-delete');
     getDeletePlan(mapPath, alias)
       .then(setPlan)
       .catch((err) => {
         onDeleteError(toErr(err));
-        setMode("idle");
+        setMode('idle');
       });
   };
   const commitDelete = () => {
@@ -900,11 +917,11 @@ function AliasRow({
       .catch((err) => onDeleteError(toErr(err)))
       .finally(() => {
         setBusy(false);
-        setMode("idle");
+        setMode('idle');
       });
   };
 
-  if (mode === "renaming") {
+  if (mode === 'renaming') {
     return (
       <div className="w-full flex items-center gap-2 px-4 py-3">
         <input
@@ -913,39 +930,58 @@ function AliasRow({
           value={renameValue}
           onChange={(e) => setRenameValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commitRename();
-            if (e.key === "Escape") setMode("idle");
+            if (e.key === 'Enter') commitRename();
+            if (e.key === 'Escape') setMode('idle');
           }}
           disabled={busy}
           className="input-electric flex-1 px-3 py-1.5 text-sm"
         />
-        <button type="button" onClick={commitRename} disabled={busy} title={t("common.save")} className="btn-icon flex-shrink-0">
+        <button
+          type="button"
+          onClick={commitRename}
+          disabled={busy}
+          title={t('common.save')}
+          className="btn-icon flex-shrink-0"
+        >
           <Check className="h-4 w-4" />
         </button>
-        <button type="button" onClick={() => setMode("idle")} disabled={busy} title={t("common.cancel")} className="btn-icon flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => setMode('idle')}
+          disabled={busy}
+          title={t('common.cancel')}
+          className="btn-icon flex-shrink-0"
+        >
           <X className="h-4 w-4" />
         </button>
       </div>
     );
   }
 
-  if (mode === "confirm-delete") {
+  if (mode === 'confirm-delete') {
     const blocked = plan != null && !plan.allowed;
     return (
       <div className="w-full flex flex-col gap-2 px-4 py-3 bg-pc-elevated/40">
         <div className="flex items-center justify-between gap-3">
           <span className="font-medium text-pc-text text-sm">{alias}</span>
-          <button type="button" onClick={() => setMode("idle")} title={t("common.cancel")} className="btn-icon flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => setMode('idle')}
+            title={t('common.cancel')}
+            className="btn-icon flex-shrink-0"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
         {plan == null ? (
-          <span className="text-xs text-pc-text-muted">{t("config.delete_checking")}</span>
+          <span className="text-xs text-pc-text-muted">
+            {t('config.delete_checking')}
+          </span>
         ) : blocked ? (
           <div className="text-xs text-status-error">
             {plan.blockers.length > 0 && (
               <>
-                <div className="font-medium">{t("config.delete_blocked")}</div>
+                <div className="font-medium">{t('config.delete_blocked')}</div>
                 <ul className="mt-1 space-y-0.5">
                   {plan.blockers.map((b) => (
                     <li key={b.path}>
@@ -956,8 +992,8 @@ function AliasRow({
               </>
             )}
             {plan.live_acp_sessions ? (
-              <div className={plan.blockers.length > 0 ? "mt-1" : ""}>
-                {plan.live_acp_sessions} {t("config.delete_live_acp")}
+              <div className={plan.blockers.length > 0 ? 'mt-1' : ''}>
+                {plan.live_acp_sessions} {t('config.delete_live_acp')}
               </div>
             ) : null}
           </div>
@@ -965,7 +1001,7 @@ function AliasRow({
           <div className="text-xs text-pc-text-secondary space-y-1">
             {plan.scrubs.length > 0 ? (
               <div>
-                <div>{t("config.delete_scrubs")}</div>
+                <div>{t('config.delete_scrubs')}</div>
                 <ul className="mt-0.5 space-y-0.5">
                   {plan.scrubs.map((s) => (
                     <li key={s.path}>
@@ -975,9 +1011,13 @@ function AliasRow({
                 </ul>
               </div>
             ) : !plan.cascades_owned_state ? (
-              <div className="text-pc-text-muted">{t("config.delete_no_refs")}</div>
+              <div className="text-pc-text-muted">
+                {t('config.delete_no_refs')}
+              </div>
             ) : null}
-            {plan.cascades_owned_state ? <div>{t("config.delete_owned_state")}</div> : null}
+            {plan.cascades_owned_state ? (
+              <div>{t('config.delete_owned_state')}</div>
+            ) : null}
           </div>
         )}
         {plan != null && !blocked && (
@@ -988,10 +1028,15 @@ function AliasRow({
               disabled={busy}
               className="text-xs px-2 py-1 rounded border border-status-error/40 text-status-error"
             >
-              {busy ? t("config.delete_deleting") : t("config.delete_confirm")}
+              {busy ? t('config.delete_deleting') : t('config.delete_confirm')}
             </button>
-            <button type="button" onClick={() => setMode("idle")} disabled={busy} className="text-xs px-2 py-1 text-pc-text-muted">
-              {t("common.cancel")}
+            <button
+              type="button"
+              onClick={() => setMode('idle')}
+              disabled={busy}
+              className="text-xs px-2 py-1 text-pc-text-muted"
+            >
+              {t('common.cancel')}
             </button>
           </div>
         )}
@@ -1014,10 +1059,20 @@ function AliasRow({
         </div>
         <ChevronRight className="h-4 w-4 flex-shrink-0 text-pc-text-muted" />
       </button>
-      <button type="button" onClick={startRename} title={t("config.rename_alias_title")} className="btn-icon flex-shrink-0">
+      <button
+        type="button"
+        onClick={startRename}
+        title={t('config.rename_alias_title')}
+        className="btn-icon flex-shrink-0"
+      >
         <Pencil className="h-4 w-4" />
       </button>
-      <button type="button" onClick={startDelete} title={t("config.delete_alias_title")} className="btn-icon flex-shrink-0">
+      <button
+        type="button"
+        onClick={startDelete}
+        title={t('config.delete_alias_title')}
+        className="btn-icon flex-shrink-0"
+      >
         <Trash2 className="h-4 w-4" />
       </button>
     </div>
@@ -1047,7 +1102,7 @@ function SectionOverview({
   // BackendPicker sections (Memory) pick ONE backend; +Add
   // and the "configured items" list don't fit single-choice semantics.
   // Render the picker plus the section's own fields inline.
-  const isBackendPicker = section.shape === "backend_picker";
+  const isBackendPicker = section.shape === 'backend_picker';
   if (isBackendPicker) {
     return (
       <div className="flex flex-col gap-4">
@@ -1059,7 +1114,7 @@ function SectionOverview({
         <FieldForm
           key={`${section.key}-fields`}
           prefix={section.key}
-          title={`${section.label}${t("config.settings_suffix")}`}
+          title={`${section.label}${t('config.settings_suffix')}`}
           onSaved={fetchDrift}
           drift={drifted}
         />
@@ -1077,7 +1132,8 @@ function SectionOverview({
           className="self-start"
         >
           <ArrowLeft className="h-4 w-4" />
-          {t("config.back_to")}{section.label}
+          {t('config.back_to')}
+          {section.label}
         </Button>
         <SectionPicker
           sectionKey={section.key}
@@ -1103,7 +1159,7 @@ function SectionOverview({
           className="flex-shrink-0"
         >
           <Plus className="h-4 w-4" />
-          {t("config.add")}
+          {t('config.add')}
         </Button>
       </div>
       <ConfiguredOnlyPicker
@@ -1135,13 +1191,11 @@ function ConfiguredOnlyPicker({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    import("../lib/api").then(({ getSectionPicker }) =>
+    import('../lib/api').then(({ getSectionPicker }) =>
       getSectionPicker(section.key)
         .then((resp) => {
           if (cancelled) return;
-          setItems(
-            resp.items.filter((i) => badgeIsGood(i.badge)),
-          );
+          setItems(resp.items.filter((i) => badgeIsGood(i.badge)));
         })
         .catch((e) => {
           if (cancelled) return;
@@ -1149,7 +1203,7 @@ function ConfiguredOnlyPicker({
             setError(`[${e.envelope.code}] ${e.envelope.message}`);
           } else {
             setError(
-              `${t("config.load_items_error")}${e instanceof Error ? e.message : String(e)}`,
+              `${t('config.load_items_error')}${e instanceof Error ? e.message : String(e)}`,
             );
           }
         })
@@ -1166,8 +1220,8 @@ function ConfiguredOnlyPicker({
         <div
           className="h-8 w-8 border-2 rounded-full animate-spin"
           style={{
-            borderColor: "var(--pc-border)",
-            borderTopColor: "var(--pc-accent)",
+            borderColor: 'var(--pc-border)',
+            borderTopColor: 'var(--pc-accent)',
           }}
         />
       </div>
@@ -1185,10 +1239,10 @@ function ConfiguredOnlyPicker({
   if (items.length === 0) {
     return (
       <Card className="p-8 text-center text-sm text-pc-text-muted">
-        {t("config.nothing_configured_pre")} <strong>{section.label}</strong>{" "}
-        {t("config.nothing_configured_mid")}{" "}
-        <strong>{t("config.add_with_plus")}</strong>{" "}
-        {t("config.nothing_configured_post")}
+        {t('config.nothing_configured_pre')} <strong>{section.label}</strong>{' '}
+        {t('config.nothing_configured_mid')}{' '}
+        <strong>{t('config.add_with_plus')}</strong>{' '}
+        {t('config.nothing_configured_post')}
       </Card>
     );
   }
@@ -1203,18 +1257,14 @@ function ConfiguredOnlyPicker({
           className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-pc-elevated/50"
         >
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-medium text-pc-text">
-              {item.label}
-            </div>
+            <div className="text-sm font-medium text-pc-text">{item.label}</div>
             <code className="block text-xs mt-0.5 text-pc-text-faint">
               {item.key}
             </code>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             {item.badge && (
-              <Badge tone={badgeTone(item.badge)}>
-                {item.badge}
-              </Badge>
+              <Badge tone={badgeTone(item.badge)}>{item.badge}</Badge>
             )}
             <ChevronRight className="h-4 w-4 text-pc-text-muted" />
           </div>

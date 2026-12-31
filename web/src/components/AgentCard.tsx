@@ -52,11 +52,18 @@ function RowFact({
  * inline facts (channels / sessions / memories / spend). Full detail + actions
  * (Open chat, Edit, the per-entity config links) live in the drawer.
  */
-export default function AgentCard({ agent, onSelect, selected = false }: AgentCardProps) {
+export default function AgentCard({
+  agent,
+  onSelect,
+  selected = false,
+}: AgentCardProps) {
   const navigate = useNavigate();
   const channelCount = agent.channels.length;
   const chatHref = `/agent/${encodeURIComponent(agent.alias)}`;
-  const openChat = (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+  const openChat = (e: {
+    stopPropagation: () => void;
+    preventDefault: () => void;
+  }) => {
     e.stopPropagation();
     e.preventDefault();
     navigate(chatHref);
@@ -88,7 +95,10 @@ export default function AgentCard({ agent, onSelect, selected = false }: AgentCa
           <span className="text-sm font-semibold truncate text-pc-text">
             {agent.alias}
           </span>
-          <Badge tone={agent.enabled ? 'ok' : 'neutral'} className="flex-shrink-0">
+          <Badge
+            tone={agent.enabled ? 'ok' : 'neutral'}
+            className="flex-shrink-0"
+          >
             <Power className="h-3 w-3" />
             {agent.enabled ? t('agent.enabled') : t('agent.disabled')}
           </Badge>
@@ -103,7 +113,11 @@ export default function AgentCard({ agent, onSelect, selected = false }: AgentCa
         <RowFact
           icon={Wifi}
           value={channelCount}
-          label={channelCount === 1 ? t('agentcard.channel') : t('agentcard.channels')}
+          label={
+            channelCount === 1
+              ? t('agentcard.channel')
+              : t('agentcard.channels')
+          }
           title={
             channelCount === 0
               ? t('agentcard.no_channels_bound')
@@ -113,13 +127,21 @@ export default function AgentCard({ agent, onSelect, selected = false }: AgentCa
         <RowFact
           icon={MessageSquare}
           value={agent.sessionCount}
-          label={agent.sessionCount === 1 ? t('agentcard.session') : t('agentcard.sessions')}
+          label={
+            agent.sessionCount === 1
+              ? t('agentcard.session')
+              : t('agentcard.sessions')
+          }
           title={t('agentcard.active_sessions')}
         />
         <RowFact
           icon={Brain}
           value={agent.memoryCount}
-          label={agent.memoryCount === 1 ? t('agentcard.memory') : t('agentcard.memories')}
+          label={
+            agent.memoryCount === 1
+              ? t('agentcard.memory')
+              : t('agentcard.memories')
+          }
           title={t('agentcard.stored_memories')}
         />
         <RowFact

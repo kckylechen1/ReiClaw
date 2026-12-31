@@ -5,34 +5,53 @@ const { createRoot, jiti } = require('./dom-harness.cjs')();
 const Reminder = jiti('../src/components/CronReminder.tsx').default;
 const scope = { bridge: 'local', recipient: 'phone', jobId: 'first' };
 const item = {
-  seq: 1, id: 'notice', recipient: 'phone', source_kind: 'cron', source_id: 'first',
-  delivery_state: 'accepted', expires_at: Math.floor(Date.now() / 1000) + 3600, muted: false,
+  seq: 1,
+  id: 'notice',
+  recipient: 'phone',
+  source_kind: 'cron',
+  source_id: 'first',
+  delivery_state: 'accepted',
+  expires_at: Math.floor(Date.now() / 1000) + 3600,
+  muted: false,
 };
-const visible = value => {
-  Object.defineProperty(document, 'hidden', { value: !value, configurable: true });
+const visible = (value) => {
+  Object.defineProperty(document, 'hidden', {
+    value: !value,
+    configurable: true,
+  });
   document.dispatchEvent(new window.Event('visibilitychange'));
 };
-const update = action => React.act(async () => {
-  action();
-  await new Promise(resolve => setImmediate(resolve));
-});
-const click = label => update(() => {
-  const button = [...document.querySelectorAll('button')].find(node => node.textContent === label);
-  assert.ok(button && !button.disabled, label);
-  button.click();
-});
+const update = (action) =>
+  React.act(async () => {
+    action();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+const click = (label) =>
+  update(() => {
+    const button = [...document.querySelectorAll('button')].find(
+      (node) => node.textContent === label,
+    );
+    assert.ok(button && !button.disabled, label);
+    button.click();
+  });
 
 test('only an open, visible job checks reminders and a denied replacement cannot display stale data', async () => {
   const calls = [];
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = jobId => root.render(React.createElement(Reminder, { key: jobId, scope: { ...scope, jobId } }));
+  const render = (jobId) =>
+    root.render(
+      React.createElement(Reminder, { key: jobId, scope: { ...scope, jobId } }),
+    );
   localStorage.setItem('reiclaw_token', 'paired');
   let finish;
   globalThis.fetch = async (url, options) => {
     calls.push({ url, options });
-    if (calls.length === 1) return new Promise(resolve => { finish = resolve; });
+    if (calls.length === 1)
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
     return new Response(null, { status: 403 });
   };
   try {
@@ -67,7 +86,8 @@ test('dismiss requires confirmation and a lost response is retried with the same
       if (writes.length === 1) throw new TypeError('Lost receipt');
       return new Response(null, { status: 204 });
     }
-    if (url.endsWith('/notice')) return Response.json({ ...item, delivery_state: 'dismissed' });
+    if (url.endsWith('/notice'))
+      return Response.json({ ...item, delivery_state: 'dismissed' });
     return Response.json({ items: [item], mutes: [] });
   };
   try {
@@ -108,11 +128,17 @@ for (const [action, label, status] of [
         writes.push({ url, body: JSON.parse(options.body) });
         if (writes.length === 1) throw new TypeError('Uncertain outcome');
         if (writes.length === 2) return new Response(null, { status: 503 });
-        return new Response(null, { status: writes.length === 3 ? status : 204 });
+        return new Response(null, {
+          status: writes.length === 3 ? status : 204,
+        });
       }
-      if (url.endsWith('/newer')) return Response.json({ ...newer, muted: false });
+      if (url.endsWith('/newer'))
+        return Response.json({ ...newer, muted: false });
       const receipt = writes.length ? newer : initial;
-      return Response.json({ items: [receipt], mutes: receipt.muted ? [receipt] : [] });
+      return Response.json({
+        items: [receipt],
+        mutes: receipt.muted ? [receipt] : [],
+      });
     };
     try {
       await update(() => root.render(React.createElement(Reminder, { scope })));
@@ -123,17 +149,24 @@ for (const [action, label, status] of [
       const [original, retry, again] = writes;
       assert.equal(original.body.action, action);
       assert.equal('replay_only' in original.body, false);
-      assert.deepEqual(retry, { url: original.url, body: { ...original.body, replay_only: true } });
+      assert.deepEqual(retry, {
+        url: original.url,
+        body: { ...original.body, replay_only: true },
+      });
       assert.deepEqual(again, retry);
       assert.doesNotMatch(container.textContent, /Retry action/);
       assert.match(container.textContent, /Job reminders are muted/);
-      if (status !== 204) assert.doesNotMatch(container.textContent, /Reminder updated/);
+      if (status !== 204)
+        assert.doesNotMatch(container.textContent, /Reminder updated/);
       // Only a fresh decision may apply a change, using the current mute's candidate.
       await click('Unmute job reminders');
       assert.match(writes[3].url, /\/newer$/);
       assert.notEqual(writes[3].body.request_id, original.body.request_id);
       assert.equal('replay_only' in writes[3].body, false);
-      assert.doesNotMatch(container.textContent, /Job reminders are muted|Could not check/);
+      assert.doesNotMatch(
+        container.textContent,
+        /Job reminders are muted|Could not check/,
+      );
     } finally {
       await update(() => root.unmount());
       container.remove();

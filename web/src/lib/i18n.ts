@@ -5,202 +5,256 @@ import { getStatus } from './api';
 // Translation dictionaries
 // ---------------------------------------------------------------------------
 
-export type Locale = 'ar' | 'bn' | 'cs' | 'da' | 'de' | 'el' | 'en' | 'es' | 'fi' | 'fr' | 'he' | 'hi' | 'hu' | 'id' | 'it' | 'ja' | 'ko' | 'nb' | 'nl' | 'pl' | 'pt' | 'ro' | 'ru' | 'sv' | 'th' | 'tl' | 'tr' | 'uk' | 'ur' | 'vi' | 'zh';
+export type Locale =
+  | 'ar'
+  | 'bn'
+  | 'cs'
+  | 'da'
+  | 'de'
+  | 'el'
+  | 'en'
+  | 'es'
+  | 'fi'
+  | 'fr'
+  | 'he'
+  | 'hi'
+  | 'hu'
+  | 'id'
+  | 'it'
+  | 'ja'
+  | 'ko'
+  | 'nb'
+  | 'nl'
+  | 'pl'
+  | 'pt'
+  | 'ro'
+  | 'ru'
+  | 'sv'
+  | 'th'
+  | 'tl'
+  | 'tr'
+  | 'uk'
+  | 'ur'
+  | 'vi'
+  | 'zh';
 
 const translations: Record<Locale, Record<string, string>> = {
   zh: {
-    'pairing.owner_code_hint': '请输入网关启动日志中的配对码，或由运行网关的用户在网关主机执行以下命令获取新码：',
-    "review.heads_unavailable": "当前条目尚不可用，无法批准此候选。请刷新后重试；仍可查看和忽略。",
-    "review.outcome_clock_started": "每周反思计时已开始",
-    "review.outcome_nothing_to_reflect_on": "本期没有可供反思的内容",
-    "review.outcome_proposal_queue_full": "待审核提案已满",
-    "review.outcome_ok": "反思已完成",
-    "review.outcome_model_call_failed": "反思模型调用失败",
-    "review.outcome_storage_write_failed": "部分结果未能存储，将重试",
-    "review.outcome_unknown": "其他反思结果",
-    "review.invalid_tone": "当前语气不可用，未应用此提案。请检查语气配置，或忽略此提案。",
-    "review.invalid_level": "此提案已超出当前语气的单级调整限制，未应用修改。请查看当前语气，再决定是否忽略此提案。",
-    "review.invalid_challenge_up_only": "提案只能调高 challenge，不能调低；未应用修改。调低只能由所有者直接修改，请忽略此提案。",
-    "review.dial_cooldown": "该旋钮在最近 28 天内已因获批提案而更改，暂时不能再次更改。请稍后重试，或忽略此提案。",
-    "review.invalid": "此修改未通过验证，未应用。请查看刷新后的记录并修正内容，或忽略该提案。",
+    'pairing.owner_code_hint':
+      '请输入网关启动日志中的配对码，或由运行网关的用户在网关主机执行以下命令获取新码：',
+    'review.heads_unavailable':
+      '当前条目尚不可用，无法批准此候选。请刷新后重试；仍可查看和忽略。',
+    'review.outcome_clock_started': '每周反思计时已开始',
+    'review.outcome_nothing_to_reflect_on': '本期没有可供反思的内容',
+    'review.outcome_proposal_queue_full': '待审核提案已满',
+    'review.outcome_ok': '反思已完成',
+    'review.outcome_model_call_failed': '反思模型调用失败',
+    'review.outcome_storage_write_failed': '部分结果未能存储，将重试',
+    'review.outcome_unknown': '其他反思结果',
+    'review.invalid_tone':
+      '当前语气不可用，未应用此提案。请检查语气配置，或忽略此提案。',
+    'review.invalid_level':
+      '此提案已超出当前语气的单级调整限制，未应用修改。请查看当前语气，再决定是否忽略此提案。',
+    'review.invalid_challenge_up_only':
+      '提案只能调高 challenge，不能调低；未应用修改。调低只能由所有者直接修改，请忽略此提案。',
+    'review.dial_cooldown':
+      '该旋钮在最近 28 天内已因获批提案而更改，暂时不能再次更改。请稍后重试，或忽略此提案。',
+    'review.invalid':
+      '此修改未通过验证，未应用。请查看刷新后的记录并修正内容，或忽略该提案。',
 
-    "review.upgrade_head_guard": "此网关尚不支持防止覆盖未见修改的审核保护。请升级网关后再接受、改写或限定范围；仍可查看和忽略。",
-    "review.head_conflict": "该语义标识的当前条目已改变，尚未应用此决定。请查看刷新后的条目，再重新决定。",
-    "review.semantic_key": "语义标识",
-    "review.replaces": "接受后替换的当前条目",
-    "review.no_replacement": "没有相同语义标识的当前条目。",
-    "review.retire_target": "将撤下的已绑定条目",
-    "review.same_session_hint": "此候选只能保留在原会话，不能改至其他会话。",
-    "review.configured": "已配置语气",
-    "review.value": "价值观",
-    "review.goal": "目标",
-    "review.preference": "偏好",
-    "review.habit": "习惯",
-    "review.constraint": "约束",
-    "review.state_pending": "待审核",
-    "review.state_accepted": "已接受",
-    "review.state_rejected": "已忽略",
-    "review.state_narrowed": "已限定范围",
-    "review.state_superseded": "已取代",
-    "review.action_accept": "接受",
-    "review.action_reject": "忽略",
-    "review.action_narrow": "限定范围",
-    "review.action_supersede": "取代",
+    'review.upgrade_head_guard':
+      '此网关尚不支持防止覆盖未见修改的审核保护。请升级网关后再接受、改写或限定范围；仍可查看和忽略。',
+    'review.head_conflict':
+      '该语义标识的当前条目已改变，尚未应用此决定。请查看刷新后的条目，再重新决定。',
+    'review.semantic_key': '语义标识',
+    'review.replaces': '接受后替换的当前条目',
+    'review.no_replacement': '没有相同语义标识的当前条目。',
+    'review.retire_target': '将撤下的已绑定条目',
+    'review.same_session_hint': '此候选只能保留在原会话，不能改至其他会话。',
+    'review.configured': '已配置语气',
+    'review.value': '价值观',
+    'review.goal': '目标',
+    'review.preference': '偏好',
+    'review.habit': '习惯',
+    'review.constraint': '约束',
+    'review.state_pending': '待审核',
+    'review.state_accepted': '已接受',
+    'review.state_rejected': '已忽略',
+    'review.state_narrowed': '已限定范围',
+    'review.state_superseded': '已取代',
+    'review.action_accept': '接受',
+    'review.action_reject': '忽略',
+    'review.action_narrow': '限定范围',
+    'review.action_supersede': '取代',
 
-    "review.owner_access": "需要所有者访问权限",
-    "review.pair_disabled": "配对已禁用。请在网关主机的所有者配置中启用 gateway.require_pairing，并按正常网关流程应用。然后使用下方命令获取新配对码，再检查配对状态。已有授权的所有者会话仍可审核。",
-    "review.pair_checking": "正在检查此网关是否支持配对…",
-    "review.check_pairing": "检查配对状态",
-    "review.proposal_stale": "此提案已不匹配目标，无法接受。请忽略此提案以移出待审核列表。",
-    "review.revision_conflict": "当前修订已改变，请查看最新历史后再恢复。",
-    "review.already_reviewed": "此候选已审核，下方显示最新记录。",
-    "review.agent_changed": "该智能体已不在配置中，现显示当前可用的智能体。",
-    "review.rejected": "已忽略，仍可限定至一个会话",
+    'review.owner_access': '需要所有者访问权限',
+    'review.pair_disabled':
+      '配对已禁用。请在网关主机的所有者配置中启用 gateway.require_pairing，并按正常网关流程应用。然后使用下方命令获取新配对码，再检查配对状态。已有授权的所有者会话仍可审核。',
+    'review.pair_checking': '正在检查此网关是否支持配对…',
+    'review.check_pairing': '检查配对状态',
+    'review.proposal_stale':
+      '此提案已不匹配目标，无法接受。请忽略此提案以移出待审核列表。',
+    'review.revision_conflict': '当前修订已改变，请查看最新历史后再恢复。',
+    'review.already_reviewed': '此候选已审核，下方显示最新记录。',
+    'review.agent_changed': '该智能体已不在配置中，现显示当前可用的智能体。',
+    'review.rejected': '已忽略，仍可限定至一个会话',
 
-    "review.name": "名称",
-    "review.self_description": "自我描述",
-    "review.primary_language": "主要语言",
-    "review.pronouns": "代词",
-    "review.items": "原则条目",
-    "review.entries": "故事条目",
-    "review.kind": "来源／类型",
-    "review.text": "内容",
-    "review.bond": "联结",
-    "review.self": "自身",
-    "review.heads": "已存语气",
-    "review.source": "来源",
-    "review.proposal_id": "提案 ID",
-    "review.rolled_back_from": "恢复的修订",
-    "review.persona": "语气配置",
-    "review.card": "配置卡",
-    "review.builtin": "内置默认",
-    "review.stored": "已存语气",
+    'review.name': '名称',
+    'review.self_description': '自我描述',
+    'review.primary_language': '主要语言',
+    'review.pronouns': '代词',
+    'review.items': '原则条目',
+    'review.entries': '故事条目',
+    'review.kind': '来源／类型',
+    'review.text': '内容',
+    'review.bond': '联结',
+    'review.self': '自身',
+    'review.heads': '已存语气',
+    'review.source': '来源',
+    'review.proposal_id': '提案 ID',
+    'review.rolled_back_from': '恢复的修订',
+    'review.persona': '语气配置',
+    'review.card': '配置卡',
+    'review.builtin': '内置默认',
+    'review.stored': '已存语气',
 
-    "review.review_history": "所有候选的审核历史",
-    "review.older_candidates": "读取更早的候选",
-    "review.no_history": "暂无候选历史。",
-    "review.upgrade_history": "此网关尚不支持分页读取候选历史。请升级网关后重试。",
-    "nav.review": "审核",
-    "review.title": "我们共同积累的理解",
-    "review.owner_space": "所有者审核",
-    "review.subtitle": "决定哪些内容成为智能体及它对你的理解的一部分。",
-    "review.inbox": "待审核",
-    "review.profile": "我的智能体",
-    "review.user_model": "关于我",
-    "review.soul": "Soul",
-    "review.pending": "尚未应用",
-    "review.accept": "接受",
-    "review.reword": "改写",
-    "review.narrow": "限定范围",
-    "review.dismiss": "忽略",
-    "review.apply": "应用审核后的修改",
-    "review.final_text": "你的表述",
-    "review.session": "会话 ID",
-    "review.narrow_hint": "仅应用于这一指定会话，已有智能体限制仍然有效。",
-    "review.evidence": "来源与依据",
-    "review.no_evidence": "未记录会话引用。",
-    "review.retire": "撤下已绑定的条目",
-    "review.pair": "以所有者身份配对",
-    "review.pair_hint": "配对已启用。请输入网关管理者提供的当前配对码，配对后将验证审核权限。",
-    "review.pair_code": "配对码",
-    "review.agent": "智能体",
-    "review.refresh": "刷新",
-    "review.sections": "审核栏目",
-    "review.loading": "正在读取记录…",
-    "review.shared_hint": "Soul 属于所选智能体。“关于我”的候选和已生效条目为共享内容，仍受各自记录的范围约束。",
-    "review.empty": "暂无待审核内容。",
-    "review.next": "下一页记录",
-    "review.identity": "身份",
-    "review.principles": "原则",
-    "review.tone": "语气",
-    "review.exemplars": "示范片段",
-    "review.exemplars_hint": "展示智能体说话方式的简短对话片段。“主人”是你说的话，“你”是智能体的回复。只有你能编写，智能体只模仿语气，不会照搬其中的事实。",
-    "review.exemplars_none": "还没有示范片段。",
-    "review.exemplar_item": "示范片段",
-    "review.exemplar_situation": "情境",
-    "review.exemplar_owner": "主人",
-    "review.exemplar_agent": "你",
-    "review.exemplar_edit": "编辑示范片段",
-    "review.exemplar_add": "添加示范片段",
-    "review.exemplar_remove": "移除示范片段",
-    "review.exemplar_save": "保存示范片段",
-    "review.exemplar_bytes": "{used} / {max} 字节",
-    "review.exemplar_problem_empty": "必填。",
-    "review.exemplar_problem_too_long": "超出字节限制。",
-    "review.exemplar_problem_single_line": "必须是单行，请去掉换行。",
-    "review.exemplars_too_many": "最多 4 个示范片段，请移除多余的再保存。",
-    "review.exemplar_prefilled": "已从聊天预填。请调整到符合限制后再保存；点击保存之前不会写入任何内容。",
-    "review.exemplars_saved": "示范片段已保存，正在读取最新状态。",
-    "review.invalid_exemplars_too_many": "最多只能有 4 个示范片段，未保存。",
-    "review.invalid_exemplar_empty": "每个示范片段都需要情境、主人和你的内容，未保存。",
-    "review.invalid_exemplar_single_line": "示范片段的每个字段必须是单行，不能含换行或控制字符，未保存。",
-    "review.invalid_exemplar_too_long": "示范片段有字段超出字节限制，未保存。",
-    "review.story": "我们的故事",
-    "review.tone_unavailable": "此网关尚未提供生效语气。以下分别显示已配置和已存数据，不推断其优先级。",
-    "review.revision": "修订",
-    "review.history": "历史与来源",
-    "review.rollback": "恢复此修订",
-    "review.rollback_hint": "追加一个采用旧内容的新修订。如有并发修改则停止恢复，历史记录会保留。",
-    "review.drift": "偏离",
-    "review.drift_hint": "此智能体的语气和故事自锚点以来的变化，由已存修订直接计算，不使用模型。",
-    "review.anchor": "锚点",
-    "review.anchor_default": "默认（最初的初始值或所有者修订）",
-    "review.anchor_owner": "所有者设定",
-    "review.since_anchor": "自锚点以来",
-    "review.steps": "偏离级数",
-    "review.story_added": "新增的故事条目",
-    "review.story_retired": "撤下的故事条目",
-    "review.approved_since_anchor": "已批准的提案",
-    "review.drift_none": "与锚点没有偏离。",
-    "review.keep_anchor": "保持为锚点",
-    "review.rollback_anchor": "回滚到锚点",
-    "review.rollback_anchor_hint": "追加新的语气和故事修订，内容与锚点相同。历史记录会保留，如有并发修改则停止回滚。",
-    "review.no_heads": "暂无所有者授权的生效条目。",
-    "review.saved": "决定已记录，正在读取最新状态。",
-    "review.conflict": "此记录已改变，请查看刷新后的版本再操作。",
-    "review.reflection": "每周反思",
-    "review.daily_digest": "每日睡眠摘要",
-    "review.daily_digest_edit": "编辑摘要",
-    "review.daily_digest_save": "保存摘要",
-    "review.daily_digest_saved": "每日摘要已保存，后续机器运行不会覆盖你的修改。",
-    "review.owner_edited": "所有者已编辑",
-    "review.narrative": "摘要叙述",
-    "review.settled_decisions": "已定决策",
-    "review.why_and_tradeoffs": "思考与权衡（Why）",
-    "review.latent_insights": "潜在洞察",
-    "review.action_candidates": "待确认行动候选",
-    "review.sleep_action_candidate": "睡眠建议行动",
-    "review.confirm_action": "确认",
-    "review.dismiss_action": "忽略",
-    "review.lines_hint": "每行一条",
-    "review.entities": "关联实体",
-    "review.status_pending": "待确认",
-    "review.status_approved": "已确认",
-    "review.status_dismissed": "已忽略",
-    "review.unavailable": "不可用",
-    "review.error_401": "需要所有者授权，请查看下方访问说明。",
-    "review.error_403": "此令牌无权审核所有者记录，请查看下方访问说明。",
-    "review.error_409": "记录已改变，请刷新后重试。",
-    "review.error_429": "请求过多，请稍后重试。",
-    "review.error_503": "审核存储不可用，尚未确认修改成功。",
-    "review.error_other": "无法完成请求，请检查连接后重试。",
-    "review.warmth": "亲切度",
-    "review.directness": "直接程度",
-    "review.explanation_density": "解释详略",
-    "review.challenge": "质疑程度",
-    "review.humor": "幽默",
-    "review.minimal": "极低",
-    "review.low": "低",
-    "review.medium": "中",
-    "review.high": "高",
-    "review.xhigh": "极高",
-    "review.seed": "初始值",
-    "review.owner": "所有者",
-    "review.approved_proposal": "已批准提案",
-    "review.owner_authored": "所有者撰写",
-    "review.owner_ratified": "所有者批准",
+    'review.review_history': '所有候选的审核历史',
+    'review.older_candidates': '读取更早的候选',
+    'review.no_history': '暂无候选历史。',
+    'review.upgrade_history':
+      '此网关尚不支持分页读取候选历史。请升级网关后重试。',
+    'nav.review': '审核',
+    'review.title': '我们共同积累的理解',
+    'review.owner_space': '所有者审核',
+    'review.subtitle': '决定哪些内容成为智能体及它对你的理解的一部分。',
+    'review.inbox': '待审核',
+    'review.profile': '我的智能体',
+    'review.user_model': '关于我',
+    'review.soul': 'Soul',
+    'review.pending': '尚未应用',
+    'review.accept': '接受',
+    'review.reword': '改写',
+    'review.narrow': '限定范围',
+    'review.dismiss': '忽略',
+    'review.apply': '应用审核后的修改',
+    'review.final_text': '你的表述',
+    'review.session': '会话 ID',
+    'review.narrow_hint': '仅应用于这一指定会话，已有智能体限制仍然有效。',
+    'review.evidence': '来源与依据',
+    'review.no_evidence': '未记录会话引用。',
+    'review.retire': '撤下已绑定的条目',
+    'review.pair': '以所有者身份配对',
+    'review.pair_hint':
+      '配对已启用。请输入网关管理者提供的当前配对码，配对后将验证审核权限。',
+    'review.pair_code': '配对码',
+    'review.agent': '智能体',
+    'review.refresh': '刷新',
+    'review.sections': '审核栏目',
+    'review.loading': '正在读取记录…',
+    'review.shared_hint':
+      'Soul 属于所选智能体。“关于我”的候选和已生效条目为共享内容，仍受各自记录的范围约束。',
+    'review.empty': '暂无待审核内容。',
+    'review.next': '下一页记录',
+    'review.identity': '身份',
+    'review.principles': '原则',
+    'review.tone': '语气',
+    'review.exemplars': '示范片段',
+    'review.exemplars_hint':
+      '展示智能体说话方式的简短对话片段。“主人”是你说的话，“你”是智能体的回复。只有你能编写，智能体只模仿语气，不会照搬其中的事实。',
+    'review.exemplars_none': '还没有示范片段。',
+    'review.exemplar_item': '示范片段',
+    'review.exemplar_situation': '情境',
+    'review.exemplar_owner': '主人',
+    'review.exemplar_agent': '你',
+    'review.exemplar_edit': '编辑示范片段',
+    'review.exemplar_add': '添加示范片段',
+    'review.exemplar_remove': '移除示范片段',
+    'review.exemplar_save': '保存示范片段',
+    'review.exemplar_bytes': '{used} / {max} 字节',
+    'review.exemplar_problem_empty': '必填。',
+    'review.exemplar_problem_too_long': '超出字节限制。',
+    'review.exemplar_problem_single_line': '必须是单行，请去掉换行。',
+    'review.exemplars_too_many': '最多 4 个示范片段，请移除多余的再保存。',
+    'review.exemplar_prefilled':
+      '已从聊天预填。请调整到符合限制后再保存；点击保存之前不会写入任何内容。',
+    'review.exemplars_saved': '示范片段已保存，正在读取最新状态。',
+    'review.invalid_exemplars_too_many': '最多只能有 4 个示范片段，未保存。',
+    'review.invalid_exemplar_empty':
+      '每个示范片段都需要情境、主人和你的内容，未保存。',
+    'review.invalid_exemplar_single_line':
+      '示范片段的每个字段必须是单行，不能含换行或控制字符，未保存。',
+    'review.invalid_exemplar_too_long': '示范片段有字段超出字节限制，未保存。',
+    'review.story': '我们的故事',
+    'review.tone_unavailable':
+      '此网关尚未提供生效语气。以下分别显示已配置和已存数据，不推断其优先级。',
+    'review.revision': '修订',
+    'review.history': '历史与来源',
+    'review.rollback': '恢复此修订',
+    'review.rollback_hint':
+      '追加一个采用旧内容的新修订。如有并发修改则停止恢复，历史记录会保留。',
+    'review.drift': '偏离',
+    'review.drift_hint':
+      '此智能体的语气和故事自锚点以来的变化，由已存修订直接计算，不使用模型。',
+    'review.anchor': '锚点',
+    'review.anchor_default': '默认（最初的初始值或所有者修订）',
+    'review.anchor_owner': '所有者设定',
+    'review.since_anchor': '自锚点以来',
+    'review.steps': '偏离级数',
+    'review.story_added': '新增的故事条目',
+    'review.story_retired': '撤下的故事条目',
+    'review.approved_since_anchor': '已批准的提案',
+    'review.drift_none': '与锚点没有偏离。',
+    'review.keep_anchor': '保持为锚点',
+    'review.rollback_anchor': '回滚到锚点',
+    'review.rollback_anchor_hint':
+      '追加新的语气和故事修订，内容与锚点相同。历史记录会保留，如有并发修改则停止回滚。',
+    'review.no_heads': '暂无所有者授权的生效条目。',
+    'review.saved': '决定已记录，正在读取最新状态。',
+    'review.conflict': '此记录已改变，请查看刷新后的版本再操作。',
+    'review.reflection': '每周反思',
+    'review.daily_digest': '每日睡眠摘要',
+    'review.daily_digest_edit': '编辑摘要',
+    'review.daily_digest_save': '保存摘要',
+    'review.daily_digest_saved':
+      '每日摘要已保存，后续机器运行不会覆盖你的修改。',
+    'review.owner_edited': '所有者已编辑',
+    'review.narrative': '摘要叙述',
+    'review.settled_decisions': '已定决策',
+    'review.why_and_tradeoffs': '思考与权衡（Why）',
+    'review.latent_insights': '潜在洞察',
+    'review.action_candidates': '待确认行动候选',
+    'review.sleep_action_candidate': '睡眠建议行动',
+    'review.confirm_action': '确认',
+    'review.dismiss_action': '忽略',
+    'review.lines_hint': '每行一条',
+    'review.entities': '关联实体',
+    'review.status_pending': '待确认',
+    'review.status_approved': '已确认',
+    'review.status_dismissed': '已忽略',
+    'review.unavailable': '不可用',
+    'review.error_401': '需要所有者授权，请查看下方访问说明。',
+    'review.error_403': '此令牌无权审核所有者记录，请查看下方访问说明。',
+    'review.error_409': '记录已改变，请刷新后重试。',
+    'review.error_429': '请求过多，请稍后重试。',
+    'review.error_503': '审核存储不可用，尚未确认修改成功。',
+    'review.error_other': '无法完成请求，请检查连接后重试。',
+    'review.warmth': '亲切度',
+    'review.directness': '直接程度',
+    'review.explanation_density': '解释详略',
+    'review.challenge': '质疑程度',
+    'review.humor': '幽默',
+    'review.minimal': '极低',
+    'review.low': '低',
+    'review.medium': '中',
+    'review.high': '高',
+    'review.xhigh': '极高',
+    'review.seed': '初始值',
+    'review.owner': '所有者',
+    'review.approved_proposal': '已批准提案',
+    'review.owner_authored': '所有者撰写',
+    'review.owner_ratified': '所有者批准',
 
-    'sidebar.update_available': "有可用更新",
+    'sidebar.update_available': '有可用更新',
     // Navigation
     'nav.dashboard': '仪表盘',
     'nav.agent': '智能体',
@@ -214,13 +268,15 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': '日志',
     'nav.monitor': '大脑监视器',
     'monitor.title': '大脑监视器',
-    'monitor.subtitle': '切脑会话的回合/线路时间轴——只有标识与大小，绝不显示内容。',
+    'monitor.subtitle':
+      '切脑会话的回合/线路时间轴——只有标识与大小，绝不显示内容。',
     'monitor.refresh': '刷新',
     'monitor.auto': '自动',
     'monitor.pause': '暂停',
     'monitor.loading': '正在加载时间轴…',
     'monitor.no_events': '暂无回合事件。',
-    'monitor.load_error': '部分时间轴数据加载失败，当前事件可能不完整或已过期。请点击刷新重试。',
+    'monitor.load_error':
+      '部分时间轴数据加载失败，当前事件可能不完整或已过期。请点击刷新重试。',
     'monitor.col.time': '时间',
     'monitor.col.action': '动作',
     'monitor.col.surface': '会话 / 代理',
@@ -271,7 +327,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.steer': '更新指令',
     'agent.steer_placeholder': '补充当前回合的指令，或用 /btw 提问…',
     'agent.steer_pending': '等待接收确认…',
-    'agent.steer_accepted': '指令已接收，将在安全工具边界处理；此确认不表示已应用。',
+    'agent.steer_accepted':
+      '指令已接收，将在安全工具边界处理；此确认不表示已应用。',
     'agent.steer_refused': '指令未被接收：{status}。当前回合保持原状态。',
     'agent.steer_unknown': '指令的接收结果未知，未自动重发。',
     'agent.btw_send': '旁问',
@@ -285,7 +342,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.btw_unknown': '旁问的结果未知，未自动重发。',
     'agent.btw_failed': '旁问失败：{message}',
     'agent.turn_conflict': '请求编号冲突：该请求已被不同内容使用。',
-    'agent.turn_outcome_unknown': '上一条请求的结果未知（连接中断或网关重启），未自动重发。',
+    'agent.turn_outcome_unknown':
+      '上一条请求的结果未知（连接中断或网关重启），未自动重发。',
     'agent.replay_gap': '部分输出在传输中丢失，已尝试恢复。',
     'agent.turn_refused': '网关拒绝了该请求（{code}）。',
     'agent.copy_message': '复制消息',
@@ -309,9 +367,11 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.approval_tool': '工具',
     'agent.approval_arguments': '参数',
     'agent.approval_full': '完整参数',
-    'agent.approval_masked': '有些文字疑似凭证，被隐藏了。看不出它写了什么，就拒绝。',
+    'agent.approval_masked':
+      '有些文字疑似凭证，被隐藏了。看不出它写了什么，就拒绝。',
     'agent.approval_shortened': '全文没有送来，上面可能不完整。拿不准就拒绝。',
-    'agent.approval_rounded': '有个数字太大，这里显示的可能不是原值。对不上就拒绝。',
+    'agent.approval_rounded':
+      '有个数字太大，这里显示的可能不是原值。对不上就拒绝。',
     'agent.approval_timeout_in': '超时自动拒绝',
     'agent.approval_approve': '批准',
     'agent.approval_deny': '拒绝',
@@ -322,7 +382,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_unknown': '未知命令：{cmd}。输入 /help 查看可用命令。',
     'agent.attach': '添加附件',
     'agent.attach_remove': '移除附件',
-    'agent.attach_rejected': '部分文件被拒绝：仅支持文本/Markdown/CSV/JSON 与 PNG/JPEG/GIF/WebP；文本/JSON 不超过 64 KiB，图片不超过 2 MiB。',
+    'agent.attach_rejected':
+      '部分文件被拒绝：仅支持文本/Markdown/CSV/JSON 与 PNG/JPEG/GIF/WebP；文本/JSON 不超过 64 KiB，图片不超过 2 MiB。',
     'agent.attach_limit': '每条消息最多 {n} 个附件。',
     'agent.attach_failed': '附件上传失败，请重试。',
     'agent.cmd_help_header': '可用命令：',
@@ -338,7 +399,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_switching': '正在切换至模型：{model}…',
     'agent.cmd_model_busy': '已有模型切换正在进行中，请稍候。',
     'agent.cmd_model_failed': '切换至模型 {model} 失败。',
-    'agent.cmd_help_escape': '提示：如需发送以 / 开头的消息，请改用 //（例如 //foo 将发送 /foo）。',
+    'agent.cmd_help_escape':
+      '提示：如需发送以 / 开头的消息，请改用 //（例如 //foo 将发送 /foo）。',
     'agent.cmd_hint_title': '命令',
 
     // Tools
@@ -619,602 +681,711 @@ const translations: Record<Locale, Record<string, string>> = {
     'theme.dark': '深色',
     'theme.light': '浅色',
     'theme.oled': '纯黑',
-    'config.unmanaged_body': "请在 config.toml 里改，或在运行 ReiClaw 的电脑上用 `rei config set`。",
-    'config.unmanaged_title': "这项设置不在这里改",
-    'section_nav.add_to_prefix': "添加到",
-    'section_nav.collapse': "收起",
-    'section_nav.empty': "还没有配置",
-    'section_nav.expand': "展开",
-    'section_nav.no_matches': "没有找到。",
-    'section_nav.search_placeholder': "搜索设置…",
-    'section_nav.tree_label': "设置分类",
+    'config.unmanaged_body':
+      '请在 config.toml 里改，或在运行 ReiClaw 的电脑上用 `rei config set`。',
+    'config.unmanaged_title': '这项设置不在这里改',
+    'section_nav.add_to_prefix': '添加到',
+    'section_nav.collapse': '收起',
+    'section_nav.empty': '还没有配置',
+    'section_nav.expand': '展开',
+    'section_nav.no_matches': '没有找到。',
+    'section_nav.search_placeholder': '搜索设置…',
+    'section_nav.tree_label': '设置分类',
   },
 
   en: {
-    'pairing.owner_code_hint': 'Use the code in the gateway startup log, or run this on the gateway host as the user running it to get a new code:',
-    "review.heads_unavailable": "Current entries are unavailable, so this candidate cannot be approved. Refresh to try again; reading and dismissal remain available.",
-    "review.outcome_clock_started": "Weekly reflection clock started",
-    "review.outcome_nothing_to_reflect_on": "Nothing to reflect on this period",
-    "review.outcome_proposal_queue_full": "Proposal review queue is full",
-    "review.outcome_ok": "Reflection completed",
-    "review.outcome_model_call_failed": "Reflection model call failed",
-    "review.outcome_storage_write_failed": "Some results could not be stored; retry pending",
-    "review.outcome_unknown": "Other reflection outcome",
-    "review.invalid_tone": "Current Tone is unavailable; the proposal was not applied. Review Tone configuration or dismiss this proposal.",
-    "review.invalid_level": "This proposal exceeds the current Tone one-step limit and was not applied. Review current Tone or dismiss this proposal.",
-    "review.invalid_challenge_up_only": "A proposal may only raise challenge, never lower it, and was not applied. Only you can lower it directly; dismiss this proposal.",
-    "review.dial_cooldown": "This dial was changed by an approved proposal in the last 28 days, so another proposal cannot change it yet. Try again later or dismiss this proposal.",
-    "review.invalid": "This change failed validation and was not applied. Review the refreshed record, correct the content, or dismiss the proposal.",
+    'pairing.owner_code_hint':
+      'Use the code in the gateway startup log, or run this on the gateway host as the user running it to get a new code:',
+    'review.heads_unavailable':
+      'Current entries are unavailable, so this candidate cannot be approved. Refresh to try again; reading and dismissal remain available.',
+    'review.outcome_clock_started': 'Weekly reflection clock started',
+    'review.outcome_nothing_to_reflect_on': 'Nothing to reflect on this period',
+    'review.outcome_proposal_queue_full': 'Proposal review queue is full',
+    'review.outcome_ok': 'Reflection completed',
+    'review.outcome_model_call_failed': 'Reflection model call failed',
+    'review.outcome_storage_write_failed':
+      'Some results could not be stored; retry pending',
+    'review.outcome_unknown': 'Other reflection outcome',
+    'review.invalid_tone':
+      'Current Tone is unavailable; the proposal was not applied. Review Tone configuration or dismiss this proposal.',
+    'review.invalid_level':
+      'This proposal exceeds the current Tone one-step limit and was not applied. Review current Tone or dismiss this proposal.',
+    'review.invalid_challenge_up_only':
+      'A proposal may only raise challenge, never lower it, and was not applied. Only you can lower it directly; dismiss this proposal.',
+    'review.dial_cooldown':
+      'This dial was changed by an approved proposal in the last 28 days, so another proposal cannot change it yet. Try again later or dismiss this proposal.',
+    'review.invalid':
+      'This change failed validation and was not applied. Review the refreshed record, correct the content, or dismiss the proposal.',
 
-    "review.upgrade_head_guard": "Upgrade the gateway to approve, reword or limit scope without overwriting unseen changes. Reading and dismissal remain available.",
-    "review.head_conflict": "The current entry for this key changed. This decision was not applied. Review the refreshed entry before deciding again.",
-    "review.semantic_key": "Semantic key",
-    "review.replaces": "Current entry replaced by acceptance",
-    "review.no_replacement": "No current entry has this semantic key.",
-    "review.retire_target": "Bound entry to retire",
-    "review.same_session_hint": "This candidate must stay in its original session.",
-    "review.configured": "Configured Tone",
-    "review.value": "Value",
-    "review.goal": "Goal",
-    "review.preference": "Preference",
-    "review.habit": "Habit",
-    "review.constraint": "Constraint",
-    "review.state_pending": "Pending",
-    "review.state_accepted": "Accepted",
-    "review.state_rejected": "Dismissed",
-    "review.state_narrowed": "Scope limited",
-    "review.state_superseded": "Superseded",
-    "review.action_accept": "Accepted",
-    "review.action_reject": "Dismissed",
-    "review.action_narrow": "Limited scope",
-    "review.action_supersede": "Superseded",
+    'review.upgrade_head_guard':
+      'Upgrade the gateway to approve, reword or limit scope without overwriting unseen changes. Reading and dismissal remain available.',
+    'review.head_conflict':
+      'The current entry for this key changed. This decision was not applied. Review the refreshed entry before deciding again.',
+    'review.semantic_key': 'Semantic key',
+    'review.replaces': 'Current entry replaced by acceptance',
+    'review.no_replacement': 'No current entry has this semantic key.',
+    'review.retire_target': 'Bound entry to retire',
+    'review.same_session_hint':
+      'This candidate must stay in its original session.',
+    'review.configured': 'Configured Tone',
+    'review.value': 'Value',
+    'review.goal': 'Goal',
+    'review.preference': 'Preference',
+    'review.habit': 'Habit',
+    'review.constraint': 'Constraint',
+    'review.state_pending': 'Pending',
+    'review.state_accepted': 'Accepted',
+    'review.state_rejected': 'Dismissed',
+    'review.state_narrowed': 'Scope limited',
+    'review.state_superseded': 'Superseded',
+    'review.action_accept': 'Accepted',
+    'review.action_reject': 'Dismissed',
+    'review.action_narrow': 'Limited scope',
+    'review.action_supersede': 'Superseded',
 
-    "review.owner_access": "Owner access required",
-    "review.operator_required": "Pairing again cannot grant operator access. Enter the owner key to review records; this device stays paired for chat.",
-    "review.pair_disabled": "Pairing is disabled. Existing operator sessions can still review records. To pair a device, enable gateway.require_pairing on the host, restart the gateway and use the command below for a new code.",
-    "review.pair_checking": "Checking whether this gateway supports pairing…",
-    "review.check_pairing": "Check pairing availability",
-    "review.proposal_stale": "This proposal no longer matches its target. It cannot be accepted; dismiss it to clear the inbox.",
-    "review.revision_conflict": "The current revision changed. Inspect the new history before restoring again.",
-    "review.already_reviewed": "This candidate has already been reviewed. The latest records are shown below.",
-    "review.agent_changed": "That Agent is no longer configured. Showing a current Agent instead.",
-    "review.rejected": "Rejected; may be limited to one session",
+    'review.owner_access': 'Owner access required',
+    'review.operator_required':
+      'Pairing again cannot grant operator access. Enter the owner key to review records; this device stays paired for chat.',
+    'review.pair_disabled':
+      'Pairing is disabled. Existing operator sessions can still review records. To pair a device, enable gateway.require_pairing on the host, restart the gateway and use the command below for a new code.',
+    'review.pair_checking': 'Checking whether this gateway supports pairing…',
+    'review.check_pairing': 'Check pairing availability',
+    'review.proposal_stale':
+      'This proposal no longer matches its target. It cannot be accepted; dismiss it to clear the inbox.',
+    'review.revision_conflict':
+      'The current revision changed. Inspect the new history before restoring again.',
+    'review.already_reviewed':
+      'This candidate has already been reviewed. The latest records are shown below.',
+    'review.agent_changed':
+      'That Agent is no longer configured. Showing a current Agent instead.',
+    'review.rejected': 'Rejected; may be limited to one session',
 
-    "review.name": "Name",
-    "review.self_description": "Description",
-    "review.primary_language": "Language",
-    "review.pronouns": "Pronouns",
-    "review.items": "Principles",
-    "review.entries": "Entries",
-    "review.kind": "Source / kind",
-    "review.text": "Text",
-    "review.bond": "Bond",
-    "review.self": "Self",
-    "review.heads": "Stored dials",
-    "review.source": "Source",
-    "review.proposal_id": "Proposal ID",
-    "review.rolled_back_from": "Restored revision",
-    "review.persona": "Persona",
-    "review.card": "Card",
-    "review.builtin": "Built-in default",
-    "review.stored": "Stored Tone",
+    'review.name': 'Name',
+    'review.self_description': 'Description',
+    'review.primary_language': 'Language',
+    'review.pronouns': 'Pronouns',
+    'review.items': 'Principles',
+    'review.entries': 'Entries',
+    'review.kind': 'Source / kind',
+    'review.text': 'Text',
+    'review.bond': 'Bond',
+    'review.self': 'Self',
+    'review.heads': 'Stored dials',
+    'review.source': 'Source',
+    'review.proposal_id': 'Proposal ID',
+    'review.rolled_back_from': 'Restored revision',
+    'review.persona': 'Persona',
+    'review.card': 'Card',
+    'review.builtin': 'Built-in default',
+    'review.stored': 'Stored Tone',
 
-    "review.review_history": "All candidate review history",
-    "review.older_candidates": "Load older candidates",
-    "review.no_history": "No candidate history yet.",
-    "review.upgrade_history": "This gateway does not support candidate history pages yet. Upgrade the gateway, then retry.",
-    "nav.review": "Review",
-    "review.title": "What we learn together",
-    "review.owner_space": "Owner review",
-    "review.subtitle": "Decide what becomes part of your Agent and its understanding of you.",
-    "review.inbox": "Inbox",
-    "review.profile": "My Agent",
-    "review.user_model": "About me",
-    "review.soul": "Soul",
-    "review.pending": "Not applied",
-    "review.accept": "Accept",
-    "review.reword": "Reword",
-    "review.narrow": "Limit scope",
-    "review.dismiss": "Dismiss",
-    "review.apply": "Apply reviewed change",
-    "review.final_text": "Your wording",
-    "review.session": "Session ID",
-    "review.narrow_hint": "Apply only in this exact session. Existing agent restrictions remain in force.",
-    "review.evidence": "Source and evidence",
-    "review.no_evidence": "No session reference recorded.",
-    "review.retire": "Retire the bound entry",
-    "review.pair": "Pair as owner",
-    "review.pair_hint": "Enter a current device pairing code. The gateway checks review access separately.",
-    "review.pair_code": "Pairing code",
-    "review.agent": "Agent",
-    "review.refresh": "Refresh",
-    "review.sections": "Review sections",
-    "review.loading": "Loading canonical records…",
-    "review.shared_hint": "Soul belongs to the selected Agent. About-me candidates and heads are shared; their recorded scopes still apply.",
-    "review.empty": "Nothing waiting for review.",
-    "review.next": "Next records",
-    "review.identity": "Identity",
-    "review.principles": "Principles",
-    "review.tone": "Tone",
-    "review.exemplars": "Tone exemplars",
-    "review.exemplars_hint": "Short exchanges that show how your agent sounds. \u201cOwner\u201d is what you said; \u201cYou\u201d is the agent's reply. Only you can write them, and the agent copies the tone, never the facts in them.",
-    "review.exemplars_none": "No exemplars yet.",
-    "review.exemplar_item": "Exemplar",
-    "review.exemplar_situation": "Situation",
-    "review.exemplar_owner": "Owner",
-    "review.exemplar_agent": "You",
-    "review.exemplar_edit": "Edit exemplars",
-    "review.exemplar_add": "Add exemplar",
-    "review.exemplar_remove": "Remove exemplar",
-    "review.exemplar_save": "Save exemplars",
-    "review.exemplar_bytes": "{used} / {max} bytes",
-    "review.exemplar_problem_empty": "Required.",
-    "review.exemplar_problem_too_long": "Over the byte limit.",
-    "review.exemplar_problem_single_line": "Must be a single line: remove the line breaks.",
-    "review.exemplars_too_many": "At most 4 exemplars. Remove one to save.",
-    "review.exemplar_prefilled": "Prefilled from the chat. Edit it to fit the limits, then save; nothing is written until you press save.",
-    "review.exemplars_saved": "Exemplars saved. Reading the current state.",
-    "review.invalid_exemplars_too_many": "At most 4 exemplars are allowed; nothing was saved.",
-    "review.invalid_exemplar_empty": "Each exemplar needs a situation, an owner line and a reply; nothing was saved.",
-    "review.invalid_exemplar_single_line": "Each exemplar field must be a single line without line breaks or control characters; nothing was saved.",
-    "review.invalid_exemplar_too_long": "An exemplar field is over its byte limit; nothing was saved.",
-    "review.story": "Our story",
-    "review.tone_unavailable": "This gateway does not expose effective Tone yet. Configured and stored values are shown separately without inferring precedence.",
-    "review.revision": "Revision",
-    "review.history": "History and sources",
-    "review.rollback": "Restore this revision",
-    "review.rollback_hint": "Append a new revision with this earlier content. A concurrent change will stop the restore; history is preserved.",
-    "review.drift": "Drift",
-    "review.drift_hint": "How far this Agent's Tone and Story have moved since its anchor. Computed directly from stored revisions; no model is involved.",
-    "review.anchor": "Anchor",
-    "review.anchor_default": "Default (the first seed or owner revisions)",
-    "review.anchor_owner": "Set by the owner",
-    "review.since_anchor": "Since the anchor",
-    "review.steps": "Steps from the anchor",
-    "review.story_added": "Story entries added",
-    "review.story_retired": "Story entries retired",
-    "review.approved_since_anchor": "Approved proposals",
-    "review.drift_none": "No drift from the anchor.",
-    "review.keep_anchor": "Keep as anchor",
-    "review.rollback_anchor": "Roll back to anchor",
-    "review.rollback_anchor_hint": "Append new Tone and Story revisions equal to the anchor. History is preserved, and a concurrent change will stop the roll back.",
-    "review.no_heads": "No active owner-authorized entries.",
-    "review.saved": "Decision recorded. Reading the current state.",
-    "review.conflict": "This record changed. Review the refreshed version before acting again.",
-    "review.reflection": "Weekly reflection",
-    "review.daily_digest": "Daily digest",
-    "review.daily_digest_edit": "Edit digest",
-    "review.daily_digest_save": "Save digest",
-    "review.daily_digest_saved": "Daily digest saved. Future machine runs will preserve your edits.",
-    "review.owner_edited": "Owner edited",
-    "review.narrative": "Narrative",
-    "review.settled_decisions": "Settled decisions",
-    "review.why_and_tradeoffs": "Thoughts & tradeoffs (Why)",
-    "review.latent_insights": "Latent insights",
-    "review.action_candidates": "Action candidates",
-    "review.sleep_action_candidate": "Sleep action candidate",
-    "review.confirm_action": "Confirm",
-    "review.dismiss_action": "Dismiss",
-    "review.lines_hint": "One item per line",
-    "review.entities": "Entities",
-    "review.status_pending": "Pending",
-    "review.status_approved": "Approved",
-    "review.status_dismissed": "Dismissed",
-    "review.unavailable": "Not available",
-    "review.error_401": "Owner authorization required. Check the access instructions below.",
-    "review.error_403": "This device cannot review owner records.",
-    "review.error_409": "Record changed. Refresh before trying again.",
-    "review.error_429": "Too many requests. Wait before retrying.",
-    "review.error_503": "Review storage is unavailable. No successful change is confirmed.",
-    "review.error_other": "Could not complete the request. Check the connection and retry.",
-    "review.warmth": "Warmth",
-    "review.directness": "Directness",
-    "review.explanation_density": "Explanation detail",
-    "review.challenge": "Challenge",
-    "review.humor": "Humor",
-    "review.minimal": "Minimal",
-    "review.low": "Low",
-    "review.medium": "Medium",
-    "review.high": "High",
-    "review.xhigh": "Very high",
-    "review.seed": "Built-in seed",
-    "review.owner": "Owner",
-    "review.approved_proposal": "Approved proposal",
-    "review.owner_authored": "Owner-authored",
-    "review.owner_ratified": "Owner-approved",
+    'review.review_history': 'All candidate review history',
+    'review.older_candidates': 'Load older candidates',
+    'review.no_history': 'No candidate history yet.',
+    'review.upgrade_history':
+      'This gateway does not support candidate history pages yet. Upgrade the gateway, then retry.',
+    'nav.review': 'Review',
+    'review.title': 'What we learn together',
+    'review.owner_space': 'Owner review',
+    'review.subtitle':
+      'Decide what becomes part of your Agent and its understanding of you.',
+    'review.inbox': 'Inbox',
+    'review.profile': 'My Agent',
+    'review.user_model': 'About me',
+    'review.soul': 'Soul',
+    'review.pending': 'Not applied',
+    'review.accept': 'Accept',
+    'review.reword': 'Reword',
+    'review.narrow': 'Limit scope',
+    'review.dismiss': 'Dismiss',
+    'review.apply': 'Apply reviewed change',
+    'review.final_text': 'Your wording',
+    'review.session': 'Session ID',
+    'review.narrow_hint':
+      'Apply only in this exact session. Existing agent restrictions remain in force.',
+    'review.evidence': 'Source and evidence',
+    'review.no_evidence': 'No session reference recorded.',
+    'review.retire': 'Retire the bound entry',
+    'review.pair': 'Pair as owner',
+    'review.pair_hint':
+      'Enter a current device pairing code. The gateway checks review access separately.',
+    'review.pair_code': 'Pairing code',
+    'review.agent': 'Agent',
+    'review.refresh': 'Refresh',
+    'review.sections': 'Review sections',
+    'review.loading': 'Loading canonical records…',
+    'review.shared_hint':
+      'Soul belongs to the selected Agent. About-me candidates and heads are shared; their recorded scopes still apply.',
+    'review.empty': 'Nothing waiting for review.',
+    'review.next': 'Next records',
+    'review.identity': 'Identity',
+    'review.principles': 'Principles',
+    'review.tone': 'Tone',
+    'review.exemplars': 'Tone exemplars',
+    'review.exemplars_hint':
+      "Short exchanges that show how your agent sounds. \u201cOwner\u201d is what you said; \u201cYou\u201d is the agent's reply. Only you can write them, and the agent copies the tone, never the facts in them.",
+    'review.exemplars_none': 'No exemplars yet.',
+    'review.exemplar_item': 'Exemplar',
+    'review.exemplar_situation': 'Situation',
+    'review.exemplar_owner': 'Owner',
+    'review.exemplar_agent': 'You',
+    'review.exemplar_edit': 'Edit exemplars',
+    'review.exemplar_add': 'Add exemplar',
+    'review.exemplar_remove': 'Remove exemplar',
+    'review.exemplar_save': 'Save exemplars',
+    'review.exemplar_bytes': '{used} / {max} bytes',
+    'review.exemplar_problem_empty': 'Required.',
+    'review.exemplar_problem_too_long': 'Over the byte limit.',
+    'review.exemplar_problem_single_line':
+      'Must be a single line: remove the line breaks.',
+    'review.exemplars_too_many': 'At most 4 exemplars. Remove one to save.',
+    'review.exemplar_prefilled':
+      'Prefilled from the chat. Edit it to fit the limits, then save; nothing is written until you press save.',
+    'review.exemplars_saved': 'Exemplars saved. Reading the current state.',
+    'review.invalid_exemplars_too_many':
+      'At most 4 exemplars are allowed; nothing was saved.',
+    'review.invalid_exemplar_empty':
+      'Each exemplar needs a situation, an owner line and a reply; nothing was saved.',
+    'review.invalid_exemplar_single_line':
+      'Each exemplar field must be a single line without line breaks or control characters; nothing was saved.',
+    'review.invalid_exemplar_too_long':
+      'An exemplar field is over its byte limit; nothing was saved.',
+    'review.story': 'Our story',
+    'review.tone_unavailable':
+      'This gateway does not expose effective Tone yet. Configured and stored values are shown separately without inferring precedence.',
+    'review.revision': 'Revision',
+    'review.history': 'History and sources',
+    'review.rollback': 'Restore this revision',
+    'review.rollback_hint':
+      'Append a new revision with this earlier content. A concurrent change will stop the restore; history is preserved.',
+    'review.drift': 'Drift',
+    'review.drift_hint':
+      "How far this Agent's Tone and Story have moved since its anchor. Computed directly from stored revisions; no model is involved.",
+    'review.anchor': 'Anchor',
+    'review.anchor_default': 'Default (the first seed or owner revisions)',
+    'review.anchor_owner': 'Set by the owner',
+    'review.since_anchor': 'Since the anchor',
+    'review.steps': 'Steps from the anchor',
+    'review.story_added': 'Story entries added',
+    'review.story_retired': 'Story entries retired',
+    'review.approved_since_anchor': 'Approved proposals',
+    'review.drift_none': 'No drift from the anchor.',
+    'review.keep_anchor': 'Keep as anchor',
+    'review.rollback_anchor': 'Roll back to anchor',
+    'review.rollback_anchor_hint':
+      'Append new Tone and Story revisions equal to the anchor. History is preserved, and a concurrent change will stop the roll back.',
+    'review.no_heads': 'No active owner-authorized entries.',
+    'review.saved': 'Decision recorded. Reading the current state.',
+    'review.conflict':
+      'This record changed. Review the refreshed version before acting again.',
+    'review.reflection': 'Weekly reflection',
+    'review.daily_digest': 'Daily digest',
+    'review.daily_digest_edit': 'Edit digest',
+    'review.daily_digest_save': 'Save digest',
+    'review.daily_digest_saved':
+      'Daily digest saved. Future machine runs will preserve your edits.',
+    'review.owner_edited': 'Owner edited',
+    'review.narrative': 'Narrative',
+    'review.settled_decisions': 'Settled decisions',
+    'review.why_and_tradeoffs': 'Thoughts & tradeoffs (Why)',
+    'review.latent_insights': 'Latent insights',
+    'review.action_candidates': 'Action candidates',
+    'review.sleep_action_candidate': 'Sleep action candidate',
+    'review.confirm_action': 'Confirm',
+    'review.dismiss_action': 'Dismiss',
+    'review.lines_hint': 'One item per line',
+    'review.entities': 'Entities',
+    'review.status_pending': 'Pending',
+    'review.status_approved': 'Approved',
+    'review.status_dismissed': 'Dismissed',
+    'review.unavailable': 'Not available',
+    'review.error_401':
+      'Owner authorization required. Check the access instructions below.',
+    'review.error_403': 'This device cannot review owner records.',
+    'review.error_409': 'Record changed. Refresh before trying again.',
+    'review.error_429': 'Too many requests. Wait before retrying.',
+    'review.error_503':
+      'Review storage is unavailable. No successful change is confirmed.',
+    'review.error_other':
+      'Could not complete the request. Check the connection and retry.',
+    'review.warmth': 'Warmth',
+    'review.directness': 'Directness',
+    'review.explanation_density': 'Explanation detail',
+    'review.challenge': 'Challenge',
+    'review.humor': 'Humor',
+    'review.minimal': 'Minimal',
+    'review.low': 'Low',
+    'review.medium': 'Medium',
+    'review.high': 'High',
+    'review.xhigh': 'Very high',
+    'review.seed': 'Built-in seed',
+    'review.owner': 'Owner',
+    'review.approved_proposal': 'Approved proposal',
+    'review.owner_authored': 'Owner-authored',
+    'review.owner_ratified': 'Owner-approved',
 
     // ── i18n sweep: keys added by the conversion workflow ──
     // Self-review follow-ups: singular forms for Doctor severity pills + the
     // relative-time suffixes used by lib/format.ts formatRelative.
-    'agent.rel_minutes': "m ago",
-    'agent.rel_hours': "h ago",
-    'agent.rel_days': "d ago",
-    'add_entity.add': "Add",
-    'add_entity.add_to_prefix': "Add to ",
-    'add_entity.adding': "Adding…",
-    'add_entity.alias_help': "A short stable name you'll use elsewhere in config to point at this entry. Lowercase letters, digits, single underscores; 1–63 chars; no leading/trailing/double underscores, dots, hyphens, or spaces.",
-    'add_entity.alias_invalid': "Alias must use lowercase letters, digits, or single underscores only; no hyphens, dots, spaces, leading/trailing underscores, or double underscores.",
-    'add_entity.choose_different_type': "Choose a different type",
-    'agent.open_config_prefix': "Open ",
-    'agent.open_config_suffix': " config",
-    'agentchat.empty_title': "ReiClaw Agent",
-    'agentchat.thinking': "Thinking",
-    'agents_list.description': "Configured agents on this ReiClaw instance.",
-    'agents_list.empty_hint': "Add an agent in Config, or in config.toml.",
-    'agents_list.empty_title': "No agents configured yet",
-    'agents_list.load_failed': "Failed to load agents",
-    'agents_list.new_agent': "New Agent",
-    'agents_list.open_config': "Configure agents",
-    'agents_list.toggle_failed_prefix': "Failed to toggle ",
-    'combobox.close_list': "Close list",
-    'combobox.no_matches': "No matches",
-    'combobox.open_list': "Open list",
-    'config.add': "Add",
-    'config.add_with_plus': "+ Add",
-    'config.alias_help_examples_mid': "credential and a",
-    'config.alias_help_examples_post': "one, for example.",
-    'config.alias_help_examples_pre': "). Aliases let you have several entries of the same type — a",
-    'config.alias_help_intro': "A short stable name you’ll use everywhere else in config to point at this entry (agents, routes, and per-channel bindings reference it as",
-    'config.alias_help_no_rename': "Aliases can’t be renamed in v0.8.0",
-    'config.alias_help_rename_advice': "— pick something you’ll keep, or delete and recreate.",
-    'config.alias_help_rules': "Rules: lowercase letters, digits, single underscores; 1–63 chars; no leading/trailing/double underscores, no dots, hyphens, or spaces.",
-    'config.alias_help_term': "Alias.",
-    'config.alias_validation_error': "Alias must use lowercase letters, digits, or single underscores only; no hyphens, dots, spaces, leading/trailing underscores, or double underscores.",
-    'config.all_settings': "All settings",
-    'config.back_to': "Back to ",
-    'config.breadcrumb': "Config",
-    'config.confirm_delete_title': "Click again to confirm delete",
-    'config.delete_alias_title': "Delete this alias",
-    'config.empty_body': "Pick a section or entry from the navigator to view and edit it here.",
-    'config.empty_title': "Select a setting",
-    'config.unmanaged_body': "Edit it in config.toml, or run `rei config set` on the computer that hosts ReiClaw.",
-    'config.unmanaged_title': "This setting is not edited here",
+    'agent.rel_minutes': 'm ago',
+    'agent.rel_hours': 'h ago',
+    'agent.rel_days': 'd ago',
+    'add_entity.add': 'Add',
+    'add_entity.add_to_prefix': 'Add to ',
+    'add_entity.adding': 'Adding…',
+    'add_entity.alias_help':
+      "A short stable name you'll use elsewhere in config to point at this entry. Lowercase letters, digits, single underscores; 1–63 chars; no leading/trailing/double underscores, dots, hyphens, or spaces.",
+    'add_entity.alias_invalid':
+      'Alias must use lowercase letters, digits, or single underscores only; no hyphens, dots, spaces, leading/trailing underscores, or double underscores.',
+    'add_entity.choose_different_type': 'Choose a different type',
+    'agent.open_config_prefix': 'Open ',
+    'agent.open_config_suffix': ' config',
+    'agentchat.empty_title': 'ReiClaw Agent',
+    'agentchat.thinking': 'Thinking',
+    'agents_list.description': 'Configured agents on this ReiClaw instance.',
+    'agents_list.empty_hint': 'Add an agent in Config, or in config.toml.',
+    'agents_list.empty_title': 'No agents configured yet',
+    'agents_list.load_failed': 'Failed to load agents',
+    'agents_list.new_agent': 'New Agent',
+    'agents_list.open_config': 'Configure agents',
+    'agents_list.toggle_failed_prefix': 'Failed to toggle ',
+    'combobox.close_list': 'Close list',
+    'combobox.no_matches': 'No matches',
+    'combobox.open_list': 'Open list',
+    'config.add': 'Add',
+    'config.add_with_plus': '+ Add',
+    'config.alias_help_examples_mid': 'credential and a',
+    'config.alias_help_examples_post': 'one, for example.',
+    'config.alias_help_examples_pre':
+      '). Aliases let you have several entries of the same type — a',
+    'config.alias_help_intro':
+      'A short stable name you’ll use everywhere else in config to point at this entry (agents, routes, and per-channel bindings reference it as',
+    'config.alias_help_no_rename': 'Aliases can’t be renamed in v0.8.0',
+    'config.alias_help_rename_advice':
+      '— pick something you’ll keep, or delete and recreate.',
+    'config.alias_help_rules':
+      'Rules: lowercase letters, digits, single underscores; 1–63 chars; no leading/trailing/double underscores, no dots, hyphens, or spaces.',
+    'config.alias_help_term': 'Alias.',
+    'config.alias_validation_error':
+      'Alias must use lowercase letters, digits, or single underscores only; no hyphens, dots, spaces, leading/trailing underscores, or double underscores.',
+    'config.all_settings': 'All settings',
+    'config.back_to': 'Back to ',
+    'config.breadcrumb': 'Config',
+    'config.confirm_delete_title': 'Click again to confirm delete',
+    'config.delete_alias_title': 'Delete this alias',
+    'config.empty_body':
+      'Pick a section or entry from the navigator to view and edit it here.',
+    'config.empty_title': 'Select a setting',
+    'config.unmanaged_body':
+      'Edit it in config.toml, or run `rei config set` on the computer that hosts ReiClaw.',
+    'config.unmanaged_title': 'This setting is not edited here',
     'config.load_items_error': "Couldn't load configured items: ",
     'config.load_sections_error': "Couldn't load sections: ",
-    'config.nothing_configured_mid': "yet. Click",
-    'config.nothing_configured_post': "to get started.",
-    'config.nothing_configured_pre': "Nothing configured under",
-    'config.open_chat': "Open chat",
-    'config.settings_suffix': " settings",
-    'config.tab_aliases': "Aliases",
-    'config.tab_costs': "Costs",
-    'config.tab_settings': "Settings",
-    'config.tab_personality': "Personality",
-    'config.tab_skills': "Skills",
-    'cost_rates.add': "Add",
-    'cost_rates.add_one_below': "Add one below.",
-    'cost_rates.add_rates': "Add rates",
-    'cost_rates.adding': "Adding…",
-    'cost_rates.click_again_to_delete': "Click again to delete",
-    'cost_rates.from_label': "From",
-    'cost_rates.no_entry_fallback_prefix': "Adding one lets the orchestrator price token usage at this rate instead of falling back to",
-    'cost_rates.no_entry_yet_for': "No rate sheet entry yet for",
-    'cost_rates.no_rates_under': "No rates configured under",
-    'cost_rates.path_label': "— path",
-    'cost_rates.rate_sheet_for': "Rate sheet for",
-    'cost_rates.rates_emit_at': "Rates emit at",
-    'cost_rates.resource_id_help': "Resource id is the upstream model / voice / pipeline name as it appears in usage telemetry, not the local alias.",
-    'cron.agent_help': "Runs under this agent's risk profile, model provider, and channel bindings.",
-    'cron.agent_label': "Agent",
-    'cron.agent_required_error': "Pick an agent for this cron job",
-    'cron.all_tools': "all tools",
-    'cron.catch_up_description': "Run all overdue jobs when ReiClaw starts after downtime",
-    'cron.catch_up_title': "Catch up missed jobs on startup",
-    'cron.command_placeholder': "e.g. cleanup --older-than 7d",
-    'cron.delivery': "Delivery",
-    'cron.delivery_announce': "announce",
-    'cron.delivery_best_effort': "best-effort",
-    'cron.delivery_best_effort_label': "best-effort: log on failure, don't mark the job as errored",
-    'cron.delivery_channel': "channel",
-    'cron.delivery_channel_required_error': "Delivery channel is required when announce mode is selected",
-    'cron.delivery_channels_from': "Channels from",
-    'cron.delivery_channels_warn': "Picking one that isn't configured yet is allowed; the scheduler will warn loudly when the job fires.",
-    'cron.delivery_fixed_help': "Agent, model, session target, allowed tools, and delivery are fixed after creation and can't be changed here — this endpoint only edits name, schedule, timezone, and the command/prompt. To change them, recreate the job.",
-    'cron.delivery_mode': "mode",
-    'cron.delivery_none': "none",
-    'cron.delivery_target_required_error': "Delivery target (room id / user id / address) is required for announce mode",
-    'cron.delivery_to': "to",
-    'cron.delivery_to_placeholder': "target (room id, user id, channel id, address...)",
-    'cron.model_default': "default",
-    'cron.name_placeholder': "e.g. Daily cleanup",
-    'cron.no_channels_bound': "no channels bound on this agent",
-    'cron.no_configured_agents': "no configured agents",
-    'cron.pause_resume_unsupported_error': "This daemon build can’t pause/resume jobs from the web yet — the cron API accepted the request but ignored the enabled change. Update the gateway (add `enabled` to CronPatchBody) and reload to enable it.",
-    'cron.run_history': "Run history",
-    'cron.schedule_placeholder': "e.g. 0 0 * * * (cron expression)",
-    'cron.select_channel': "select a channel...",
+    'config.nothing_configured_mid': 'yet. Click',
+    'config.nothing_configured_post': 'to get started.',
+    'config.nothing_configured_pre': 'Nothing configured under',
+    'config.open_chat': 'Open chat',
+    'config.settings_suffix': ' settings',
+    'config.tab_aliases': 'Aliases',
+    'config.tab_costs': 'Costs',
+    'config.tab_settings': 'Settings',
+    'config.tab_personality': 'Personality',
+    'config.tab_skills': 'Skills',
+    'cost_rates.add': 'Add',
+    'cost_rates.add_one_below': 'Add one below.',
+    'cost_rates.add_rates': 'Add rates',
+    'cost_rates.adding': 'Adding…',
+    'cost_rates.click_again_to_delete': 'Click again to delete',
+    'cost_rates.from_label': 'From',
+    'cost_rates.no_entry_fallback_prefix':
+      'Adding one lets the orchestrator price token usage at this rate instead of falling back to',
+    'cost_rates.no_entry_yet_for': 'No rate sheet entry yet for',
+    'cost_rates.no_rates_under': 'No rates configured under',
+    'cost_rates.path_label': '— path',
+    'cost_rates.rate_sheet_for': 'Rate sheet for',
+    'cost_rates.rates_emit_at': 'Rates emit at',
+    'cost_rates.resource_id_help':
+      'Resource id is the upstream model / voice / pipeline name as it appears in usage telemetry, not the local alias.',
+    'cron.agent_help':
+      "Runs under this agent's risk profile, model provider, and channel bindings.",
+    'cron.agent_label': 'Agent',
+    'cron.agent_required_error': 'Pick an agent for this cron job',
+    'cron.all_tools': 'all tools',
+    'cron.catch_up_description':
+      'Run all overdue jobs when ReiClaw starts after downtime',
+    'cron.catch_up_title': 'Catch up missed jobs on startup',
+    'cron.command_placeholder': 'e.g. cleanup --older-than 7d',
+    'cron.delivery': 'Delivery',
+    'cron.delivery_announce': 'announce',
+    'cron.delivery_best_effort': 'best-effort',
+    'cron.delivery_best_effort_label':
+      "best-effort: log on failure, don't mark the job as errored",
+    'cron.delivery_channel': 'channel',
+    'cron.delivery_channel_required_error':
+      'Delivery channel is required when announce mode is selected',
+    'cron.delivery_channels_from': 'Channels from',
+    'cron.delivery_channels_warn':
+      "Picking one that isn't configured yet is allowed; the scheduler will warn loudly when the job fires.",
+    'cron.delivery_fixed_help':
+      "Agent, model, session target, allowed tools, and delivery are fixed after creation and can't be changed here — this endpoint only edits name, schedule, timezone, and the command/prompt. To change them, recreate the job.",
+    'cron.delivery_mode': 'mode',
+    'cron.delivery_none': 'none',
+    'cron.delivery_target_required_error':
+      'Delivery target (room id / user id / address) is required for announce mode',
+    'cron.delivery_to': 'to',
+    'cron.delivery_to_placeholder':
+      'target (room id, user id, channel id, address...)',
+    'cron.model_default': 'default',
+    'cron.name_placeholder': 'e.g. Daily cleanup',
+    'cron.no_channels_bound': 'no channels bound on this agent',
+    'cron.no_configured_agents': 'no configured agents',
+    'cron.pause_resume_unsupported_error':
+      'This daemon build can’t pause/resume jobs from the web yet — the cron API accepted the request but ignored the enabled change. Update the gateway (add `enabled` to CronPatchBody) and reload to enable it.',
+    'cron.run_history': 'Run history',
+    'cron.schedule_placeholder': 'e.g. 0 0 * * * (cron expression)',
+    'cron.select_channel': 'select a channel...',
     'cron.show_recent_runs': "Show this job's recent runs",
-    'cron.timezone_placeholder': "e.g. America/New_York",
-    'dashboard.cpu.label': "CPU",
-    'dashboard.fix': "Fix",
-    'dashboard.last_ok_title': "last ok:",
-    'dashboard.load_agents_error': "Failed to load agents",
-    'dashboard.ok_prefix': "ok",
-    'dashboard.open_config_prefix': "Open ",
-    'dashboard.open_config_suffix': " config",
-    'dashboard.ram.label': "RAM",
-    'dashboard.rel.days_ago': "d ago",
-    'dashboard.rel.hours_ago': "h ago",
-    'dashboard.rel.minutes_ago': "m ago",
-    'dashboard.rel.seconds_ago': "s ago",
-    'dashboard.toggle_agent_error_prefix': "Failed to toggle",
-    'dashboard.unknown': "unknown",
-    'doctor_fix.done': "Done",
-    'doctor_fix.open_full_page': "Open full page",
-    'doctor_fix.title': "Fix configuration",
-    'entity_link.config_sep': " config: ",
-    'entity_link.open_prefix': "Open ",
-    'entity_toggle.disable': "Disable",
-    'entity_toggle.disabled': "disabled",
-    'entity_toggle.drift_conflict': "Config changed on disk",
-    'entity_toggle.enable': "Enable",
-    'entity_toggle.enabled': "enabled",
-    'entity_toggle.overwrite': "Overwrite",
-    'entity_toggle.save_failed': "save failed",
-    'fieldform.add': "Add",
-    'fieldform.badge_auth_option': "Auth option",
-    'fieldform.badge_endpoint_option': "Endpoint option",
-    'fieldform.badge_optional': "Optional",
-    'fieldform.badge_optional_for_remote_auth': "Optional for remote auth",
-    'fieldform.badge_required': "Required",
-    'fieldform.badge_required_for_api_key_auth': "Required for API-key auth",
-    'fieldform.browse': "Browse",
-    'fieldform.browse_shared_title': "Browse shared/ for a directory",
-    'fieldform.dir_default_leave_empty': "(default — leave empty)",
-    'fieldform.drift_in_memory': "in-memory:",
-    'fieldform.drift_on_disk': "on-disk:",
-    'fieldform.drift_secret_differs': "secret value differs from on-disk",
-    'fieldform.edit_in_source_prefix': "Edit ",
-    'fieldform.edit_in_source_suffix': " in its source section",
-    'fieldform.empty': "empty",
-    'fieldform.entries': "entries",
-    'fieldform.entry': "entry",
-    'fieldform.fetching_models_placeholder': "Fetching models…",
-    'fieldform.field_label': "field",
+    'cron.timezone_placeholder': 'e.g. America/New_York',
+    'dashboard.cpu.label': 'CPU',
+    'dashboard.fix': 'Fix',
+    'dashboard.last_ok_title': 'last ok:',
+    'dashboard.load_agents_error': 'Failed to load agents',
+    'dashboard.ok_prefix': 'ok',
+    'dashboard.open_config_prefix': 'Open ',
+    'dashboard.open_config_suffix': ' config',
+    'dashboard.ram.label': 'RAM',
+    'dashboard.rel.days_ago': 'd ago',
+    'dashboard.rel.hours_ago': 'h ago',
+    'dashboard.rel.minutes_ago': 'm ago',
+    'dashboard.rel.seconds_ago': 's ago',
+    'dashboard.toggle_agent_error_prefix': 'Failed to toggle',
+    'dashboard.unknown': 'unknown',
+    'doctor_fix.done': 'Done',
+    'doctor_fix.open_full_page': 'Open full page',
+    'doctor_fix.title': 'Fix configuration',
+    'entity_link.config_sep': ' config: ',
+    'entity_link.open_prefix': 'Open ',
+    'entity_toggle.disable': 'Disable',
+    'entity_toggle.disabled': 'disabled',
+    'entity_toggle.drift_conflict': 'Config changed on disk',
+    'entity_toggle.enable': 'Enable',
+    'entity_toggle.enabled': 'enabled',
+    'entity_toggle.overwrite': 'Overwrite',
+    'entity_toggle.save_failed': 'save failed',
+    'fieldform.add': 'Add',
+    'fieldform.badge_auth_option': 'Auth option',
+    'fieldform.badge_endpoint_option': 'Endpoint option',
+    'fieldform.badge_optional': 'Optional',
+    'fieldform.badge_optional_for_remote_auth': 'Optional for remote auth',
+    'fieldform.badge_required': 'Required',
+    'fieldform.badge_required_for_api_key_auth': 'Required for API-key auth',
+    'fieldform.browse': 'Browse',
+    'fieldform.browse_shared_title': 'Browse shared/ for a directory',
+    'fieldform.dir_default_leave_empty': '(default — leave empty)',
+    'fieldform.drift_in_memory': 'in-memory:',
+    'fieldform.drift_on_disk': 'on-disk:',
+    'fieldform.drift_secret_differs': 'secret value differs from on-disk',
+    'fieldform.edit_in_source_prefix': 'Edit ',
+    'fieldform.edit_in_source_suffix': ' in its source section',
+    'fieldform.empty': 'empty',
+    'fieldform.entries': 'entries',
+    'fieldform.entry': 'entry',
+    'fieldform.fetching_models_placeholder': 'Fetching models…',
+    'fieldform.field_label': 'field',
     'fieldform.load_failed_prefix': "Couldn't load fields for ",
-    'fieldform.mode_rows': "Rows",
-    'fieldform.mode_text': "Text",
-    'fieldform.model_aria': "Model",
-    'fieldform.model_catalog_unreachable_help': "Could not fetch model catalog for this provider. Type the identifier from your provider's docs (e.g.",
-    'fieldform.model_combo_empty': "No matching model — your text is kept as-is",
-    'fieldform.model_combo_placeholder': "Pick from list or type a model name",
-    'fieldform.model_input_unreachable_placeholder': "Type a model identifier (catalog unreachable)",
-    'fieldform.no_entries_add_one': "No entries. Click \"+ Add\" to add one.",
-    'fieldform.no_fields_under': "No fields under",
-    'fieldform.no_unsaved_changes': "No unsaved changes",
-    'fieldform.alias_loading': "Loading options…",
-    'fieldform.alias_pick_or_type': "Pick from list or type a value",
-    'fieldform.remove_entry': "Remove this entry",
-    'fieldform.reset_to_default': "Reset to default / unset",
-    'fieldform.save_failed_prefix': "Save failed: ",
-    'fieldform.saved_prefix': "Saved ",
-    'fieldform.saved_suffix': " field(s).",
-    'fieldform.saves_as_null': " — saves as null",
-    'fieldform.saving': "Saving…",
-    'fieldform.secret_enter_placeholder': "Enter value",
-    'fieldform.secret_set': "set",
-    'fieldform.secret_unset': "unset",
-    'fieldform.secret_change': "Change",
-    'fieldform.secret_reveal': "Reveal value",
-    'fieldform.secret_hide': "Hide value",
-    'fieldform.secret_cancel_change': "Cancel change",
-    'fieldform.staged_for_removal': "Staged for removal. Commits on Save.",
-    'fieldform.tool_permissions_title': "Tool permissions",
-    'fieldform.undo': "Undo",
-    'fieldform.unsaved_change': "unsaved change",
-    'fieldform.unsaved_changes': "unsaved changes",
-    'fieldform.value_combo_empty': "No match — your text is kept as-is",
-    'fieldform.value_combo_placeholder': "pick from list or type a value",
-    'header.open_menu': "Open menu",
-    'logs.add_filter': "Add filter",
-    'logs.any_category': "Any category",
-    'logs.any_outcome': "Any outcome",
-    'logs.at_end': "end",
-    'logs.attributes': "attributes",
-    'logs.clear_filters': "clear",
-    'logs.filter_where_prefix': "Filter logs where ",
-    'logs.hide_internal': "Hide internal",
-    'logs.load_older': "Load older",
-    'logs.no_events': "No events match the current filters.",
-    'logs.pick_a_key': "Pick a key…",
-    'logs.remove_filter_prefix': "Remove ",
-    'logs.remove_filter_suffix': " filter",
-    'logs.search_placeholder': "Search message + attributes",
-    'logs.severity_any': "Any",
-    'logs.since_daemon_start': "Since daemon start",
-    'pairing.dismiss': "Dismiss",
-    'pairing.ip': "IP",
-    'pairing.revoke': "Revoke",
-    'pairing.revoke_message_prefix': "This will revoke",
-    'pairing.revoke_message_suffix': "'s access. It will need to be paired again to reconnect.",
-    'pairing.revoke_title': "Revoke device?",
-    'pairing.this_device': "this device",
-    'pairing.unknown': "Unknown",
-    'pairing.unnamed': "Unnamed",
-    'pairing.unpaired_hint': "Pairing is required, so the device list can't be read from here. Pair this browser with a code (above) — then your paired devices will appear.",
+    'fieldform.mode_rows': 'Rows',
+    'fieldform.mode_text': 'Text',
+    'fieldform.model_aria': 'Model',
+    'fieldform.model_catalog_unreachable_help':
+      "Could not fetch model catalog for this provider. Type the identifier from your provider's docs (e.g.",
+    'fieldform.model_combo_empty':
+      'No matching model — your text is kept as-is',
+    'fieldform.model_combo_placeholder': 'Pick from list or type a model name',
+    'fieldform.model_input_unreachable_placeholder':
+      'Type a model identifier (catalog unreachable)',
+    'fieldform.no_entries_add_one': 'No entries. Click "+ Add" to add one.',
+    'fieldform.no_fields_under': 'No fields under',
+    'fieldform.no_unsaved_changes': 'No unsaved changes',
+    'fieldform.alias_loading': 'Loading options…',
+    'fieldform.alias_pick_or_type': 'Pick from list or type a value',
+    'fieldform.remove_entry': 'Remove this entry',
+    'fieldform.reset_to_default': 'Reset to default / unset',
+    'fieldform.save_failed_prefix': 'Save failed: ',
+    'fieldform.saved_prefix': 'Saved ',
+    'fieldform.saved_suffix': ' field(s).',
+    'fieldform.saves_as_null': ' — saves as null',
+    'fieldform.saving': 'Saving…',
+    'fieldform.secret_enter_placeholder': 'Enter value',
+    'fieldform.secret_set': 'set',
+    'fieldform.secret_unset': 'unset',
+    'fieldform.secret_change': 'Change',
+    'fieldform.secret_reveal': 'Reveal value',
+    'fieldform.secret_hide': 'Hide value',
+    'fieldform.secret_cancel_change': 'Cancel change',
+    'fieldform.staged_for_removal': 'Staged for removal. Commits on Save.',
+    'fieldform.tool_permissions_title': 'Tool permissions',
+    'fieldform.undo': 'Undo',
+    'fieldform.unsaved_change': 'unsaved change',
+    'fieldform.unsaved_changes': 'unsaved changes',
+    'fieldform.value_combo_empty': 'No match — your text is kept as-is',
+    'fieldform.value_combo_placeholder': 'pick from list or type a value',
+    'header.open_menu': 'Open menu',
+    'logs.add_filter': 'Add filter',
+    'logs.any_category': 'Any category',
+    'logs.any_outcome': 'Any outcome',
+    'logs.at_end': 'end',
+    'logs.attributes': 'attributes',
+    'logs.clear_filters': 'clear',
+    'logs.filter_where_prefix': 'Filter logs where ',
+    'logs.hide_internal': 'Hide internal',
+    'logs.load_older': 'Load older',
+    'logs.no_events': 'No events match the current filters.',
+    'logs.pick_a_key': 'Pick a key…',
+    'logs.remove_filter_prefix': 'Remove ',
+    'logs.remove_filter_suffix': ' filter',
+    'logs.search_placeholder': 'Search message + attributes',
+    'logs.severity_any': 'Any',
+    'logs.since_daemon_start': 'Since daemon start',
+    'pairing.dismiss': 'Dismiss',
+    'pairing.ip': 'IP',
+    'pairing.revoke': 'Revoke',
+    'pairing.revoke_message_prefix': 'This will revoke',
+    'pairing.revoke_message_suffix':
+      "'s access. It will need to be paired again to reconnect.",
+    'pairing.revoke_title': 'Revoke device?',
+    'pairing.this_device': 'this device',
+    'pairing.unknown': 'Unknown',
+    'pairing.unnamed': 'Unnamed',
+    'pairing.unpaired_hint':
+      "Pairing is required, so the device list can't be read from here. Pair this browser with a code (above) — then your paired devices will appear.",
     'pairing.unpaired_title': "This browser isn't paired yet",
-    'personality.chars': "chars",
-    'personality.conflict_message': "changed on disk while you were editing. Pick how to resolve:",
-    'personality.editor_intro': "These markdown files shape your agent's voice and context. The runtime reads them at every request, so changes take effect on the next message — no daemon reload needed.",
-    'personality.empty': "(empty)",
-    'personality.insert_template': "Insert template",
-    'personality.insert_template_title': "Fill this tab with the default starter template",
-    'personality.keep_mine': "Keep mine (overwrite on next save)",
-    'personality.keep_mine_title': "Keep your edits and overwrite disk on next save",
+    'personality.chars': 'chars',
+    'personality.conflict_message':
+      'changed on disk while you were editing. Pick how to resolve:',
+    'personality.editor_intro':
+      "These markdown files shape your agent's voice and context. The runtime reads them at every request, so changes take effect on the next message — no daemon reload needed.",
+    'personality.empty': '(empty)',
+    'personality.insert_template': 'Insert template',
+    'personality.insert_template_title':
+      'Fill this tab with the default starter template',
+    'personality.keep_mine': 'Keep mine (overwrite on next save)',
+    'personality.keep_mine_title':
+      'Keep your edits and overwrite disk on next save',
     'personality.load_failed_prefix': "Couldn't load personality files: ",
-    'personality.loading_templates': "Loading templates…",
-    'personality.no_template_prefix': "No template available for ",
-    'personality.nothing_to_preview': "Nothing to preview yet — switch to Edit and add content, or click Insert template.",
-    'personality.over_limit': "over limit, save will be rejected",
-    'personality.picker_intro': "These markdown files shape your agent's voice and context. Pick a starting point — you can edit each file before saving.",
-    'personality.preview': "Preview",
-    'personality.replace_confirm_prefix': "Replace the current ",
-    'personality.replace_confirm_suffix': " buffer with the default template? Unsaved edits will be lost.",
-    'personality.replace_with_template': "Replace with template",
-    'personality.saving': "Saving…",
-    'personality.show_on_disk': "Show on-disk content",
-    'personality.start_blank': "Start blank",
-    'personality.start_blank_desc': "Open the editor with empty buffers and write each file from scratch.",
-    'personality.tab_not_created': "Not yet created",
-    'personality.tab_saved': "Saved on disk",
-    'personality.take_theirs': "Take theirs (discard my edits)",
-    'personality.take_theirs_title': "Replace your buffer with the on-disk content",
-    'personality.truncated_warning': "file on disk exceeds limit; saving will overwrite with truncated content",
-    'personality.unsaved_changes': "Unsaved changes",
-    'personality.use_default_templates': "Use the default templates",
-    'personality.use_default_templates_desc': "Pre-fills every file with a sensible starter (identity, tone, boundaries, session ritual). Nothing is saved until you click Save in each tab. Existing files are left untouched.",
-    'reload_banner.and_more_prefix': "…and ",
-    'reload_banner.and_more_suffix': " more",
-    'reload_banner.differ_suffix': "differ from on-disk",
-    'reload_banner.dismiss': "Dismiss",
-    'reload_banner.path_plural': "paths",
-    'reload_banner.path_singular': "path",
-    'reload_banner.pending_and_drift': "Config changed this session and on-disk drift detected",
-    'reload_banner.pending_only': "Config changed — reload daemon to apply",
-    'reload_banner.remote_note_prefix': "Reloading isn’t available from this remote session. Apply it with",
-    'reload_banner.remote_note_suffix': " on the host, or from a loopback (localhost) session.",
-    'reload_banner.secret_label': "(secret)",
-    'reload_btn.back': "Daemon back ✓",
-    'reload_btn.body_inflight': "In-flight HTTP requests will fail. The dashboard auto-reconnects when the daemon is back.",
-    'reload_btn.body_intro': "The daemon process stays running (same PID), but every subsystem tears down and re-initializes from the on-disk config:",
-    'reload_btn.body_when': "Use this after editing config from the dashboard. For everyday in-flight changes (toggle, comment, etc.) save is enough — reload is for changes that need a fresh subsystem (added a channel, changed gateway port, swapped memory backend).",
-    'reload_btn.button_title': "Re-read config and re-init every daemon subsystem in place",
-    'reload_btn.dismiss': "dismiss",
-    'reload_btn.effect_channels': "Channel listeners (Matrix, Slack, etc.) abort and respawn.",
-    'reload_btn.effect_gateway': "Gateway listener stops and rebinds (clients briefly see connection-refused).",
-    'reload_btn.effect_mcp': "MCP servers, scheduler, heartbeat re-init.",
-    'reload_btn.effect_providers': "Provider clients pick up new API keys / model defaults.",
-    'reload_btn.modal_title': "Reload daemon?",
-    'reload_btn.reload': "Reload",
-    'reload_btn.reload_daemon': "Reload daemon",
-    'reload_btn.reloading': "Reloading…",
-    'reload_btn.request_failed_prefix': "Reload request failed: ",
-    'reload_btn.timeout_prefix': "Daemon did not respond within ",
-    'reload_btn.timeout_suffix': "s. Check the gateway logs (it may still be starting, or it may have crashed).",
-    'reload_btn.waiting': "Waiting for daemon…",
-    'section_nav.add_to_prefix': "Add to ",
-    'section_nav.collapse': "Collapse",
-    'section_nav.empty': "Nothing configured yet",
-    'section_nav.expand': "Expand",
-    'section_nav.no_matches': "No matches.",
-    'section_nav.search_placeholder': "Search settings…",
-    'section_nav.tree_label': "Settings sections",
-    'section_picker.filter_placeholder': "Filter — fuzzy match. Enter to pick, Esc to skip.",
+    'personality.loading_templates': 'Loading templates…',
+    'personality.no_template_prefix': 'No template available for ',
+    'personality.nothing_to_preview':
+      'Nothing to preview yet — switch to Edit and add content, or click Insert template.',
+    'personality.over_limit': 'over limit, save will be rejected',
+    'personality.picker_intro':
+      "These markdown files shape your agent's voice and context. Pick a starting point — you can edit each file before saving.",
+    'personality.preview': 'Preview',
+    'personality.replace_confirm_prefix': 'Replace the current ',
+    'personality.replace_confirm_suffix':
+      ' buffer with the default template? Unsaved edits will be lost.',
+    'personality.replace_with_template': 'Replace with template',
+    'personality.saving': 'Saving…',
+    'personality.show_on_disk': 'Show on-disk content',
+    'personality.start_blank': 'Start blank',
+    'personality.start_blank_desc':
+      'Open the editor with empty buffers and write each file from scratch.',
+    'personality.tab_not_created': 'Not yet created',
+    'personality.tab_saved': 'Saved on disk',
+    'personality.take_theirs': 'Take theirs (discard my edits)',
+    'personality.take_theirs_title':
+      'Replace your buffer with the on-disk content',
+    'personality.truncated_warning':
+      'file on disk exceeds limit; saving will overwrite with truncated content',
+    'personality.unsaved_changes': 'Unsaved changes',
+    'personality.use_default_templates': 'Use the default templates',
+    'personality.use_default_templates_desc':
+      'Pre-fills every file with a sensible starter (identity, tone, boundaries, session ritual). Nothing is saved until you click Save in each tab. Existing files are left untouched.',
+    'reload_banner.and_more_prefix': '…and ',
+    'reload_banner.and_more_suffix': ' more',
+    'reload_banner.differ_suffix': 'differ from on-disk',
+    'reload_banner.dismiss': 'Dismiss',
+    'reload_banner.path_plural': 'paths',
+    'reload_banner.path_singular': 'path',
+    'reload_banner.pending_and_drift':
+      'Config changed this session and on-disk drift detected',
+    'reload_banner.pending_only': 'Config changed — reload daemon to apply',
+    'reload_banner.remote_note_prefix':
+      'Reloading isn’t available from this remote session. Apply it with',
+    'reload_banner.remote_note_suffix':
+      ' on the host, or from a loopback (localhost) session.',
+    'reload_banner.secret_label': '(secret)',
+    'reload_btn.back': 'Daemon back ✓',
+    'reload_btn.body_inflight':
+      'In-flight HTTP requests will fail. The dashboard auto-reconnects when the daemon is back.',
+    'reload_btn.body_intro':
+      'The daemon process stays running (same PID), but every subsystem tears down and re-initializes from the on-disk config:',
+    'reload_btn.body_when':
+      'Use this after editing config from the dashboard. For everyday in-flight changes (toggle, comment, etc.) save is enough — reload is for changes that need a fresh subsystem (added a channel, changed gateway port, swapped memory backend).',
+    'reload_btn.button_title':
+      'Re-read config and re-init every daemon subsystem in place',
+    'reload_btn.dismiss': 'dismiss',
+    'reload_btn.effect_channels':
+      'Channel listeners (Matrix, Slack, etc.) abort and respawn.',
+    'reload_btn.effect_gateway':
+      'Gateway listener stops and rebinds (clients briefly see connection-refused).',
+    'reload_btn.effect_mcp': 'MCP servers, scheduler, heartbeat re-init.',
+    'reload_btn.effect_providers':
+      'Provider clients pick up new API keys / model defaults.',
+    'reload_btn.modal_title': 'Reload daemon?',
+    'reload_btn.reload': 'Reload',
+    'reload_btn.reload_daemon': 'Reload daemon',
+    'reload_btn.reloading': 'Reloading…',
+    'reload_btn.request_failed_prefix': 'Reload request failed: ',
+    'reload_btn.timeout_prefix': 'Daemon did not respond within ',
+    'reload_btn.timeout_suffix':
+      's. Check the gateway logs (it may still be starting, or it may have crashed).',
+    'reload_btn.waiting': 'Waiting for daemon…',
+    'section_nav.add_to_prefix': 'Add to ',
+    'section_nav.collapse': 'Collapse',
+    'section_nav.empty': 'Nothing configured yet',
+    'section_nav.expand': 'Expand',
+    'section_nav.no_matches': 'No matches.',
+    'section_nav.search_placeholder': 'Search settings…',
+    'section_nav.tree_label': 'Settings sections',
+    'section_picker.filter_placeholder':
+      'Filter — fuzzy match. Enter to pick, Esc to skip.',
     'section_picker.load_failed_prefix': "Couldn't load picker for ",
-    'section_picker.no_matches': "No matches. Try a different filter.",
-    'settings.accent_suffix': "accent",
-    'settings.active': "Active",
-    'settings.dark_themes': "Dark Themes",
-    'settings.default_dark': "Default Dark",
-    'settings.light_themes': "Light Themes",
-    'settings.tab.themes': "Themes",
-    'sidebar.brand': "ReiClaw",
-    'sidebar.close_menu': "Close menu",
-    'sidebar.gateway': "ReiClaw Gateway",
-    'sidebar.logo_alt': "ReiClaw",
-    'sidebar.mobile_menu': "Mobile menu",
-    'sidebar.update_available': "Update available",
-    'skills.agent': "Agent",
-    'skills.editable': "Editable (bundle skill)",
-    'skills.empty': "This agent has no skills.",
-    'skills.load_error': "Failed to load skills",
-    'skills.reload': "Reload",
-    'skills.search': "Search skills…",
-    'skills.shadows': "shadows",
-    'skills.skill_md': "SKILL.md",
-    'skills.skipped_count': "skill(s) skipped (failed security audit)",
-    'skills.title': "Skills",
-    'skills_bundle.archive_skill': "Archive skill",
-    'skills_bundle.author_label': "Author",
-    'skills_bundle.category_label': "Category",
-    'skills_bundle.confirm_archive': "Confirm archive",
-    'skills_bundle.create_skill': "Create skill",
-    'skills_bundle.description_label_create': "Description (what it does, when to use it — third person)",
-    'skills_bundle.description_label_required': "Description (required) — what it does and when to use it",
-    'skills_bundle.description_placeholder': "Reviews pull requests for correctness, security, and style. Use when...",
-    'skills_bundle.description_required': "Description is required.",
-    'skills_bundle.discard': "Discard",
-    'skills_bundle.intro_after_skill_md': "(frontmatter + body) plus optional",
-    'skills_bundle.intro_and': "and",
-    'skills_bundle.intro_before_skill_md': "Skills in this bundle live under its configured directory. Each is a folder with a canonical",
-    'skills_bundle.intro_subdirs': "subdirs.",
-    'skills_bundle.license_label': "License (SPDX)",
-    'skills_bundle.move_to_prefix': "Move to",
-    'skills_bundle.move_to_suffix': "?",
-    'skills_bundle.name_label_create': "Name (lowercase + hyphens)",
-    'skills_bundle.name_label_required': "Name (required)",
-    'skills_bundle.name_placeholder': "my-skill",
-    'skills_bundle.name_required': "Name is required.",
-    'skills_bundle.new_skill': "+ New skill",
-    'skills_bundle.no_skills_installed': "(no skills installed)",
-    'skills_bundle.saving': "Saving…",
-    'skills_bundle.version_label': "Version",
-    'tool_call.args': "args",
-    'tool_call.done': "done",
-    'tool_call.running': "running",
-    'tool_permission_grid.appr_ask_title': "Ask every time before running",
-    'tool_permission_grid.add_allow_title': "Add custom tool as Allow",
-    'tool_permission_grid.add_ask_title': "Add custom tool as Ask",
-    'tool_permission_grid.add_auto_title': "Add custom tool as Auto",
-    'tool_permission_grid.add_deny_title': "Add custom tool as Deny",
-    'tool_permission_grid.add_invalid': "Enter a tool name.",
-    'tool_permission_grid.add_label': "Add custom tool name",
-    'tool_permission_grid.add_placeholder': "Add tool name not in catalog",
-    'tool_permission_grid.appr_auto_title': "Auto-approve - never asks",
-    'tool_permission_grid.appr_inherit_title': "Use this profile's risk-tier default",
-    'tool_permission_grid.appr_level_banner_full': "Autonomy level is Full: tools are auto-approved, so the approval settings below do not drive prompts here. They stay editable because they remain in effect on other runtime paths (for example, Always Ask still blocks independent delegation). These settings drive approval prompts only under the Supervised level.",
-    'tool_permission_grid.appr_level_banner_readonly': "Autonomy level is Read-only: nothing prompts and mutating tools are blocked, so the approval settings below do not drive prompts here. They stay editable because they remain in effect on other runtime paths (for example, Always Ask still blocks independent delegation). These settings drive approval prompts only under the Supervised level.",
+    'section_picker.no_matches': 'No matches. Try a different filter.',
+    'settings.accent_suffix': 'accent',
+    'settings.active': 'Active',
+    'settings.dark_themes': 'Dark Themes',
+    'settings.default_dark': 'Default Dark',
+    'settings.light_themes': 'Light Themes',
+    'settings.tab.themes': 'Themes',
+    'sidebar.brand': 'ReiClaw',
+    'sidebar.close_menu': 'Close menu',
+    'sidebar.gateway': 'ReiClaw Gateway',
+    'sidebar.logo_alt': 'ReiClaw',
+    'sidebar.mobile_menu': 'Mobile menu',
+    'sidebar.update_available': 'Update available',
+    'skills.agent': 'Agent',
+    'skills.editable': 'Editable (bundle skill)',
+    'skills.empty': 'This agent has no skills.',
+    'skills.load_error': 'Failed to load skills',
+    'skills.reload': 'Reload',
+    'skills.search': 'Search skills…',
+    'skills.shadows': 'shadows',
+    'skills.skill_md': 'SKILL.md',
+    'skills.skipped_count': 'skill(s) skipped (failed security audit)',
+    'skills.title': 'Skills',
+    'skills_bundle.archive_skill': 'Archive skill',
+    'skills_bundle.author_label': 'Author',
+    'skills_bundle.category_label': 'Category',
+    'skills_bundle.confirm_archive': 'Confirm archive',
+    'skills_bundle.create_skill': 'Create skill',
+    'skills_bundle.description_label_create':
+      'Description (what it does, when to use it — third person)',
+    'skills_bundle.description_label_required':
+      'Description (required) — what it does and when to use it',
+    'skills_bundle.description_placeholder':
+      'Reviews pull requests for correctness, security, and style. Use when...',
+    'skills_bundle.description_required': 'Description is required.',
+    'skills_bundle.discard': 'Discard',
+    'skills_bundle.intro_after_skill_md': '(frontmatter + body) plus optional',
+    'skills_bundle.intro_and': 'and',
+    'skills_bundle.intro_before_skill_md':
+      'Skills in this bundle live under its configured directory. Each is a folder with a canonical',
+    'skills_bundle.intro_subdirs': 'subdirs.',
+    'skills_bundle.license_label': 'License (SPDX)',
+    'skills_bundle.move_to_prefix': 'Move to',
+    'skills_bundle.move_to_suffix': '?',
+    'skills_bundle.name_label_create': 'Name (lowercase + hyphens)',
+    'skills_bundle.name_label_required': 'Name (required)',
+    'skills_bundle.name_placeholder': 'my-skill',
+    'skills_bundle.name_required': 'Name is required.',
+    'skills_bundle.new_skill': '+ New skill',
+    'skills_bundle.no_skills_installed': '(no skills installed)',
+    'skills_bundle.saving': 'Saving…',
+    'skills_bundle.version_label': 'Version',
+    'tool_call.args': 'args',
+    'tool_call.done': 'done',
+    'tool_call.running': 'running',
+    'tool_permission_grid.appr_ask_title': 'Ask every time before running',
+    'tool_permission_grid.add_allow_title': 'Add custom tool as Allow',
+    'tool_permission_grid.add_ask_title': 'Add custom tool as Ask',
+    'tool_permission_grid.add_auto_title': 'Add custom tool as Auto',
+    'tool_permission_grid.add_deny_title': 'Add custom tool as Deny',
+    'tool_permission_grid.add_invalid': 'Enter a tool name.',
+    'tool_permission_grid.add_label': 'Add custom tool name',
+    'tool_permission_grid.add_placeholder': 'Add tool name not in catalog',
+    'tool_permission_grid.appr_auto_title': 'Auto-approve - never asks',
+    'tool_permission_grid.appr_inherit_title':
+      "Use this profile's risk-tier default",
+    'tool_permission_grid.appr_level_banner_full':
+      'Autonomy level is Full: tools are auto-approved, so the approval settings below do not drive prompts here. They stay editable because they remain in effect on other runtime paths (for example, Always Ask still blocks independent delegation). These settings drive approval prompts only under the Supervised level.',
+    'tool_permission_grid.appr_level_banner_readonly':
+      'Autonomy level is Read-only: nothing prompts and mutating tools are blocked, so the approval settings below do not drive prompts here. They stay editable because they remain in effect on other runtime paths (for example, Always Ask still blocks independent delegation). These settings drive approval prompts only under the Supervised level.',
     'tool_permission_grid.appr_moot_title': "Denied — approval doesn't apply",
-    'tool_permission_grid.appr_wildcard_always_ask_title': "Always Ask wildcard applies; edit the * row to change this",
-    'tool_permission_grid.appr_wildcard_auto_title': "Auto-approve wildcard applies; add Ask to override or edit the * row",
-    'tool_permission_grid.auth_allow_disabled_title': "Turn on Strict allowlist to use explicit Allow",
-    'tool_permission_grid.auth_allow_mcp_title': "Allowed by the MCP runtime exception; Deny blocks it",
-    'tool_permission_grid.auth_allow_title': "Allow - explicitly on the allowlist",
-    'tool_permission_grid.auth_approval_only': "Approval only",
-    'tool_permission_grid.auth_deny_title': "Deny — never callable in this profile",
-    'tool_permission_grid.auth_inherit_blocked_title': "Not set - blocked while Strict allowlist is on, except MCP tools",
-    'tool_permission_grid.auth_inherit_mcp_title': "MCP tool auto-admits under this allowlist; Deny blocks it",
-    'tool_permission_grid.auth_inherit_open_title': "Not set - allowed by default",
-    'tool_permission_grid.col_approval': "Approval",
-    'tool_permission_grid.col_approval_hint': "does a human confirm",
-    'tool_permission_grid.col_authorization': "Authorization",
-    'tool_permission_grid.col_authorization_hint_blocked': "blank = blocked, MCP excepted",
-    'tool_permission_grid.col_authorization_hint_open': "blank = allowed",
-    'tool_permission_grid.col_tool': "Tool",
-    'tool_permission_grid.legend': "Deny always wins its column. Ask-every-time always wins over Auto-approve, including * wildcards. MCP tools (server__tool) auto-admit under an allowlist unless denied here.",
-    'tool_permission_grid.mcp_auto_badge': "mcp auto",
-    'tool_permission_grid.mcp_auto_badge_title': "Runtime-discovered MCP tools are allowed by this non-empty allowlist unless denied",
-    'tool_permission_grid.strict_allowlist': "Strict allowlist",
-    'tool_permission_grid.strict_off_hint': "off — everything allowed unless denied here",
-    'tool_permission_grid.strict_on_hint': "on - allowlist plus MCP exceptions",
-    'tool_permission_grid.summary_suffix': " allowed",
-    'tool_permission_grid.wildcard_desc': "Approval wildcard that applies to every tool.",
-    'tool_picker.available_tools': "Available tools",
-    'tool_picker.deselect_all': "Deselect all",
-    'tool_picker.deselect_all_aria_prefix': "Deselect all ",
-    'tool_picker.group_agent': "Agent tools",
-    'tool_picker.group_unknown': "Selected but not in catalog",
-    'tool_picker.load_failed': "Failed to load tools",
-    'tool_picker.load_failed_prefix': "Failed to load tools: ",
-    'tool_picker.loading': "Loading tools…",
-    'tool_picker.no_match_prefix': "No tools match ",
-    'tool_picker.no_match_suffix': ".",
-    'tool_picker.no_tools_available': "No tools available.",
-    'tool_picker.no_tools_selected': "No tools selected",
-    'tool_picker.not_in_catalog_suffix': " — not in the current tool catalog",
-    'tool_picker.remove_prefix': "Remove ",
-    'tool_picker.search_placeholder': "Search tools by name or description…",
-    'tool_picker.select_all': "Select all",
-    'tool_picker.select_all_aria_prefix': "Select all ",
-    'tool_picker.selected_tools': "Selected tools",
-    'tool_picker.unknown_badge': "unknown",
-    'tool_picker.unknown_tool_desc': "Unknown tool — kept so your selection isn't dropped.",
-    'unsaved_banner.discard_all': "Discard all",
-    'unsaved_banner.in_sections_prefix': "— in ",
-    'unsaved_banner.save_all': "Save all",
-    'unsaved_banner.saving': "Saving…",
-    'unsaved_banner.unsaved_change': "unsaved change",
-    'unsaved_banner.unsaved_changes': "unsaved changes",
+    'tool_permission_grid.appr_wildcard_always_ask_title':
+      'Always Ask wildcard applies; edit the * row to change this',
+    'tool_permission_grid.appr_wildcard_auto_title':
+      'Auto-approve wildcard applies; add Ask to override or edit the * row',
+    'tool_permission_grid.auth_allow_disabled_title':
+      'Turn on Strict allowlist to use explicit Allow',
+    'tool_permission_grid.auth_allow_mcp_title':
+      'Allowed by the MCP runtime exception; Deny blocks it',
+    'tool_permission_grid.auth_allow_title':
+      'Allow - explicitly on the allowlist',
+    'tool_permission_grid.auth_approval_only': 'Approval only',
+    'tool_permission_grid.auth_deny_title':
+      'Deny — never callable in this profile',
+    'tool_permission_grid.auth_inherit_blocked_title':
+      'Not set - blocked while Strict allowlist is on, except MCP tools',
+    'tool_permission_grid.auth_inherit_mcp_title':
+      'MCP tool auto-admits under this allowlist; Deny blocks it',
+    'tool_permission_grid.auth_inherit_open_title':
+      'Not set - allowed by default',
+    'tool_permission_grid.col_approval': 'Approval',
+    'tool_permission_grid.col_approval_hint': 'does a human confirm',
+    'tool_permission_grid.col_authorization': 'Authorization',
+    'tool_permission_grid.col_authorization_hint_blocked':
+      'blank = blocked, MCP excepted',
+    'tool_permission_grid.col_authorization_hint_open': 'blank = allowed',
+    'tool_permission_grid.col_tool': 'Tool',
+    'tool_permission_grid.legend':
+      'Deny always wins its column. Ask-every-time always wins over Auto-approve, including * wildcards. MCP tools (server__tool) auto-admit under an allowlist unless denied here.',
+    'tool_permission_grid.mcp_auto_badge': 'mcp auto',
+    'tool_permission_grid.mcp_auto_badge_title':
+      'Runtime-discovered MCP tools are allowed by this non-empty allowlist unless denied',
+    'tool_permission_grid.strict_allowlist': 'Strict allowlist',
+    'tool_permission_grid.strict_off_hint':
+      'off — everything allowed unless denied here',
+    'tool_permission_grid.strict_on_hint': 'on - allowlist plus MCP exceptions',
+    'tool_permission_grid.summary_suffix': ' allowed',
+    'tool_permission_grid.wildcard_desc':
+      'Approval wildcard that applies to every tool.',
+    'tool_picker.available_tools': 'Available tools',
+    'tool_picker.deselect_all': 'Deselect all',
+    'tool_picker.deselect_all_aria_prefix': 'Deselect all ',
+    'tool_picker.group_agent': 'Agent tools',
+    'tool_picker.group_unknown': 'Selected but not in catalog',
+    'tool_picker.load_failed': 'Failed to load tools',
+    'tool_picker.load_failed_prefix': 'Failed to load tools: ',
+    'tool_picker.loading': 'Loading tools…',
+    'tool_picker.no_match_prefix': 'No tools match ',
+    'tool_picker.no_match_suffix': '.',
+    'tool_picker.no_tools_available': 'No tools available.',
+    'tool_picker.no_tools_selected': 'No tools selected',
+    'tool_picker.not_in_catalog_suffix': ' — not in the current tool catalog',
+    'tool_picker.remove_prefix': 'Remove ',
+    'tool_picker.search_placeholder': 'Search tools by name or description…',
+    'tool_picker.select_all': 'Select all',
+    'tool_picker.select_all_aria_prefix': 'Select all ',
+    'tool_picker.selected_tools': 'Selected tools',
+    'tool_picker.unknown_badge': 'unknown',
+    'tool_picker.unknown_tool_desc':
+      "Unknown tool — kept so your selection isn't dropped.",
+    'unsaved_banner.discard_all': 'Discard all',
+    'unsaved_banner.in_sections_prefix': '— in ',
+    'unsaved_banner.save_all': 'Save all',
+    'unsaved_banner.saving': 'Saving…',
+    'unsaved_banner.unsaved_change': 'unsaved change',
+    'unsaved_banner.unsaved_changes': 'unsaved changes',
     // Navigation
     'nav.dashboard': 'Dashboard',
     'nav.agent': 'Agent',
@@ -1228,19 +1399,22 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Logs',
     'nav.monitor': 'Brain monitor',
     'monitor.title': 'Brain monitor',
-    'monitor.subtitle': 'Turn/wire timeline for switch sessions — identities and sizes, never content.',
+    'monitor.subtitle':
+      'Turn/wire timeline for switch sessions — identities and sizes, never content.',
     'monitor.refresh': 'Refresh',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pause',
     'monitor.loading': 'Loading timeline…',
     'monitor.no_events': 'No turn events yet.',
-    'monitor.load_error': 'Some timeline data could not be loaded. Displayed events may be incomplete or out of date. Retry with Refresh.',
+    'monitor.load_error':
+      'Some timeline data could not be loaded. Displayed events may be incomplete or out of date. Retry with Refresh.',
     'monitor.col.time': 'Time',
     'monitor.col.action': 'Action',
     'monitor.col.surface': 'Session / agent',
     'monitor.col.turn': 'Turn',
     'monitor.col.detail': 'Detail',
-    'monitor.truncated': 'Some older events are beyond the page limit; open Logs for the full history.',
+    'monitor.truncated':
+      'Some older events are beyond the page limit; open Logs for the full history.',
     'nav.doctor': 'Doctor',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -1335,31 +1509,43 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.tool_call_prefix': '[Tool Call]',
     'agent.tool_result_prefix': '[Tool Result]',
     'agent.error_prefix': '[Error]',
-    'agent.history_trimmed': 'Earlier conversation history was trimmed: {reason} ({dropped} messages dropped; {kept} turns kept).',
+    'agent.history_trimmed':
+      'Earlier conversation history was trimmed: {reason} ({dropped} messages dropped; {kept} turns kept).',
     'agent.history_trimmed_unknown_reason': 'history limit exceeded',
     'agent.unknown_error': 'Unknown error',
     'agent.send_error': 'Failed to send message. Please try again.',
     'agent.stop_requested': 'Stopping…',
     'agent.turn_busy': 'The agent is busy: a previous turn is still running.',
     'agent.steer': 'Update instructions',
-    'agent.steer_placeholder': 'Add instructions for this turn, or ask with /btw…',
+    'agent.steer_placeholder':
+      'Add instructions for this turn, or ask with /btw…',
     'agent.steer_pending': 'Awaiting receipt…',
-    'agent.steer_accepted': 'Instructions received for a safe tool boundary. This receipt does not confirm they were applied.',
-    'agent.steer_refused': 'Instructions were not accepted: {status}. The current turn is unchanged.',
-    'agent.steer_unknown': 'The instruction receipt is unknown. It was not resent automatically.',
+    'agent.steer_accepted':
+      'Instructions received for a safe tool boundary. This receipt does not confirm they were applied.',
+    'agent.steer_refused':
+      'Instructions were not accepted: {status}. The current turn is unchanged.',
+    'agent.steer_unknown':
+      'The instruction receipt is unknown. It was not resent automatically.',
     'agent.btw_send': 'Ask aside',
     'agent.btw_label': 'Side query · not saved in chat history',
     'agent.btw_placeholder': 'Ask with /btw while the current task continues…',
     'agent.btw_pending': 'Reading the current context and answering…',
     'agent.btw_invalid': 'Add a question after /btw, up to 16 KiB.',
-    'agent.btw_attachments': 'Side queries do not accept attachments. Remove them before sending.',
-    'agent.btw_busy': 'Four side queries are already running. Wait for a reply before sending another.',
-    'agent.btw_not_ready': 'Wait for the chat connection, then send the side query again.',
-    'agent.btw_unknown': 'The side-query result is unknown. It was not resent automatically.',
+    'agent.btw_attachments':
+      'Side queries do not accept attachments. Remove them before sending.',
+    'agent.btw_busy':
+      'Four side queries are already running. Wait for a reply before sending another.',
+    'agent.btw_not_ready':
+      'Wait for the chat connection, then send the side query again.',
+    'agent.btw_unknown':
+      'The side-query result is unknown. It was not resent automatically.',
     'agent.btw_failed': 'Side query failed: {message}',
-    'agent.turn_conflict': 'Request id conflict: this request was already used with different content.',
-    'agent.turn_outcome_unknown': 'The outcome of the last request is unknown (connection lost or gateway restarted); it was not resent.',
-    'agent.replay_gap': 'Some output was lost in transit; recovery was attempted.',
+    'agent.turn_conflict':
+      'Request id conflict: this request was already used with different content.',
+    'agent.turn_outcome_unknown':
+      'The outcome of the last request is unknown (connection lost or gateway restarted); it was not resent.',
+    'agent.replay_gap':
+      'Some output was lost in transit; recovery was attempted.',
     'agent.turn_refused': 'The gateway refused the request ({code}).',
     'agent.copy_message': 'Copy message',
     'agent.use_as_tone_example': 'Use as tone example',
@@ -1372,16 +1558,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.connection_closed': 'Connection closed unexpectedly',
     'agent.check_configuration': 'Please check your configuration',
     'agent.configuration_error': 'Configuration error',
-    'agent.check_provider_settings': 'Please check your provider settings (API key, model, etc.)',
+    'agent.check_provider_settings':
+      'Please check your provider settings (API key, model, etc.)',
     'agent.message_error': 'Message error',
     'agent.failed_switch_model': 'Failed to switch model',
-    'agent.model_switch_timeout': 'Model switch timed out. Please check your connection and try again.',
+    'agent.model_switch_timeout':
+      'Model switch timed out. Please check your connection and try again.',
     'agent.delete_message': 'Delete message',
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Unknown command: {cmd}. Type /help to see available commands.',
+    'agent.cmd_unknown':
+      'Unknown command: {cmd}. Type /help to see available commands.',
     'agent.attach': 'Attach files',
     'agent.attach_remove': 'Remove attachment',
-    'agent.attach_rejected': 'Some files were rejected: only text/Markdown/CSV/JSON (up to 64 KiB) and PNG/JPEG/GIF/WebP images (up to 2 MiB) are accepted.',
+    'agent.attach_rejected':
+      'Some files were rejected: only text/Markdown/CSV/JSON (up to 64 KiB) and PNG/JPEG/GIF/WebP images (up to 2 MiB) are accepted.',
     'agent.attach_limit': 'At most {n} attachments per message.',
     'agent.attach_failed': 'Attachment upload failed; try again.',
     'agent.cmd_help_header': 'Available commands:',
@@ -1389,15 +1579,19 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_help_clear': 'clear the conversation',
     'agent.cmd_help_new': 'start a new conversation and keep this one',
     'agent.cmd_help_model': 'show or switch the active model',
-    'agent.cmd_help_btw': 'ask about the current context without changing the task or saving chat history',
+    'agent.cmd_help_btw':
+      'ask about the current context without changing the task or saving chat history',
     'agent.cmd_model_current': 'Current model: {model}',
     'agent.cmd_model_none': 'No model is currently selected.',
     'agent.cmd_model_available': 'Available models: {models}',
-    'agent.cmd_model_unknown': 'Unknown model: {model}. Available models: {models}',
+    'agent.cmd_model_unknown':
+      'Unknown model: {model}. Available models: {models}',
     'agent.cmd_model_switching': 'Switching to model: {model}…',
-    'agent.cmd_model_busy': 'A model switch is already in progress. Please wait for it to finish.',
+    'agent.cmd_model_busy':
+      'A model switch is already in progress. Please wait for it to finish.',
     'agent.cmd_model_failed': 'Failed to switch to model: {model}.',
-    'agent.cmd_help_escape': 'Tip: to send a message starting with /, type // instead (e.g. //foo sends /foo).',
+    'agent.cmd_help_escape':
+      'Tip: to send a message starting with /, type // instead (e.g. //foo sends /foo).',
     'agent.cmd_hint_title': 'Commands',
     'agent.compact_mode': 'Compact',
     'agent.tool_activity_show': 'Show tool activity',
@@ -1408,14 +1602,18 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.approval_tool': 'Tool',
     'agent.approval_arguments': 'Arguments',
     'agent.approval_full': 'Complete arguments',
-    'agent.approval_masked': 'Some text is hidden as a possible credential. Deny if you cannot tell what it says.',
-    'agent.approval_shortened': 'The complete text was not sent, so this may be shortened. Deny if you are unsure.',
-    'agent.approval_rounded': 'A number is too large to show exactly here. Deny if it must be exact.',
+    'agent.approval_masked':
+      'Some text is hidden as a possible credential. Deny if you cannot tell what it says.',
+    'agent.approval_shortened':
+      'The complete text was not sent, so this may be shortened. Deny if you are unsure.',
+    'agent.approval_rounded':
+      'A number is too large to show exactly here. Deny if it must be exact.',
     'agent.approval_timeout_in': 'Auto-deny in',
     'agent.approval_approve': 'Approve',
     'agent.approval_deny': 'Deny',
     'agent.approval_always': 'Always approve',
-    'agent.approval_always_hint': 'Approve this tool automatically for the rest of this session',
+    'agent.approval_always_hint':
+      'Approve this tool automatically for the rest of this session',
     'agent.stop': 'Stop',
 
     // Agent drawer / card
@@ -1438,15 +1636,18 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.no_risk_profile': 'no risk profile',
     'agent.memory_backend_default': 'tachi (default)',
     'agent.memory_backend_title_prefix': 'Memory backend:',
-    'agent.memory_backend_default_title': 'No per-agent override. Inherits the default backend (tachi) from [memory].',
-    'agent.runtime_profile_title': 'Runtime profile (loop, token limits, retries)',
+    'agent.memory_backend_default_title':
+      'No per-agent override. Inherits the default backend (tachi) from [memory].',
+    'agent.runtime_profile_title':
+      'Runtime profile (loop, token limits, retries)',
     'agent.stat.sessions': 'Sessions',
     'agent.stat.memories': 'Memories',
     'agent.stat.this_month': 'This month',
     'agent.stat.none': 'none',
     'agent.no_sessions_yet': 'no sessions yet',
     'agent.just_now': 'just now',
-    'agent.cost_untracked_title': 'Per-agent tracking disabled in [cost].track_per_agent',
+    'agent.cost_untracked_title':
+      'Per-agent tracking disabled in [cost].track_per_agent',
     'agent.cost_tracked_title': 'Month-to-date spend attributed to this agent',
     'agent.open_chat': 'Open chat',
     'agent.edit': 'Edit',
@@ -1531,7 +1732,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Allowed Tools (optional)',
     'cron.allowed_tools_placeholder': 'e.g. shell, file_read, memory_store',
     'cron.uses_memory': 'Use Memory',
-    'cron.uses_memory_help': 'Enable memory access for this cron job (default: enabled)',
+    'cron.uses_memory_help':
+      'Enable memory access for this cron job (default: enabled)',
     'cron.trigger': 'Run now',
     'cron.trigger_error': 'Failed to trigger job',
     'cron.pause': 'Pause',
@@ -1559,7 +1761,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Session',
     'memory.score': 'Score',
     'memory.empty': 'No memory entries found.',
-    'memory.confirm_delete': 'Are you sure you want to delete this memory entry?',
+    'memory.confirm_delete':
+      'Are you sure you want to delete this memory entry?',
     'memory.all_categories': 'All Categories',
     'memory.search_button': 'Search',
     'memory.load_error': 'Failed to load memory',
@@ -1619,7 +1822,8 @@ const translations: Record<Locale, Record<string, string>> = {
 
     // Auth / Pairing
     'owner_key.title': 'Enter the owner key',
-    'owner_key.hint': 'Changing settings needs it. This page remembers it until you close or reload the tab.',
+    'owner_key.hint':
+      'Changing settings needs it. This page remembers it until you close or reload the tab.',
     'owner_key.rejected': 'That key was not accepted. Try again.',
     'owner_key.confirm': 'Continue',
     'owner_key.enter': 'Enter the owner key',
@@ -1747,14 +1951,16 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.sort.busiest': 'Busiest',
     'dashboard.sort.quietest': 'Quietest',
     'dashboard.search_placeholder': 'Search…',
-    'dashboard.session_search_title': 'Substring match on id, key, name, agent, channel',
+    'dashboard.session_search_title':
+      'Substring match on id, key, name, agent, channel',
     'dashboard.session_search_aria': 'Search sessions',
     'dashboard.session_sort_title': 'Sort sessions',
     'dashboard.filter_agent_title': 'Filter by owning agent',
     'dashboard.filter_channel_title': 'Filter by owning channel',
     'dashboard.all_agents': 'All agents',
     'dashboard.all_channels': 'All channels',
-    'dashboard.no_sessions_match': 'No sessions match the current search and filters',
+    'dashboard.no_sessions_match':
+      'No sessions match the current search and filters',
     'dashboard.view_messages': 'View messages',
     'dashboard.delete_session': 'Delete session',
     'dashboard.confirm_delete_session_prefix': 'Delete session',
@@ -1763,7 +1969,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.newest_first_short': 'newest first',
     'dashboard.oldest_first_short': 'oldest first',
     'dashboard.loading_transcript': 'Loading transcript…',
-    'dashboard.no_persisted_messages': 'No persisted messages for this session.',
+    'dashboard.no_persisted_messages':
+      'No persisted messages for this session.',
 
     // Dashboard — channels tab
     'dashboard.readiness.enabled': 'Enabled',
@@ -1802,13 +2009,15 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.mem.loading': 'Loading memories…',
     'dashboard.mem.heading': 'Memories',
     'dashboard.mem.add_title': 'Add a memory entry',
-    'dashboard.mem.search_title': 'Backend-side recall — searches across the configured memory store. Combined with the agent and category filters.',
+    'dashboard.mem.search_title':
+      'Backend-side recall — searches across the configured memory store. Combined with the agent and category filters.',
     'dashboard.mem.search_aria': 'Search memories',
     'dashboard.mem.sort_title': 'Sort memories',
     'dashboard.mem.sort_aria': 'Sort memories',
     'dashboard.mem.filter_category_title': 'Filter by category',
     'dashboard.mem.all_categories': 'All categories',
-    'dashboard.mem.no_match': 'No memories match the current search and filters',
+    'dashboard.mem.no_match':
+      'No memories match the current search and filters',
     'dashboard.mem.delete': 'Delete memory',
     'dashboard.mem.confirm_delete_prefix': 'Delete memory',
     'dashboard.mem.error_key_content_required': 'Key and content are required',
@@ -1820,7 +2029,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.mem.content_placeholder': 'Memory content…',
     'dashboard.mem.category_placeholder': 'e.g. preferences, context, facts',
     'dashboard.mem.install_wide': 'Install-wide (no agent attribution)',
-    'dashboard.mem.agent_hint': "Picks which agent's memory backend the row lands in. Leave blank to write to the gateway's default backend.",
+    'dashboard.mem.agent_hint':
+      "Picks which agent's memory backend the row lands in. Leave blank to write to the gateway's default backend.",
     'dashboard.mem.cancel': 'Cancel',
     'dashboard.mem.saving': 'Saving…',
     'dashboard.mem.save': 'Save',
@@ -1860,7 +2070,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   tr: {
-    'sidebar.update_available': "Güncelleme mevcut",
+    'sidebar.update_available': 'Güncelleme mevcut',
     // Navigation
     'nav.dashboard': 'Kontrol Paneli',
     'nav.agent': 'Ajan',
@@ -1874,7 +2084,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Kayıtlar',
     'nav.monitor': 'Beyin izleyici',
     'monitor.title': 'Beyin izleyici',
-    'monitor.subtitle': 'Anahtarlama oturumları için tur/hat zaman çizelgesi — kimlikler ve boyutlar, asla içerik değil.',
+    'monitor.subtitle':
+      'Anahtarlama oturumları için tur/hat zaman çizelgesi — kimlikler ve boyutlar, asla içerik değil.',
     'monitor.refresh': 'Yenile',
     'monitor.auto': 'Otomatik',
     'monitor.pause': 'Duraklat',
@@ -1885,7 +2096,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Oturum / ajan',
     'monitor.col.turn': 'Tur',
     'monitor.col.detail': 'Detay',
-    'monitor.truncated': 'Bazı eski olaylar sayfa sınırının ötesinde; tam geçmiş için Günlükler\'i açın.',
+    'monitor.truncated':
+      "Bazı eski olaylar sayfa sınırının ötesinde; tam geçmiş için Günlükler'i açın.",
     'nav.doctor': 'Doktor',
     'nav.canvas': 'Tuval',
     'nav.acp': 'ACP',
@@ -1964,7 +2176,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Düşünüyor...',
     'agent.tool_call': 'Araç Çağrısı',
     'agent.tool_result': 'Araç Sonucu',
-    'agent.connection_error': 'Bağlantı hatası. Yeniden bağlanmaya çalışılıyor...',
+    'agent.connection_error':
+      'Bağlantı hatası. Yeniden bağlanmaya çalışılıyor...',
     'agent.tool_call_prefix': '[Araç Çağrısı]',
     'agent.tool_result_prefix': '[Araç Sonucu]',
     'agent.error_prefix': '[Hata]',
@@ -1972,16 +2185,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Mesaj gönderilemedi. Lütfen tekrar deneyin.',
     'agent.stop_requested': 'Durduruluyor…',
     'agent.turn_busy': 'Ajan meşgul: önceki bir tur hâlâ çalışıyor.',
-    'agent.turn_conflict': 'İstek kimliği çakışması: bu istek daha önce farklı içerikle kullanıldı.',
-    'agent.turn_outcome_unknown': 'Son isteğin sonucu bilinmiyor (bağlantı koptu veya gateway yeniden başlatıldı); yeniden gönderilmedi.',
-    'agent.replay_gap': 'Çıktının bir kısmı aktarım sırasında kayboldu; kurtarma denendi.',
+    'agent.turn_conflict':
+      'İstek kimliği çakışması: bu istek daha önce farklı içerikle kullanıldı.',
+    'agent.turn_outcome_unknown':
+      'Son isteğin sonucu bilinmiyor (bağlantı koptu veya gateway yeniden başlatıldı); yeniden gönderilmedi.',
+    'agent.replay_gap':
+      'Çıktının bir kısmı aktarım sırasında kayboldu; kurtarma denendi.',
     'agent.turn_refused': 'Gateway isteği reddetti ({code}).',
     'agent.copy_message': 'Mesajı kopyala',
     'agent.connected_status': 'Bağlandı',
     'agent.disconnected_status': 'Bağlantı kesildi',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Bilinmeyen komut: {cmd}. Kullanılabilir komutları görmek için /help yazın.',
+    'agent.cmd_unknown':
+      'Bilinmeyen komut: {cmd}. Kullanılabilir komutları görmek için /help yazın.',
     'agent.cmd_help_header': 'Kullanılabilir komutlar:',
     'agent.cmd_help_help': 'bu komut listesini göster',
     'agent.cmd_help_clear': 'sohbeti temizle',
@@ -1990,11 +2207,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Mevcut model: {model}',
     'agent.cmd_model_none': 'Şu anda seçili bir model yok.',
     'agent.cmd_model_available': 'Kullanılabilir modeller: {models}',
-    'agent.cmd_model_unknown': 'Bilinmeyen model: {model}. Kullanılabilir modeller: {models}',
+    'agent.cmd_model_unknown':
+      'Bilinmeyen model: {model}. Kullanılabilir modeller: {models}',
     'agent.cmd_model_switching': 'Modele geçiliyor: {model}…',
-    'agent.cmd_model_busy': 'Bir model değişikliği zaten devam ediyor. Lütfen bitmesini bekleyin.',
+    'agent.cmd_model_busy':
+      'Bir model değişikliği zaten devam ediyor. Lütfen bitmesini bekleyin.',
     'agent.cmd_model_failed': 'Modele geçiş başarısız: {model}.',
-    'agent.cmd_help_escape': 'İpucu: / ile başlayan bir mesaj göndermek için bunun yerine // yazın (örn. //foo, /foo gönderir).',
+    'agent.cmd_help_escape':
+      'İpucu: / ile başlayan bir mesaj göndermek için bunun yerine // yazın (örn. //foo, /foo gönderir).',
     'agent.cmd_hint_title': 'Komutlar',
 
     // Tools
@@ -2050,14 +2270,16 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.prompt_required_error': 'Ajan görevleri için istem gereklidir.',
     'cron.command_required_error': 'Shell görevleri için komut gereklidir.',
     'cron.model_optional': 'Model (isteğe bağlı)',
-    'cron.model_placeholder': 'ör. gpt-4o (boş bırakılırsa varsayılan kullanılır)',
+    'cron.model_placeholder':
+      'ör. gpt-4o (boş bırakılırsa varsayılan kullanılır)',
     'cron.session_target': 'Oturum Hedefi',
     'cron.session_isolated': 'İzole',
     'cron.session_main': 'Ana',
     'cron.allowed_tools_optional': 'İzin Verilen Araçlar (isteğe bağlı)',
     'cron.allowed_tools_placeholder': 'ör. shell, file_read, memory_store',
     'cron.uses_memory': 'Bellek Kullan',
-    'cron.uses_memory_help': 'Bu zamanlanmış görev için bellek erişimini etkinleştir (varsayılan: etkin)',
+    'cron.uses_memory_help':
+      'Bu zamanlanmış görev için bellek erişimini etkinleştir (varsayılan: etkin)',
     'cron.trigger': 'Şimdi çalıştır',
     'cron.trigger_error': 'Görev tetiklenemedi',
     'cron.dismiss': 'Kapat',
@@ -2083,7 +2305,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Oturum',
     'memory.score': 'Puan',
     'memory.empty': 'Hafıza girişi bulunamadı.',
-    'memory.confirm_delete': 'Bu hafıza girişini silmek istediğinizden emin misiniz?',
+    'memory.confirm_delete':
+      'Bu hafıza girişini silmek istediğinizden emin misiniz?',
     'memory.all_categories': 'Tüm Kategoriler',
     'memory.search_button': 'Ara',
     'memory.load_error': 'Hafıza yüklenemedi',
@@ -2148,7 +2371,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Çıkış Yap',
     'auth.pairing_success': 'Eşleştirme başarılı!',
     'auth.pairing_failed': 'Eşleştirme başarısız. Lütfen tekrar deneyin.',
-    'auth.enter_code': 'Akıllı birine bağlanmak için eşleştirme kodunuzu girin.',
+    'auth.enter_code':
+      'Akıllı birine bağlanmak için eşleştirme kodunuzu girin.',
     'pairing.title': 'Cihaz Eşleştirme',
     'pairing.pair_new_device': 'Yeni Cihaz Eşleştir',
     'pairing.pairing_code': 'Eşleştirme Kodu',
@@ -2209,8 +2433,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'Arayüz Boyutu',
     'settings.fontMonoSize': 'Kod Boyutu',
     'settings.preview': 'Önizleme',
-    'settings.previewText': 'Tembel köpek üzerinde hızlı kahverengi tilki zıplar.',
-    'settings.fontNote': 'Yazı tipi değişiklikleri sayfa yeniden yüklendikten sonra geçerli olur.',
+    'settings.previewText':
+      'Tembel köpek üzerinde hızlı kahverengi tilki zıplar.',
+    'settings.fontNote':
+      'Yazı tipi değişiklikleri sayfa yeniden yüklendikten sonra geçerli olur.',
     'settings.language': 'Dil',
 
     // Theme
@@ -2223,7 +2449,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   ar: {
-    'sidebar.update_available': "يتوفّر تحديث",
+    'sidebar.update_available': 'يتوفّر تحديث',
     // Navigation
     'nav.dashboard': 'لوحة التحكم',
     'nav.agent': 'الوكيل',
@@ -2237,7 +2463,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'السجلات',
     'nav.monitor': 'مراقب الدماغ',
     'monitor.title': 'مراقب الدماغ',
-    'monitor.subtitle': 'خط زمني للأدوار والاتصال أثناء جلسات التبديل — الهويات والأحجام فقط، دون المحتوى.',
+    'monitor.subtitle':
+      'خط زمني للأدوار والاتصال أثناء جلسات التبديل — الهويات والأحجام فقط، دون المحتوى.',
     'monitor.refresh': 'تحديث',
     'monitor.auto': 'تلقائي',
     'monitor.pause': 'إيقاف مؤقت',
@@ -2248,7 +2475,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'الجلسة / الوكيل',
     'monitor.col.turn': 'الدور',
     'monitor.col.detail': 'التفاصيل',
-    'monitor.truncated': 'بعض الأحداث الأقدم تتجاوز حد الصفحة؛ افتح السجلات للتاريخ الكامل.',
+    'monitor.truncated':
+      'بعض الأحداث الأقدم تتجاوز حد الصفحة؛ افتح السجلات للتاريخ الكامل.',
     'nav.doctor': 'التشخيص',
     'nav.canvas': 'اللوحة',
     'nav.acp': 'ACP',
@@ -2290,16 +2518,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'فشل إرسال الرسالة. يرجى المحاولة مرة أخرى.',
     'agent.stop_requested': 'جارٍ الإيقاف…',
     'agent.turn_busy': 'الوكيل مشغول: لا يزال دور سابق قيد التنفيذ.',
-    'agent.turn_conflict': 'تعارض في معرّف الطلب: استُخدم هذا الطلب بمحتوى مختلف.',
-    'agent.turn_outcome_unknown': 'نتيجة الطلب الأخير غير معروفة (انقطع الاتصال أو أُعيد تشغيل البوابة)؛ ولم يُعَد إرساله.',
-    'agent.replay_gap': 'فُقد جزء من المخرجات أثناء النقل؛ جرت محاولة الاستعادة.',
+    'agent.turn_conflict':
+      'تعارض في معرّف الطلب: استُخدم هذا الطلب بمحتوى مختلف.',
+    'agent.turn_outcome_unknown':
+      'نتيجة الطلب الأخير غير معروفة (انقطع الاتصال أو أُعيد تشغيل البوابة)؛ ولم يُعَد إرساله.',
+    'agent.replay_gap':
+      'فُقد جزء من المخرجات أثناء النقل؛ جرت محاولة الاستعادة.',
     'agent.turn_refused': 'رفضت البوابة الطلب ({code}).',
     'agent.copy_message': 'نسخ الرسالة',
     'agent.connected_status': 'متصل',
     'agent.disconnected_status': 'غير متصل',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'أمر غير معروف: {cmd}. اكتب /help لرؤية الأوامر المتاحة.',
+    'agent.cmd_unknown':
+      'أمر غير معروف: {cmd}. اكتب /help لرؤية الأوامر المتاحة.',
     'agent.cmd_help_header': 'الأوامر المتاحة:',
     'agent.cmd_help_help': 'عرض قائمة الأوامر هذه',
     'agent.cmd_help_clear': 'مسح المحادثة',
@@ -2308,11 +2540,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'النموذج الحالي: {model}',
     'agent.cmd_model_none': 'لا يوجد نموذج محدد حاليًا.',
     'agent.cmd_model_available': 'النماذج المتاحة: {models}',
-    'agent.cmd_model_unknown': 'نموذج غير معروف: {model}. النماذج المتاحة: {models}',
+    'agent.cmd_model_unknown':
+      'نموذج غير معروف: {model}. النماذج المتاحة: {models}',
     'agent.cmd_model_switching': 'يتم التبديل إلى النموذج: {model}…',
-    'agent.cmd_model_busy': 'هناك تبديل نموذج قيد التنفيذ بالفعل. يرجى الانتظار حتى ينتهي.',
+    'agent.cmd_model_busy':
+      'هناك تبديل نموذج قيد التنفيذ بالفعل. يرجى الانتظار حتى ينتهي.',
     'agent.cmd_model_failed': 'فشل التبديل إلى النموذج: {model}.',
-    'agent.cmd_help_escape': 'نصيحة: لإرسال رسالة تبدأ بـ /، استخدم // بدلاً من ذلك (مثلاً //foo يرسل /foo).',
+    'agent.cmd_help_escape':
+      'نصيحة: لإرسال رسالة تبدأ بـ /، استخدم // بدلاً من ذلك (مثلاً //foo يرسل /foo).',
     'agent.cmd_hint_title': 'الأوامر',
 
     // Tools
@@ -2375,7 +2610,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'الأدوات المسموحة (اختياري)',
     'cron.allowed_tools_placeholder': 'مثال: shell, file_read, memory_store',
     'cron.uses_memory': 'استخدام الذاكرة',
-    'cron.uses_memory_help': 'تمكين الوصول إلى الذاكرة لهذه المهمة المجدولة (الافتراضي: مفعّل)',
+    'cron.uses_memory_help':
+      'تمكين الوصول إلى الذاكرة لهذه المهمة المجدولة (الافتراضي: مفعّل)',
     'cron.trigger': 'تشغيل الآن',
     'cron.trigger_error': 'فشل تشغيل المهمة',
     'cron.dismiss': 'إغلاق',
@@ -2574,7 +2810,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   bn: {
-    'sidebar.update_available': "আপডেট উপলব্ধ",
+    'sidebar.update_available': 'আপডেট উপলব্ধ',
     // Navigation
     'nav.dashboard': 'ড্যাশবোর্ড',
     'nav.agent': 'এজেন্ট',
@@ -2588,7 +2824,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'লগ',
     'nav.monitor': 'ব্রেইন মনিটর',
     'monitor.title': 'ব্রেইন মনিটর',
-    'monitor.subtitle': 'সুইচ সেশনের টার্ন/ওয়্যার টাইমলাইন — পরিচয় ও আকার, কখনোই বিষয়বস্তু নয়।',
+    'monitor.subtitle':
+      'সুইচ সেশনের টার্ন/ওয়্যার টাইমলাইন — পরিচয় ও আকার, কখনোই বিষয়বস্তু নয়।',
     'monitor.refresh': 'রিফ্রেশ',
     'monitor.auto': 'স্বয়ংক্রিয়',
     'monitor.pause': 'বিরতি',
@@ -2599,7 +2836,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'সেশন / এজেন্ট',
     'monitor.col.turn': 'টার্ন',
     'monitor.col.detail': 'বিস্তারিত',
-    'monitor.truncated': 'কিছু পুরোনো ইভেন্ট পৃষ্ঠার সীমার বাইরে; সম্পূর্ণ ইতিহাসের জন্য লগস খুলুন।',
+    'monitor.truncated':
+      'কিছু পুরোনো ইভেন্ট পৃষ্ঠার সীমার বাইরে; সম্পূর্ণ ইতিহাসের জন্য লগস খুলুন।',
     'nav.doctor': 'ডক্টর',
     'nav.canvas': 'ক্যানভাস',
     'nav.acp': 'ACP',
@@ -2641,8 +2879,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'বার্তা পাঠাতে ব্যর্থ। অনুগ্রহ করে আবার চেষ্টা করুন।',
     'agent.stop_requested': 'থামানো হচ্ছে…',
     'agent.turn_busy': 'এজেন্ট ব্যস্ত: আগের টার্ন এখনও চলছে।',
-    'agent.turn_conflict': 'রিকোয়েস্ট আইডি দ্বন্দ্ব: এই রিকোয়েস্ট আগে ভিন্ন বিষয়বস্তু নিয়ে ব্যবহৃত হয়েছে।',
-    'agent.turn_outcome_unknown': 'শেষ রিকোয়েস্টের ফলাফল অজানা (সংযোগ বিচ্ছিন্ন বা গেটওয়ে পুনরায় চালু হয়েছে); এটি আবার পাঠানো হয়নি।',
+    'agent.turn_conflict':
+      'রিকোয়েস্ট আইডি দ্বন্দ্ব: এই রিকোয়েস্ট আগে ভিন্ন বিষয়বস্তু নিয়ে ব্যবহৃত হয়েছে।',
+    'agent.turn_outcome_unknown':
+      'শেষ রিকোয়েস্টের ফলাফল অজানা (সংযোগ বিচ্ছিন্ন বা গেটওয়ে পুনরায় চালু হয়েছে); এটি আবার পাঠানো হয়নি।',
     'agent.replay_gap': 'কিছু আউটপুট পথিমধ্যে হারিয়ে গেছে; পুনরুদ্ধারের চেষ্টা করা হয়েছে।',
     'agent.turn_refused': 'গেটওয়ে রিকোয়েস্ট প্রত্যাখ্যান করেছে ({code})।',
     'agent.copy_message': 'বার্তা কপি করুন',
@@ -2661,9 +2901,11 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_available': 'উপলব্ধ মডেল: {models}',
     'agent.cmd_model_unknown': 'অজানা মডেল: {model}। উপলব্ধ মডেল: {models}',
     'agent.cmd_model_switching': 'মডেলে স্যুইচ করা হচ্ছে: {model}…',
-    'agent.cmd_model_busy': 'একটি মডেল পরিবর্তন ইতিমধ্যে চলছে। অনুগ্রহ করে শেষ হওয়ার জন্য অপেক্ষা করুন।',
+    'agent.cmd_model_busy':
+      'একটি মডেল পরিবর্তন ইতিমধ্যে চলছে। অনুগ্রহ করে শেষ হওয়ার জন্য অপেক্ষা করুন।',
     'agent.cmd_model_failed': 'মডেলে স্যুইচ ব্যর্থ: {model}।',
-    'agent.cmd_help_escape': 'টিপ: / দিয়ে শুরু হওয়া বার্তা পাঠাতে, পরিবর্তে // টাইপ করুন (যেমন //foo পাঠাবে /foo)।',
+    'agent.cmd_help_escape':
+      'টিপ: / দিয়ে শুরু হওয়া বার্তা পাঠাতে, পরিবর্তে // টাইপ করুন (যেমন //foo পাঠাবে /foo)।',
     'agent.cmd_hint_title': 'কমান্ড',
 
     // Tools
@@ -2726,7 +2968,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'অনুমোদিত সরঞ্জাম (ঐচ্ছিক)',
     'cron.allowed_tools_placeholder': 'যেমন: shell, file_read, memory_store',
     'cron.uses_memory': 'মেমোরি ব্যবহার',
-    'cron.uses_memory_help': 'এই ক্রন জবের জন্য মেমোরি অ্যাক্সেস সক্রিয় করুন (ডিফল্ট: সক্রিয়)',
+    'cron.uses_memory_help':
+      'এই ক্রন জবের জন্য মেমোরি অ্যাক্সেস সক্রিয় করুন (ডিফল্ট: সক্রিয়)',
     'cron.trigger': 'এখন চালান',
     'cron.trigger_error': 'কাজ ট্রিগার করতে ব্যর্থ',
     'cron.dismiss': 'বন্ধ করুন',
@@ -2925,7 +3168,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   cs: {
-    'sidebar.update_available': "Dostupná aktualizace",
+    'sidebar.update_available': 'Dostupná aktualizace',
     // Navigation
     'nav.dashboard': 'Přehled',
     'nav.agent': 'Agent',
@@ -2939,7 +3182,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Protokoly',
     'nav.monitor': 'Monitor mozku',
     'monitor.title': 'Monitor mozku',
-    'monitor.subtitle': 'Časová osa tahů a přenosu pro relace přepnutí — identity a velikosti, nikdy obsah.',
+    'monitor.subtitle':
+      'Časová osa tahů a přenosu pro relace přepnutí — identity a velikosti, nikdy obsah.',
     'monitor.refresh': 'Obnovit',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pozastavit',
@@ -2950,7 +3194,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Relace / agent',
     'monitor.col.turn': 'Tah',
     'monitor.col.detail': 'Detail',
-    'monitor.truncated': 'Některé starší události jsou mimo limit stránky; úplnou historii najdete v Protokolech.',
+    'monitor.truncated':
+      'Některé starší události jsou mimo limit stránky; úplnou historii najdete v Protokolech.',
     'nav.doctor': 'Diagnostika',
     'nav.canvas': 'Plátno',
     'nav.acp': 'ACP',
@@ -2992,16 +3237,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Odeslání zprávy se nezdařilo. Zkuste to prosím znovu.',
     'agent.stop_requested': 'Zastavuje se…',
     'agent.turn_busy': 'Agent je zaneprázdněn: předchozí tah stále běží.',
-    'agent.turn_conflict': 'Konflikt ID požadavku: tento požadavek už byl použit s jiným obsahem.',
-    'agent.turn_outcome_unknown': 'Výsledek posledního požadavku není znám (spojení ztraceno nebo brána restartována); nebyl znovu odeslán.',
-    'agent.replay_gap': 'Část výstupu se během přenosu ztratila; byl proveden pokus o obnovu.',
+    'agent.turn_conflict':
+      'Konflikt ID požadavku: tento požadavek už byl použit s jiným obsahem.',
+    'agent.turn_outcome_unknown':
+      'Výsledek posledního požadavku není znám (spojení ztraceno nebo brána restartována); nebyl znovu odeslán.',
+    'agent.replay_gap':
+      'Část výstupu se během přenosu ztratila; byl proveden pokus o obnovu.',
     'agent.turn_refused': 'Brána požadavek odmítla ({code}).',
     'agent.copy_message': 'Kopírovat zprávu',
     'agent.connected_status': 'Připojeno',
     'agent.disconnected_status': 'Odpojeno',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Neznámý příkaz: {cmd}. Napište /help pro zobrazení dostupných příkazů.',
+    'agent.cmd_unknown':
+      'Neznámý příkaz: {cmd}. Napište /help pro zobrazení dostupných příkazů.',
     'agent.cmd_help_header': 'Dostupné příkazy:',
     'agent.cmd_help_help': 'zobrazit tento seznam příkazů',
     'agent.cmd_help_clear': 'vymazat konverzaci',
@@ -3010,11 +3259,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Aktuální model: {model}',
     'agent.cmd_model_none': 'Aktuálně není vybrán žádný model.',
     'agent.cmd_model_available': 'Dostupné modely: {models}',
-    'agent.cmd_model_unknown': 'Neznámý model: {model}. Dostupné modely: {models}',
+    'agent.cmd_model_unknown':
+      'Neznámý model: {model}. Dostupné modely: {models}',
     'agent.cmd_model_switching': 'Přepínání na model: {model}…',
-    'agent.cmd_model_busy': 'Přepnutí modelu již probíhá. Počkejte prosím na jeho dokončení.',
+    'agent.cmd_model_busy':
+      'Přepnutí modelu již probíhá. Počkejte prosím na jeho dokončení.',
     'agent.cmd_model_failed': 'Přepnutí na model selhalo: {model}.',
-    'agent.cmd_help_escape': 'Tip: Chcete-li odeslat zprávu začínající na /, napište místo toho // (např. //foo odešle /foo).',
+    'agent.cmd_help_escape':
+      'Tip: Chcete-li odeslat zprávu začínající na /, napište místo toho // (např. //foo odešle /foo).',
     'agent.cmd_hint_title': 'Příkazy',
 
     // Tools
@@ -3077,7 +3329,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Povolené nástroje (volitelné)',
     'cron.allowed_tools_placeholder': 'např. shell, file_read, memory_store',
     'cron.uses_memory': 'Použít Paměť',
-    'cron.uses_memory_help': 'Povolit přístup k paměti pro tuto cron úlohu (výchozí: povoleno)',
+    'cron.uses_memory_help':
+      'Povolit přístup k paměti pro tuto cron úlohu (výchozí: povoleno)',
     'cron.trigger': 'Spustit nyní',
     'cron.trigger_error': 'Spuštění úlohy selhalo',
     'cron.dismiss': 'Zavřít',
@@ -3238,7 +3491,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.session_details': 'Podrobnosti relace',
     'dashboard.session_history': 'Zobrazit historii',
     'dashboard.channels_title': 'Stav kanálů',
-    'dashboard.no_channels_detail': 'Žádné podrobnosti o kanálech nejsou k dispozici',
+    'dashboard.no_channels_detail':
+      'Žádné podrobnosti o kanálech nejsou k dispozici',
     'dashboard.channel_type': 'Typ',
     'dashboard.channel_messages': 'Zprávy',
     'dashboard.channel_last_message': 'Poslední zpráva',
@@ -3276,7 +3530,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   da: {
-    'sidebar.update_available': "Opdatering tilgængelig",
+    'sidebar.update_available': 'Opdatering tilgængelig',
     // Navigation
     'nav.dashboard': 'Dashboard',
     'nav.agent': 'Agent',
@@ -3290,7 +3544,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Logfiler',
     'nav.monitor': 'Hjerne-monitor',
     'monitor.title': 'Hjerne-monitor',
-    'monitor.subtitle': 'Tidslinje for tur/tråd under skift-sessioner — identiteter og størrelser, aldrig indhold.',
+    'monitor.subtitle':
+      'Tidslinje for tur/tråd under skift-sessioner — identiteter og størrelser, aldrig indhold.',
     'monitor.refresh': 'Opdater',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pause',
@@ -3301,7 +3556,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Session / agent',
     'monitor.col.turn': 'Tur',
     'monitor.col.detail': 'Detalje',
-    'monitor.truncated': 'Nogle ældre hændelser ligger uden for sidegrænsen; åbn Logs for hele historikken.',
+    'monitor.truncated':
+      'Nogle ældre hændelser ligger uden for sidegrænsen; åbn Logs for hele historikken.',
     'nav.doctor': 'Diagnostik',
     'nav.canvas': 'Lærred',
     'nav.acp': 'ACP',
@@ -3335,7 +3591,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Tænker...',
     'agent.tool_call': 'Værktøjskald',
     'agent.tool_result': 'Værktøjsresultat',
-    'agent.connection_error': 'Forbindelsesfejl. Forsøger at genoprette forbindelsen...',
+    'agent.connection_error':
+      'Forbindelsesfejl. Forsøger at genoprette forbindelsen...',
     'agent.tool_call_prefix': '[Værktøjskald]',
     'agent.tool_result_prefix': '[Værktøjsresultat]',
     'agent.error_prefix': '[Fejl]',
@@ -3343,16 +3600,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Kunne ikke sende besked. Prøv venligst igen.',
     'agent.stop_requested': 'Stopper…',
     'agent.turn_busy': 'Agenten er optaget: en tidligere tur kører stadig.',
-    'agent.turn_conflict': 'Konflikt i anmodnings-id: denne anmodning er allerede brugt med andet indhold.',
-    'agent.turn_outcome_unknown': 'Udfaldet af den seneste anmodning er ukendt (forbindelse tabt eller gateway genstartet); den blev ikke gensendt.',
-    'agent.replay_gap': 'En del af outputtet gik tabt under overførsel; der er forsøgt genopretning.',
+    'agent.turn_conflict':
+      'Konflikt i anmodnings-id: denne anmodning er allerede brugt med andet indhold.',
+    'agent.turn_outcome_unknown':
+      'Udfaldet af den seneste anmodning er ukendt (forbindelse tabt eller gateway genstartet); den blev ikke gensendt.',
+    'agent.replay_gap':
+      'En del af outputtet gik tabt under overførsel; der er forsøgt genopretning.',
     'agent.turn_refused': 'Gatewayen afviste anmodningen ({code}).',
     'agent.copy_message': 'Kopiér besked',
     'agent.connected_status': 'Forbundet',
     'agent.disconnected_status': 'Afbrudt',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Ukendt kommando: {cmd}. Skriv /help for at se tilgængelige kommandoer.',
+    'agent.cmd_unknown':
+      'Ukendt kommando: {cmd}. Skriv /help for at se tilgængelige kommandoer.',
     'agent.cmd_help_header': 'Tilgængelige kommandoer:',
     'agent.cmd_help_help': 'vis denne liste over kommandoer',
     'agent.cmd_help_clear': 'ryd samtalen',
@@ -3361,11 +3622,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Aktuel model: {model}',
     'agent.cmd_model_none': 'Ingen model er valgt i øjeblikket.',
     'agent.cmd_model_available': 'Tilgængelige modeller: {models}',
-    'agent.cmd_model_unknown': 'Ukendt model: {model}. Tilgængelige modeller: {models}',
+    'agent.cmd_model_unknown':
+      'Ukendt model: {model}. Tilgængelige modeller: {models}',
     'agent.cmd_model_switching': 'Skifter til model: {model}…',
-    'agent.cmd_model_busy': 'Et modelskift er allerede i gang. Vent venligst, til det er færdigt.',
+    'agent.cmd_model_busy':
+      'Et modelskift er allerede i gang. Vent venligst, til det er færdigt.',
     'agent.cmd_model_failed': 'Kunne ikke skifte til model: {model}.',
-    'agent.cmd_help_escape': 'Tip: For at sende en besked, der starter med /, skal du skrive // i stedet (f.eks. sender //foo /foo).',
+    'agent.cmd_help_escape':
+      'Tip: For at sende en besked, der starter med /, skal du skrive // i stedet (f.eks. sender //foo /foo).',
     'agent.cmd_hint_title': 'Kommandoer',
 
     // Tools
@@ -3428,7 +3692,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Tilladte værktøjer (valgfri)',
     'cron.allowed_tools_placeholder': 'f.eks. shell, file_read, memory_store',
     'cron.uses_memory': 'Brug Hukommelse',
-    'cron.uses_memory_help': 'Aktiver hukommelsesadgang for denne cron-job (standard: aktiveret)',
+    'cron.uses_memory_help':
+      'Aktiver hukommelsesadgang for denne cron-job (standard: aktiveret)',
     'cron.trigger': 'Kør nu',
     'cron.trigger_error': 'Kunne ikke udløse opgave',
     'cron.dismiss': 'Luk',
@@ -3454,7 +3719,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Session',
     'memory.score': 'Score',
     'memory.empty': 'Ingen hukommelsesposter fundet.',
-    'memory.confirm_delete': 'Er du sikker på, at du vil slette denne hukommelsespost?',
+    'memory.confirm_delete':
+      'Er du sikker på, at du vil slette denne hukommelsespost?',
     'memory.all_categories': 'Alle kategorier',
     'memory.search_button': 'Søg',
     'memory.load_error': 'Kunne ikke indlæse hukommelse',
@@ -3519,7 +3785,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Log ud',
     'auth.pairing_success': 'Parring lykkedes!',
     'auth.pairing_failed': 'Parring mislykkedes. Prøv venligst igen.',
-    'auth.enter_code': 'Indtast din parringskode for at oprette forbindelse til agenten.',
+    'auth.enter_code':
+      'Indtast din parringskode for at oprette forbindelse til agenten.',
 
     // Common
     'common.loading': 'Indlæser...',
@@ -3613,8 +3880,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'UI-skriftstørrelse',
     'settings.fontMonoSize': 'Kodeskriftstørrelse',
     'settings.preview': 'Forhåndsvisning',
-    'settings.previewText': 'Den hurtige brune ræv springer over den dovne hund.',
-    'settings.fontNote': 'Skrifttypeændringer træder i kraft ved genindlæsning af siden.',
+    'settings.previewText':
+      'Den hurtige brune ræv springer over den dovne hund.',
+    'settings.fontNote':
+      'Skrifttypeændringer træder i kraft ved genindlæsning af siden.',
     'settings.language': 'Sprog',
 
     // Theme
@@ -3627,7 +3896,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   de: {
-    'sidebar.update_available': "Update verfügbar",
+    'sidebar.update_available': 'Update verfügbar',
     // Navigation
     'nav.dashboard': 'Dashboard',
     'nav.agent': 'Agent',
@@ -3641,7 +3910,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Protokolle',
     'nav.monitor': 'Gehirn-Monitor',
     'monitor.title': 'Gehirn-Monitor',
-    'monitor.subtitle': 'Turn-/Wire-Zeitlinie für Umschalt-Sitzungen — Identitäten und Größen, nie Inhalte.',
+    'monitor.subtitle':
+      'Turn-/Wire-Zeitlinie für Umschalt-Sitzungen — Identitäten und Größen, nie Inhalte.',
     'monitor.refresh': 'Aktualisieren',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pause',
@@ -3652,7 +3922,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sitzung / Agent',
     'monitor.col.turn': 'Turn',
     'monitor.col.detail': 'Detail',
-    'monitor.truncated': 'Einige ältere Ereignisse liegen außerhalb des Seitenlimits; öffne Logs für die vollständige Historie.',
+    'monitor.truncated':
+      'Einige ältere Ereignisse liegen außerhalb des Seitenlimits; öffne Logs für die vollständige Historie.',
     'nav.doctor': 'Diagnose',
     'nav.canvas': 'Leinwand',
     'nav.acp': 'ACP',
@@ -3677,7 +3948,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.title': 'Agent-Chat',
     'agent.send': 'Senden',
     'agent.placeholder': 'Nachricht eingeben...',
-    'agent.start_conversation': 'Senden Sie eine Nachricht, um das Gespräch zu beginnen',
+    'agent.start_conversation':
+      'Senden Sie eine Nachricht, um das Gespräch zu beginnen',
     'agent.type_message': 'Nachricht eingeben...',
     'agent.connecting': 'Verbindung wird hergestellt...',
     'agent.connected': 'Verbunden',
@@ -3686,24 +3958,31 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Denkt nach...',
     'agent.tool_call': 'Werkzeugaufruf',
     'agent.tool_result': 'Werkzeugergebnis',
-    'agent.connection_error': 'Verbindungsfehler. Verbindung wird wiederhergestellt...',
+    'agent.connection_error':
+      'Verbindungsfehler. Verbindung wird wiederhergestellt...',
     'agent.tool_call_prefix': '[Werkzeugaufruf]',
     'agent.tool_result_prefix': '[Werkzeugergebnis]',
     'agent.error_prefix': '[Fehler]',
     'agent.unknown_error': 'Unbekannter Fehler',
-    'agent.send_error': 'Nachricht konnte nicht gesendet werden. Bitte versuchen Sie es erneut.',
+    'agent.send_error':
+      'Nachricht konnte nicht gesendet werden. Bitte versuchen Sie es erneut.',
     'agent.stop_requested': 'Wird gestoppt…',
-    'agent.turn_busy': 'Der Agent ist beschäftigt: Ein vorheriger Durchlauf läuft noch.',
-    'agent.turn_conflict': 'Konflikt der Anfrage-ID: Diese Anfrage wurde bereits mit anderem Inhalt verwendet.',
-    'agent.turn_outcome_unknown': 'Das Ergebnis der letzten Anfrage ist unbekannt (Verbindung verloren oder Gateway neu gestartet); sie wurde nicht erneut gesendet.',
-    'agent.replay_gap': 'Ein Teil der Ausgabe ging auf dem Weg verloren; eine Wiederherstellung wurde versucht.',
+    'agent.turn_busy':
+      'Der Agent ist beschäftigt: Ein vorheriger Durchlauf läuft noch.',
+    'agent.turn_conflict':
+      'Konflikt der Anfrage-ID: Diese Anfrage wurde bereits mit anderem Inhalt verwendet.',
+    'agent.turn_outcome_unknown':
+      'Das Ergebnis der letzten Anfrage ist unbekannt (Verbindung verloren oder Gateway neu gestartet); sie wurde nicht erneut gesendet.',
+    'agent.replay_gap':
+      'Ein Teil der Ausgabe ging auf dem Weg verloren; eine Wiederherstellung wurde versucht.',
     'agent.turn_refused': 'Das Gateway hat die Anfrage abgelehnt ({code}).',
     'agent.copy_message': 'Nachricht kopieren',
     'agent.connected_status': 'Verbunden',
     'agent.disconnected_status': 'Getrennt',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Unbekannter Befehl: {cmd}. Geben Sie /help ein, um verfügbare Befehle zu sehen.',
+    'agent.cmd_unknown':
+      'Unbekannter Befehl: {cmd}. Geben Sie /help ein, um verfügbare Befehle zu sehen.',
     'agent.cmd_help_header': 'Verfügbare Befehle:',
     'agent.cmd_help_help': 'diese Befehlsliste anzeigen',
     'agent.cmd_help_clear': 'die Unterhaltung löschen',
@@ -3712,11 +3991,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Aktuelles Modell: {model}',
     'agent.cmd_model_none': 'Derzeit ist kein Modell ausgewählt.',
     'agent.cmd_model_available': 'Verfügbare Modelle: {models}',
-    'agent.cmd_model_unknown': 'Unbekanntes Modell: {model}. Verfügbare Modelle: {models}',
+    'agent.cmd_model_unknown':
+      'Unbekanntes Modell: {model}. Verfügbare Modelle: {models}',
     'agent.cmd_model_switching': 'Wechsle zum Modell: {model}…',
-    'agent.cmd_model_busy': 'Ein Modellwechsel läuft bereits. Bitte warten Sie, bis er abgeschlossen ist.',
+    'agent.cmd_model_busy':
+      'Ein Modellwechsel läuft bereits. Bitte warten Sie, bis er abgeschlossen ist.',
     'agent.cmd_model_failed': 'Modellwechsel fehlgeschlagen: {model}.',
-    'agent.cmd_help_escape': 'Tipp: Um eine Nachricht zu senden, die mit / beginnt, geben Sie stattdessen // ein (z. B. sendet //foo /foo).',
+    'agent.cmd_help_escape':
+      'Tipp: Um eine Nachricht zu senden, die mit / beginnt, geben Sie stattdessen // ein (z. B. sendet //foo /foo).',
     'agent.cmd_hint_title': 'Befehle',
 
     // Tools
@@ -3754,7 +4036,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.id': 'ID',
     'cron.actions': 'Aktionen',
     'cron.loading_run_history': 'Ausführungsverlauf wird geladen...',
-    'cron.load_run_history_error': 'Ausführungsverlauf konnte nicht geladen werden',
+    'cron.load_run_history_error':
+      'Ausführungsverlauf konnte nicht geladen werden',
     'cron.no_runs': 'Noch keine Ausführungen aufgezeichnet.',
     'cron.recent_runs': 'Letzte Ausführungen',
     'cron.yes': 'Ja',
@@ -3768,9 +4051,11 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_shell': 'Shell',
     'cron.job_type_agent': 'Agent',
     'cron.prompt_required': 'Prompt',
-    'cron.prompt_placeholder': 'z.B. Fasse die neuesten Systemprotokolle zusammen',
+    'cron.prompt_placeholder':
+      'z.B. Fasse die neuesten Systemprotokolle zusammen',
     'cron.prompt_required_error': 'Prompt ist für Agent-Aufgaben erforderlich.',
-    'cron.command_required_error': 'Befehl ist für Shell-Aufgaben erforderlich.',
+    'cron.command_required_error':
+      'Befehl ist für Shell-Aufgaben erforderlich.',
     'cron.model_optional': 'Modell (optional)',
     'cron.model_placeholder': 'z.B. gpt-4o (Standard wenn leer)',
     'cron.session_target': 'Sitzungsziel',
@@ -3779,7 +4064,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Erlaubte Werkzeuge (optional)',
     'cron.allowed_tools_placeholder': 'z.B. shell, file_read, memory_store',
     'cron.uses_memory': 'Speicher Verwenden',
-    'cron.uses_memory_help': 'Speicherzugriff für diese Cron-Job aktivieren (Standard: aktiviert)',
+    'cron.uses_memory_help':
+      'Speicherzugriff für diese Cron-Job aktivieren (Standard: aktiviert)',
     'cron.trigger': 'Jetzt ausführen',
     'cron.trigger_error': 'Auslösen der Aufgabe fehlgeschlagen',
     'cron.dismiss': 'Schließen',
@@ -3805,7 +4091,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sitzung',
     'memory.score': 'Bewertung',
     'memory.empty': 'Keine Speichereinträge gefunden.',
-    'memory.confirm_delete': 'Möchten Sie diesen Speichereintrag wirklich löschen?',
+    'memory.confirm_delete':
+      'Möchten Sie diesen Speichereintrag wirklich löschen?',
     'memory.all_categories': 'Alle Kategorien',
     'memory.search_button': 'Suchen',
     'memory.load_error': 'Speicher konnte nicht geladen werden',
@@ -3869,8 +4156,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.pair_button': 'Koppeln',
     'auth.logout': 'Abmelden',
     'auth.pairing_success': 'Kopplung erfolgreich!',
-    'auth.pairing_failed': 'Kopplung fehlgeschlagen. Bitte versuchen Sie es erneut.',
-    'auth.enter_code': 'Geben Sie Ihren Kopplungscode ein, um sich mit dem Agenten zu verbinden.',
+    'auth.pairing_failed':
+      'Kopplung fehlgeschlagen. Bitte versuchen Sie es erneut.',
+    'auth.enter_code':
+      'Geben Sie Ihren Kopplungscode ein, um sich mit dem Agenten zu verbinden.',
 
     // Common
     'common.loading': 'Laden...',
@@ -3964,8 +4253,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'UI-Schriftgröße',
     'settings.fontMonoSize': 'Code-Schriftgröße',
     'settings.preview': 'Vorschau',
-    'settings.previewText': 'Franz jagt im komplett verwahrlosten Taxi quer durch Bayern.',
-    'settings.fontNote': 'Schriftartänderungen werden nach dem Neuladen der Seite wirksam.',
+    'settings.previewText':
+      'Franz jagt im komplett verwahrlosten Taxi quer durch Bayern.',
+    'settings.fontNote':
+      'Schriftartänderungen werden nach dem Neuladen der Seite wirksam.',
     'settings.language': 'Sprache',
 
     // Theme
@@ -3978,7 +4269,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   el: {
-    'sidebar.update_available': "Διαθέσιμη ενημέρωση",
+    'sidebar.update_available': 'Διαθέσιμη ενημέρωση',
     // Navigation
     'nav.dashboard': 'Πίνακας ελέγχου',
     'nav.agent': 'Πράκτορας',
@@ -3992,7 +4283,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Αρχεία καταγραφής',
     'nav.monitor': 'Παρακολούθηση εγκεφάλου',
     'monitor.title': 'Παρακολούθηση εγκεφάλου',
-    'monitor.subtitle': 'Χρονολόγιο γύρων/καλωδίων για συνεδρίες εναλλαγής — ταυτότητες και μεγέθη, ποτέ περιεχόμενο.',
+    'monitor.subtitle':
+      'Χρονολόγιο γύρων/καλωδίων για συνεδρίες εναλλαγής — ταυτότητες και μεγέθη, ποτέ περιεχόμενο.',
     'monitor.refresh': 'Ανανέωση',
     'monitor.auto': 'Αυτόματο',
     'monitor.pause': 'Παύση',
@@ -4003,7 +4295,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Συνεδρία / πράκτορας',
     'monitor.col.turn': 'Γύρος',
     'monitor.col.detail': 'Λεπτομέρεια',
-    'monitor.truncated': 'Μερικά παλαιότερα γεγονότα υπερβαίνουν το όριο σελίδας· ανοίξτε τα Καταγραφικά για πλήρες ιστορικό.',
+    'monitor.truncated':
+      'Μερικά παλαιότερα γεγονότα υπερβαίνουν το όριο σελίδας· ανοίξτε τα Καταγραφικά για πλήρες ιστορικό.',
     'nav.doctor': 'Διαγνωστικά',
     'nav.canvas': 'Καμβάς',
     'nav.acp': 'ACP',
@@ -4028,7 +4321,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.title': 'Συνομιλία πράκτορα',
     'agent.send': 'Αποστολή',
     'agent.placeholder': 'Πληκτρολογήστε ένα μήνυμα...',
-    'agent.start_conversation': 'Στείλτε ένα μήνυμα για να ξεκινήσετε τη συνομιλία',
+    'agent.start_conversation':
+      'Στείλτε ένα μήνυμα για να ξεκινήσετε τη συνομιλία',
     'agent.type_message': 'Πληκτρολογήστε ένα μήνυμα...',
     'agent.connecting': 'Σύνδεση...',
     'agent.connected': 'Συνδεδεμένο',
@@ -4037,37 +4331,48 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Σκέφτεται...',
     'agent.tool_call': 'Κλήση εργαλείου',
     'agent.tool_result': 'Αποτέλεσμα εργαλείου',
-    'agent.connection_error': 'Σφάλμα σύνδεσης. Γίνεται προσπάθεια επανασύνδεσης...',
+    'agent.connection_error':
+      'Σφάλμα σύνδεσης. Γίνεται προσπάθεια επανασύνδεσης...',
     'agent.tool_call_prefix': '[Κλήση εργαλείου]',
     'agent.tool_result_prefix': '[Αποτέλεσμα εργαλείου]',
     'agent.error_prefix': '[Σφάλμα]',
     'agent.unknown_error': 'Άγνωστο σφάλμα',
-    'agent.send_error': 'Αποτυχία αποστολής μηνύματος. Παρακαλώ δοκιμάστε ξανά.',
+    'agent.send_error':
+      'Αποτυχία αποστολής μηνύματος. Παρακαλώ δοκιμάστε ξανά.',
     'agent.stop_requested': 'Γίνεται διακοπή…',
-    'agent.turn_busy': 'Ο πράκτορας είναι απασχολημένος: μια προηγούμενη σειρά εκτελείται ακόμη.',
-    'agent.turn_conflict': 'Διένεξη αναγνωριστικού αιτήματος: αυτό το αίτημα έχει ήδη χρησιμοποιηθεί με διαφορετικό περιεχόμενο.',
-    'agent.turn_outcome_unknown': 'Το αποτέλεσμα του τελευταίου αιτήματος είναι άγνωστο (χάθηκε η σύνδεση ή έγινε επανεκκίνηση της πύλης)· δεν ξαναστάλη.',
-    'agent.replay_gap': 'Μέρος της εξόδου χάθηκε κατά τη μεταφορά· έγινε προσπάθεια ανάκτησης.',
+    'agent.turn_busy':
+      'Ο πράκτορας είναι απασχολημένος: μια προηγούμενη σειρά εκτελείται ακόμη.',
+    'agent.turn_conflict':
+      'Διένεξη αναγνωριστικού αιτήματος: αυτό το αίτημα έχει ήδη χρησιμοποιηθεί με διαφορετικό περιεχόμενο.',
+    'agent.turn_outcome_unknown':
+      'Το αποτέλεσμα του τελευταίου αιτήματος είναι άγνωστο (χάθηκε η σύνδεση ή έγινε επανεκκίνηση της πύλης)· δεν ξαναστάλη.',
+    'agent.replay_gap':
+      'Μέρος της εξόδου χάθηκε κατά τη μεταφορά· έγινε προσπάθεια ανάκτησης.',
     'agent.turn_refused': 'Η πύλη απέρριψε το αίτημα ({code}).',
     'agent.copy_message': 'Αντιγραφή μηνύματος',
     'agent.connected_status': 'Συνδεδεμένο',
     'agent.disconnected_status': 'Αποσυνδεδεμένο',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Άγνωστη εντολή: {cmd}. Πληκτρολογήστε /help για να δείτε τις διαθέσιμες εντολές.',
+    'agent.cmd_unknown':
+      'Άγνωστη εντολή: {cmd}. Πληκτρολογήστε /help για να δείτε τις διαθέσιμες εντολές.',
     'agent.cmd_help_header': 'Διαθέσιμες εντολές:',
     'agent.cmd_help_help': 'εμφάνιση αυτής της λίστας εντολών',
     'agent.cmd_help_clear': 'εκκαθάριση της συνομιλίας',
     'agent.cmd_help_new': 'έναρξη νέας συνομιλίας',
     'agent.cmd_help_model': 'εμφάνιση ή αλλαγή του ενεργού μοντέλου',
     'agent.cmd_model_current': 'Τρέχον μοντέλο: {model}',
-    'agent.cmd_model_none': 'Κανένα μοντέλο δεν είναι επιλεγμένο αυτή τη στιγμή.',
+    'agent.cmd_model_none':
+      'Κανένα μοντέλο δεν είναι επιλεγμένο αυτή τη στιγμή.',
     'agent.cmd_model_available': 'Διαθέσιμα μοντέλα: {models}',
-    'agent.cmd_model_unknown': 'Άγνωστο μοντέλο: {model}. Διαθέσιμα μοντέλα: {models}',
+    'agent.cmd_model_unknown':
+      'Άγνωστο μοντέλο: {model}. Διαθέσιμα μοντέλα: {models}',
     'agent.cmd_model_switching': 'Μετάβαση στο μοντέλο: {model}…',
-    'agent.cmd_model_busy': 'Μια αλλαγή μοντέλου είναι ήδη σε εξέλιξη. Παρακαλώ περιμένετε να ολοκληρωθεί.',
+    'agent.cmd_model_busy':
+      'Μια αλλαγή μοντέλου είναι ήδη σε εξέλιξη. Παρακαλώ περιμένετε να ολοκληρωθεί.',
     'agent.cmd_model_failed': 'Η μετάβαση στο μοντέλο απέτυχε: {model}.',
-    'agent.cmd_help_escape': 'Συμβουλή: Για να στείλετε μήνυμα που ξεκινά με /, πληκτρολογήστε // αντί αυτού (π.χ. το //foo στέλνει /foo).',
+    'agent.cmd_help_escape':
+      'Συμβουλή: Για να στείλετε μήνυμα που ξεκινά με /, πληκτρολογήστε // αντί αυτού (π.χ. το //foo στέλνει /foo).',
     'agent.cmd_hint_title': 'Εντολές',
 
     // Tools
@@ -4095,7 +4400,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.enabled_status': 'Ενεργοποιημένο',
     'cron.disabled_status': 'Απενεργοποιημένο',
     'cron.empty': 'Δεν υπάρχουν προγραμματισμένες εργασίες.',
-    'cron.confirm_delete': 'Είστε βέβαιοι ότι θέλετε να διαγράψετε αυτήν την εργασία;',
+    'cron.confirm_delete':
+      'Είστε βέβαιοι ότι θέλετε να διαγράψετε αυτήν την εργασία;',
     'cron.load_error': 'Αποτυχία φόρτωσης εργασιών Cron',
     'cron.validation_error': 'Το πρόγραμμα και η εντολή είναι υποχρεωτικά.',
     'cron.add_error': 'Αποτυχία προσθήκης εργασίας',
@@ -4119,8 +4425,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_shell': 'Shell',
     'cron.job_type_agent': 'Πράκτορας',
     'cron.prompt_required': 'Προτροπή',
-    'cron.prompt_placeholder': 'π.χ. Συνόψισε τα πιο πρόσφατα αρχεία καταγραφής',
-    'cron.prompt_required_error': 'Η προτροπή απαιτείται για εργασίες πράκτορα.',
+    'cron.prompt_placeholder':
+      'π.χ. Συνόψισε τα πιο πρόσφατα αρχεία καταγραφής',
+    'cron.prompt_required_error':
+      'Η προτροπή απαιτείται για εργασίες πράκτορα.',
     'cron.command_required_error': 'Η εντολή απαιτείται για εργασίες shell.',
     'cron.model_optional': 'Μοντέλο (προαιρετικό)',
     'cron.model_placeholder': 'π.χ. gpt-4o (χρήση προεπιλογής αν κενό)',
@@ -4130,7 +4438,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Επιτρεπόμενα Εργαλεία (προαιρετικά)',
     'cron.allowed_tools_placeholder': 'π.χ. shell, file_read, memory_store',
     'cron.uses_memory': 'Χρήση Μνήμης',
-    'cron.uses_memory_help': 'Ενεργοποίηση πρόσβασης στη μνήμη για αυτή την εργασία (προεπιλογή: ενεργό)',
+    'cron.uses_memory_help':
+      'Ενεργοποίηση πρόσβασης στη μνήμη για αυτή την εργασία (προεπιλογή: ενεργό)',
     'cron.trigger': 'Εκτέλεση τώρα',
     'cron.trigger_error': 'Αποτυχία ενεργοποίησης εργασίας',
     'cron.dismiss': 'Κλείσιμο',
@@ -4156,12 +4465,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Συνεδρία',
     'memory.score': 'Βαθμολογία',
     'memory.empty': 'Δεν βρέθηκαν εγγραφές μνήμης.',
-    'memory.confirm_delete': 'Είστε βέβαιοι ότι θέλετε να διαγράψετε αυτήν την εγγραφή μνήμης;',
+    'memory.confirm_delete':
+      'Είστε βέβαιοι ότι θέλετε να διαγράψετε αυτήν την εγγραφή μνήμης;',
     'memory.all_categories': 'Όλες οι κατηγορίες',
     'memory.search_button': 'Αναζήτηση',
     'memory.load_error': 'Αποτυχία φόρτωσης μνήμης',
     'memory.saving': 'Αποθήκευση...',
-    'memory.validation_error': 'Το κλειδί και το περιεχόμενο είναι υποχρεωτικά.',
+    'memory.validation_error':
+      'Το κλειδί και το περιεχόμενο είναι υποχρεωτικά.',
     'memory.store_error': 'Αποτυχία αποθήκευσης μνήμης',
     'memory.delete_error': 'Αποτυχία διαγραφής μνήμης',
     'memory.delete_confirm': 'Διαγραφή;',
@@ -4221,7 +4532,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Αποσύνδεση',
     'auth.pairing_success': 'Η σύζευξη ήταν επιτυχής!',
     'auth.pairing_failed': 'Η σύζευξη απέτυχε. Παρακαλώ δοκιμάστε ξανά.',
-    'auth.enter_code': 'Εισαγάγετε τον κωδικό σύζευξης για σύνδεση με τον πράκτορα.',
+    'auth.enter_code':
+      'Εισαγάγετε τον κωδικό σύζευξης για σύνδεση με τον πράκτορα.',
 
     // Common
     'common.loading': 'Φόρτωση...',
@@ -4291,7 +4603,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.session_details': 'Λεπτομέρειες συνεδρίας',
     'dashboard.session_history': 'Προβολή ιστορικού',
     'dashboard.channels_title': 'Κατάσταση καναλιών',
-    'dashboard.no_channels_detail': 'Δεν υπάρχουν διαθέσιμες λεπτομέρειες καναλιών',
+    'dashboard.no_channels_detail':
+      'Δεν υπάρχουν διαθέσιμες λεπτομέρειες καναλιών',
     'dashboard.channel_type': 'Τύπος',
     'dashboard.channel_messages': 'Μηνύματα',
     'dashboard.channel_last_message': 'Τελευταίο μήνυμα',
@@ -4316,7 +4629,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'Μέγεθος γραμματοσειράς κώδικα',
     'settings.preview': 'Προεπισκόπηση',
     'settings.previewText': 'Ξεσκεπάζω τη ψυχοφθόρα βδελυγμία.',
-    'settings.fontNote': 'Οι αλλαγές γραμματοσειράς εφαρμόζονται κατά την επαναφόρτωση της σελίδας.',
+    'settings.fontNote':
+      'Οι αλλαγές γραμματοσειράς εφαρμόζονται κατά την επαναφόρτωση της σελίδας.',
     'settings.language': 'Γλώσσα',
 
     // Theme
@@ -4329,7 +4643,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   es: {
-    'sidebar.update_available': "Actualización disponible",
+    'sidebar.update_available': 'Actualización disponible',
     // Navigation
     'nav.dashboard': 'Panel de control',
     'nav.agent': 'Agente',
@@ -4343,7 +4657,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Registros',
     'nav.monitor': 'Monitor cerebral',
     'monitor.title': 'Monitor cerebral',
-    'monitor.subtitle': 'Cronología de turnos y cable para sesiones de conmutación — identidades y tamaños, nunca contenido.',
+    'monitor.subtitle':
+      'Cronología de turnos y cable para sesiones de conmutación — identidades y tamaños, nunca contenido.',
     'monitor.refresh': 'Actualizar',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pausar',
@@ -4354,7 +4669,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sesión / agente',
     'monitor.col.turn': 'Turno',
     'monitor.col.detail': 'Detalle',
-    'monitor.truncated': 'Algunos eventos antiguos están más allá del límite de página; abre Registros para el historial completo.',
+    'monitor.truncated':
+      'Algunos eventos antiguos están más allá del límite de página; abre Registros para el historial completo.',
     'nav.doctor': 'Diagnóstico',
     'nav.canvas': 'Lienzo',
     'nav.acp': 'ACP',
@@ -4393,19 +4709,25 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.tool_result_prefix': '[Resultado de herramienta]',
     'agent.error_prefix': '[Error]',
     'agent.unknown_error': 'Error desconocido',
-    'agent.send_error': 'No se pudo enviar el mensaje. Por favor, inténtelo de nuevo.',
+    'agent.send_error':
+      'No se pudo enviar el mensaje. Por favor, inténtelo de nuevo.',
     'agent.stop_requested': 'Deteniendo…',
-    'agent.turn_busy': 'El agente está ocupado: un turno anterior sigue en ejecución.',
-    'agent.turn_conflict': 'Conflicto de id de solicitud: esta solicitud ya se usó con contenido distinto.',
-    'agent.turn_outcome_unknown': 'Se desconoce el resultado de la última solicitud (se perdió la conexión o el gateway se reinició); no se reenvió.',
-    'agent.replay_gap': 'Se perdió parte de la salida en tránsito; se intentó la recuperación.',
+    'agent.turn_busy':
+      'El agente está ocupado: un turno anterior sigue en ejecución.',
+    'agent.turn_conflict':
+      'Conflicto de id de solicitud: esta solicitud ya se usó con contenido distinto.',
+    'agent.turn_outcome_unknown':
+      'Se desconoce el resultado de la última solicitud (se perdió la conexión o el gateway se reinició); no se reenvió.',
+    'agent.replay_gap':
+      'Se perdió parte de la salida en tránsito; se intentó la recuperación.',
     'agent.turn_refused': 'El gateway rechazó la solicitud ({code}).',
     'agent.copy_message': 'Copiar mensaje',
     'agent.connected_status': 'Conectado',
     'agent.disconnected_status': 'Desconectado',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Comando desconocido: {cmd}. Escribe /help para ver los comandos disponibles.',
+    'agent.cmd_unknown':
+      'Comando desconocido: {cmd}. Escribe /help para ver los comandos disponibles.',
     'agent.cmd_help_header': 'Comandos disponibles:',
     'agent.cmd_help_help': 'mostrar esta lista de comandos',
     'agent.cmd_help_clear': 'borrar la conversación',
@@ -4414,11 +4736,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Modelo actual: {model}',
     'agent.cmd_model_none': 'Actualmente no hay ningún modelo seleccionado.',
     'agent.cmd_model_available': 'Modelos disponibles: {models}',
-    'agent.cmd_model_unknown': 'Modelo desconocido: {model}. Modelos disponibles: {models}',
+    'agent.cmd_model_unknown':
+      'Modelo desconocido: {model}. Modelos disponibles: {models}',
     'agent.cmd_model_switching': 'Cambiando al modelo: {model}…',
-    'agent.cmd_model_busy': 'Ya hay un cambio de modelo en curso. Por favor, espera a que termine.',
+    'agent.cmd_model_busy':
+      'Ya hay un cambio de modelo en curso. Por favor, espera a que termine.',
     'agent.cmd_model_failed': 'No se pudo cambiar al modelo: {model}.',
-    'agent.cmd_help_escape': 'Consejo: para enviar un mensaje que empiece con /, escribe // en su lugar (por ejemplo, //foo envía /foo).',
+    'agent.cmd_help_escape':
+      'Consejo: para enviar un mensaje que empiece con /, escribe // en su lugar (por ejemplo, //foo envía /foo).',
     'agent.cmd_hint_title': 'Comandos',
 
     // Tools
@@ -4456,7 +4781,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.id': 'ID',
     'cron.actions': 'Acciones',
     'cron.loading_run_history': 'Cargando historial de ejecuciones...',
-    'cron.load_run_history_error': 'No se pudo cargar el historial de ejecuciones',
+    'cron.load_run_history_error':
+      'No se pudo cargar el historial de ejecuciones',
     'cron.no_runs': 'Aún no se han registrado ejecuciones.',
     'cron.recent_runs': 'Ejecuciones recientes',
     'cron.yes': 'Sí',
@@ -4470,18 +4796,23 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_shell': 'Shell',
     'cron.job_type_agent': 'Agente',
     'cron.prompt_required': 'Prompt',
-    'cron.prompt_placeholder': 'ej. Resume los registros del sistema más recientes',
-    'cron.prompt_required_error': 'El prompt es obligatorio para tareas de agente.',
-    'cron.command_required_error': 'El comando es obligatorio para tareas shell.',
+    'cron.prompt_placeholder':
+      'ej. Resume los registros del sistema más recientes',
+    'cron.prompt_required_error':
+      'El prompt es obligatorio para tareas de agente.',
+    'cron.command_required_error':
+      'El comando es obligatorio para tareas shell.',
     'cron.model_optional': 'Modelo (opcional)',
-    'cron.model_placeholder': 'ej. gpt-4o (usa el predeterminado si está vacío)',
+    'cron.model_placeholder':
+      'ej. gpt-4o (usa el predeterminado si está vacío)',
     'cron.session_target': 'Destino de Sesión',
     'cron.session_isolated': 'Aislada',
     'cron.session_main': 'Principal',
     'cron.allowed_tools_optional': 'Herramientas Permitidas (opcional)',
     'cron.allowed_tools_placeholder': 'ej. shell, file_read, memory_store',
     'cron.uses_memory': 'Usar Memoria',
-    'cron.uses_memory_help': 'Habilitar acceso a la memoria para esta tarea programada (predeterminado: habilitado)',
+    'cron.uses_memory_help':
+      'Habilitar acceso a la memoria para esta tarea programada (predeterminado: habilitado)',
     'cron.trigger': 'Ejecutar ahora',
     'cron.trigger_error': 'Error al activar la tarea',
     'cron.dismiss': 'Cerrar',
@@ -4507,7 +4838,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sesión',
     'memory.score': 'Puntuación',
     'memory.empty': 'No se encontraron entradas de memoria.',
-    'memory.confirm_delete': '¿Está seguro de que desea eliminar esta entrada de memoria?',
+    'memory.confirm_delete':
+      '¿Está seguro de que desea eliminar esta entrada de memoria?',
     'memory.all_categories': 'Todas las categorías',
     'memory.search_button': 'Buscar',
     'memory.load_error': 'No se pudo cargar la memoria',
@@ -4571,8 +4903,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.pair_button': 'Emparejar',
     'auth.logout': 'Cerrar sesión',
     'auth.pairing_success': '¡Emparejamiento exitoso!',
-    'auth.pairing_failed': 'El emparejamiento falló. Por favor, inténtelo de nuevo.',
-    'auth.enter_code': 'Ingrese su código de emparejamiento para conectarse al agente.',
+    'auth.pairing_failed':
+      'El emparejamiento falló. Por favor, inténtelo de nuevo.',
+    'auth.enter_code':
+      'Ingrese su código de emparejamiento para conectarse al agente.',
 
     // Common
     'common.loading': 'Cargando...',
@@ -4666,8 +5000,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'Tamaño de fuente de interfaz',
     'settings.fontMonoSize': 'Tamaño de fuente de código',
     'settings.preview': 'Vista previa',
-    'settings.previewText': 'El veloz murciélago hindú comía feliz cardillo y kiwi.',
-    'settings.fontNote': 'Los cambios de fuente se aplican al recargar la página.',
+    'settings.previewText':
+      'El veloz murciélago hindú comía feliz cardillo y kiwi.',
+    'settings.fontNote':
+      'Los cambios de fuente se aplican al recargar la página.',
     'settings.language': 'Idioma',
 
     // Theme
@@ -4680,7 +5016,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   fi: {
-    'sidebar.update_available': "Päivitys saatavilla",
+    'sidebar.update_available': 'Päivitys saatavilla',
     // Navigation
     'nav.dashboard': 'Hallintapaneeli',
     'nav.agent': 'Agentti',
@@ -4694,7 +5030,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Lokit',
     'nav.monitor': 'Aivumonitori',
     'monitor.title': 'Aivumonitori',
-    'monitor.subtitle': 'Vuoro-/runkokaapelin aikajana kytkentäistunnoissa — identiteetit ja koot, ei koskaan sisältöä.',
+    'monitor.subtitle':
+      'Vuoro-/runkokaapelin aikajana kytkentäistunnoissa — identiteetit ja koot, ei koskaan sisältöä.',
     'monitor.refresh': 'Päivitä',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Tauko',
@@ -4705,7 +5042,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Istunto / agentti',
     'monitor.col.turn': 'Vuoro',
     'monitor.col.detail': 'Yksityiskohta',
-    'monitor.truncated': 'Osa vanhemmista tapahtumista ylittää sivurajan; avaa Lokit koko historiaan.',
+    'monitor.truncated':
+      'Osa vanhemmista tapahtumista ylittää sivurajan; avaa Lokit koko historiaan.',
     'nav.doctor': 'Diagnostiikka',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -4746,17 +5084,22 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.unknown_error': 'Tuntematon virhe',
     'agent.send_error': 'Viestin lähetys epäonnistui. Yritä uudelleen.',
     'agent.stop_requested': 'Pysäytetään…',
-    'agent.turn_busy': 'Agentti on varattu: edellinen vuoro on vielä käynnissä.',
-    'agent.turn_conflict': 'Pyyntötunnisteen ristiriita: tällä pyynnöllä on jo eri sisältö.',
-    'agent.turn_outcome_unknown': 'Viimeisimmän pyynnön lopputulos on tuntematon (yhteys katkesi tai yhdyskäytävä käynnistettiin uudelleen); sitä ei lähetetty uudelleen.',
-    'agent.replay_gap': 'Osa tulosteesta katosi siirron aikana; palautusta yritettiin.',
+    'agent.turn_busy':
+      'Agentti on varattu: edellinen vuoro on vielä käynnissä.',
+    'agent.turn_conflict':
+      'Pyyntötunnisteen ristiriita: tällä pyynnöllä on jo eri sisältö.',
+    'agent.turn_outcome_unknown':
+      'Viimeisimmän pyynnön lopputulos on tuntematon (yhteys katkesi tai yhdyskäytävä käynnistettiin uudelleen); sitä ei lähetetty uudelleen.',
+    'agent.replay_gap':
+      'Osa tulosteesta katosi siirron aikana; palautusta yritettiin.',
     'agent.turn_refused': 'Yhdyskäytävä hylkäsi pyynnön ({code}).',
     'agent.copy_message': 'Kopioi viesti',
     'agent.connected_status': 'Yhdistetty',
     'agent.disconnected_status': 'Yhteys katkaistu',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Tuntematon komento: {cmd}. Kirjoita /help nähdäksesi käytettävissä olevat komennot.',
+    'agent.cmd_unknown':
+      'Tuntematon komento: {cmd}. Kirjoita /help nähdäksesi käytettävissä olevat komennot.',
     'agent.cmd_help_header': 'Käytettävissä olevat komennot:',
     'agent.cmd_help_help': 'näytä tämä komentoluettelo',
     'agent.cmd_help_clear': 'tyhjennä keskustelu',
@@ -4765,11 +5108,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Nykyinen malli: {model}',
     'agent.cmd_model_none': 'Mitään mallia ei ole valittuna tällä hetkellä.',
     'agent.cmd_model_available': 'Käytettävissä olevat mallit: {models}',
-    'agent.cmd_model_unknown': 'Tuntematon malli: {model}. Käytettävissä olevat mallit: {models}',
+    'agent.cmd_model_unknown':
+      'Tuntematon malli: {model}. Käytettävissä olevat mallit: {models}',
     'agent.cmd_model_switching': 'Vaihdetaan malliin: {model}…',
-    'agent.cmd_model_busy': 'Mallin vaihto on jo käynnissä. Odota, kunnes se on valmis.',
+    'agent.cmd_model_busy':
+      'Mallin vaihto on jo käynnissä. Odota, kunnes se on valmis.',
     'agent.cmd_model_failed': 'Malliin vaihto epäonnistui: {model}.',
-    'agent.cmd_help_escape': 'Vinkki: Jos haluat lähettää viestin, joka alkaa merkillä /, kirjoita sen sijaan // (esim. //foo lähettää /foo).',
+    'agent.cmd_help_escape':
+      'Vinkki: Jos haluat lähettää viestin, joka alkaa merkillä /, kirjoita sen sijaan // (esim. //foo lähettää /foo).',
     'agent.cmd_hint_title': 'Komennot',
 
     // Tools
@@ -4832,7 +5178,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Sallitut Työkalut (valinnainen)',
     'cron.allowed_tools_placeholder': 'esim. shell, file_read, memory_store',
     'cron.uses_memory': 'Käytä Muistia',
-    'cron.uses_memory_help': 'Ota käyttöön muistipääsy tälle cron-työlle (oletus: käytössä)',
+    'cron.uses_memory_help':
+      'Ota käyttöön muistipääsy tälle cron-työlle (oletus: käytössä)',
     'cron.trigger': 'Suorita nyt',
     'cron.trigger_error': 'Tehtävän käynnistys epäonnistui',
     'cron.dismiss': 'Sulje',
@@ -4923,7 +5270,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Kirjaudu ulos',
     'auth.pairing_success': 'Yhdistäminen onnistui!',
     'auth.pairing_failed': 'Yhdistäminen epäonnistui. Yritä uudelleen.',
-    'auth.enter_code': 'Syötä yhdistämiskoodi muodostaaksesi yhteyden agenttiin.',
+    'auth.enter_code':
+      'Syötä yhdistämiskoodi muodostaaksesi yhteyden agenttiin.',
 
     // Common
     'common.loading': 'Ladataan...',
@@ -5018,7 +5366,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'Koodin fonttikoko',
     'settings.preview': 'Esikatselu',
     'settings.previewText': 'Pistransen piansen pansen pansen pansen.',
-    'settings.fontNote': 'Fonttimuutokset tulevat voimaan sivun uudelleenlatauksen yhteydessä.',
+    'settings.fontNote':
+      'Fonttimuutokset tulevat voimaan sivun uudelleenlatauksen yhteydessä.',
     'settings.language': 'Kieli',
 
     // Theme
@@ -5031,7 +5380,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   fr: {
-    'sidebar.update_available': "Mise à jour disponible",
+    'sidebar.update_available': 'Mise à jour disponible',
     // Navigation
     'nav.dashboard': 'Tableau de bord',
     'nav.agent': 'Agent',
@@ -5045,7 +5394,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Journaux',
     'nav.monitor': 'Moniteur cérébral',
     'monitor.title': 'Moniteur cérébral',
-    'monitor.subtitle': 'Chronologie des tours et du transport pour les sessions de bascule — identités et tailles, jamais le contenu.',
+    'monitor.subtitle':
+      'Chronologie des tours et du transport pour les sessions de bascule — identités et tailles, jamais le contenu.',
     'monitor.refresh': 'Rafraîchir',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pause',
@@ -5056,7 +5406,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Session / agent',
     'monitor.col.turn': 'Tour',
     'monitor.col.detail': 'Détail',
-    'monitor.truncated': 'Certains événements plus anciens dépassent la limite de page ; ouvrez Journaux pour l\'historique complet.',
+    'monitor.truncated':
+      "Certains événements plus anciens dépassent la limite de page ; ouvrez Journaux pour l'historique complet.",
     'nav.doctor': 'Diagnostic',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -5073,7 +5424,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.channels': 'Canaux',
     'dashboard.health': 'Santé',
     'dashboard.status': 'Statut',
-    'dashboard.overview': 'Vue d\'ensemble',
+    'dashboard.overview': "Vue d'ensemble",
     'dashboard.system_info': 'Informations système',
     'dashboard.quick_actions': 'Actions rapides',
 
@@ -5081,46 +5432,56 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.title': 'Chat agent',
     'agent.send': 'Envoyer',
     'agent.placeholder': 'Saisissez un message...',
-    'agent.start_conversation': 'Envoyez un message pour démarrer la conversation',
+    'agent.start_conversation':
+      'Envoyez un message pour démarrer la conversation',
     'agent.type_message': 'Saisissez un message...',
     'agent.connecting': 'Connexion...',
     'agent.connected': 'Connecté',
     'agent.disconnected': 'Déconnecté',
     'agent.reconnecting': 'Reconnexion...',
     'agent.thinking': 'Réflexion...',
-    'agent.tool_call': 'Appel d\'outil',
-    'agent.tool_result': 'Résultat de l\'outil',
-    'agent.connection_error': 'Erreur de connexion. Tentative de reconnexion...',
-    'agent.tool_call_prefix': '[Appel d\'outil]',
-    'agent.tool_result_prefix': '[Résultat de l\'outil]',
+    'agent.tool_call': "Appel d'outil",
+    'agent.tool_result': "Résultat de l'outil",
+    'agent.connection_error':
+      'Erreur de connexion. Tentative de reconnexion...',
+    'agent.tool_call_prefix': "[Appel d'outil]",
+    'agent.tool_result_prefix': "[Résultat de l'outil]",
     'agent.error_prefix': '[Erreur]',
     'agent.unknown_error': 'Erreur inconnue',
-    'agent.send_error': 'Échec de l\'envoi du message. Veuillez réessayer.',
+    'agent.send_error': "Échec de l'envoi du message. Veuillez réessayer.",
     'agent.stop_requested': 'Arrêt en cours…',
-    'agent.turn_busy': 'L\'agent est occupé : un tour précédent est encore en cours.',
-    'agent.turn_conflict': 'Conflit d\'identifiant de requête : cette requête a déjà été utilisée avec un contenu différent.',
-    'agent.turn_outcome_unknown': 'Le résultat de la dernière requête est inconnu (connexion perdue ou passerelle redémarrée) ; elle n\'a pas été renvoyée.',
-    'agent.replay_gap': 'Une partie de la sortie a été perdue en transit ; une récupération a été tentée.',
+    'agent.turn_busy':
+      "L'agent est occupé : un tour précédent est encore en cours.",
+    'agent.turn_conflict':
+      "Conflit d'identifiant de requête : cette requête a déjà été utilisée avec un contenu différent.",
+    'agent.turn_outcome_unknown':
+      "Le résultat de la dernière requête est inconnu (connexion perdue ou passerelle redémarrée) ; elle n'a pas été renvoyée.",
+    'agent.replay_gap':
+      'Une partie de la sortie a été perdue en transit ; une récupération a été tentée.',
     'agent.turn_refused': 'La passerelle a refusé la requête ({code}).',
     'agent.copy_message': 'Copier le message',
     'agent.connected_status': 'Connecté',
     'agent.disconnected_status': 'Déconnecté',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Commande inconnue : {cmd}. Tapez /help pour voir les commandes disponibles.',
+    'agent.cmd_unknown':
+      'Commande inconnue : {cmd}. Tapez /help pour voir les commandes disponibles.',
     'agent.cmd_help_header': 'Commandes disponibles :',
     'agent.cmd_help_help': 'afficher cette liste de commandes',
     'agent.cmd_help_clear': 'effacer la conversation',
     'agent.cmd_help_new': 'démarrer une nouvelle conversation',
     'agent.cmd_help_model': 'afficher ou changer le modèle actif',
     'agent.cmd_model_current': 'Modèle actuel : {model}',
-    'agent.cmd_model_none': 'Aucun modèle n\'est actuellement sélectionné.',
+    'agent.cmd_model_none': "Aucun modèle n'est actuellement sélectionné.",
     'agent.cmd_model_available': 'Modèles disponibles : {models}',
-    'agent.cmd_model_unknown': 'Modèle inconnu : {model}. Modèles disponibles : {models}',
+    'agent.cmd_model_unknown':
+      'Modèle inconnu : {model}. Modèles disponibles : {models}',
     'agent.cmd_model_switching': 'Changement vers le modèle : {model}…',
-    'agent.cmd_model_busy': 'Un changement de modèle est déjà en cours. Veuillez attendre qu\'il se termine.',
+    'agent.cmd_model_busy':
+      "Un changement de modèle est déjà en cours. Veuillez attendre qu'il se termine.",
     'agent.cmd_model_failed': 'Échec du changement vers le modèle : {model}.',
-    'agent.cmd_help_escape': 'Astuce : pour envoyer un message commençant par /, tapez // à la place (par ex. //foo envoie /foo).',
+    'agent.cmd_help_escape':
+      'Astuce : pour envoyer un message commençant par /, tapez // à la place (par ex. //foo envoie /foo).',
     'agent.cmd_hint_title': 'Commandes',
 
     // Tools
@@ -5151,14 +5512,15 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.confirm_delete': 'Êtes-vous sûr de vouloir supprimer cette tâche ?',
     'cron.load_error': 'Échec du chargement des tâches Cron',
     'cron.validation_error': 'La planification et la commande sont requises.',
-    'cron.add_error': 'Échec de l\'ajout de la tâche',
+    'cron.add_error': "Échec de l'ajout de la tâche",
     'cron.delete_error': 'Échec de la suppression de la tâche',
     'cron.cancel': 'Annuler',
     'cron.adding': 'Ajout...',
     'cron.id': 'ID',
     'cron.actions': 'Actions',
-    'cron.loading_run_history': 'Chargement de l\'historique d\'exécution...',
-    'cron.load_run_history_error': 'Échec du chargement de l\'historique d\'exécution',
+    'cron.loading_run_history': "Chargement de l'historique d'exécution...",
+    'cron.load_run_history_error':
+      "Échec du chargement de l'historique d'exécution",
     'cron.no_runs': 'Aucune exécution enregistrée.',
     'cron.recent_runs': 'Exécutions récentes',
     'cron.yes': 'Oui',
@@ -5173,8 +5535,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_agent': 'Agent',
     'cron.prompt_required': 'Invite',
     'cron.prompt_placeholder': 'ex. Résume les derniers journaux système',
-    'cron.prompt_required_error': 'L\'invite est requise pour les tâches d\'agent.',
-    'cron.command_required_error': 'La commande est requise pour les tâches shell.',
+    'cron.prompt_required_error':
+      "L'invite est requise pour les tâches d'agent.",
+    'cron.command_required_error':
+      'La commande est requise pour les tâches shell.',
     'cron.model_optional': 'Modèle (optionnel)',
     'cron.model_placeholder': 'ex. gpt-4o (utilise le défaut si vide)',
     'cron.session_target': 'Cible de Session',
@@ -5183,7 +5547,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Outils Autorisés (optionnel)',
     'cron.allowed_tools_placeholder': 'ex. shell, file_read, memory_store',
     'cron.uses_memory': 'Utiliser la Mémoire',
-    'cron.uses_memory_help': 'Activer l\'accès à la mémoire pour cette tâche planifiée (par défaut: activé)',
+    'cron.uses_memory_help':
+      "Activer l'accès à la mémoire pour cette tâche planifiée (par défaut: activé)",
     'cron.trigger': 'Exécuter maintenant',
     'cron.trigger_error': 'Échec du déclenchement de la tâche',
     'cron.dismiss': 'Fermer',
@@ -5209,7 +5574,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Session',
     'memory.score': 'Score',
     'memory.empty': 'Aucune entrée mémoire trouvée.',
-    'memory.confirm_delete': 'Êtes-vous sûr de vouloir supprimer cette entrée mémoire ?',
+    'memory.confirm_delete':
+      'Êtes-vous sûr de vouloir supprimer cette entrée mémoire ?',
     'memory.all_categories': 'Toutes les catégories',
     'memory.search_button': 'Rechercher',
     'memory.load_error': 'Échec du chargement de la mémoire',
@@ -5263,19 +5629,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'logs.events': 'événements',
     'logs.jump_to_bottom': 'Aller en bas',
     'logs.paused_hint': 'La diffusion des journaux est en pause.',
-    'logs.waiting_hint': 'En attente d\'événements...',
+    'logs.waiting_hint': "En attente d'événements...",
 
     // Doctor
 
     // Auth / Pairing
-    'auth.pair': 'Appairer l\'appareil',
-    'auth.pairing_code': 'Code d\'appairage',
+    'auth.pair': "Appairer l'appareil",
+    'auth.pairing_code': "Code d'appairage",
     'auth.pair_button': 'Appairer',
     'auth.logout': 'Déconnexion',
     'auth.pairing_success': 'Appairage réussi !',
-    'auth.pairing_failed': 'Échec de l\'appairage. Veuillez réessayer.',
-    'auth.enter_code': 'Saisissez votre code d\'appairage pour vous connecter à l\'agent.',
-    'pairing.title': 'Jumelage d\'appareil',
+    'auth.pairing_failed': "Échec de l'appairage. Veuillez réessayer.",
+    'auth.enter_code':
+      "Saisissez votre code d'appairage pour vous connecter à l'agent.",
+    'pairing.title': "Jumelage d'appareil",
     'pairing.pair_new_device': 'Jumeler un nouvel appareil',
     'pairing.pairing_code': 'Code de jumelage',
     'pairing.code_hint': 'Entrez ce code sur le nouvel appareil',
@@ -5288,7 +5655,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'pairing.actions': 'Actions',
     'pairing.load_error': 'Impossible de charger les appareils',
     'pairing.generate_error': 'Impossible de générer le code de jumelage',
-    'pairing.revoke_error': 'Impossible de révoquer l\'appareil',
+    'pairing.revoke_error': "Impossible de révoquer l'appareil",
 
     // Common
     'common.loading': 'Chargement...',
@@ -5346,7 +5713,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.inactive': 'Inactif',
     'dashboard.no_components': 'Aucun composant ne rapporte',
     'dashboard.restarts': 'Redémarrages',
-    'dashboard.tab_overview': 'Vue d\'ensemble',
+    'dashboard.tab_overview': "Vue d'ensemble",
     'dashboard.tab_sessions': 'Sessions',
     'dashboard.tab_channels': 'Canaux',
     'dashboard.sessions_title': 'Sessions actives',
@@ -5356,7 +5723,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.session_last_activity': 'Dernière activité',
     'dashboard.session_messages': 'Messages',
     'dashboard.session_details': 'Détails de la session',
-    'dashboard.session_history': 'Voir l\'historique',
+    'dashboard.session_history': "Voir l'historique",
     'dashboard.channels_title': 'État des canaux',
     'dashboard.no_channels_detail': 'Aucun détail de canal disponible',
     'dashboard.channel_type': 'Type',
@@ -5377,18 +5744,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.tab.typography': 'Typographie',
     'settings.appearance': 'Apparence',
     'settings.typography': 'Typographie',
-    'settings.fontUi': 'Police de l\'interface',
+    'settings.fontUi': "Police de l'interface",
     'settings.fontMono': 'Police de code',
-    'settings.fontSize': 'Taille de police de l\'interface',
+    'settings.fontSize': "Taille de police de l'interface",
     'settings.fontMonoSize': 'Taille de police de code',
     'settings.preview': 'Aperçu',
-    'settings.previewText': 'Le vif renard brun saute par-dessus le chien paresseux.',
-    'settings.fontNote': 'Les changements de police s\'appliquent au rechargement de la page.',
+    'settings.previewText':
+      'Le vif renard brun saute par-dessus le chien paresseux.',
+    'settings.fontNote':
+      "Les changements de police s'appliquent au rechargement de la page.",
     'settings.language': 'Langue',
 
     // Theme
     'theme.mode': 'Mode du thème',
-    'theme.accent': 'Couleur d\'accentuation',
+    'theme.accent': "Couleur d'accentuation",
     'theme.system': 'Système',
     'theme.dark': 'Sombre',
     'theme.light': 'Clair',
@@ -5396,7 +5765,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   he: {
-    'sidebar.update_available': "עדכון זמין",
+    'sidebar.update_available': 'עדכון זמין',
     // Navigation
     'nav.dashboard': 'לוח בקרה',
     'nav.agent': 'סוכן',
@@ -5410,7 +5779,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'יומנים',
     'nav.monitor': 'מוניטור מוח',
     'monitor.title': 'מוניטור מוח',
-    'monitor.subtitle': 'ציר זמן של תורות/תשדורת למפגשי החלפה — זהויות וגדלים, לעולם לא תוכן.',
+    'monitor.subtitle':
+      'ציר זמן של תורות/תשדורת למפגשי החלפה — זהויות וגדלים, לעולם לא תוכן.',
     'monitor.refresh': 'רענון',
     'monitor.auto': 'אוטומטי',
     'monitor.pause': 'השהיה',
@@ -5421,7 +5791,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'הפעלה / סוכן',
     'monitor.col.turn': 'תור',
     'monitor.col.detail': 'פרט',
-    'monitor.truncated': 'חלק מהאירועים הישנים מעבר למגבלת העמוד; פתח את יומני הרישום להיסטוריה המלאה.',
+    'monitor.truncated':
+      'חלק מהאירועים הישנים מעבר למגבלת העמוד; פתח את יומני הרישום להיסטוריה המלאה.',
     'nav.doctor': 'אבחון',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -5443,7 +5814,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.quick_actions': 'פעולות מהירות',
 
     // Agent / Chat
-    'agent.title': 'צ\'אט סוכן',
+    'agent.title': "צ'אט סוכן",
     'agent.send': 'שלח',
     'agent.placeholder': 'הקלד הודעה...',
     'agent.start_conversation': 'שלח הודעה כדי להתחיל את השיחה',
@@ -5463,8 +5834,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'שליחת ההודעה נכשלה. אנא נסה שוב.',
     'agent.stop_requested': 'עוצר…',
     'agent.turn_busy': 'הסוכן עסוק: תור קודם עדיין פועל.',
-    'agent.turn_conflict': 'התנגשות מזהה בקשה: בקשה זו כבר נעשה בה שימוש עם תוכן אחר.',
-    'agent.turn_outcome_unknown': 'תוצאת הבקשה האחרונה אינה ידועה (החיבור אבד או השער הופעל מחדש); היא לא נשלחה שוב.',
+    'agent.turn_conflict':
+      'התנגשות מזהה בקשה: בקשה זו כבר נעשה בה שימוש עם תוכן אחר.',
+    'agent.turn_outcome_unknown':
+      'תוצאת הבקשה האחרונה אינה ידועה (החיבור אבד או השער הופעל מחדש); היא לא נשלחה שוב.',
     'agent.replay_gap': 'חלק מהפלט אבד בדרך; בוצע ניסיון שחזור.',
     'agent.turn_refused': 'השער דחה את הבקשה ({code}).',
     'agent.copy_message': 'העתק הודעה',
@@ -5472,7 +5845,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.disconnected_status': 'מנותק',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'פקודה לא ידועה: {cmd}. הקלד /help כדי לראות פקודות זמינות.',
+    'agent.cmd_unknown':
+      'פקודה לא ידועה: {cmd}. הקלד /help כדי לראות פקודות זמינות.',
     'agent.cmd_help_header': 'פקודות זמינות:',
     'agent.cmd_help_help': 'הצג רשימת פקודות זו',
     'agent.cmd_help_clear': 'נקה את השיחה',
@@ -5485,7 +5859,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_switching': 'מחליף למודל: {model}…',
     'agent.cmd_model_busy': 'החלפת מודל כבר מתבצעת. אנא המתן לסיומה.',
     'agent.cmd_model_failed': 'ההחלפה למודל נכשלה: {model}.',
-    'agent.cmd_help_escape': 'טיפ: כדי לשלוח הודעה שמתחילה ב-/, הקלידו // במקום זאת (למשל //foo ישלח /foo).',
+    'agent.cmd_help_escape':
+      'טיפ: כדי לשלוח הודעה שמתחילה ב-/, הקלידו // במקום זאת (למשל //foo ישלח /foo).',
     'agent.cmd_hint_title': 'פקודות',
 
     // Tools
@@ -5548,7 +5923,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'כלים מותרים (אופציונלי)',
     'cron.allowed_tools_placeholder': 'לדוגמה: shell, file_read, memory_store',
     'cron.uses_memory': 'השתמש בזיכרון',
-    'cron.uses_memory_help': 'הפעל גישה לזיכרון עבור משימה זו (ברירת מחדל: מופעל)',
+    'cron.uses_memory_help':
+      'הפעל גישה לזיכרון עבור משימה זו (ברירת מחדל: מופעל)',
     'cron.trigger': 'הפעל עכשיו',
     'cron.trigger_error': 'הפעלת המשימה נכשלה',
     'cron.dismiss': 'סגור',
@@ -5747,7 +6123,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   hi: {
-    'sidebar.update_available': "अपडेट उपलब्ध",
+    'sidebar.update_available': 'अपडेट उपलब्ध',
     // Navigation
     'nav.dashboard': 'डैशबोर्ड',
     'nav.agent': 'एजेंट',
@@ -5761,7 +6137,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'लॉग',
     'nav.monitor': 'ब्रेन मॉनिटर',
     'monitor.title': 'ब्रेन मॉनिटर',
-    'monitor.subtitle': 'स्विच सत्रों के लिए टर्न/वायर टाइमलाइन — पहचान और आकार, कभी सामग्री नहीं।',
+    'monitor.subtitle':
+      'स्विच सत्रों के लिए टर्न/वायर टाइमलाइन — पहचान और आकार, कभी सामग्री नहीं।',
     'monitor.refresh': 'रिफ्रेश',
     'monitor.auto': 'स्वतः',
     'monitor.pause': 'रोकें',
@@ -5772,7 +6149,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'सत्र / एजेंट',
     'monitor.col.turn': 'टर्न',
     'monitor.col.detail': 'विवरण',
-    'monitor.truncated': 'कुछ पुरानी घटनाएँ पृष्ठ सीमा से परे हैं; पूरे इतिहास के लिए लॉग्स खोलें।',
+    'monitor.truncated':
+      'कुछ पुरानी घटनाएँ पृष्ठ सीमा से परे हैं; पूरे इतिहास के लिए लॉग्स खोलें।',
     'nav.doctor': 'डॉक्टर',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -5814,16 +6192,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'संदेश भेजने में विफल। कृपया पुनः प्रयास करें।',
     'agent.stop_requested': 'रोका जा रहा है…',
     'agent.turn_busy': 'एजेंट व्यस्त है: पिछला टर्न अभी भी चल रहा है।',
-    'agent.turn_conflict': 'अनुरोध आईडी टकराव: इस अनुरोध का उपयोग पहले अलग सामग्री के साथ हुआ है।',
-    'agent.turn_outcome_unknown': 'अंतिम अनुरोध का परिणाम अज्ञात है (कनेक्शन टूटा या गेटवे पुनः आरंभ हुआ); इसे दोबारा नहीं भेजा गया।',
-    'agent.replay_gap': 'पारगमन में कुछ आउटपुट खो गया; पुनर्प्राप्ति का प्रयास किया गया।',
+    'agent.turn_conflict':
+      'अनुरोध आईडी टकराव: इस अनुरोध का उपयोग पहले अलग सामग्री के साथ हुआ है।',
+    'agent.turn_outcome_unknown':
+      'अंतिम अनुरोध का परिणाम अज्ञात है (कनेक्शन टूटा या गेटवे पुनः आरंभ हुआ); इसे दोबारा नहीं भेजा गया।',
+    'agent.replay_gap':
+      'पारगमन में कुछ आउटपुट खो गया; पुनर्प्राप्ति का प्रयास किया गया।',
     'agent.turn_refused': 'गेटवे ने अनुरोध अस्वीकार कर दिया ({code})।',
     'agent.copy_message': 'संदेश कॉपी करें',
     'agent.connected_status': 'कनेक्टेड',
     'agent.disconnected_status': 'डिस्कनेक्टेड',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'अज्ञात कमांड: {cmd}. उपलब्ध कमांड देखने के लिए /help टाइप करें।',
+    'agent.cmd_unknown':
+      'अज्ञात कमांड: {cmd}. उपलब्ध कमांड देखने के लिए /help टाइप करें।',
     'agent.cmd_help_header': 'उपलब्ध कमांड:',
     'agent.cmd_help_help': 'यह कमांड सूची दिखाएं',
     'agent.cmd_help_clear': 'बातचीत साफ़ करें',
@@ -5834,9 +6216,11 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_available': 'उपलब्ध मॉडल: {models}',
     'agent.cmd_model_unknown': 'अज्ञात मॉडल: {model}. उपलब्ध मॉडल: {models}',
     'agent.cmd_model_switching': 'मॉडल पर स्विच कर रहा है: {model}…',
-    'agent.cmd_model_busy': 'एक मॉडल स्विच पहले से ही चल रहा है। कृपया इसके समाप्त होने की प्रतीक्षा करें।',
+    'agent.cmd_model_busy':
+      'एक मॉडल स्विच पहले से ही चल रहा है। कृपया इसके समाप्त होने की प्रतीक्षा करें।',
     'agent.cmd_model_failed': 'मॉडल पर स्विच विफल: {model}।',
-    'agent.cmd_help_escape': 'सुझाव: / से शुरू होने वाला संदेश भेजने के लिए, इसके बजाय // टाइप करें (जैसे //foo भेजने पर /foo जाएगा)।',
+    'agent.cmd_help_escape':
+      'सुझाव: / से शुरू होने वाला संदेश भेजने के लिए, इसके बजाय // टाइप करें (जैसे //foo भेजने पर /foo जाएगा)।',
     'agent.cmd_hint_title': 'कमांड',
 
     // Tools
@@ -5899,7 +6283,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'अनुमत उपकरण (वैकल्पिक)',
     'cron.allowed_tools_placeholder': 'उदा. shell, file_read, memory_store',
     'cron.uses_memory': 'स्मृति का उपयोग',
-    'cron.uses_memory_help': 'इस समय-निर्धारित कार्य के लिए स्मृति एक्सेस सक्रिय करें (डिफ़ॉल्ट: सक्रिय)',
+    'cron.uses_memory_help':
+      'इस समय-निर्धारित कार्य के लिए स्मृति एक्सेस सक्रिय करें (डिफ़ॉल्ट: सक्रिय)',
     'cron.trigger': 'अभी चलाएँ',
     'cron.trigger_error': 'कार्य ट्रिगर करने में विफल',
     'cron.dismiss': 'बंद करें',
@@ -6098,7 +6483,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   hu: {
-    'sidebar.update_available': "Frissítés érhető el",
+    'sidebar.update_available': 'Frissítés érhető el',
     // Navigation
     'nav.dashboard': 'Vezérlőpult',
     'nav.agent': 'Ügynök',
@@ -6112,7 +6497,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Naplók',
     'nav.monitor': 'Agyfigyelő',
     'monitor.title': 'Agyfigyelő',
-    'monitor.subtitle': 'Váltási munkamenetek fordulat/vonal idővonala — azonosságok és méretek, soha tartalom.',
+    'monitor.subtitle':
+      'Váltási munkamenetek fordulat/vonal idővonala — azonosságok és méretek, soha tartalom.',
     'monitor.refresh': 'Frissítés',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Szünet',
@@ -6123,7 +6509,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Munkamenet / agent',
     'monitor.col.turn': 'Fordulat',
     'monitor.col.detail': 'Részlet',
-    'monitor.truncated': 'Néhány régebbi esemény az oldalhatáron túl van; a teljes előzményekért nyisd meg a Naplókat.',
+    'monitor.truncated':
+      'Néhány régebbi esemény az oldalhatáron túl van; a teljes előzményekért nyisd meg a Naplókat.',
     'nav.doctor': 'Diagnosztika',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -6165,16 +6552,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Az üzenet küldése sikertelen. Kérjük, próbálja újra.',
     'agent.stop_requested': 'Leállítás…',
     'agent.turn_busy': 'Az agent elfoglalt: egy korábbi kör még fut.',
-    'agent.turn_conflict': 'Kérésazonosító-ütközés: ez a kérés már más tartalommal felhasználásra került.',
-    'agent.turn_outcome_unknown': 'Az utolsó kérés kimenetele ismeretlen (megszakadt a kapcsolat vagy a gateway újraindult); nem lett újra elküldve.',
-    'agent.replay_gap': 'A kimenet egy része átvitel közben elveszett; helyreállítást attemptáltunk.',
+    'agent.turn_conflict':
+      'Kérésazonosító-ütközés: ez a kérés már más tartalommal felhasználásra került.',
+    'agent.turn_outcome_unknown':
+      'Az utolsó kérés kimenetele ismeretlen (megszakadt a kapcsolat vagy a gateway újraindult); nem lett újra elküldve.',
+    'agent.replay_gap':
+      'A kimenet egy része átvitel közben elveszett; helyreállítást attemptáltunk.',
     'agent.turn_refused': 'A gateway elutasította a kérést ({code}).',
     'agent.copy_message': 'Üzenet másolása',
     'agent.connected_status': 'Csatlakoztatva',
     'agent.disconnected_status': 'Leválasztva',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Ismeretlen parancs: {cmd}. Írja be a /help parancsot az elérhető parancsok megtekintéséhez.',
+    'agent.cmd_unknown':
+      'Ismeretlen parancs: {cmd}. Írja be a /help parancsot az elérhető parancsok megtekintéséhez.',
     'agent.cmd_help_header': 'Elérhető parancsok:',
     'agent.cmd_help_help': 'parancsok listájának megjelenítése',
     'agent.cmd_help_clear': 'beszélgetés törlése',
@@ -6183,11 +6574,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Jelenlegi modell: {model}',
     'agent.cmd_model_none': 'Jelenleg nincs kiválasztott modell.',
     'agent.cmd_model_available': 'Elérhető modellek: {models}',
-    'agent.cmd_model_unknown': 'Ismeretlen modell: {model}. Elérhető modellek: {models}',
+    'agent.cmd_model_unknown':
+      'Ismeretlen modell: {model}. Elérhető modellek: {models}',
     'agent.cmd_model_switching': 'Váltás a modellre: {model}…',
-    'agent.cmd_model_busy': 'Modellváltás már folyamatban van. Kérjük, várjon, amíg befejeződik.',
+    'agent.cmd_model_busy':
+      'Modellváltás már folyamatban van. Kérjük, várjon, amíg befejeződik.',
     'agent.cmd_model_failed': 'Nem sikerült váltani a modellre: {model}.',
-    'agent.cmd_help_escape': 'Tipp: Ha / karakterrel kezdődő üzenetet szeretne küldeni, írjon helyette //-t (pl. a //foo a /foo-t küldi el).',
+    'agent.cmd_help_escape':
+      'Tipp: Ha / karakterrel kezdődő üzenetet szeretne küldeni, írjon helyette //-t (pl. a //foo a /foo-t küldi el).',
     'agent.cmd_hint_title': 'Parancsok',
 
     // Tools
@@ -6250,7 +6644,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Engedélyezett Eszközök (opcionális)',
     'cron.allowed_tools_placeholder': 'pl. shell, file_read, memory_store',
     'cron.uses_memory': 'Memória Használata',
-    'cron.uses_memory_help': 'Emlékhozzáférés engedélyezése ehhez az időzített feladathoz (alapértelmezett: engedélyezve)',
+    'cron.uses_memory_help':
+      'Emlékhozzáférés engedélyezése ehhez az időzített feladathoz (alapértelmezett: engedélyezve)',
     'cron.trigger': 'Futtatás most',
     'cron.trigger_error': 'A feladat indítása sikertelen',
     'cron.dismiss': 'Bezárás',
@@ -6276,7 +6671,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Munkamenet',
     'memory.score': 'Pontszám',
     'memory.empty': 'Nem található memóriabejegyzés.',
-    'memory.confirm_delete': 'Biztosan törölni szeretné ezt a memóriabejegyzést?',
+    'memory.confirm_delete':
+      'Biztosan törölni szeretné ezt a memóriabejegyzést?',
     'memory.all_categories': 'Összes kategória',
     'memory.search_button': 'Keresés',
     'memory.load_error': 'Memória betöltése sikertelen',
@@ -6341,7 +6737,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Kijelentkezés',
     'auth.pairing_success': 'Párosítás sikeres!',
     'auth.pairing_failed': 'Párosítás sikertelen. Kérjük, próbálja újra.',
-    'auth.enter_code': 'Adja meg a párosítási kódot az ügynökhöz való csatlakozáshoz.',
+    'auth.enter_code':
+      'Adja meg a párosítási kódot az ügynökhöz való csatlakozáshoz.',
 
     // Common
     'common.loading': 'Betöltés...',
@@ -6436,7 +6833,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'Kód betűméret',
     'settings.preview': 'Előnézet',
     'settings.previewText': 'Árvíztűrő tükörfúrógép.',
-    'settings.fontNote': 'A betűtípus-változtatások az oldal újratöltésekor lépnek érvénybe.',
+    'settings.fontNote':
+      'A betűtípus-változtatások az oldal újratöltésekor lépnek érvénybe.',
     'settings.language': 'Nyelv',
 
     // Theme
@@ -6449,7 +6847,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   id: {
-    'sidebar.update_available': "Pembaruan tersedia",
+    'sidebar.update_available': 'Pembaruan tersedia',
     // Navigation
     'nav.dashboard': 'Dasbor',
     'nav.agent': 'Agen',
@@ -6463,7 +6861,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Log',
     'nav.monitor': 'Monitor otak',
     'monitor.title': 'Monitor otak',
-    'monitor.subtitle': 'Linimasa gilir/kabel untuk sesi pengalihan — identitas dan ukuran, tidak pernah konten.',
+    'monitor.subtitle':
+      'Linimasa gilir/kabel untuk sesi pengalihan — identitas dan ukuran, tidak pernah konten.',
     'monitor.refresh': 'Segarkan',
     'monitor.auto': 'Oto',
     'monitor.pause': 'Jeda',
@@ -6474,7 +6873,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sesi / agen',
     'monitor.col.turn': 'Giliran',
     'monitor.col.detail': 'Detail',
-    'monitor.truncated': 'Beberapa peristiwa lama berada di luar batas halaman; buka Log untuk riwayat lengkap.',
+    'monitor.truncated':
+      'Beberapa peristiwa lama berada di luar batas halaman; buka Log untuk riwayat lengkap.',
     'nav.doctor': 'Dokter',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -6508,7 +6908,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Berpikir...',
     'agent.tool_call': 'Panggilan Alat',
     'agent.tool_result': 'Hasil Alat',
-    'agent.connection_error': 'Kesalahan koneksi. Mencoba menghubungkan ulang...',
+    'agent.connection_error':
+      'Kesalahan koneksi. Mencoba menghubungkan ulang...',
     'agent.tool_call_prefix': '[Panggilan Alat]',
     'agent.tool_result_prefix': '[Hasil Alat]',
     'agent.error_prefix': '[Kesalahan]',
@@ -6516,16 +6917,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Gagal mengirim pesan. Silakan coba lagi.',
     'agent.stop_requested': 'Menghentikan…',
     'agent.turn_busy': 'Agen sedang sibuk: giliran sebelumnya masih berjalan.',
-    'agent.turn_conflict': 'Konflik id permintaan: permintaan ini sudah dipakai dengan konten berbeda.',
-    'agent.turn_outcome_unknown': 'Hasil permintaan terakhir tidak diketahui (koneksi terputus atau gateway dimulai ulang); tidak dikirim ulang.',
-    'agent.replay_gap': 'Sebagian keluaran hilang saat transit; pemulihan telah dicoba.',
+    'agent.turn_conflict':
+      'Konflik id permintaan: permintaan ini sudah dipakai dengan konten berbeda.',
+    'agent.turn_outcome_unknown':
+      'Hasil permintaan terakhir tidak diketahui (koneksi terputus atau gateway dimulai ulang); tidak dikirim ulang.',
+    'agent.replay_gap':
+      'Sebagian keluaran hilang saat transit; pemulihan telah dicoba.',
     'agent.turn_refused': 'Gateway menolak permintaan ({code}).',
     'agent.copy_message': 'Salin pesan',
     'agent.connected_status': 'Terhubung',
     'agent.disconnected_status': 'Terputus',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Perintah tidak dikenal: {cmd}. Ketik /help untuk melihat perintah yang tersedia.',
+    'agent.cmd_unknown':
+      'Perintah tidak dikenal: {cmd}. Ketik /help untuk melihat perintah yang tersedia.',
     'agent.cmd_help_header': 'Perintah yang tersedia:',
     'agent.cmd_help_help': 'tampilkan daftar perintah ini',
     'agent.cmd_help_clear': 'hapus percakapan',
@@ -6534,11 +6939,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Model saat ini: {model}',
     'agent.cmd_model_none': 'Tidak ada model yang dipilih saat ini.',
     'agent.cmd_model_available': 'Model yang tersedia: {models}',
-    'agent.cmd_model_unknown': 'Model tidak dikenal: {model}. Model yang tersedia: {models}',
+    'agent.cmd_model_unknown':
+      'Model tidak dikenal: {model}. Model yang tersedia: {models}',
     'agent.cmd_model_switching': 'Beralih ke model: {model}…',
-    'agent.cmd_model_busy': 'Pergantian model sudah berlangsung. Harap tunggu hingga selesai.',
+    'agent.cmd_model_busy':
+      'Pergantian model sudah berlangsung. Harap tunggu hingga selesai.',
     'agent.cmd_model_failed': 'Gagal beralih ke model: {model}.',
-    'agent.cmd_help_escape': 'Tip: untuk mengirim pesan yang dimulai dengan /, ketik // sebagai gantinya (misalnya //foo akan mengirim /foo).',
+    'agent.cmd_help_escape':
+      'Tip: untuk mengirim pesan yang dimulai dengan /, ketik // sebagai gantinya (misalnya //foo akan mengirim /foo).',
     'agent.cmd_hint_title': 'Perintah',
 
     // Tools
@@ -6601,7 +7009,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Alat yang Diizinkan (opsional)',
     'cron.allowed_tools_placeholder': 'mis. shell, file_read, memory_store',
     'cron.uses_memory': 'Gunakan Memori',
-    'cron.uses_memory_help': 'Aktifkan akses memori untuk pekerjaan terjadwal ini (default: diaktifkan)',
+    'cron.uses_memory_help':
+      'Aktifkan akses memori untuk pekerjaan terjadwal ini (default: diaktifkan)',
     'cron.trigger': 'Jalankan sekarang',
     'cron.trigger_error': 'Gagal memicu tugas',
     'cron.dismiss': 'Tutup',
@@ -6627,7 +7036,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sesi',
     'memory.score': 'Skor',
     'memory.empty': 'Tidak ada entri memori ditemukan.',
-    'memory.confirm_delete': 'Apakah Anda yakin ingin menghapus entri memori ini?',
+    'memory.confirm_delete':
+      'Apakah Anda yakin ingin menghapus entri memori ini?',
     'memory.all_categories': 'Semua Kategori',
     'memory.search_button': 'Cari',
     'memory.load_error': 'Gagal memuat memori',
@@ -6800,7 +7210,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   it: {
-    'sidebar.update_available': "Aggiornamento disponibile",
+    'sidebar.update_available': 'Aggiornamento disponibile',
     // Navigation
     'nav.dashboard': 'Pannello di controllo',
     'nav.agent': 'Agente',
@@ -6814,7 +7224,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Log',
     'nav.monitor': 'Monitor cerebrale',
     'monitor.title': 'Monitor cerebrale',
-    'monitor.subtitle': 'Sequenza temporale di turni e trasporto per sessioni di commutazione — identità e dimensioni, mai contenuti.',
+    'monitor.subtitle':
+      'Sequenza temporale di turni e trasporto per sessioni di commutazione — identità e dimensioni, mai contenuti.',
     'monitor.refresh': 'Aggiorna',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pausa',
@@ -6825,7 +7236,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sessione / agente',
     'monitor.col.turn': 'Turno',
     'monitor.col.detail': 'Dettaglio',
-    'monitor.truncated': 'Alcuni eventi meno recenti superano il limite della pagina; apri Registri per la cronologia completa.',
+    'monitor.truncated':
+      'Alcuni eventi meno recenti superano il limite della pagina; apri Registri per la cronologia completa.',
     'nav.doctor': 'Diagnostica',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -6850,7 +7262,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.title': 'Chat agente',
     'agent.send': 'Invia',
     'agent.placeholder': 'Scrivi un messaggio...',
-    'agent.start_conversation': 'Invia un messaggio per avviare la conversazione',
+    'agent.start_conversation':
+      'Invia un messaggio per avviare la conversazione',
     'agent.type_message': 'Scrivi un messaggio...',
     'agent.connecting': 'Connessione...',
     'agent.connected': 'Connesso',
@@ -6859,24 +7272,30 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Elaborazione...',
     'agent.tool_call': 'Chiamata strumento',
     'agent.tool_result': 'Risultato strumento',
-    'agent.connection_error': 'Errore di connessione. Tentativo di riconnessione...',
+    'agent.connection_error':
+      'Errore di connessione. Tentativo di riconnessione...',
     'agent.tool_call_prefix': '[Chiamata strumento]',
     'agent.tool_result_prefix': '[Risultato strumento]',
     'agent.error_prefix': '[Errore]',
     'agent.unknown_error': 'Errore sconosciuto',
     'agent.send_error': 'Invio del messaggio non riuscito. Riprova.',
     'agent.stop_requested': 'Arresto in corso…',
-    'agent.turn_busy': 'L\'agente è occupato: un turno precedente è ancora in esecuzione.',
-    'agent.turn_conflict': 'Conflitto di id richiesta: questa richiesta è già stata usata con contenuto diverso.',
-    'agent.turn_outcome_unknown': 'L\'esito dell\'ultima richiesta è sconosciuto (connessione persa o gateway riavviato); non è stata reinviata.',
-    'agent.replay_gap': 'Parte dell\'output è andata persa in transito; è stato tentato il recupero.',
+    'agent.turn_busy':
+      "L'agente è occupato: un turno precedente è ancora in esecuzione.",
+    'agent.turn_conflict':
+      'Conflitto di id richiesta: questa richiesta è già stata usata con contenuto diverso.',
+    'agent.turn_outcome_unknown':
+      "L'esito dell'ultima richiesta è sconosciuto (connessione persa o gateway riavviato); non è stata reinviata.",
+    'agent.replay_gap':
+      "Parte dell'output è andata persa in transito; è stato tentato il recupero.",
     'agent.turn_refused': 'Il gateway ha rifiutato la richiesta ({code}).',
     'agent.copy_message': 'Copia messaggio',
     'agent.connected_status': 'Connesso',
     'agent.disconnected_status': 'Disconnesso',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Comando sconosciuto: {cmd}. Digita /help per vedere i comandi disponibili.',
+    'agent.cmd_unknown':
+      'Comando sconosciuto: {cmd}. Digita /help per vedere i comandi disponibili.',
     'agent.cmd_help_header': 'Comandi disponibili:',
     'agent.cmd_help_help': 'mostra questo elenco di comandi',
     'agent.cmd_help_clear': 'cancella la conversazione',
@@ -6885,11 +7304,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Modello corrente: {model}',
     'agent.cmd_model_none': 'Nessun modello attualmente selezionato.',
     'agent.cmd_model_available': 'Modelli disponibili: {models}',
-    'agent.cmd_model_unknown': 'Modello sconosciuto: {model}. Modelli disponibili: {models}',
+    'agent.cmd_model_unknown':
+      'Modello sconosciuto: {model}. Modelli disponibili: {models}',
     'agent.cmd_model_switching': 'Passaggio al modello: {model}…',
-    'agent.cmd_model_busy': 'Un cambio di modello è già in corso. Attendi che termini.',
+    'agent.cmd_model_busy':
+      'Un cambio di modello è già in corso. Attendi che termini.',
     'agent.cmd_model_failed': 'Impossibile passare al modello: {model}.',
-    'agent.cmd_help_escape': 'Suggerimento: per inviare un messaggio che inizia con /, digita invece // (ad es. //foo invia /foo).',
+    'agent.cmd_help_escape':
+      'Suggerimento: per inviare un messaggio che inizia con /, digita invece // (ad es. //foo invia /foo).',
     'agent.cmd_hint_title': 'Comandi',
 
     // Tools
@@ -6927,7 +7349,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.id': 'ID',
     'cron.actions': 'Azioni',
     'cron.loading_run_history': 'Caricamento cronologia esecuzioni...',
-    'cron.load_run_history_error': 'Caricamento cronologia esecuzioni non riuscito',
+    'cron.load_run_history_error':
+      'Caricamento cronologia esecuzioni non riuscito',
     'cron.no_runs': 'Nessuna esecuzione registrata.',
     'cron.recent_runs': 'Esecuzioni recenti',
     'cron.yes': 'Sì',
@@ -6942,8 +7365,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_agent': 'Agente',
     'cron.prompt_required': 'Prompt',
     'cron.prompt_placeholder': 'es. Riassumi i log di sistema più recenti',
-    'cron.prompt_required_error': 'Il prompt è obbligatorio per le attività dell\'agente.',
-    'cron.command_required_error': 'Il comando è obbligatorio per le attività shell.',
+    'cron.prompt_required_error':
+      "Il prompt è obbligatorio per le attività dell'agente.",
+    'cron.command_required_error':
+      'Il comando è obbligatorio per le attività shell.',
     'cron.model_optional': 'Modello (opzionale)',
     'cron.model_placeholder': 'es. gpt-4o (usa il predefinito se vuoto)',
     'cron.session_target': 'Destinazione Sessione',
@@ -6952,7 +7377,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Strumenti Consentiti (opzionale)',
     'cron.allowed_tools_placeholder': 'es. shell, file_read, memory_store',
     'cron.uses_memory': 'Usa Memoria',
-    'cron.uses_memory_help': 'Abilita l\'accesso alla memoria per questo lavoro pianificato (predefinito: abilitato)',
+    'cron.uses_memory_help':
+      "Abilita l'accesso alla memoria per questo lavoro pianificato (predefinito: abilitato)",
     'cron.trigger': 'Esegui ora',
     'cron.trigger_error': "Impossibile attivare l'attività",
     'cron.dismiss': 'Chiudi',
@@ -6978,7 +7404,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sessione',
     'memory.score': 'Punteggio',
     'memory.empty': 'Nessuna voce di memoria trovata.',
-    'memory.confirm_delete': 'Sei sicuro di voler eliminare questa voce di memoria?',
+    'memory.confirm_delete':
+      'Sei sicuro di voler eliminare questa voce di memoria?',
     'memory.all_categories': 'Tutte le categorie',
     'memory.search_button': 'Cerca',
     'memory.load_error': 'Caricamento memoria non riuscito',
@@ -7043,7 +7470,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Esci',
     'auth.pairing_success': 'Associazione riuscita!',
     'auth.pairing_failed': 'Associazione non riuscita. Riprova.',
-    'auth.enter_code': 'Inserisci il codice di associazione per connetterti all\'agente.',
+    'auth.enter_code':
+      "Inserisci il codice di associazione per connetterti all'agente.",
 
     // Common
     'common.loading': 'Caricamento...',
@@ -7081,7 +7509,7 @@ const translations: Record<Locale, Record<string, string>> = {
 
     // Dashboard
     'dashboard.provider_model': 'Provider / Modello',
-    'dashboard.since_last_restart': 'Dall\'ultimo riavvio',
+    'dashboard.since_last_restart': "Dall'ultimo riavvio",
     'dashboard.paired_yes': 'Sì',
     'dashboard.paired_no': 'No',
     'dashboard.cost_overview': 'Panoramica costi',
@@ -7137,8 +7565,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'Dimensione font interfaccia',
     'settings.fontMonoSize': 'Dimensione font codice',
     'settings.preview': 'Anteprima',
-    'settings.previewText': 'La volpe marrone veloce salta sopra il cane pigro.',
-    'settings.fontNote': 'Le modifiche al font si applicano al ricaricamento della pagina.',
+    'settings.previewText':
+      'La volpe marrone veloce salta sopra il cane pigro.',
+    'settings.fontNote':
+      'Le modifiche al font si applicano al ricaricamento della pagina.',
     'settings.language': 'Lingua',
 
     // Theme
@@ -7151,7 +7581,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   ja: {
-    'sidebar.update_available': "アップデートがあります",
+    'sidebar.update_available': 'アップデートがあります',
     // Navigation
     'nav.dashboard': 'ダッシュボード',
     'nav.agent': 'エージェント',
@@ -7165,7 +7595,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'ログ',
     'nav.monitor': 'ブレインモニター',
     'monitor.title': 'ブレインモニター',
-    'monitor.subtitle': '切替セッションのターン/回線タイムライン — ID とサイズのみ、内容は決して表示しません。',
+    'monitor.subtitle':
+      '切替セッションのターン/回線タイムライン — ID とサイズのみ、内容は決して表示しません。',
     'monitor.refresh': '更新',
     'monitor.auto': '自動',
     'monitor.pause': '一時停止',
@@ -7176,7 +7607,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'セッション / エージェント',
     'monitor.col.turn': 'ターン',
     'monitor.col.detail': '詳細',
-    'monitor.truncated': '一部の古いイベントはページ制限を超えています。完全な履歴はログを開いてください。',
+    'monitor.truncated':
+      '一部の古いイベントはページ制限を超えています。完全な履歴はログを開いてください。',
     'nav.doctor': '診断',
     'nav.canvas': 'キャンバス',
     'nav.acp': 'ACP',
@@ -7215,11 +7647,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.tool_result_prefix': '[ツール結果]',
     'agent.error_prefix': '[エラー]',
     'agent.unknown_error': '不明なエラー',
-    'agent.send_error': 'メッセージの送信に失敗しました。もう一度お試しください。',
+    'agent.send_error':
+      'メッセージの送信に失敗しました。もう一度お試しください。',
     'agent.stop_requested': '停止しています…',
     'agent.turn_busy': 'エージェントがビジーです：前のターンがまだ実行中です。',
-    'agent.turn_conflict': 'リクエスト ID の競合：このリクエストは別の内容で既に使用されました。',
-    'agent.turn_outcome_unknown': '最後のリクエストの結果は不明です（接続切断またはゲートウェイ再起動）。再送信はしていません。',
+    'agent.turn_conflict':
+      'リクエスト ID の競合：このリクエストは別の内容で既に使用されました。',
+    'agent.turn_outcome_unknown':
+      '最後のリクエストの結果は不明です（接続切断またはゲートウェイ再起動）。再送信はしていません。',
     'agent.replay_gap': '転送中に出力の一部が失われました。復元を試みました。',
     'agent.turn_refused': 'ゲートウェイがリクエストを拒否しました（{code}）。',
     'agent.copy_message': 'メッセージをコピー',
@@ -7227,7 +7662,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.disconnected_status': '切断済み',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': '不明なコマンド: {cmd}。利用可能なコマンドを見るには /help と入力してください。',
+    'agent.cmd_unknown':
+      '不明なコマンド: {cmd}。利用可能なコマンドを見るには /help と入力してください。',
     'agent.cmd_help_header': '利用可能なコマンド:',
     'agent.cmd_help_help': 'コマンド一覧を表示する',
     'agent.cmd_help_clear': '会話をクリアする',
@@ -7236,11 +7672,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': '現在のモデル: {model}',
     'agent.cmd_model_none': '現在選択されているモデルはありません。',
     'agent.cmd_model_available': '利用可能なモデル: {models}',
-    'agent.cmd_model_unknown': '不明なモデル: {model}。利用可能なモデル: {models}',
+    'agent.cmd_model_unknown':
+      '不明なモデル: {model}。利用可能なモデル: {models}',
     'agent.cmd_model_switching': 'モデルに切り替え中: {model}…',
-    'agent.cmd_model_busy': 'モデルの切り替えが既に進行中です。完了をお待ちください。',
+    'agent.cmd_model_busy':
+      'モデルの切り替えが既に進行中です。完了をお待ちください。',
     'agent.cmd_model_failed': 'モデルへの切り替えに失敗しました: {model}。',
-    'agent.cmd_help_escape': 'ヒント: / で始まるメッセージを送信するには、代わりに // と入力してください（例: //foo は /foo を送信します）。',
+    'agent.cmd_help_escape':
+      'ヒント: / で始まるメッセージを送信するには、代わりに // と入力してください（例: //foo は /foo を送信します）。',
     'agent.cmd_hint_title': 'コマンド',
 
     // Tools
@@ -7293,7 +7732,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_agent': 'エージェント',
     'cron.prompt_required': 'プロンプト',
     'cron.prompt_placeholder': '例：最新のシステムログを要約してください',
-    'cron.prompt_required_error': 'エージェントジョブにはプロンプトが必要です。',
+    'cron.prompt_required_error':
+      'エージェントジョブにはプロンプトが必要です。',
     'cron.command_required_error': 'Shellジョブにはコマンドが必要です。',
     'cron.model_optional': 'モデル（任意）',
     'cron.model_placeholder': '例：gpt-4o（空欄の場合デフォルトを使用）',
@@ -7303,7 +7743,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': '許可ツール（任意）',
     'cron.allowed_tools_placeholder': '例：shell, file_read, memory_store',
     'cron.uses_memory': 'メモリを使用',
-    'cron.uses_memory_help': 'このcronジョブのメモリアクセスを有効にする（デフォルト：有効）',
+    'cron.uses_memory_help':
+      'このcronジョブのメモリアクセスを有効にする（デフォルト：有効）',
     'cron.trigger': '今すぐ実行',
     'cron.trigger_error': 'ジョブのトリガーに失敗しました',
     'cron.dismiss': '閉じる',
@@ -7394,7 +7835,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'ログアウト',
     'auth.pairing_success': 'ペアリングに成功しました！',
     'auth.pairing_failed': 'ペアリングに失敗しました。もう一度お試しください。',
-    'auth.enter_code': 'ペアリングコードを入力してエージェントに接続してください。',
+    'auth.enter_code':
+      'ペアリングコードを入力してエージェントに接続してください。',
     'pairing.title': 'デバイスのペアリング',
     'pairing.pair_new_device': '新しいデバイスをペアリング',
     'pairing.pairing_code': 'ペアリングコード',
@@ -7516,7 +7958,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   ko: {
-    'sidebar.update_available': "업데이트 사용 가능",
+    'sidebar.update_available': '업데이트 사용 가능',
     // Navigation
     'nav.dashboard': '대시보드',
     'nav.agent': '에이전트',
@@ -7530,7 +7972,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': '로그',
     'nav.monitor': '브레인 모니터',
     'monitor.title': '브레인 모니터',
-    'monitor.subtitle': '전환 세션의 턴/와이어 타임라인 — ID와 크기만, 내용은 절대 표시하지 않음.',
+    'monitor.subtitle':
+      '전환 세션의 턴/와이어 타임라인 — ID와 크기만, 내용은 절대 표시하지 않음.',
     'monitor.refresh': '새로 고침',
     'monitor.auto': '자동',
     'monitor.pause': '일시정지',
@@ -7541,7 +7984,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': '세션 / 에이전트',
     'monitor.col.turn': '턴',
     'monitor.col.detail': '세부정보',
-    'monitor.truncated': '일부 오래된 이벤트는 페이지 제한을 넘습니다. 전체 기록은 로그를 여세요.',
+    'monitor.truncated':
+      '일부 오래된 이벤트는 페이지 제한을 넘습니다. 전체 기록은 로그를 여세요.',
     'nav.doctor': '진단',
     'nav.canvas': '캔버스',
     'nav.acp': 'ACP',
@@ -7582,17 +8026,22 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.unknown_error': '알 수 없는 오류',
     'agent.send_error': '메시지 전송에 실패했습니다. 다시 시도해 주세요.',
     'agent.stop_requested': '중지하는 중…',
-    'agent.turn_busy': '에이전트가 사용 중입니다: 이전 턴이 아직 실행 중입니다.',
-    'agent.turn_conflict': '요청 ID 충돌: 이 요청은 이미 다른 내용으로 사용되었습니다.',
-    'agent.turn_outcome_unknown': '마지막 요청의 결과를 알 수 없습니다(연결 끊김 또는 게이트웨이 재시작). 다시 전송하지 않았습니다.',
-    'agent.replay_gap': '전송 중 일부 출력이 손실되었습니다. 복구를 시도했습니다.',
+    'agent.turn_busy':
+      '에이전트가 사용 중입니다: 이전 턴이 아직 실행 중입니다.',
+    'agent.turn_conflict':
+      '요청 ID 충돌: 이 요청은 이미 다른 내용으로 사용되었습니다.',
+    'agent.turn_outcome_unknown':
+      '마지막 요청의 결과를 알 수 없습니다(연결 끊김 또는 게이트웨이 재시작). 다시 전송하지 않았습니다.',
+    'agent.replay_gap':
+      '전송 중 일부 출력이 손실되었습니다. 복구를 시도했습니다.',
     'agent.turn_refused': '게이트웨이가 요청을 거부했습니다({code}).',
     'agent.copy_message': '메시지 복사',
     'agent.connected_status': '연결됨',
     'agent.disconnected_status': '연결 끊김',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': '알 수 없는 명령: {cmd}. 사용 가능한 명령을 보려면 /help을 입력하세요.',
+    'agent.cmd_unknown':
+      '알 수 없는 명령: {cmd}. 사용 가능한 명령을 보려면 /help을 입력하세요.',
     'agent.cmd_help_header': '사용 가능한 명령:',
     'agent.cmd_help_help': '이 명령 목록 표시',
     'agent.cmd_help_clear': '대화 지우기',
@@ -7601,11 +8050,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': '현재 모델: {model}',
     'agent.cmd_model_none': '현재 선택된 모델이 없습니다.',
     'agent.cmd_model_available': '사용 가능한 모델: {models}',
-    'agent.cmd_model_unknown': '알 수 없는 모델: {model}. 사용 가능한 모델: {models}',
+    'agent.cmd_model_unknown':
+      '알 수 없는 모델: {model}. 사용 가능한 모델: {models}',
     'agent.cmd_model_switching': '모델로 전환 중: {model}…',
-    'agent.cmd_model_busy': '모델 전환이 이미 진행 중입니다. 완료될 때까지 기다려 주세요.',
+    'agent.cmd_model_busy':
+      '모델 전환이 이미 진행 중입니다. 완료될 때까지 기다려 주세요.',
     'agent.cmd_model_failed': '모델로 전환 실패: {model}.',
-    'agent.cmd_help_escape': '팁: /로 시작하는 메시지를 보내려면 대신 //를 입력하세요(예: //foo는 /foo를 전송합니다).',
+    'agent.cmd_help_escape':
+      '팁: /로 시작하는 메시지를 보내려면 대신 //를 입력하세요(예: //foo는 /foo를 전송합니다).',
     'agent.cmd_hint_title': '명령',
 
     // Tools
@@ -7668,7 +8120,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': '허용 도구 (선택사항)',
     'cron.allowed_tools_placeholder': '예: shell, file_read, memory_store',
     'cron.uses_memory': '메모리 사용',
-    'cron.uses_memory_help': '이 cron 작업의 메모리 액세스 활성화 (기본: 활성화)',
+    'cron.uses_memory_help':
+      '이 cron 작업의 메모리 액세스 활성화 (기본: 활성화)',
     'cron.trigger': '지금 실행',
     'cron.trigger_error': '작업 실행 실패',
     'cron.dismiss': '닫기',
@@ -7867,7 +8320,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   nb: {
-    'sidebar.update_available': "Oppdatering tilgjengelig",
+    'sidebar.update_available': 'Oppdatering tilgjengelig',
     // Navigation
     'nav.dashboard': 'Dashbord',
     'nav.agent': 'Agent',
@@ -7881,7 +8334,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Logger',
     'nav.monitor': 'Hjernemonitor',
     'monitor.title': 'Hjernemonitor',
-    'monitor.subtitle': 'Tidslinje for tur/tråd i svitsjeøkter — identiteter og størrelser, aldri innhold.',
+    'monitor.subtitle':
+      'Tidslinje for tur/tråd i svitsjeøkter — identiteter og størrelser, aldri innhold.',
     'monitor.refresh': 'Oppdater',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pause',
@@ -7892,7 +8346,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Økt / agent',
     'monitor.col.turn': 'Tur',
     'monitor.col.detail': 'Detalj',
-    'monitor.truncated': 'Noen eldre hendelser er utenfor sidegrensen; åpne Logger for hele historikken.',
+    'monitor.truncated':
+      'Noen eldre hendelser er utenfor sidegrensen; åpne Logger for hele historikken.',
     'nav.doctor': 'Diagnose',
     'nav.canvas': 'Lerret',
     'nav.acp': 'ACP',
@@ -7934,16 +8389,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Kunne ikke sende meldingen. Vennligst prøv igjen.',
     'agent.stop_requested': 'Stopper…',
     'agent.turn_busy': 'Agenten er opptatt: en tidligere tur kjører fortsatt.',
-    'agent.turn_conflict': 'Konflikt i forespørsels-ID: denne forespørselen er allerede brukt med annet innhold.',
-    'agent.turn_outcome_unknown': 'Utfallet av den siste forespørselen er ukjent (tilkobling mistet eller gateway startet på nytt); den ble ikke sendt på nytt.',
-    'agent.replay_gap': 'Noe av utdataene gikk tapt under overføring; gjenoppretting ble forsøkt.',
+    'agent.turn_conflict':
+      'Konflikt i forespørsels-ID: denne forespørselen er allerede brukt med annet innhold.',
+    'agent.turn_outcome_unknown':
+      'Utfallet av den siste forespørselen er ukjent (tilkobling mistet eller gateway startet på nytt); den ble ikke sendt på nytt.',
+    'agent.replay_gap':
+      'Noe av utdataene gikk tapt under overføring; gjenoppretting ble forsøkt.',
     'agent.turn_refused': 'Gatewayen avviste forespørselen ({code}).',
     'agent.copy_message': 'Kopier melding',
     'agent.connected_status': 'Tilkoblet',
     'agent.disconnected_status': 'Frakoblet',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Ukjent kommando: {cmd}. Skriv /help for å se tilgjengelige kommandoer.',
+    'agent.cmd_unknown':
+      'Ukjent kommando: {cmd}. Skriv /help for å se tilgjengelige kommandoer.',
     'agent.cmd_help_header': 'Tilgjengelige kommandoer:',
     'agent.cmd_help_help': 'vis denne listen over kommandoer',
     'agent.cmd_help_clear': 'tøm samtalen',
@@ -7952,11 +8411,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Gjeldende modell: {model}',
     'agent.cmd_model_none': 'Ingen modell er valgt for øyeblikket.',
     'agent.cmd_model_available': 'Tilgjengelige modeller: {models}',
-    'agent.cmd_model_unknown': 'Ukjent modell: {model}. Tilgjengelige modeller: {models}',
+    'agent.cmd_model_unknown':
+      'Ukjent modell: {model}. Tilgjengelige modeller: {models}',
     'agent.cmd_model_switching': 'Bytter til modell: {model}…',
-    'agent.cmd_model_busy': 'Et modellbytte pågår allerede. Vennligst vent til det er ferdig.',
+    'agent.cmd_model_busy':
+      'Et modellbytte pågår allerede. Vennligst vent til det er ferdig.',
     'agent.cmd_model_failed': 'Kunne ikke bytte til modell: {model}.',
-    'agent.cmd_help_escape': 'Tips: For å sende en melding som starter med /, skriv // i stedet (f.eks. sender //foo /foo).',
+    'agent.cmd_help_escape':
+      'Tips: For å sende en melding som starter med /, skriv // i stedet (f.eks. sender //foo /foo).',
     'agent.cmd_hint_title': 'Kommandoer',
 
     // Tools
@@ -8019,7 +8481,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Tillatte Verktøy (valgfri)',
     'cron.allowed_tools_placeholder': 'f.eks. shell, file_read, memory_store',
     'cron.uses_memory': 'Bruk Minne',
-    'cron.uses_memory_help': 'Aktiver minne tilgang for denne cron-jobben (standard: aktivert)',
+    'cron.uses_memory_help':
+      'Aktiver minne tilgang for denne cron-jobben (standard: aktivert)',
     'cron.trigger': 'Kjør nå',
     'cron.trigger_error': 'Kunne ikke utløse jobb',
     'cron.dismiss': 'Lukk',
@@ -8045,7 +8508,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sesjon',
     'memory.score': 'Poeng',
     'memory.empty': 'Ingen minneoppføringer funnet.',
-    'memory.confirm_delete': 'Er du sikker på at du vil slette denne minneoppføringen?',
+    'memory.confirm_delete':
+      'Er du sikker på at du vil slette denne minneoppføringen?',
     'memory.all_categories': 'Alle kategorier',
     'memory.search_button': 'Søk',
     'memory.load_error': 'Kunne ikke laste minne',
@@ -8204,7 +8668,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'UI-skriftstørrelse',
     'settings.fontMonoSize': 'Kodeskriftstørrelse',
     'settings.preview': 'Forhåndsvisning',
-    'settings.previewText': 'Den raske brune reven hopper over den late hunden.',
+    'settings.previewText':
+      'Den raske brune reven hopper over den late hunden.',
     'settings.fontNote': 'Skrifttypeendringer trer i kraft ved sideinnlasting.',
     'settings.language': 'Språk',
 
@@ -8218,7 +8683,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   nl: {
-    'sidebar.update_available': "Update beschikbaar",
+    'sidebar.update_available': 'Update beschikbaar',
     // Navigation
     'nav.dashboard': 'Dashboard',
     'nav.agent': 'Agent',
@@ -8232,7 +8697,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Logboeken',
     'nav.monitor': 'Breinmonitor',
     'monitor.title': 'Breinmonitor',
-    'monitor.subtitle': 'Tijdlijn van beurten/transport voor omschakelsessies — identiteiten en groottes, nooit inhoud.',
+    'monitor.subtitle':
+      'Tijdlijn van beurten/transport voor omschakelsessies — identiteiten en groottes, nooit inhoud.',
     'monitor.refresh': 'Vernieuwen',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pauzeren',
@@ -8243,7 +8709,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sessie / agent',
     'monitor.col.turn': 'Beurt',
     'monitor.col.detail': 'Detail',
-    'monitor.truncated': 'Sommige oudere gebeurtenissen liggen buiten de paginalimiet; open Logboeken voor de volledige geschiedenis.',
+    'monitor.truncated':
+      'Sommige oudere gebeurtenissen liggen buiten de paginalimiet; open Logboeken voor de volledige geschiedenis.',
     'nav.doctor': 'Diagnose',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -8277,7 +8744,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Nadenken...',
     'agent.tool_call': 'Gereedschapsaanroep',
     'agent.tool_result': 'Gereedschapsresultaat',
-    'agent.connection_error': 'Verbindingsfout. Probeert opnieuw te verbinden...',
+    'agent.connection_error':
+      'Verbindingsfout. Probeert opnieuw te verbinden...',
     'agent.tool_call_prefix': '[Gereedschapsaanroep]',
     'agent.tool_result_prefix': '[Gereedschapsresultaat]',
     'agent.error_prefix': '[Fout]',
@@ -8285,30 +8753,37 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Bericht verzenden mislukt. Probeer het opnieuw.',
     'agent.stop_requested': 'Wordt gestopt…',
     'agent.turn_busy': 'De agent is bezig: een eerdere beurt loopt nog.',
-    'agent.turn_conflict': 'Conflict van verzoek-id: dit verzoek is al met andere inhoud gebruikt.',
-    'agent.turn_outcome_unknown': 'De uitkomst van het laatste verzoek is onbekend (verbinding verloren of gateway herstart); het is niet opnieuw verzonden.',
-    'agent.replay_gap': 'Een deel van de uitvoer is onderweg verloren gegaan; herstel is geprobeerd.',
+    'agent.turn_conflict':
+      'Conflict van verzoek-id: dit verzoek is al met andere inhoud gebruikt.',
+    'agent.turn_outcome_unknown':
+      'De uitkomst van het laatste verzoek is onbekend (verbinding verloren of gateway herstart); het is niet opnieuw verzonden.',
+    'agent.replay_gap':
+      'Een deel van de uitvoer is onderweg verloren gegaan; herstel is geprobeerd.',
     'agent.turn_refused': 'De gateway weigerde het verzoek ({code}).',
     'agent.copy_message': 'Bericht kopiëren',
     'agent.connected_status': 'Verbonden',
     'agent.disconnected_status': 'Niet verbonden',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Onbekend commando: {cmd}. Typ /help om beschikbare commando\'s te zien.',
-    'agent.cmd_help_header': 'Beschikbare commando\'s:',
-    'agent.cmd_help_help': 'toon deze lijst met commando\'s',
+    'agent.cmd_unknown':
+      "Onbekend commando: {cmd}. Typ /help om beschikbare commando's te zien.",
+    'agent.cmd_help_header': "Beschikbare commando's:",
+    'agent.cmd_help_help': "toon deze lijst met commando's",
     'agent.cmd_help_clear': 'wis het gesprek',
     'agent.cmd_help_new': 'start een nieuw gesprek',
     'agent.cmd_help_model': 'toon of wijzig het actieve model',
     'agent.cmd_model_current': 'Huidig model: {model}',
     'agent.cmd_model_none': 'Er is momenteel geen model geselecteerd.',
     'agent.cmd_model_available': 'Beschikbare modellen: {models}',
-    'agent.cmd_model_unknown': 'Onbekend model: {model}. Beschikbare modellen: {models}',
+    'agent.cmd_model_unknown':
+      'Onbekend model: {model}. Beschikbare modellen: {models}',
     'agent.cmd_model_switching': 'Overschakelen naar model: {model}…',
-    'agent.cmd_model_busy': 'Een modelwissel is al bezig. Wacht tot deze is voltooid.',
+    'agent.cmd_model_busy':
+      'Een modelwissel is al bezig. Wacht tot deze is voltooid.',
     'agent.cmd_model_failed': 'Kon niet overschakelen naar model: {model}.',
-    'agent.cmd_help_escape': 'Tip: om een bericht te verzenden dat begint met /, typ in plaats daarvan // (bijv. //foo verzendt /foo).',
-    'agent.cmd_hint_title': 'Commando\'s',
+    'agent.cmd_help_escape':
+      'Tip: om een bericht te verzenden dat begint met /, typ in plaats daarvan // (bijv. //foo verzendt /foo).',
+    'agent.cmd_hint_title': "Commando's",
 
     // Tools
     'tools.path': 'Pad',
@@ -8370,7 +8845,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Toegestane Hulpmiddelen (optioneel)',
     'cron.allowed_tools_placeholder': 'bijv. shell, file_read, memory_store',
     'cron.uses_memory': 'Gebruik Geheugen',
-    'cron.uses_memory_help': 'Schakel geheugentoegang in voor deze cron-taak (standaard: ingeschakeld)',
+    'cron.uses_memory_help':
+      'Schakel geheugentoegang in voor deze cron-taak (standaard: ingeschakeld)',
     'cron.trigger': 'Nu uitvoeren',
     'cron.trigger_error': 'Taak uitvoeren mislukt',
     'cron.dismiss': 'Sluiten',
@@ -8396,7 +8872,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sessie',
     'memory.score': 'Score',
     'memory.empty': 'Geen geheugenitems gevonden.',
-    'memory.confirm_delete': 'Weet u zeker dat u dit geheugenitem wilt verwijderen?',
+    'memory.confirm_delete':
+      'Weet u zeker dat u dit geheugenitem wilt verwijderen?',
     'memory.all_categories': 'Alle categorieën',
     'memory.search_button': 'Zoeken',
     'memory.load_error': 'Kan geheugen niet laden',
@@ -8461,7 +8938,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Uitloggen',
     'auth.pairing_success': 'Koppeling geslaagd!',
     'auth.pairing_failed': 'Koppeling mislukt. Probeer het opnieuw.',
-    'auth.enter_code': 'Voer uw koppelingscode in om verbinding te maken met de agent.',
+    'auth.enter_code':
+      'Voer uw koppelingscode in om verbinding te maken met de agent.',
 
     // Common
     'common.loading': 'Laden...',
@@ -8556,7 +9034,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'Codelettergrootte',
     'settings.preview': 'Voorbeeld',
     'settings.previewText': 'De snelle bruine vos springt over de luie hond.',
-    'settings.fontNote': 'Lettertypewijzigingen worden toegepast bij het herladen van de pagina.',
+    'settings.fontNote':
+      'Lettertypewijzigingen worden toegepast bij het herladen van de pagina.',
     'settings.language': 'Taal',
 
     // Theme
@@ -8569,7 +9048,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   pl: {
-    'sidebar.update_available': "Dostępna aktualizacja",
+    'sidebar.update_available': 'Dostępna aktualizacja',
     // Navigation
     'nav.dashboard': 'Panel',
     'nav.agent': 'Agent',
@@ -8583,7 +9062,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Logi',
     'nav.monitor': 'Monitor mózgu',
     'monitor.title': 'Monitor mózgu',
-    'monitor.subtitle': 'Os czasu tur/przewodu dla sesji przełączania — tożsamości i rozmiary, nigdy treść.',
+    'monitor.subtitle':
+      'Os czasu tur/przewodu dla sesji przełączania — tożsamości i rozmiary, nigdy treść.',
     'monitor.refresh': 'Odśwież',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Wstrzymaj',
@@ -8594,7 +9074,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sesja / agent',
     'monitor.col.turn': 'Tura',
     'monitor.col.detail': 'Szczegół',
-    'monitor.truncated': 'Niektóre starsze zdarzenia wykraczają poza limit strony; otwórz Dzienniki, aby zobaczyć pełną historię.',
+    'monitor.truncated':
+      'Niektóre starsze zdarzenia wykraczają poza limit strony; otwórz Dzienniki, aby zobaczyć pełną historię.',
     'nav.doctor': 'Diagnostyka',
     'nav.canvas': 'Płótno',
     'nav.acp': 'ACP',
@@ -8636,16 +9117,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Nie udało się wysłać wiadomości. Spróbuj ponownie.',
     'agent.stop_requested': 'Zatrzymywanie…',
     'agent.turn_busy': 'Agent jest zajęty: poprzednia tura nadal trwa.',
-    'agent.turn_conflict': 'Konflikt identyfikatora żądania: to żądanie zostało już użyte z inną treścią.',
-    'agent.turn_outcome_unknown': 'Wynik ostatniego żądania jest nieznany (utracono połączenie lub ponownie uruchomiono bramę); nie zostało ponownie wysłane.',
-    'agent.replay_gap': 'Część danych wyjściowych zaginęła w trakcie przesyłania; podjęto próbę odzyskania.',
+    'agent.turn_conflict':
+      'Konflikt identyfikatora żądania: to żądanie zostało już użyte z inną treścią.',
+    'agent.turn_outcome_unknown':
+      'Wynik ostatniego żądania jest nieznany (utracono połączenie lub ponownie uruchomiono bramę); nie zostało ponownie wysłane.',
+    'agent.replay_gap':
+      'Część danych wyjściowych zaginęła w trakcie przesyłania; podjęto próbę odzyskania.',
     'agent.turn_refused': 'Brama odrzuciła żądanie ({code}).',
     'agent.copy_message': 'Kopiuj wiadomość',
     'agent.connected_status': 'Połączono',
     'agent.disconnected_status': 'Rozłączono',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Nieznane polecenie: {cmd}. Wpisz /help, aby zobaczyć dostępne polecenia.',
+    'agent.cmd_unknown':
+      'Nieznane polecenie: {cmd}. Wpisz /help, aby zobaczyć dostępne polecenia.',
     'agent.cmd_help_header': 'Dostępne polecenia:',
     'agent.cmd_help_help': 'pokaż tę listę poleceń',
     'agent.cmd_help_clear': 'wyczyść rozmowę',
@@ -8654,11 +9139,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Bieżący model: {model}',
     'agent.cmd_model_none': 'Obecnie nie wybrano żadnego modelu.',
     'agent.cmd_model_available': 'Dostępne modele: {models}',
-    'agent.cmd_model_unknown': 'Nieznany model: {model}. Dostępne modele: {models}',
+    'agent.cmd_model_unknown':
+      'Nieznany model: {model}. Dostępne modele: {models}',
     'agent.cmd_model_switching': 'Przełączanie na model: {model}…',
-    'agent.cmd_model_busy': 'Zmiana modelu jest już w toku. Poczekaj, aż się zakończy.',
+    'agent.cmd_model_busy':
+      'Zmiana modelu jest już w toku. Poczekaj, aż się zakończy.',
     'agent.cmd_model_failed': 'Nie udało się przełączyć na model: {model}.',
-    'agent.cmd_help_escape': 'Wskazówka: aby wysłać wiadomość zaczynającą się od /, wpisz zamiast tego // (np. //foo wyśle /foo).',
+    'agent.cmd_help_escape':
+      'Wskazówka: aby wysłać wiadomość zaczynającą się od /, wpisz zamiast tego // (np. //foo wyśle /foo).',
     'agent.cmd_hint_title': 'Polecenia',
 
     // Tools
@@ -8696,7 +9184,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.id': 'ID',
     'cron.actions': 'Akcje',
     'cron.loading_run_history': 'Ładowanie historii uruchomień...',
-    'cron.load_run_history_error': 'Nie udało się załadować historii uruchomień',
+    'cron.load_run_history_error':
+      'Nie udało się załadować historii uruchomień',
     'cron.no_runs': 'Brak zarejestrowanych uruchomień.',
     'cron.recent_runs': 'Ostatnie uruchomienia',
     'cron.yes': 'Tak',
@@ -8721,7 +9210,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Dozwolone Narzędzia (opcjonalne)',
     'cron.allowed_tools_placeholder': 'np. shell, file_read, memory_store',
     'cron.uses_memory': 'Użyj Pamięci',
-    'cron.uses_memory_help': 'Włącz dostęp do pamięci dla tego zadania cron (domyślnie: włączone)',
+    'cron.uses_memory_help':
+      'Włącz dostęp do pamięci dla tego zadania cron (domyślnie: włączone)',
     'cron.trigger': 'Uruchom teraz',
     'cron.trigger_error': 'Nie udało się uruchomić zadania',
     'cron.dismiss': 'Zamknij',
@@ -8907,7 +9397,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'Rozmiar czcionki kodu',
     'settings.preview': 'Podgląd',
     'settings.previewText': 'Pchnąć w tę łódź jeża lub ośm skrzyń fig.',
-    'settings.fontNote': 'Zmiany czcionki zostaną zastosowane po przeładowaniu strony.',
+    'settings.fontNote':
+      'Zmiany czcionki zostaną zastosowane po przeładowaniu strony.',
     'settings.language': 'Język',
 
     // Theme
@@ -8920,7 +9411,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   pt: {
-    'sidebar.update_available': "Atualização disponível",
+    'sidebar.update_available': 'Atualização disponível',
     // Navigation
     'nav.dashboard': 'Painel',
     'nav.agent': 'Agente',
@@ -8934,7 +9425,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Logs',
     'nav.monitor': 'Monitor cerebral',
     'monitor.title': 'Monitor cerebral',
-    'monitor.subtitle': 'Linha do tempo de turnos/transporte para sessões de comutação — identidades e tamanhos, nunca conteúdo.',
+    'monitor.subtitle':
+      'Linha do tempo de turnos/transporte para sessões de comutação — identidades e tamanhos, nunca conteúdo.',
     'monitor.refresh': 'Atualizar',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pausar',
@@ -8945,7 +9437,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sessão / agente',
     'monitor.col.turn': 'Turno',
     'monitor.col.detail': 'Detalhe',
-    'monitor.truncated': 'Alguns eventos mais antigos estão além do limite da página; abra Registros para o histórico completo.',
+    'monitor.truncated':
+      'Alguns eventos mais antigos estão além do limite da página; abra Registros para o histórico completo.',
     'nav.doctor': 'Diagnóstico',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -8986,17 +9479,22 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.unknown_error': 'Erro desconhecido',
     'agent.send_error': 'Falha ao enviar mensagem. Por favor, tente novamente.',
     'agent.stop_requested': 'Parando…',
-    'agent.turn_busy': 'O agente está ocupado: um turno anterior ainda está em execução.',
-    'agent.turn_conflict': 'Conflito de id de solicitação: esta solicitação já foi usada com conteúdo diferente.',
-    'agent.turn_outcome_unknown': 'O resultado da última solicitação é desconhecido (conexão perdida ou gateway reiniciado); ela não foi reenviada.',
-    'agent.replay_gap': 'Parte da saída foi perdida no trânsito; a recuperação foi tentada.',
+    'agent.turn_busy':
+      'O agente está ocupado: um turno anterior ainda está em execução.',
+    'agent.turn_conflict':
+      'Conflito de id de solicitação: esta solicitação já foi usada com conteúdo diferente.',
+    'agent.turn_outcome_unknown':
+      'O resultado da última solicitação é desconhecido (conexão perdida ou gateway reiniciado); ela não foi reenviada.',
+    'agent.replay_gap':
+      'Parte da saída foi perdida no trânsito; a recuperação foi tentada.',
     'agent.turn_refused': 'O gateway recusou a solicitação ({code}).',
     'agent.copy_message': 'Copiar mensagem',
     'agent.connected_status': 'Conectado',
     'agent.disconnected_status': 'Desconectado',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Comando desconhecido: {cmd}. Digite /help para ver os comandos disponíveis.',
+    'agent.cmd_unknown':
+      'Comando desconhecido: {cmd}. Digite /help para ver os comandos disponíveis.',
     'agent.cmd_help_header': 'Comandos disponíveis:',
     'agent.cmd_help_help': 'mostrar esta lista de comandos',
     'agent.cmd_help_clear': 'limpar a conversa',
@@ -9005,11 +9503,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Modelo atual: {model}',
     'agent.cmd_model_none': 'Nenhum modelo está selecionado no momento.',
     'agent.cmd_model_available': 'Modelos disponíveis: {models}',
-    'agent.cmd_model_unknown': 'Modelo desconhecido: {model}. Modelos disponíveis: {models}',
+    'agent.cmd_model_unknown':
+      'Modelo desconhecido: {model}. Modelos disponíveis: {models}',
     'agent.cmd_model_switching': 'Alternando para o modelo: {model}…',
-    'agent.cmd_model_busy': 'Uma troca de modelo já está em andamento. Aguarde até que termine.',
+    'agent.cmd_model_busy':
+      'Uma troca de modelo já está em andamento. Aguarde até que termine.',
     'agent.cmd_model_failed': 'Falha ao alternar para o modelo: {model}.',
-    'agent.cmd_help_escape': 'Dica: para enviar uma mensagem que começa com /, digite // em vez disso (por exemplo, //foo envia /foo).',
+    'agent.cmd_help_escape':
+      'Dica: para enviar uma mensagem que começa com /, digite // em vez disso (por exemplo, //foo envia /foo).',
     'agent.cmd_hint_title': 'Comandos',
 
     // Tools
@@ -9062,7 +9563,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_agent': 'Agente',
     'cron.prompt_required': 'Prompt',
     'cron.prompt_placeholder': 'ex. Resuma os logs de sistema mais recentes',
-    'cron.prompt_required_error': 'Prompt é obrigatório para tarefas de agente.',
+    'cron.prompt_required_error':
+      'Prompt é obrigatório para tarefas de agente.',
     'cron.command_required_error': 'Comando é obrigatório para tarefas shell.',
     'cron.model_optional': 'Modelo (opcional)',
     'cron.model_placeholder': 'ex. gpt-4o (usa o padrão se vazio)',
@@ -9072,7 +9574,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Ferramentas Permitidas (opcional)',
     'cron.allowed_tools_placeholder': 'ex. shell, file_read, memory_store',
     'cron.uses_memory': 'Usar Memória',
-    'cron.uses_memory_help': 'Ativar acesso à memória para esta tarefa agendada (padrão: ativado)',
+    'cron.uses_memory_help':
+      'Ativar acesso à memória para esta tarefa agendada (padrão: ativado)',
     'cron.trigger': 'Executar agora',
     'cron.trigger_error': 'Falha ao acionar tarefa',
     'cron.dismiss': 'Fechar',
@@ -9098,7 +9601,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sessão',
     'memory.score': 'Pontuação',
     'memory.empty': 'Nenhuma entrada de memória encontrada.',
-    'memory.confirm_delete': 'Tem certeza de que deseja excluir esta entrada de memória?',
+    'memory.confirm_delete':
+      'Tem certeza de que deseja excluir esta entrada de memória?',
     'memory.all_categories': 'Todas as Categorias',
     'memory.search_button': 'Pesquisar',
     'memory.load_error': 'Falha ao carregar memória',
@@ -9163,7 +9667,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Sair',
     'auth.pairing_success': 'Pareamento realizado com sucesso!',
     'auth.pairing_failed': 'Falha no pareamento. Por favor, tente novamente.',
-    'auth.enter_code': 'Digite seu código de pareamento para conectar ao agente.',
+    'auth.enter_code':
+      'Digite seu código de pareamento para conectar ao agente.',
 
     // Common
     'common.loading': 'Carregando...',
@@ -9257,8 +9762,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'Tamanho da Fonte da UI',
     'settings.fontMonoSize': 'Tamanho da Fonte de Código',
     'settings.preview': 'Pré-visualização',
-    'settings.previewText': 'A rápida raposa marrom pula sobre o cachorro preguiçoso.',
-    'settings.fontNote': 'As alterações de fonte serão aplicadas ao recarregar a página.',
+    'settings.previewText':
+      'A rápida raposa marrom pula sobre o cachorro preguiçoso.',
+    'settings.fontNote':
+      'As alterações de fonte serão aplicadas ao recarregar a página.',
     'settings.language': 'Idioma',
 
     // Theme
@@ -9271,7 +9778,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   ro: {
-    'sidebar.update_available': "Actualizare disponibilă",
+    'sidebar.update_available': 'Actualizare disponibilă',
     // Navigation
     'nav.dashboard': 'Panou de control',
     'nav.agent': 'Agent',
@@ -9285,7 +9792,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Jurnale',
     'nav.monitor': 'Monitor cerebral',
     'monitor.title': 'Monitor cerebral',
-    'monitor.subtitle': 'Cronologia tururilor/transportului pentru sesiunile de comutare — identități și dimensiuni, niciodată conținut.',
+    'monitor.subtitle':
+      'Cronologia tururilor/transportului pentru sesiunile de comutare — identități și dimensiuni, niciodată conținut.',
     'monitor.refresh': 'Reîmprospătează',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pauză',
@@ -9296,7 +9804,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Sesiune / agent',
     'monitor.col.turn': 'Tur',
     'monitor.col.detail': 'Detaliu',
-    'monitor.truncated': 'Unele evenimente mai vechi depășesc limita paginii; deschide Jurnale pentru istoricul complet.',
+    'monitor.truncated':
+      'Unele evenimente mai vechi depășesc limita paginii; deschide Jurnale pentru istoricul complet.',
     'nav.doctor': 'Diagnosticare',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -9330,24 +9839,30 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Se gândește...',
     'agent.tool_call': 'Apel instrument',
     'agent.tool_result': 'Rezultat instrument',
-    'agent.connection_error': 'Eroare de conexiune. Se încearcă reconectarea...',
+    'agent.connection_error':
+      'Eroare de conexiune. Se încearcă reconectarea...',
     'agent.tool_call_prefix': '[Apel instrument]',
     'agent.tool_result_prefix': '[Rezultat instrument]',
     'agent.error_prefix': '[Eroare]',
     'agent.unknown_error': 'Eroare necunoscută',
-    'agent.send_error': 'Nu s-a putut trimite mesajul. Vă rugăm încercați din nou.',
+    'agent.send_error':
+      'Nu s-a putut trimite mesajul. Vă rugăm încercați din nou.',
     'agent.stop_requested': 'Se oprește…',
     'agent.turn_busy': 'Agentul este ocupat: o tură anterioară rulează încă.',
-    'agent.turn_conflict': 'Conflict de id de cerere: această cerere a fost deja folosită cu alt conținut.',
-    'agent.turn_outcome_unknown': 'Rezultatul ultimei cereri este necunoscut (conexiune pierdută sau gateway repornit); nu a fost retrimisă.',
-    'agent.replay_gap': 'O parte din rezultat s-a pierdut în tranzit; s-a încercat recuperarea.',
+    'agent.turn_conflict':
+      'Conflict de id de cerere: această cerere a fost deja folosită cu alt conținut.',
+    'agent.turn_outcome_unknown':
+      'Rezultatul ultimei cereri este necunoscut (conexiune pierdută sau gateway repornit); nu a fost retrimisă.',
+    'agent.replay_gap':
+      'O parte din rezultat s-a pierdut în tranzit; s-a încercat recuperarea.',
     'agent.turn_refused': 'Gateway-ul a refuzat cererea ({code}).',
     'agent.copy_message': 'Copiază mesajul',
     'agent.connected_status': 'Conectat',
     'agent.disconnected_status': 'Deconectat',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Comandă necunoscută: {cmd}. Tastați /help pentru a vedea comenzile disponibile.',
+    'agent.cmd_unknown':
+      'Comandă necunoscută: {cmd}. Tastați /help pentru a vedea comenzile disponibile.',
     'agent.cmd_help_header': 'Comenzi disponibile:',
     'agent.cmd_help_help': 'afișează această listă de comenzi',
     'agent.cmd_help_clear': 'șterge conversația',
@@ -9356,11 +9871,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Model curent: {model}',
     'agent.cmd_model_none': 'În prezent nu este selectat niciun model.',
     'agent.cmd_model_available': 'Modele disponibile: {models}',
-    'agent.cmd_model_unknown': 'Model necunoscut: {model}. Modele disponibile: {models}',
+    'agent.cmd_model_unknown':
+      'Model necunoscut: {model}. Modele disponibile: {models}',
     'agent.cmd_model_switching': 'Se trece la modelul: {model}…',
-    'agent.cmd_model_busy': 'O schimbare de model este deja în curs. Așteptați să se termine.',
+    'agent.cmd_model_busy':
+      'O schimbare de model este deja în curs. Așteptați să se termine.',
     'agent.cmd_model_failed': 'Trecerea la model a eșuat: {model}.',
-    'agent.cmd_help_escape': 'Sfat: pentru a trimite un mesaj care începe cu /, tastați // în schimb (de exemplu, //foo trimite /foo).',
+    'agent.cmd_help_escape':
+      'Sfat: pentru a trimite un mesaj care începe cu /, tastați // în schimb (de exemplu, //foo trimite /foo).',
     'agent.cmd_hint_title': 'Comenzi',
 
     // Tools
@@ -9388,7 +9906,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.enabled_status': 'Activat',
     'cron.disabled_status': 'Dezactivat',
     'cron.empty': 'Nu există sarcini programate.',
-    'cron.confirm_delete': 'Sunteți sigur că doriți să ștergeți această sarcină?',
+    'cron.confirm_delete':
+      'Sunteți sigur că doriți să ștergeți această sarcină?',
     'cron.load_error': 'Nu s-au putut încărca sarcinile Cron',
     'cron.validation_error': 'Programul și comanda sunt obligatorii.',
     'cron.add_error': 'Nu s-a putut adăuga sarcina',
@@ -9413,8 +9932,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_agent': 'Agent',
     'cron.prompt_required': 'Prompt',
     'cron.prompt_placeholder': 'ex. Rezumă cele mai recente jurnale de sistem',
-    'cron.prompt_required_error': 'Prompt-ul este obligatoriu pentru sarcinile de agent.',
-    'cron.command_required_error': 'Comanda este obligatorie pentru sarcinile shell.',
+    'cron.prompt_required_error':
+      'Prompt-ul este obligatoriu pentru sarcinile de agent.',
+    'cron.command_required_error':
+      'Comanda este obligatorie pentru sarcinile shell.',
     'cron.model_optional': 'Model (opțional)',
     'cron.model_placeholder': 'ex. gpt-4o (folosește implicit dacă e gol)',
     'cron.session_target': 'Ținta Sesiunii',
@@ -9423,7 +9944,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Instrumente Permise (opțional)',
     'cron.allowed_tools_placeholder': 'ex. shell, file_read, memory_store',
     'cron.uses_memory': 'Folosește Memoria',
-    'cron.uses_memory_help': 'Activează accesul la memorie pentru această sarcină programată (implicit: activat)',
+    'cron.uses_memory_help':
+      'Activează accesul la memorie pentru această sarcină programată (implicit: activat)',
     'cron.trigger': 'Rulează acum',
     'cron.trigger_error': 'Declanșarea sarcinii a eșuat',
     'cron.dismiss': 'Închide',
@@ -9449,7 +9971,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sesiune',
     'memory.score': 'Scor',
     'memory.empty': 'Nu s-au găsit intrări în memorie.',
-    'memory.confirm_delete': 'Sunteți sigur că doriți să ștergeți această intrare din memorie?',
+    'memory.confirm_delete':
+      'Sunteți sigur că doriți să ștergeți această intrare din memorie?',
     'memory.all_categories': 'Toate categoriile',
     'memory.search_button': 'Caută',
     'memory.load_error': 'Nu s-a putut încărca memoria',
@@ -9514,7 +10037,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Deconectare',
     'auth.pairing_success': 'Împerecherea a reușit!',
     'auth.pairing_failed': 'Împerecherea a eșuat. Vă rugăm încercați din nou.',
-    'auth.enter_code': 'Introduceți codul de împerechere pentru a vă conecta la agent.',
+    'auth.enter_code':
+      'Introduceți codul de împerechere pentru a vă conecta la agent.',
 
     // Common
     'common.loading': 'Se încarcă...',
@@ -9609,7 +10133,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'Dimensiune font cod',
     'settings.preview': 'Previzualizare',
     'settings.previewText': 'Vulpea maro și rapidă sare peste câinele leneș.',
-    'settings.fontNote': 'Modificările fontului se aplică la reîncărcarea paginii.',
+    'settings.fontNote':
+      'Modificările fontului se aplică la reîncărcarea paginii.',
     'settings.language': 'Limbă',
 
     // Theme
@@ -9622,7 +10147,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   ru: {
-    'sidebar.update_available': "Доступно обновление",
+    'sidebar.update_available': 'Доступно обновление',
     // Navigation
     'nav.dashboard': 'Панель управления',
     'nav.agent': 'Агент',
@@ -9636,7 +10161,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Журналы',
     'nav.monitor': 'Монитор мозга',
     'monitor.title': 'Монитор мозга',
-    'monitor.subtitle': 'Хронология ходов и канала для сеансов переключения — идентичности и размеры, но никогда содержимое.',
+    'monitor.subtitle':
+      'Хронология ходов и канала для сеансов переключения — идентичности и размеры, но никогда содержимое.',
     'monitor.refresh': 'Обновить',
     'monitor.auto': 'Авто',
     'monitor.pause': 'Пауза',
@@ -9647,7 +10173,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Сессия / агент',
     'monitor.col.turn': 'Ход',
     'monitor.col.detail': 'Деталь',
-    'monitor.truncated': 'Некоторые старые события за пределами лимита страницы; откройте Журналы для полной истории.',
+    'monitor.truncated':
+      'Некоторые старые события за пределами лимита страницы; откройте Журналы для полной истории.',
     'nav.doctor': 'Диагностика',
     'nav.canvas': 'Холст',
     'nav.acp': 'ACP',
@@ -9686,19 +10213,24 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.tool_result_prefix': '[Результат инструмента]',
     'agent.error_prefix': '[Ошибка]',
     'agent.unknown_error': 'Неизвестная ошибка',
-    'agent.send_error': 'Не удалось отправить сообщение. Пожалуйста, попробуйте снова.',
+    'agent.send_error':
+      'Не удалось отправить сообщение. Пожалуйста, попробуйте снова.',
     'agent.stop_requested': 'Останавливается…',
     'agent.turn_busy': 'Агент занят: предыдущий ход всё ещё выполняется.',
-    'agent.turn_conflict': 'Конфликт идентификатора запроса: этот запрос уже использовался с другим содержимым.',
-    'agent.turn_outcome_unknown': 'Исход последнего запроса неизвестен (соединение потеряно или шлюз перезапущен); он не был отправлен повторно.',
-    'agent.replay_gap': 'Часть вывода была потеряна при передаче; было предпринято восстановление.',
+    'agent.turn_conflict':
+      'Конфликт идентификатора запроса: этот запрос уже использовался с другим содержимым.',
+    'agent.turn_outcome_unknown':
+      'Исход последнего запроса неизвестен (соединение потеряно или шлюз перезапущен); он не был отправлен повторно.',
+    'agent.replay_gap':
+      'Часть вывода была потеряна при передаче; было предпринято восстановление.',
     'agent.turn_refused': 'Шлюз отклонил запрос ({code}).',
     'agent.copy_message': 'Скопировать сообщение',
     'agent.connected_status': 'Подключено',
     'agent.disconnected_status': 'Отключено',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Неизвестная команда: {cmd}. Введите /help, чтобы увидеть доступные команды.',
+    'agent.cmd_unknown':
+      'Неизвестная команда: {cmd}. Введите /help, чтобы увидеть доступные команды.',
     'agent.cmd_help_header': 'Доступные команды:',
     'agent.cmd_help_help': 'показать этот список команд',
     'agent.cmd_help_clear': 'очистить разговор',
@@ -9707,11 +10239,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Текущая модель: {model}',
     'agent.cmd_model_none': 'В настоящее время модель не выбрана.',
     'agent.cmd_model_available': 'Доступные модели: {models}',
-    'agent.cmd_model_unknown': 'Неизвестная модель: {model}. Доступные модели: {models}',
+    'agent.cmd_model_unknown':
+      'Неизвестная модель: {model}. Доступные модели: {models}',
     'agent.cmd_model_switching': 'Переключение на модель: {model}…',
-    'agent.cmd_model_busy': 'Переключение модели уже выполняется. Дождитесь его завершения.',
+    'agent.cmd_model_busy':
+      'Переключение модели уже выполняется. Дождитесь его завершения.',
     'agent.cmd_model_failed': 'Не удалось переключиться на модель: {model}.',
-    'agent.cmd_help_escape': 'Совет: чтобы отправить сообщение, начинающееся с /, введите вместо этого // (например, //foo отправит /foo).',
+    'agent.cmd_help_escape':
+      'Совет: чтобы отправить сообщение, начинающееся с /, введите вместо этого // (например, //foo отправит /foo).',
     'agent.cmd_hint_title': 'Команды',
 
     // Tools
@@ -9774,7 +10309,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Разрешённые инструменты (необязательно)',
     'cron.allowed_tools_placeholder': 'напр. shell, file_read, memory_store',
     'cron.uses_memory': 'Использовать Память',
-    'cron.uses_memory_help': 'Включить доступ к памяти для этой плановой задачи (по умолчанию: включено)',
+    'cron.uses_memory_help':
+      'Включить доступ к памяти для этой плановой задачи (по умолчанию: включено)',
     'cron.trigger': 'Запустить сейчас',
     'cron.trigger_error': 'Не удалось запустить задачу',
     'cron.dismiss': 'Закрыть',
@@ -9800,7 +10336,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Сессия',
     'memory.score': 'Оценка',
     'memory.empty': 'Записей памяти не найдено.',
-    'memory.confirm_delete': 'Вы уверены, что хотите удалить эту запись памяти?',
+    'memory.confirm_delete':
+      'Вы уверены, что хотите удалить эту запись памяти?',
     'memory.all_categories': 'Все категории',
     'memory.search_button': 'Поиск',
     'memory.load_error': 'Не удалось загрузить память',
@@ -9864,7 +10401,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.pair_button': 'Сопрячь',
     'auth.logout': 'Выйти',
     'auth.pairing_success': 'Сопряжение выполнено успешно!',
-    'auth.pairing_failed': 'Сопряжение не удалось. Пожалуйста, попробуйте снова.',
+    'auth.pairing_failed':
+      'Сопряжение не удалось. Пожалуйста, попробуйте снова.',
     'auth.enter_code': 'Введите код сопряжения для подключения к агенту.',
     'pairing.title': 'Сопряжение устройств',
     'pairing.pair_new_device': 'Сопрячь новое устройство',
@@ -9973,8 +10511,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'Размер шрифта интерфейса',
     'settings.fontMonoSize': 'Размер шрифта кода',
     'settings.preview': 'Предпросмотр',
-    'settings.previewText': 'Съешь ещё этих мягких французских булок, да выпей чаю.',
-    'settings.fontNote': 'Изменения шрифта применяются при перезагрузке страницы.',
+    'settings.previewText':
+      'Съешь ещё этих мягких французских булок, да выпей чаю.',
+    'settings.fontNote':
+      'Изменения шрифта применяются при перезагрузке страницы.',
     'settings.language': 'Язык',
 
     // Theme
@@ -9987,7 +10527,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   sv: {
-    'sidebar.update_available': "Uppdatering tillgänglig",
+    'sidebar.update_available': 'Uppdatering tillgänglig',
     // Navigation
     'nav.dashboard': 'Instrumentpanel',
     'nav.agent': 'Agent',
@@ -10001,7 +10541,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Loggar',
     'nav.monitor': 'Hjärnmonitor',
     'monitor.title': 'Hjärnmonitor',
-    'monitor.subtitle': 'Tidslinje för turer/tråd vid växlingssessioner — identiteter och storlekar, aldrig innehåll.',
+    'monitor.subtitle':
+      'Tidslinje för turer/tråd vid växlingssessioner — identiteter och storlekar, aldrig innehåll.',
     'monitor.refresh': 'Uppdatera',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pausa',
@@ -10012,7 +10553,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Session / agent',
     'monitor.col.turn': 'Tur',
     'monitor.col.detail': 'Detalj',
-    'monitor.truncated': 'Vissa äldre händelser ligger utanför sidgränsen; öppna Loggar för hela historiken.',
+    'monitor.truncated':
+      'Vissa äldre händelser ligger utanför sidgränsen; öppna Loggar för hela historiken.',
     'nav.doctor': 'Diagnostik',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -10037,7 +10579,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.title': 'Agentchatt',
     'agent.send': 'Skicka',
     'agent.placeholder': 'Skriv ett meddelande...',
-    'agent.start_conversation': 'Skicka ett meddelande för att starta konversationen',
+    'agent.start_conversation':
+      'Skicka ett meddelande för att starta konversationen',
     'agent.type_message': 'Skriv ett meddelande...',
     'agent.connecting': 'Ansluter...',
     'agent.connected': 'Ansluten',
@@ -10054,16 +10597,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Kunde inte skicka meddelandet. Försök igen.',
     'agent.stop_requested': 'Stoppar…',
     'agent.turn_busy': 'Agenten är upptagen: en tidigare tur körs fortfarande.',
-    'agent.turn_conflict': 'Konflikt i förfrågnings-id: denna förfrågan har redan använts med annat innehåll.',
-    'agent.turn_outcome_unknown': 'Utfallet av den senaste förfrågan är okänt (anslutning förlorad eller gateway omstartad); den skickades inte igen.',
-    'agent.replay_gap': 'En del av utdata förlorades under överföringen; återställning försöktes.',
+    'agent.turn_conflict':
+      'Konflikt i förfrågnings-id: denna förfrågan har redan använts med annat innehåll.',
+    'agent.turn_outcome_unknown':
+      'Utfallet av den senaste förfrågan är okänt (anslutning förlorad eller gateway omstartad); den skickades inte igen.',
+    'agent.replay_gap':
+      'En del av utdata förlorades under överföringen; återställning försöktes.',
     'agent.turn_refused': 'Gatewayen avvisade förfrågan ({code}).',
     'agent.copy_message': 'Kopiera meddelande',
     'agent.connected_status': 'Ansluten',
     'agent.disconnected_status': 'Frånkopplad',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Okänt kommando: {cmd}. Skriv /help för att se tillgängliga kommandon.',
+    'agent.cmd_unknown':
+      'Okänt kommando: {cmd}. Skriv /help för att se tillgängliga kommandon.',
     'agent.cmd_help_header': 'Tillgängliga kommandon:',
     'agent.cmd_help_help': 'visa denna kommandolista',
     'agent.cmd_help_clear': 'rensa konversationen',
@@ -10072,11 +10619,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Nuvarande modell: {model}',
     'agent.cmd_model_none': 'Ingen modell är vald för tillfället.',
     'agent.cmd_model_available': 'Tillgängliga modeller: {models}',
-    'agent.cmd_model_unknown': 'Okänd modell: {model}. Tillgängliga modeller: {models}',
+    'agent.cmd_model_unknown':
+      'Okänd modell: {model}. Tillgängliga modeller: {models}',
     'agent.cmd_model_switching': 'Byter till modell: {model}…',
-    'agent.cmd_model_busy': 'Ett modellbyte pågår redan. Vänligen vänta tills det är klart.',
+    'agent.cmd_model_busy':
+      'Ett modellbyte pågår redan. Vänligen vänta tills det är klart.',
     'agent.cmd_model_failed': 'Det gick inte att byta till modell: {model}.',
-    'agent.cmd_help_escape': 'Tips: för att skicka ett meddelande som börjar med /, skriv // istället (t.ex. skickar //foo /foo).',
+    'agent.cmd_help_escape':
+      'Tips: för att skicka ett meddelande som börjar med /, skriv // istället (t.ex. skickar //foo /foo).',
     'agent.cmd_hint_title': 'Kommandon',
 
     // Tools
@@ -10139,7 +10689,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Tillåtna Verktyg (valfri)',
     'cron.allowed_tools_placeholder': 't.ex. shell, file_read, memory_store',
     'cron.uses_memory': 'Använd Minne',
-    'cron.uses_memory_help': 'Aktivera minnesåtkomst för detta cron-jobb (standard: aktiverat)',
+    'cron.uses_memory_help':
+      'Aktivera minnesåtkomst för detta cron-jobb (standard: aktiverat)',
     'cron.trigger': 'Kör nu',
     'cron.trigger_error': 'Kunde inte starta jobb',
     'cron.dismiss': 'Stäng',
@@ -10165,7 +10716,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Session',
     'memory.score': 'Poäng',
     'memory.empty': 'Inga minnesposter hittades.',
-    'memory.confirm_delete': 'Är du säker på att du vill ta bort denna minnespost?',
+    'memory.confirm_delete':
+      'Är du säker på att du vill ta bort denna minnespost?',
     'memory.all_categories': 'Alla kategorier',
     'memory.search_button': 'Sök',
     'memory.load_error': 'Kunde inte ladda minnet',
@@ -10338,7 +10890,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   th: {
-    'sidebar.update_available': "มีอัปเดต",
+    'sidebar.update_available': 'มีอัปเดต',
     // Navigation
     'nav.dashboard': 'แดชบอร์ด',
     'nav.agent': 'เอเจนต์',
@@ -10352,7 +10904,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'บันทึก',
     'nav.monitor': 'มอนิเตอร์สมอง',
     'monitor.title': 'มอนิเตอร์สมอง',
-    'monitor.subtitle': 'ไทม์ไลน์เทิร์น/สายสำหรับเซสชันสลับ — ระบุตัวตนและขนาดเท่านั้น ไม่แสดงเนื้อหา',
+    'monitor.subtitle':
+      'ไทม์ไลน์เทิร์น/สายสำหรับเซสชันสลับ — ระบุตัวตนและขนาดเท่านั้น ไม่แสดงเนื้อหา',
     'monitor.refresh': 'รีเฟรช',
     'monitor.auto': 'อัตโนมัติ',
     'monitor.pause': 'หยุดชั่วคราว',
@@ -10363,7 +10916,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'เซสชัน / เอเจนต์',
     'monitor.col.turn': 'เทิร์น',
     'monitor.col.detail': 'รายละเอียด',
-    'monitor.truncated': 'เหตุการณ์เก่าบางรายการเกินขีดจำกัดหน้า; เปิดบันทึกเพื่อดูประวัติทั้งหมด',
+    'monitor.truncated':
+      'เหตุการณ์เก่าบางรายการเกินขีดจำกัดหน้า; เปิดบันทึกเพื่อดูประวัติทั้งหมด',
     'nav.doctor': 'วินิจฉัย',
     'nav.canvas': 'แคนวาส',
     'nav.acp': 'ACP',
@@ -10406,7 +10960,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.stop_requested': 'กำลังหยุด…',
     'agent.turn_busy': 'เอเจนต์ไม่ว่าง: ก่อนหน้านี้ยังทำงานอยู่',
     'agent.turn_conflict': 'ความขัดแย้งของรหัสคำขอ: คำขอนี้ถูกใช้ไปแล้วด้วยเนื้อหาอื่น',
-    'agent.turn_outcome_unknown': 'ผลลัพธ์ของคำขอล่าสุดไม่ทราบ (การเชื่อมต่อขาดหรือเกตเวย์รีสตาร์ท) และไม่ได้ส่งใหม่',
+    'agent.turn_outcome_unknown':
+      'ผลลัพธ์ของคำขอล่าสุดไม่ทราบ (การเชื่อมต่อขาดหรือเกตเวย์รีสตาร์ท) และไม่ได้ส่งใหม่',
     'agent.replay_gap': 'เอาต์พุตบางส่วนสูญหายระหว่างการส่ง ได้พยายามกู้คืนแล้ว',
     'agent.turn_refused': 'เกตเวย์ปฏิเสธคำขอ ({code})',
     'agent.copy_message': 'คัดลอกข้อความ',
@@ -10427,7 +10982,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_switching': 'กำลังเปลี่ยนเป็นโมเดล: {model}…',
     'agent.cmd_model_busy': 'กำลังเปลี่ยนโมเดลอยู่ โปรดรอจนกว่าจะเสร็จสิ้น',
     'agent.cmd_model_failed': 'ไม่สามารถเปลี่ยนเป็นโมเดล: {model}',
-    'agent.cmd_help_escape': 'เคล็ดลับ: หากต้องการส่งข้อความที่ขึ้นต้นด้วย / ให้พิมพ์ // แทน (เช่น //foo จะส่ง /foo)',
+    'agent.cmd_help_escape':
+      'เคล็ดลับ: หากต้องการส่งข้อความที่ขึ้นต้นด้วย / ให้พิมพ์ // แทน (เช่น //foo จะส่ง /foo)',
     'agent.cmd_hint_title': 'คำสั่ง',
 
     // Tools
@@ -10689,7 +11245,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   tl: {
-    'sidebar.update_available': "May available na update",
+    'sidebar.update_available': 'May available na update',
     // Navigation
     'nav.dashboard': 'Dashboard',
     'nav.agent': 'Ahente',
@@ -10703,7 +11259,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Mga Log',
     'nav.monitor': 'Brain monitor',
     'monitor.title': 'Brain monitor',
-    'monitor.subtitle': 'Timeline ng turn/wire para sa switch session — identidad at laki, hindi kailanman nilalaman.',
+    'monitor.subtitle':
+      'Timeline ng turn/wire para sa switch session — identidad at laki, hindi kailanman nilalaman.',
     'monitor.refresh': 'I-refresh',
     'monitor.auto': 'Auto',
     'monitor.pause': 'Pause',
@@ -10714,7 +11271,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Session / agent',
     'monitor.col.turn': 'Turn',
     'monitor.col.detail': 'Detalye',
-    'monitor.truncated': 'May ilang lumang events na lampas sa limit ng page; buksan ang Logs para sa kumpletong kasaysayan.',
+    'monitor.truncated':
+      'May ilang lumang events na lampas sa limit ng page; buksan ang Logs para sa kumpletong kasaysayan.',
     'nav.doctor': 'Diagnostiko',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -10739,7 +11297,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.title': 'Chat ng Ahente',
     'agent.send': 'Ipadala',
     'agent.placeholder': 'Mag-type ng mensahe...',
-    'agent.start_conversation': 'Magpadala ng mensahe upang simulan ang pag-uusap',
+    'agent.start_conversation':
+      'Magpadala ng mensahe upang simulan ang pag-uusap',
     'agent.type_message': 'Mag-type ng mensahe...',
     'agent.connecting': 'Kumokonekta...',
     'agent.connected': 'Konektado',
@@ -10748,7 +11307,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Nag-iisip...',
     'agent.tool_call': 'Tawag sa Kagamitan',
     'agent.tool_result': 'Resulta ng Kagamitan',
-    'agent.connection_error': 'Error sa koneksyon. Sinusubukang kumonekta muli...',
+    'agent.connection_error':
+      'Error sa koneksyon. Sinusubukang kumonekta muli...',
     'agent.tool_call_prefix': '[Tawag sa Kagamitan]',
     'agent.tool_result_prefix': '[Resulta ng Kagamitan]',
     'agent.error_prefix': '[Error]',
@@ -10756,16 +11316,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Hindi maipadala ang mensahe. Pakisubukan muli.',
     'agent.stop_requested': 'Humihinto…',
     'agent.turn_busy': 'Abala ang agent: may tumatakbong naunang turn.',
-    'agent.turn_conflict': 'Salungatan ng request id: nagamit na ang request na ito na may ibang nilalaman.',
-    'agent.turn_outcome_unknown': 'Hindi alam ang kalabasan ng huling request (nawala ang koneksyon o nag-restart ang gateway); hindi ito muling naipadala.',
-    'agent.replay_gap': 'May nawalang bahagi ng output sa daan; sinubukang i-recover.',
+    'agent.turn_conflict':
+      'Salungatan ng request id: nagamit na ang request na ito na may ibang nilalaman.',
+    'agent.turn_outcome_unknown':
+      'Hindi alam ang kalabasan ng huling request (nawala ang koneksyon o nag-restart ang gateway); hindi ito muling naipadala.',
+    'agent.replay_gap':
+      'May nawalang bahagi ng output sa daan; sinubukang i-recover.',
     'agent.turn_refused': 'Tinanggihan ng gateway ang request ({code}).',
     'agent.copy_message': 'Kopyahin ang mensahe',
     'agent.connected_status': 'Konektado',
     'agent.disconnected_status': 'Hindi Konektado',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Hindi kilalang utos: {cmd}. I-type ang /help para makita ang mga available na utos.',
+    'agent.cmd_unknown':
+      'Hindi kilalang utos: {cmd}. I-type ang /help para makita ang mga available na utos.',
     'agent.cmd_help_header': 'Mga available na utos:',
     'agent.cmd_help_help': 'ipakita ang listahan ng mga utos na ito',
     'agent.cmd_help_clear': 'i-clear ang pag-uusap',
@@ -10774,11 +11338,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Kasalukuyang modelo: {model}',
     'agent.cmd_model_none': 'Walang napiling modelo sa kasalukuyan.',
     'agent.cmd_model_available': 'Mga available na modelo: {models}',
-    'agent.cmd_model_unknown': 'Hindi kilalang modelo: {model}. Mga available na modelo: {models}',
+    'agent.cmd_model_unknown':
+      'Hindi kilalang modelo: {model}. Mga available na modelo: {models}',
     'agent.cmd_model_switching': 'Lumilipat sa modelo: {model}…',
-    'agent.cmd_model_busy': 'May kasalukuyang paglipat ng modelo. Maghintay hanggang matapos ito.',
+    'agent.cmd_model_busy':
+      'May kasalukuyang paglipat ng modelo. Maghintay hanggang matapos ito.',
     'agent.cmd_model_failed': 'Nabigong lumipat sa modelo: {model}.',
-    'agent.cmd_help_escape': 'Tip: upang magpadala ng mensaheng nagsisimula sa /, i-type ang // sa halip (hal., ipapadala ng //foo ang /foo).',
+    'agent.cmd_help_escape':
+      'Tip: upang magpadala ng mensaheng nagsisimula sa /, i-type ang // sa halip (hal., ipapadala ng //foo ang /foo).',
     'agent.cmd_hint_title': 'Mga Utos',
 
     // Tools
@@ -10806,7 +11373,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.enabled_status': 'Naka-enable',
     'cron.disabled_status': 'Naka-disable',
     'cron.empty': 'Walang nakaiskedyul na gawain.',
-    'cron.confirm_delete': 'Sigurado ka bang gusto mong tanggalin ang gawaing ito?',
+    'cron.confirm_delete':
+      'Sigurado ka bang gusto mong tanggalin ang gawaing ito?',
     'cron.load_error': 'Hindi ma-load ang mga Cron job',
     'cron.validation_error': 'Kinakailangan ang iskedyul at utos.',
     'cron.add_error': 'Hindi maidagdag ang gawain',
@@ -10816,7 +11384,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.id': 'ID',
     'cron.actions': 'Mga Aksyon',
     'cron.loading_run_history': 'Nilo-load ang kasaysayan ng pagpapatakbo...',
-    'cron.load_run_history_error': 'Hindi ma-load ang kasaysayan ng pagpapatakbo',
+    'cron.load_run_history_error':
+      'Hindi ma-load ang kasaysayan ng pagpapatakbo',
     'cron.no_runs': 'Wala pang naitatalang pagpapatakbo.',
     'cron.recent_runs': 'Mga Kamakailang Pagpapatakbo',
     'cron.yes': 'Oo',
@@ -10830,18 +11399,23 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_shell': 'Shell',
     'cron.job_type_agent': 'Ahente',
     'cron.prompt_required': 'Prompt',
-    'cron.prompt_placeholder': 'hal. I-buod ang pinakabagong mga log ng sistema',
-    'cron.prompt_required_error': 'Kinakailangan ang prompt para sa mga gawain ng ahente.',
-    'cron.command_required_error': 'Kinakailangan ang utos para sa mga gawain ng shell.',
+    'cron.prompt_placeholder':
+      'hal. I-buod ang pinakabagong mga log ng sistema',
+    'cron.prompt_required_error':
+      'Kinakailangan ang prompt para sa mga gawain ng ahente.',
+    'cron.command_required_error':
+      'Kinakailangan ang utos para sa mga gawain ng shell.',
     'cron.model_optional': 'Modelo (opsyonal)',
-    'cron.model_placeholder': 'hal. gpt-4o (gagamitin ang default kung walang laman)',
+    'cron.model_placeholder':
+      'hal. gpt-4o (gagamitin ang default kung walang laman)',
     'cron.session_target': 'Target ng Session',
     'cron.session_isolated': 'Nakahiwalay',
     'cron.session_main': 'Pangunahin',
     'cron.allowed_tools_optional': 'Pinapayagang Mga Kasangkapan (opsyonal)',
     'cron.allowed_tools_placeholder': 'hal. shell, file_read, memory_store',
     'cron.uses_memory': 'Gamitin ang Memorya',
-    'cron.uses_memory_help': 'Paganahin ang access sa memorya para sa gawaing ito (default: naka-enable)',
+    'cron.uses_memory_help':
+      'Paganahin ang access sa memorya para sa gawaing ito (default: naka-enable)',
     'cron.trigger': 'Patakbuhin ngayon',
     'cron.trigger_error': 'Nabigong i-trigger ang gawain',
     'cron.dismiss': 'Isara',
@@ -10867,7 +11441,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'Sesyon',
     'memory.score': 'Iskor',
     'memory.empty': 'Walang nahanap na entry sa memorya.',
-    'memory.confirm_delete': 'Sigurado ka bang gusto mong tanggalin ang entry na ito sa memorya?',
+    'memory.confirm_delete':
+      'Sigurado ka bang gusto mong tanggalin ang entry na ito sa memorya?',
     'memory.all_categories': 'Lahat ng Kategorya',
     'memory.search_button': 'Maghanap',
     'memory.load_error': 'Hindi ma-load ang memorya',
@@ -10932,7 +11507,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'auth.logout': 'Mag-logout',
     'auth.pairing_success': 'Matagumpay ang pagpapares!',
     'auth.pairing_failed': 'Nabigo ang pagpapares. Pakisubukan muli.',
-    'auth.enter_code': 'Ilagay ang iyong code ng pagpapares upang kumonekta sa ahente.',
+    'auth.enter_code':
+      'Ilagay ang iyong code ng pagpapares upang kumonekta sa ahente.',
 
     // Common
     'common.loading': 'Nilo-load...',
@@ -11026,8 +11602,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'Laki ng Font ng UI',
     'settings.fontMonoSize': 'Laki ng Font ng Code',
     'settings.preview': 'Preview',
-    'settings.previewText': 'Ang mabilis na kayumangging soro ay tumalon sa tamad na aso.',
-    'settings.fontNote': 'Ang mga pagbabago sa font ay mag-aapply kapag ni-reload ang pahina.',
+    'settings.previewText':
+      'Ang mabilis na kayumangging soro ay tumalon sa tamad na aso.',
+    'settings.fontNote':
+      'Ang mga pagbabago sa font ay mag-aapply kapag ni-reload ang pahina.',
     'settings.language': 'Wika',
 
     // Theme
@@ -11040,7 +11618,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   uk: {
-    'sidebar.update_available': "Доступне оновлення",
+    'sidebar.update_available': 'Доступне оновлення',
     // Navigation
     'nav.dashboard': 'Панель керування',
     'nav.agent': 'Агент',
@@ -11049,12 +11627,13 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.cron': 'Заплановані завдання',
     'nav.integrations': 'Інтеграції',
     'nav.skills': 'Навички',
-    'nav.memory': 'Пам\'ять',
+    'nav.memory': "Пам'ять",
     'nav.config': 'Config',
     'nav.logs': 'Журнали',
     'nav.monitor': 'Монітор мозку',
     'monitor.title': 'Монітор мозку',
-    'monitor.subtitle': 'Хронологія ходів і каналу для сеансів перемикання — ідентичності та розміри, ніколи вміст.',
+    'monitor.subtitle':
+      'Хронологія ходів і каналу для сеансів перемикання — ідентичності та розміри, ніколи вміст.',
     'monitor.refresh': 'Оновити',
     'monitor.auto': 'Авто',
     'monitor.pause': 'Пауза',
@@ -11065,7 +11644,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Сесія / агент',
     'monitor.col.turn': 'Хід',
     'monitor.col.detail': 'Деталь',
-    'monitor.truncated': 'Деякі старіші події за межами ліміту сторінки; відкрийте Журнали для повної історії.',
+    'monitor.truncated':
+      'Деякі старіші події за межами ліміту сторінки; відкрийте Журнали для повної історії.',
     'nav.doctor': 'Діагностика',
     'nav.canvas': 'Полотно',
     'nav.acp': 'ACP',
@@ -11077,8 +11657,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'dashboard.uptime': 'Час роботи',
     'dashboard.temperature': 'Температура',
     'dashboard.gateway_port': 'Порт шлюзу',
-    'dashboard.memory_backend': 'Бекенд пам\'яті',
-    'dashboard.paired': 'З\'єднано',
+    'dashboard.memory_backend': "Бекенд пам'яті",
+    'dashboard.paired': "З'єднано",
     'dashboard.channels': 'Канали',
     'dashboard.health': 'Стан',
     'dashboard.status': 'Статус',
@@ -11099,24 +11679,29 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.thinking': 'Думаю...',
     'agent.tool_call': 'Виклик інструменту',
     'agent.tool_result': 'Результат інструменту',
-    'agent.connection_error': 'Помилка з\'єднання. Спроба перепідключення...',
+    'agent.connection_error': "Помилка з'єднання. Спроба перепідключення...",
     'agent.tool_call_prefix': '[Виклик інструменту]',
     'agent.tool_result_prefix': '[Результат інструменту]',
     'agent.error_prefix': '[Помилка]',
     'agent.unknown_error': 'Невідома помилка',
-    'agent.send_error': 'Не вдалося надіслати повідомлення. Будь ласка, спробуйте знову.',
+    'agent.send_error':
+      'Не вдалося надіслати повідомлення. Будь ласка, спробуйте знову.',
     'agent.stop_requested': 'Зупиняється…',
     'agent.turn_busy': 'Агент зайнятий: попередній хід усе ще виконується.',
-    'agent.turn_conflict': 'Конфлікт ідентифікатора запиту: цей запит уже використано з іншим вмістом.',
-    'agent.turn_outcome_unknown': 'Результат останнього запиту невідомий (з\'єднання втрачено або шлюз перезапущено); його не надіслано повторно.',
-    'agent.replay_gap': 'Частина виводу була втрачена під час передачі; було зроблено спробу відновлення.',
+    'agent.turn_conflict':
+      'Конфлікт ідентифікатора запиту: цей запит уже використано з іншим вмістом.',
+    'agent.turn_outcome_unknown':
+      "Результат останнього запиту невідомий (з'єднання втрачено або шлюз перезапущено); його не надіслано повторно.",
+    'agent.replay_gap':
+      'Частина виводу була втрачена під час передачі; було зроблено спробу відновлення.',
     'agent.turn_refused': 'Шлюз відхилив запит ({code}).',
     'agent.copy_message': 'Скопіювати повідомлення',
     'agent.connected_status': 'Підключено',
     'agent.disconnected_status': 'Відключено',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Невідома команда: {cmd}. Введіть /help, щоб побачити доступні команди.',
+    'agent.cmd_unknown':
+      'Невідома команда: {cmd}. Введіть /help, щоб побачити доступні команди.',
     'agent.cmd_help_header': 'Доступні команди:',
     'agent.cmd_help_help': 'показати цей список команд',
     'agent.cmd_help_clear': 'очистити розмову',
@@ -11125,11 +11710,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Поточна модель: {model}',
     'agent.cmd_model_none': 'Зараз модель не вибрана.',
     'agent.cmd_model_available': 'Доступні моделі: {models}',
-    'agent.cmd_model_unknown': 'Невідома модель: {model}. Доступні моделі: {models}',
+    'agent.cmd_model_unknown':
+      'Невідома модель: {model}. Доступні моделі: {models}',
     'agent.cmd_model_switching': 'Перехід до моделі: {model}…',
-    'agent.cmd_model_busy': 'Зміна моделі вже виконується. Зачекайте, доки вона завершиться.',
+    'agent.cmd_model_busy':
+      'Зміна моделі вже виконується. Зачекайте, доки вона завершиться.',
     'agent.cmd_model_failed': 'Не вдалося перейти до моделі: {model}.',
-    'agent.cmd_help_escape': 'Підказка: щоб надіслати повідомлення, яке починається з /, введіть замість цього // (наприклад, //foo надішле /foo).',
+    'agent.cmd_help_escape':
+      'Підказка: щоб надіслати повідомлення, яке починається з /, введіть замість цього // (наприклад, //foo надішле /foo).',
     'agent.cmd_hint_title': 'Команди',
 
     // Tools
@@ -11145,7 +11733,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.enable': 'Увімкнути',
     'cron.disable': 'Вимкнути',
     'cron.name': 'Назва',
-    'cron.name_optional': 'Назва (необов\'язково)',
+    'cron.name_optional': "Назва (необов'язково)",
     'cron.command': 'Команда',
     'cron.command_required': 'Команда',
     'cron.schedule': 'Розклад',
@@ -11159,7 +11747,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.empty': 'Немає запланованих завдань.',
     'cron.confirm_delete': 'Ви впевнені, що хочете видалити це завдання?',
     'cron.load_error': 'Не вдалося завантажити завдання Cron',
-    'cron.validation_error': 'Розклад і команда є обов\'язковими.',
+    'cron.validation_error': "Розклад і команда є обов'язковими.",
     'cron.add_error': 'Не вдалося додати завдання',
     'cron.delete_error': 'Не вдалося видалити завдання',
     'cron.cancel': 'Скасувати',
@@ -11182,17 +11770,18 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.job_type_agent': 'Агент',
     'cron.prompt_required': 'Промпт',
     'cron.prompt_placeholder': 'напр. Підсумуй останні системні журнали',
-    'cron.prompt_required_error': 'Промпт обов\'язковий для завдань агента.',
-    'cron.command_required_error': 'Команда обов\'язкова для shell-завдань.',
-    'cron.model_optional': 'Модель (необов\'язково)',
+    'cron.prompt_required_error': "Промпт обов'язковий для завдань агента.",
+    'cron.command_required_error': "Команда обов'язкова для shell-завдань.",
+    'cron.model_optional': "Модель (необов'язково)",
     'cron.model_placeholder': 'напр. gpt-4o (за замовчуванням якщо порожньо)',
     'cron.session_target': 'Ціль сесії',
     'cron.session_isolated': 'Ізольована',
     'cron.session_main': 'Основна',
-    'cron.allowed_tools_optional': 'Дозволені інструменти (необов\'язково)',
+    'cron.allowed_tools_optional': "Дозволені інструменти (необов'язково)",
     'cron.allowed_tools_placeholder': 'напр. shell, file_read, memory_store',
-    'cron.uses_memory': 'Використовувати Пам\'ять',
-    'cron.uses_memory_help': 'Увімкнути доступ до пам\'яті для цієї планової задачі (за замовчуванням: увімкнено)',
+    'cron.uses_memory': "Використовувати Пам'ять",
+    'cron.uses_memory_help':
+      "Увімкнути доступ до пам'яті для цієї планової задачі (за замовчуванням: увімкнено)",
     'cron.trigger': 'Запустити зараз',
     'cron.trigger_error': 'Не вдалося запустити завдання',
     'cron.dismiss': 'Закрити',
@@ -11200,11 +11789,11 @@ const translations: Record<Locale, Record<string, string>> = {
     // Integrations
 
     // Memory
-    'memory.title': 'Сховище пам\'яті',
-    'memory.memory_title': 'Пам\'ять',
-    'memory.search': 'Пошук у пам\'яті...',
-    'memory.search_placeholder': 'Пошук записів пам\'яті...',
-    'memory.add': 'Зберегти в пам\'ять',
+    'memory.title': "Сховище пам'яті",
+    'memory.memory_title': "Пам'ять",
+    'memory.search': "Пошук у пам'яті...",
+    'memory.search_placeholder': "Пошук записів пам'яті...",
+    'memory.add': "Зберегти в пам'ять",
     'memory.add_memory': 'Додати запис',
     'memory.add_modal_title': 'Додати запис',
     'memory.delete': 'Видалити',
@@ -11213,17 +11802,18 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.content': 'Вміст',
     'memory.content_required': 'Вміст',
     'memory.category': 'Категорія',
-    'memory.category_optional': 'Категорія (необов\'язково)',
+    'memory.category_optional': "Категорія (необов'язково)",
     'memory.timestamp': 'Мітка часу',
     'memory.session': 'Сесія',
     'memory.score': 'Оцінка',
-    'memory.empty': 'Записів пам\'яті не знайдено.',
-    'memory.confirm_delete': 'Ви впевнені, що хочете видалити цей запис пам\'яті?',
+    'memory.empty': "Записів пам'яті не знайдено.",
+    'memory.confirm_delete':
+      "Ви впевнені, що хочете видалити цей запис пам'яті?",
     'memory.all_categories': 'Усі категорії',
     'memory.search_button': 'Пошук',
-    'memory.load_error': 'Не вдалося завантажити пам\'ять',
+    'memory.load_error': "Не вдалося завантажити пам'ять",
     'memory.saving': 'Збереження...',
-    'memory.validation_error': 'Ключ і вміст є обов\'язковими.',
+    'memory.validation_error': "Ключ і вміст є обов'язковими.",
     'memory.store_error': 'Не вдалося зберегти запис',
     'memory.delete_error': 'Не вдалося видалити запис',
     'memory.delete_confirm': 'Видалити?',
@@ -11277,13 +11867,13 @@ const translations: Record<Locale, Record<string, string>> = {
     // Doctor
 
     // Auth / Pairing
-    'auth.pair': 'З\'єднати пристрій',
-    'auth.pairing_code': 'Код з\'єднання',
-    'auth.pair_button': 'З\'єднати',
+    'auth.pair': "З'єднати пристрій",
+    'auth.pairing_code': "Код з'єднання",
+    'auth.pair_button': "З'єднати",
     'auth.logout': 'Вийти',
-    'auth.pairing_success': 'З\'єднання успішне!',
-    'auth.pairing_failed': 'З\'єднання не вдалося. Будь ласка, спробуйте знову.',
-    'auth.enter_code': 'Введіть код з\'єднання для підключення до агента.',
+    'auth.pairing_success': "З'єднання успішне!",
+    'auth.pairing_failed': "З'єднання не вдалося. Будь ласка, спробуйте знову.",
+    'auth.enter_code': "Введіть код з'єднання для підключення до агента.",
 
     // Common
     'common.loading': 'Завантаження...',
@@ -11378,7 +11968,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'Розмір шрифту коду',
     'settings.preview': 'Попередній перегляд',
     'settings.previewText': 'Чуєш їх, доцю, — Loss ґедзь, щей фах, шик, бар.',
-    'settings.fontNote': 'Зміни шрифту застосовуються при перезавантаженні сторінки.',
+    'settings.fontNote':
+      'Зміни шрифту застосовуються при перезавантаженні сторінки.',
     'settings.language': 'Мова',
 
     // Theme
@@ -11391,7 +11982,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   ur: {
-    'sidebar.update_available': "اپ ڈیٹ دستیاب ہے",
+    'sidebar.update_available': 'اپ ڈیٹ دستیاب ہے',
     // Navigation
     'nav.dashboard': 'ڈیش بورڈ',
     'nav.agent': 'ایجنٹ',
@@ -11405,7 +11996,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'لاگز',
     'nav.monitor': 'دماغ مانیٹر',
     'monitor.title': 'دماغ مانیٹر',
-    'monitor.subtitle': 'سوئچ سیشنز کے لیے ٹرن/وائر ٹائم لائن — شناخت اور سائز، کبھی مواد نہیں۔',
+    'monitor.subtitle':
+      'سوئچ سیشنز کے لیے ٹرن/وائر ٹائم لائن — شناخت اور سائز، کبھی مواد نہیں۔',
     'monitor.refresh': 'ریفریش',
     'monitor.auto': 'خودکار',
     'monitor.pause': 'وقفہ',
@@ -11416,7 +12008,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'سیشن / ایجنٹ',
     'monitor.col.turn': 'ٹرن',
     'monitor.col.detail': 'تفصیل',
-    'monitor.truncated': 'کچھ پرانی ایونٹس صفحہ کی حد سے باہر ہیں؛ مکمل تاریخ کے لیے لاگز کھولیں۔',
+    'monitor.truncated':
+      'کچھ پرانی ایونٹس صفحہ کی حد سے باہر ہیں؛ مکمل تاریخ کے لیے لاگز کھولیں۔',
     'nav.doctor': 'تشخیص',
     'nav.canvas': 'کینوس',
     'nav.acp': 'ACP',
@@ -11458,16 +12051,20 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'پیغام بھیجنے میں ناکامی۔ براہ کرم دوبارہ کوشش کریں۔',
     'agent.stop_requested': 'روکا جا رہا ہے…',
     'agent.turn_busy': 'ایجنٹ مصروف ہے: پچھلی باری ابھی بھی چل رہی ہے۔',
-    'agent.turn_conflict': 'درخواست شناخت کا تضاد: یہ درخواست پہلے مختلف مواد کے ساتھ استعمال ہو چکی ہے۔',
-    'agent.turn_outcome_unknown': 'آخری درخواست کا نتیجہ نامعلوم ہے (رابطہ منقطع یا گیٹ وے دوبارہ شروع ہوا)؛ اسے دوبارہ نہیں بھیجا گیا۔',
-    'agent.replay_gap': 'راستے میں کچھ آؤٹ پٹ ضائع ہو گیا؛ بازیافت کی کوشش کی گئی۔',
+    'agent.turn_conflict':
+      'درخواست شناخت کا تضاد: یہ درخواست پہلے مختلف مواد کے ساتھ استعمال ہو چکی ہے۔',
+    'agent.turn_outcome_unknown':
+      'آخری درخواست کا نتیجہ نامعلوم ہے (رابطہ منقطع یا گیٹ وے دوبارہ شروع ہوا)؛ اسے دوبارہ نہیں بھیجا گیا۔',
+    'agent.replay_gap':
+      'راستے میں کچھ آؤٹ پٹ ضائع ہو گیا؛ بازیافت کی کوشش کی گئی۔',
     'agent.turn_refused': 'گیٹ وے نے درخواست مسترد کر دی ({code})۔',
     'agent.copy_message': 'پیغام کاپی کریں',
     'agent.connected_status': 'جڑا ہوا',
     'agent.disconnected_status': 'منقطع',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'نامعلوم کمانڈ: {cmd}۔ دستیاب کمانڈز دیکھنے کے لیے /help ٹائپ کریں۔',
+    'agent.cmd_unknown':
+      'نامعلوم کمانڈ: {cmd}۔ دستیاب کمانڈز دیکھنے کے لیے /help ٹائپ کریں۔',
     'agent.cmd_help_header': 'دستیاب کمانڈز:',
     'agent.cmd_help_help': 'کمانڈز کی یہ فہرست دکھائیں',
     'agent.cmd_help_clear': 'گفتگو صاف کریں',
@@ -11478,9 +12075,11 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_available': 'دستیاب ماڈلز: {models}',
     'agent.cmd_model_unknown': 'نامعلوم ماڈل: {model}۔ دستیاب ماڈلز: {models}',
     'agent.cmd_model_switching': 'ماڈل پر سوئچ ہو رہا ہے: {model}…',
-    'agent.cmd_model_busy': 'ماڈل کی تبدیلی پہلے سے جاری ہے۔ براہ کرم اس کے ختم ہونے کا انتظار کریں۔',
+    'agent.cmd_model_busy':
+      'ماڈل کی تبدیلی پہلے سے جاری ہے۔ براہ کرم اس کے ختم ہونے کا انتظار کریں۔',
     'agent.cmd_model_failed': 'ماڈل پر سوئچ ناکام: {model}۔',
-    'agent.cmd_help_escape': 'تجویز: / سے شروع ہونے والا پیغام بھیجنے کے لیے، اس کے بجائے // ٹائپ کریں (مثلاً //foo بھیجنے سے /foo جائے گا)۔',
+    'agent.cmd_help_escape':
+      'تجویز: / سے شروع ہونے والا پیغام بھیجنے کے لیے، اس کے بجائے // ٹائپ کریں (مثلاً //foo بھیجنے سے /foo جائے گا)۔',
     'agent.cmd_hint_title': 'کمانڈز',
 
     // Tools
@@ -11543,7 +12142,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'اجازت یافتہ اوزار (اختیاری)',
     'cron.allowed_tools_placeholder': 'مثال: shell, file_read, memory_store',
     'cron.uses_memory': 'میموری استعمال کریں',
-    'cron.uses_memory_help': 'اس کرون جاب کے لیے میموری رسائی فعال کریں (ڈیفالٹ: فعال)',
+    'cron.uses_memory_help':
+      'اس کرون جاب کے لیے میموری رسائی فعال کریں (ڈیفالٹ: فعال)',
     'cron.trigger': 'ابھی چلائیں',
     'cron.trigger_error': 'کام چلانے میں ناکامی',
     'cron.dismiss': 'بند کریں',
@@ -11569,7 +12169,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'memory.session': 'سیشن',
     'memory.score': 'اسکور',
     'memory.empty': 'کوئی میموری اندراج نہیں ملا۔',
-    'memory.confirm_delete': 'کیا آپ واقعی یہ میموری اندراج حذف کرنا چاہتے ہیں؟',
+    'memory.confirm_delete':
+      'کیا آپ واقعی یہ میموری اندراج حذف کرنا چاہتے ہیں؟',
     'memory.all_categories': 'تمام زمرے',
     'memory.search_button': 'تلاش کریں',
     'memory.load_error': 'میموری لوڈ کرنے میں ناکامی',
@@ -11729,7 +12330,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontMonoSize': 'کوڈ فونٹ سائز',
     'settings.preview': 'پیش نظارہ',
     'settings.previewText': 'تیز بھوری لومڑی سست کتے کے اوپر سے کود گئی۔',
-    'settings.fontNote': 'فونٹ کی تبدیلیاں صفحہ دوبارہ لوڈ ہونے پر لاگو ہوں گی۔',
+    'settings.fontNote':
+      'فونٹ کی تبدیلیاں صفحہ دوبارہ لوڈ ہونے پر لاگو ہوں گی۔',
     'settings.language': 'زبان',
 
     // Theme
@@ -11742,7 +12344,7 @@ const translations: Record<Locale, Record<string, string>> = {
   },
 
   vi: {
-    'sidebar.update_available': "Có bản cập nhật",
+    'sidebar.update_available': 'Có bản cập nhật',
     // Navigation
     'nav.dashboard': 'Bảng điều khiển',
     'nav.agent': 'Tác nhân',
@@ -11756,7 +12358,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'nav.logs': 'Nhật ký',
     'nav.monitor': 'Trình giám sát não',
     'monitor.title': 'Trình giám sát não',
-    'monitor.subtitle': 'Dòng thời gian lượt/tuyến cho phiên chuyển đổi — định danh và kích thước, không bao giờ nội dung.',
+    'monitor.subtitle':
+      'Dòng thời gian lượt/tuyến cho phiên chuyển đổi — định danh và kích thước, không bao giờ nội dung.',
     'monitor.refresh': 'Làm mới',
     'monitor.auto': 'Tự động',
     'monitor.pause': 'Tạm dừng',
@@ -11767,7 +12370,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'monitor.col.surface': 'Phiên / agent',
     'monitor.col.turn': 'Lượt',
     'monitor.col.detail': 'Chi tiết',
-    'monitor.truncated': 'Một số sự kiện cũ vượt quá giới hạn trang; mở Nhật ký để xem toàn bộ lịch sử.',
+    'monitor.truncated':
+      'Một số sự kiện cũ vượt quá giới hạn trang; mở Nhật ký để xem toàn bộ lịch sử.',
     'nav.doctor': 'Chẩn đoán',
     'nav.canvas': 'Canvas',
     'nav.acp': 'ACP',
@@ -11809,8 +12413,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.send_error': 'Không thể gửi tin nhắn. Vui lòng thử lại.',
     'agent.stop_requested': 'Đang dừng…',
     'agent.turn_busy': 'Agent đang bận: một lượt trước đó vẫn đang chạy.',
-    'agent.turn_conflict': 'Xung đột id yêu cầu: yêu cầu này đã được dùng với nội dung khác.',
-    'agent.turn_outcome_unknown': 'Kết quả của yêu cầu cuối cùng không rõ (mất kết nối hoặc gateway khởi động lại); nó đã không được gửi lại.',
+    'agent.turn_conflict':
+      'Xung đột id yêu cầu: yêu cầu này đã được dùng với nội dung khác.',
+    'agent.turn_outcome_unknown':
+      'Kết quả của yêu cầu cuối cùng không rõ (mất kết nối hoặc gateway khởi động lại); nó đã không được gửi lại.',
     'agent.replay_gap': 'Một phần đầu ra bị mất khi truyền; đã thử khôi phục.',
     'agent.turn_refused': 'Gateway đã từ chối yêu cầu ({code}).',
     'agent.copy_message': 'Sao chép tin nhắn',
@@ -11818,7 +12424,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.disconnected_status': 'Đã ngắt kết nối',
 
     // Slash commands (#7137)
-    'agent.cmd_unknown': 'Lệnh không xác định: {cmd}. Gõ /help để xem các lệnh khả dụng.',
+    'agent.cmd_unknown':
+      'Lệnh không xác định: {cmd}. Gõ /help để xem các lệnh khả dụng.',
     'agent.cmd_help_header': 'Các lệnh khả dụng:',
     'agent.cmd_help_help': 'hiển thị danh sách lệnh này',
     'agent.cmd_help_clear': 'xóa cuộc trò chuyện',
@@ -11827,11 +12434,14 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.cmd_model_current': 'Mô hình hiện tại: {model}',
     'agent.cmd_model_none': 'Hiện không có mô hình nào được chọn.',
     'agent.cmd_model_available': 'Các mô hình khả dụng: {models}',
-    'agent.cmd_model_unknown': 'Mô hình không xác định: {model}. Các mô hình khả dụng: {models}',
+    'agent.cmd_model_unknown':
+      'Mô hình không xác định: {model}. Các mô hình khả dụng: {models}',
     'agent.cmd_model_switching': 'Đang chuyển sang mô hình: {model}…',
-    'agent.cmd_model_busy': 'Quá trình chuyển đổi mô hình đang diễn ra. Vui lòng đợi cho đến khi hoàn tất.',
+    'agent.cmd_model_busy':
+      'Quá trình chuyển đổi mô hình đang diễn ra. Vui lòng đợi cho đến khi hoàn tất.',
     'agent.cmd_model_failed': 'Không thể chuyển sang mô hình: {model}.',
-    'agent.cmd_help_escape': 'Mẹo: để gửi một thông báo bắt đầu bằng /, hãy nhập // thay vào đó (ví dụ: //foo sẽ gửi /foo).',
+    'agent.cmd_help_escape':
+      'Mẹo: để gửi một thông báo bắt đầu bằng /, hãy nhập // thay vào đó (ví dụ: //foo sẽ gửi /foo).',
     'agent.cmd_hint_title': 'Lệnh',
 
     // Tools
@@ -11894,7 +12504,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'cron.allowed_tools_optional': 'Công Cụ Được Phép (tùy chọn)',
     'cron.allowed_tools_placeholder': 'vd. shell, file_read, memory_store',
     'cron.uses_memory': 'Sử Dụng Bộ Nhớ',
-    'cron.uses_memory_help': 'Bật truy cập bộ nhớ cho tác vụ này (mặc định: bật)',
+    'cron.uses_memory_help':
+      'Bật truy cập bộ nhớ cho tác vụ này (mặc định: bật)',
     'cron.trigger': 'Chạy ngay',
     'cron.trigger_error': 'Không thể kích hoạt tác vụ',
     'cron.dismiss': 'Đóng',
@@ -12093,8 +12704,10 @@ const translations: Record<Locale, Record<string, string>> = {
     'settings.fontSize': 'Cỡ phông giao diện',
     'settings.fontMonoSize': 'Cỡ phông mã',
     'settings.preview': 'Xem trước',
-    'settings.previewText': 'Con cáo nâu nhanh nhẹn nhảy qua con chó lười biếng.',
-    'settings.fontNote': 'Thay đổi phông chữ sẽ được áp dụng khi tải lại trang.',
+    'settings.previewText':
+      'Con cáo nâu nhanh nhẹn nhảy qua con chó lười biếng.',
+    'settings.fontNote':
+      'Thay đổi phông chữ sẽ được áp dụng khi tải lại trang.',
     'settings.language': 'Ngôn ngữ',
 
     // Theme
@@ -12196,8 +12809,11 @@ export function useLocale(): { locale: Locale; t: (key: string) => string } {
     getStatus()
       .then((status) => {
         if (cancelled) return;
-        const raw = (status.locale || 'en').toLowerCase().replace(/-.*/, '').replace(/_.*/, '');
-        const detected: Locale = (raw in translations) ? (raw as Locale) : 'en';
+        const raw = (status.locale || 'en')
+          .toLowerCase()
+          .replace(/-.*/, '')
+          .replace(/_.*/, '');
+        const detected: Locale = raw in translations ? (raw as Locale) : 'en';
         setLocale(detected);
         setLocaleState(detected);
       })

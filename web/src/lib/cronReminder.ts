@@ -37,17 +37,27 @@ export class ReminderError extends Error {
   }
 }
 
-export function reminderScope(job: Pick<CronJob, 'id' | 'delivery'>): ReminderScope | null {
+export function reminderScope(
+  job: Pick<CronJob, 'id' | 'delivery'>,
+): ReminderScope | null {
   const { mode, channel, to } = job.delivery ?? {};
-  if (mode?.toLowerCase() !== 'announce' || !channel?.trim() || !to?.trim()
-      || channel === '.' || channel === '..') return null;
+  if (
+    mode?.toLowerCase() !== 'announce' ||
+    !channel?.trim() ||
+    !to?.trim() ||
+    channel === '.' ||
+    channel === '..'
+  )
+    return null;
   return { bridge: channel, recipient: to, jobId: job.id };
 }
 
 function matches(candidate: Candidate, scope: ReminderScope): boolean {
-  return candidate.recipient === scope.recipient
-    && candidate.source_kind === 'cron'
-    && candidate.source_id === scope.jobId;
+  return (
+    candidate.recipient === scope.recipient &&
+    candidate.source_kind === 'cron' &&
+    candidate.source_id === scope.jobId
+  );
 }
 
 function reminderPath(scope: ReminderScope, id?: string): string {
@@ -57,9 +67,16 @@ function reminderPath(scope: ReminderScope, id?: string): string {
 
 // A regular paired browser can lack operator authority. Keep these failures
 // local to reminders, including a 401 after an operator credential changes.
-async function reminderFetch(path: string, token: string | null, signal: AbortSignal, body?: string) {
+async function reminderFetch(
+  path: string,
+  token: string | null,
+  signal: AbortSignal,
+  body?: string,
+) {
   if (!token || token !== getToken()) throw new ReminderError(401);
-  const headers = new Headers({ Authorization: `Bearer ${getOwnerKey() ?? token}` });
+  const headers = new Headers({
+    Authorization: `Bearer ${getOwnerKey() ?? token}`,
+  });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   const response = await fetch(`${apiOrigin}${basePath}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
@@ -74,10 +91,17 @@ async function reminderFetch(path: string, token: string | null, signal: AbortSi
 }
 
 export async function readReminderPage(
-  scope: ReminderScope, afterSeq: number, token: string | null, signal: AbortSignal,
+  scope: ReminderScope,
+  afterSeq: number,
+  token: string | null,
+  signal: AbortSignal,
 ) {
-  const response = await reminderFetch(`${reminderPath(scope)}?after_seq=${afterSeq}`, token, signal);
-  const { items, mutes } = await response.json() as {
+  const response = await reminderFetch(
+    `${reminderPath(scope)}?after_seq=${afterSeq}`,
+    token,
+    signal,
+  );
+  const { items, mutes } = (await response.json()) as {
     items: (ReminderReceipt & { seq: number })[];
     mutes: Candidate[];
   };
@@ -95,16 +119,23 @@ export async function readReminderPage(
     // The operator list is capped at 100 items and ordered by insertion.
     more: items.length === 100,
     latest,
-    muteId: mutes.find(item => matches(item, scope))?.id ?? null,
+    muteId: mutes.find((item) => matches(item, scope))?.id ?? null,
   };
 }
 
 export async function inspectReminder(
-  scope: ReminderScope, id: string, token: string | null, signal: AbortSignal,
+  scope: ReminderScope,
+  id: string,
+  token: string | null,
+  signal: AbortSignal,
 ): Promise<ReminderReceipt | null> {
   try {
-    const response = await reminderFetch(reminderPath(scope, id), token, signal);
-    const receipt = await response.json() as ReminderReceipt;
+    const response = await reminderFetch(
+      reminderPath(scope, id),
+      token,
+      signal,
+    );
+    const receipt = (await response.json()) as ReminderReceipt;
     if (receipt.id !== id || !matches(receipt, scope)) {
       throw new Error('Reminder receipt changed scope');
     }
@@ -115,7 +146,11 @@ export async function inspectReminder(
   }
 }
 
-export function reminderRequest(scope: ReminderScope, id: string, action: ReminderAction): ReminderRequest {
+export function reminderRequest(
+  scope: ReminderScope,
+  id: string,
+  action: ReminderAction,
+): ReminderRequest {
   const now = Math.floor(Date.now() / 1000);
   return {
     action,
@@ -132,11 +167,15 @@ export function reminderRequest(scope: ReminderScope, id: string, action: Remind
 }
 
 export async function sendReminderRequest(
-  request: ReminderRequest, token: string | null, signal: AbortSignal, replayOnly = false,
+  request: ReminderRequest,
+  token: string | null,
+  signal: AbortSignal,
+  replayOnly = false,
 ) {
   const body = replayOnly
     ? JSON.stringify({ ...JSON.parse(request.body), replay_only: true })
     : request.body;
   const response = await reminderFetch(request.path, token, signal, body);
-  if (response.status !== 204) throw new Error('Unexpected reminder action response');
+  if (response.status !== 204)
+    throw new Error('Unexpected reminder action response');
 }

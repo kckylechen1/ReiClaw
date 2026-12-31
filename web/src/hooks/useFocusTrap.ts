@@ -90,7 +90,9 @@ export function useFocusTrap(
       if (e.key !== 'Tab') return;
       const panel = ref.current;
       if (!panel) return;
-      let focusable = Array.from(panel.querySelectorAll<HTMLElement>(focusableSelector));
+      let focusable = Array.from(
+        panel.querySelectorAll<HTMLElement>(focusableSelector),
+      );
       if (filterVisible) {
         focusable = focusable.filter(
           (el) => el.offsetParent !== null || el === document.activeElement,

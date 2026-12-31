@@ -19,7 +19,11 @@ const tones: Record<BadgeTone, string> = {
  * Small status pill for the Operator Console. Subtle tinted background keyed to
  * the tone, with a matching border. Keep the content short (a word or two).
  */
-export function Badge({ tone = 'neutral', className = '', children }: BadgeProps) {
+export function Badge({
+  tone = 'neutral',
+  className = '',
+  children,
+}: BadgeProps) {
   const classes = [
     'inline-flex items-center gap-1 align-middle',
     'px-2 py-0.5 rounded-full border',

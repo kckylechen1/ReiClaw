@@ -172,7 +172,10 @@ export class SSEClient {
     if (this.intentionallyClosed || !this.autoReconnect) return;
 
     this.reconnectTimer = setTimeout(() => {
-      this.currentDelay = Math.min(this.currentDelay * 2, this.maxReconnectDelay);
+      this.currentDelay = Math.min(
+        this.currentDelay * 2,
+        this.maxReconnectDelay,
+      );
       this.connect();
     }, this.currentDelay);
   }

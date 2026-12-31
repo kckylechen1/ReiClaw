@@ -49,7 +49,9 @@ interface CostRatesEditorProps {
 
 export default function CostRatesEditor(props: CostRatesEditorProps) {
   if (props.fixedResource) {
-    return <SingleResourceEditor {...props} fixedResource={props.fixedResource} />;
+    return (
+      <SingleResourceEditor {...props} fixedResource={props.fixedResource} />
+    );
   }
   return <ResourceListEditor {...props} />;
 }
@@ -58,7 +60,11 @@ export default function CostRatesEditor(props: CostRatesEditorProps) {
 // alias rules: a rate row's identity is `<type>.<resource>`, never just
 // `<resource>`. Keeps the rates view consistent with banners, logs, and
 // the [providers.<type>.<alias>] convention next door.
-function composite(category: CostRatesCategory, providerType: string, resource: string) {
+function composite(
+  category: CostRatesCategory,
+  providerType: string,
+  resource: string,
+) {
   return `${category}.${providerType}.${resource}`;
 }
 
@@ -82,22 +88,39 @@ async function applyCatalogPricingToResource(
     try {
       const resp = await getCatalogModels(providerType);
       pricing = resp.pricing?.[resource];
-    } catch { /* silent fail */ }
+    } catch {
+      /* silent fail */
+    }
   }
   if (!pricing) return;
   const fullPath = `${basePath}.${resource}`;
   const ops: { op: 'replace'; path: string; value: number }[] = [];
   if (pricing.prompt !== undefined) {
     const v = parseFloat(pricing.prompt);
-    if (!Number.isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.input_per_mtok`, value: v * 1_000_000 });
+    if (!Number.isNaN(v))
+      ops.push({
+        op: 'replace',
+        path: `${fullPath}.input_per_mtok`,
+        value: v * 1_000_000,
+      });
   }
   if (pricing.completion !== undefined) {
     const v = parseFloat(pricing.completion);
-    if (!Number.isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.output_per_mtok`, value: v * 1_000_000 });
+    if (!Number.isNaN(v))
+      ops.push({
+        op: 'replace',
+        path: `${fullPath}.output_per_mtok`,
+        value: v * 1_000_000,
+      });
   }
   if (pricing.input_cache_read !== undefined) {
     const v = parseFloat(pricing.input_cache_read);
-    if (!Number.isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.cached_input_per_mtok`, value: v * 1_000_000 });
+    if (!Number.isNaN(v))
+      ops.push({
+        op: 'replace',
+        path: `${fullPath}.cached_input_per_mtok`,
+        value: v * 1_000_000,
+      });
   }
   if (ops.length > 0) {
     await patchConfig(ops);
@@ -121,7 +144,10 @@ function SingleResourceEditor({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [catalogPricing, setCatalogPricing] = useState<Record<string, ModelPricing> | null>(null);
+  const [catalogPricing, setCatalogPricing] = useState<Record<
+    string,
+    ModelPricing
+  > | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -154,12 +180,19 @@ function SingleResourceEditor({
     try {
       await createMapKey(basePath, fixedResource);
       // Pre-fill rates from catalog pricing.
-      await applyCatalogPricingToResource(basePath, fixedResource, catalogPricing, providerType);
+      await applyCatalogPricingToResource(
+        basePath,
+        fixedResource,
+        catalogPricing,
+        providerType,
+      );
       setExists(true);
       setReloadKey((n) => n + 1);
       onSaved?.();
     } catch (e) {
-      setError(e instanceof ApiError ? e.envelope.message : (e as Error).message);
+      setError(
+        e instanceof ApiError ? e.envelope.message : (e as Error).message,
+      );
     } finally {
       setBusy(false);
     }
@@ -174,8 +207,11 @@ function SingleResourceEditor({
       <div className="flex flex-col gap-3">
         <p className="text-sm" style={{ color: 'var(--pc-text-secondary)' }}>
           {t('cost_rates.no_entry_yet_for')}{' '}
-          <code className="font-mono">{composite(category, providerType, fixedResource)}</code>.
-          {' '}{t('cost_rates.no_entry_fallback_prefix')} <code>cost.usd_per_1k_input</code>.
+          <code className="font-mono">
+            {composite(category, providerType, fixedResource)}
+          </code>
+          . {t('cost_rates.no_entry_fallback_prefix')}{' '}
+          <code>cost.usd_per_1k_input</code>.
         </p>
         {error && <ErrorBanner msg={error} />}
         <button
@@ -195,8 +231,11 @@ function SingleResourceEditor({
     <div className="flex flex-col gap-3">
       <p className="text-sm" style={{ color: 'var(--pc-text-secondary)' }}>
         {t('cost_rates.rate_sheet_for')}{' '}
-        <code className="font-mono">{composite(category, providerType, fixedResource)}</code>{' '}
-        {t('cost_rates.path_label')} <code className="font-mono">{fullPath}</code>.
+        <code className="font-mono">
+          {composite(category, providerType, fixedResource)}
+        </code>{' '}
+        {t('cost_rates.path_label')}{' '}
+        <code className="font-mono">{fullPath}</code>.
       </p>
       {error && <ErrorBanner msg={error} />}
       <FieldForm
@@ -231,7 +270,10 @@ function ResourceListEditor({
   const [newResource, setNewResource] = useState('');
   const [adding, setAdding] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [catalogPricing, setCatalogPricing] = useState<Record<string, ModelPricing> | null>(null);
+  const [catalogPricing, setCatalogPricing] = useState<Record<
+    string,
+    ModelPricing
+  > | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -243,7 +285,9 @@ function ResourceListEditor({
       setResources(keys);
       setSuggestions(sugs);
     } catch (e) {
-      setError(e instanceof ApiError ? e.envelope.message : (e as Error).message);
+      setError(
+        e instanceof ApiError ? e.envelope.message : (e as Error).message,
+      );
     } finally {
       setLoading(false);
     }
@@ -253,13 +297,20 @@ function ResourceListEditor({
     void reload();
     // Fetch catalog pricing for pre-fill — silent fail, nice-to-have.
     getCatalogModels(providerType)
-      .then((r) => { if (r.pricing) setCatalogPricing(r.pricing); })
+      .then((r) => {
+        if (r.pricing) setCatalogPricing(r.pricing);
+      })
       .catch(() => {});
   }, [reload, providerType]);
 
   /** Apply catalog pricing to a newly-created resource, if available. */
   const applyPricing = async (resource: string) => {
-    await applyCatalogPricingToResource(basePath, resource, catalogPricing, providerType);
+    await applyCatalogPricingToResource(
+      basePath,
+      resource,
+      catalogPricing,
+      providerType,
+    );
   };
 
   const addResource = async () => {
@@ -276,7 +327,9 @@ function ResourceListEditor({
       await reload();
       onSaved?.();
     } catch (e) {
-      setError(e instanceof ApiError ? e.envelope.message : (e as Error).message);
+      setError(
+        e instanceof ApiError ? e.envelope.message : (e as Error).message,
+      );
     } finally {
       setAdding(false);
     }
@@ -290,7 +343,9 @@ function ResourceListEditor({
       await reload();
       onSaved?.();
     } catch (e) {
-      setError(e instanceof ApiError ? e.envelope.message : (e as Error).message);
+      setError(
+        e instanceof ApiError ? e.envelope.message : (e as Error).message,
+      );
     }
   };
 
@@ -310,7 +365,8 @@ function ResourceListEditor({
             style={{ color: 'var(--pc-text-muted)' }}
           >
             {t('cost_rates.no_rates_under')}{' '}
-            <code className="font-mono">{basePath}</code>. {t('cost_rates.add_one_below')}
+            <code className="font-mono">{basePath}</code>.{' '}
+            {t('cost_rates.add_one_below')}
           </div>
         ) : (
           resources.map((resource) => (
@@ -364,8 +420,15 @@ function ResourceListEditor({
           </div>
           {suggestions.filter((s) => !resources.includes(s)).length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs" style={{ color: 'var(--pc-text-muted)' }}>
-                {t('cost_rates.from_label')} <code className="font-mono">providers.{category}.{providerType}</code>:
+              <span
+                className="text-xs"
+                style={{ color: 'var(--pc-text-muted)' }}
+              >
+                {t('cost_rates.from_label')}{' '}
+                <code className="font-mono">
+                  providers.{category}.{providerType}
+                </code>
+                :
               </span>
               {suggestions
                 .filter((s) => !resources.includes(s))
@@ -389,10 +452,7 @@ function ResourceListEditor({
         </div>
       </div>
 
-      <p
-        className="text-xs"
-        style={{ color: 'var(--pc-text-faint)' }}
-      >
+      <p className="text-xs" style={{ color: 'var(--pc-text-faint)' }}>
         {t('cost_rates.resource_id_help')} {t('cost_rates.rates_emit_at')}{' '}
         <code className="font-mono">{basePath}.&lt;resource&gt;</code>.
       </p>
@@ -514,7 +574,10 @@ function InlineSpinner() {
     <div className="flex items-center justify-center py-8">
       <div
         className="h-6 w-6 border-2 rounded-full animate-spin"
-        style={{ borderColor: 'var(--pc-border)', borderTopColor: 'var(--pc-accent)' }}
+        style={{
+          borderColor: 'var(--pc-border)',
+          borderTopColor: 'var(--pc-accent)',
+        }}
       />
     </div>
   );

@@ -1,10 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode, ComponentType } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  useFocusTrap,
-  FOCUSABLE_SELECTOR_FORM,
-} from '@/hooks/useFocusTrap';
+import { useFocusTrap, FOCUSABLE_SELECTOR_FORM } from '@/hooks/useFocusTrap';
 import {
   Bot,
   Brain,
@@ -187,7 +184,9 @@ export default function AgentDrawer({
               disabled={toggling}
               className="rounded-full transition-opacity disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base"
               aria-pressed={agent.enabled}
-              aria-label={agent.enabled ? t('agent.disable') : t('agent.enable')}
+              aria-label={
+                agent.enabled ? t('agent.disable') : t('agent.enable')
+              }
               title={agent.enabled ? t('agent.disable') : t('agent.enable')}
             >
               <Badge tone={agent.enabled ? 'ok' : 'neutral'}>
@@ -200,7 +199,9 @@ export default function AgentDrawer({
           {/* Configuration facts */}
           <DetailGroup icon={Wifi} label={t('agent.section.channels')}>
             {channelCount === 0 ? (
-              <span className="text-pc-text-muted">{t('agent.none_bound')}</span>
+              <span className="text-pc-text-muted">
+                {t('agent.none_bound')}
+              </span>
             ) : (
               agent.channels.map((ch) => (
                 <EntityLink
@@ -337,7 +338,9 @@ export default function AgentDrawer({
               </div>
               <div className="mt-0.5 text-sm text-pc-text">
                 {agent.sessionCount === 0 ? (
-                  <span className="text-pc-text-muted">{t('agent.stat.none')}</span>
+                  <span className="text-pc-text-muted">
+                    {t('agent.stat.none')}
+                  </span>
                 ) : (
                   <Link
                     to={`/?tab=sessions&agent=${encodeURIComponent(agent.alias)}`}
@@ -360,7 +363,9 @@ export default function AgentDrawer({
               </div>
               <div className="mt-0.5 text-sm text-pc-text">
                 {agent.memoryCount === 0 ? (
-                  <span className="text-pc-text-muted">{t('agent.stat.none')}</span>
+                  <span className="text-pc-text-muted">
+                    {t('agent.stat.none')}
+                  </span>
                 ) : (
                   <Link
                     to={`/?tab=memories&agent=${encodeURIComponent(agent.alias)}`}

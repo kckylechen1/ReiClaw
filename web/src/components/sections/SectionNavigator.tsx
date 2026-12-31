@@ -19,16 +19,12 @@
 // same `getMapKeys` / `getSectionPicker` endpoints the old AliasListView
 // and SectionOverview used.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
-import {
-  getMapKeys,
-  getSectionPicker,
-  type SectionInfo,
-} from "../../lib/api";
-import { fuzzyFilter } from "../../lib/fuzzy";
-import { t } from "@/lib/i18n";
-import { badgeIsGood } from "./SectionPicker";
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Plus, Search } from 'lucide-react';
+import { getMapKeys, getSectionPicker, type SectionInfo } from '../../lib/api';
+import { fuzzyFilter } from '../../lib/fuzzy';
+import { t } from '@/lib/i18n';
+import { badgeIsGood } from './SectionPicker';
 
 // One selectable entity under a section. `url` is the entity's existing
 // form URL; `mapPath` is the dotted map path it lives under (used so the
@@ -65,9 +61,7 @@ interface SectionNavigatorProps {
 
 // A section's editor shape determines how (and whether) it has children.
 function sectionHasChildren(s: SectionInfo): boolean {
-  return (
-    s.shape === "one_tier_alias_map" || s.shape === "typed_family_map"
-  );
+  return s.shape === 'one_tier_alias_map' || s.shape === 'typed_family_map';
 }
 
 export default function SectionNavigator({
@@ -78,14 +72,14 @@ export default function SectionNavigator({
   onSelectSection,
   onAddToSection,
   refreshKey,
-  className = "",
+  className = '',
 }: SectionNavigatorProps) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState('');
   // Which section keys are expanded. The active section auto-expands.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // Lazily-loaded entities, keyed by section key.
   const [entitiesBySection, setEntitiesBySection] = useState<
-    Record<string, NavEntity[] | "loading" | { error: string }>
+    Record<string, NavEntity[] | 'loading' | { error: string }>
   >({});
 
   // Auto-expand the active section so its entities are visible on landing /
@@ -110,7 +104,7 @@ export default function SectionNavigator({
   //                         getMapKeys(section.key + '.' + type) per type
   const loadEntities = useCallback(
     async (section: SectionInfo): Promise<NavEntity[]> => {
-      if (section.shape === "one_tier_alias_map") {
+      if (section.shape === 'one_tier_alias_map') {
         const { keys } = await getMapKeys(section.key);
         return keys.map((alias) => ({
           label: alias,
@@ -118,7 +112,7 @@ export default function SectionNavigator({
           url: `/config/${encodeURIComponent(section.key)}/${encodeURIComponent(alias)}`,
         }));
       }
-      if (section.shape === "typed_family_map") {
+      if (section.shape === 'typed_family_map') {
         // Configured/active provider or channel types under this section.
         // Uses the shared `badgeIsGood` accept set so storage's "created" badge
         // (see storage_picker in api_sections.rs) surfaces here alongside every
@@ -153,7 +147,7 @@ export default function SectionNavigator({
   // Fetch entities for every expanded section that has children. Re-runs on
   // refreshKey so adds/deletes/reloads refresh the lists.
   const expandedKeysSig = useMemo(
-    () => [...expanded].sort().join(","),
+    () => [...expanded].sort().join(','),
     [expanded],
   );
   // Track the latest request per section so a slow earlier fetch can't
@@ -183,7 +177,7 @@ export default function SectionNavigator({
       loadedAtRefresh.current[key] = refreshKey;
       const seq = (reqSeq.current[key] ?? 0) + 1;
       reqSeq.current[key] = seq;
-      setEntitiesBySection((prev) => ({ ...prev, [key]: "loading" }));
+      setEntitiesBySection((prev) => ({ ...prev, [key]: 'loading' }));
       void loadEntities(section)
         .then((list) => {
           if (cancelled || reqSeq.current[key] !== seq) return;
@@ -223,10 +217,10 @@ export default function SectionNavigator({
   const navRef = useRef<HTMLElement>(null);
   const onTreeKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (
-      e.key !== 'ArrowDown'
-      && e.key !== 'ArrowUp'
-      && e.key !== 'Home'
-      && e.key !== 'End'
+      e.key !== 'ArrowDown' &&
+      e.key !== 'ArrowUp' &&
+      e.key !== 'Home' &&
+      e.key !== 'End'
     ) {
       return;
     }
@@ -242,8 +236,11 @@ export default function SectionNavigator({
     let nextIdx: number;
     if (e.key === 'Home') nextIdx = 0;
     else if (e.key === 'End') nextIdx = rows.length - 1;
-    else if (e.key === 'ArrowDown') nextIdx = idx === -1 ? 0 : (idx + 1) % rows.length;
-    else nextIdx = idx === -1 ? rows.length - 1 : (idx - 1 + rows.length) % rows.length;
+    else if (e.key === 'ArrowDown')
+      nextIdx = idx === -1 ? 0 : (idx + 1) % rows.length;
+    else
+      nextIdx =
+        idx === -1 ? rows.length - 1 : (idx - 1 + rows.length) % rows.length;
     rows[nextIdx]!.focus();
   };
 
@@ -277,20 +274,20 @@ export default function SectionNavigator({
   const searchHits = useMemo(() => {
     if (!searching) return null;
     type Hit =
-      | { kind: "section"; section: SectionInfo }
-      | { kind: "entity"; section: SectionInfo; entity: NavEntity };
+      | { kind: 'section'; section: SectionInfo }
+      | { kind: 'entity'; section: SectionInfo; entity: NavEntity };
     const hits: Hit[] = [];
     for (const s of sections) {
-      hits.push({ kind: "section", section: s });
+      hits.push({ kind: 'section', section: s });
       const ents = entitiesBySection[s.key];
       if (Array.isArray(ents)) {
         for (const e of ents) {
-          hits.push({ kind: "entity", section: s, entity: e });
+          hits.push({ kind: 'entity', section: s, entity: e });
         }
       }
     }
     return fuzzyFilter(hits, trimmed, (h) =>
-      h.kind === "section"
+      h.kind === 'section'
         ? `${h.section.key} ${h.section.label}`
         : `${h.section.key} ${h.section.label} ${h.entity.label} ${h.entity.id}`,
     );
@@ -299,13 +296,13 @@ export default function SectionNavigator({
   const isEntitySelected = (url: string) => {
     // Compare the path portion only (ignore ?tab=) so a tab switch keeps the
     // entity highlighted.
-    const path = url.split("?")[0];
+    const path = url.split('?')[0];
     return selectedPath === path;
   };
 
   const renderEntities = (section: SectionInfo) => {
     const ents = entitiesBySection[section.key];
-    if (ents === "loading" || ents === undefined) {
+    if (ents === 'loading' || ents === undefined) {
       return (
         <div className="pl-7 pr-3 py-1.5 text-xs text-pc-text-faint">
           {t('common.loading')}
@@ -335,15 +332,15 @@ export default function SectionNavigator({
           role="treeitem"
           data-nav-row
           onClick={() => onNavigate(e.url)}
-          aria-current={sel ? "page" : undefined}
+          aria-current={sel ? 'page' : undefined}
           className={[
-            "w-full flex items-center gap-2 rounded-[var(--radius-sm)] mx-1.5 pl-5 pr-2.5 py-1.5",
-            "text-sm text-left transition-colors truncate",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset",
+            'w-full flex items-center gap-2 rounded-[var(--radius-sm)] mx-1.5 pl-5 pr-2.5 py-1.5',
+            'text-sm text-left transition-colors truncate',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset',
             sel
-              ? "bg-pc-accent/10 text-pc-accent font-medium"
-              : "text-pc-text-secondary hover:bg-pc-elevated/60 hover:text-pc-text",
-          ].join(" ")}
+              ? 'bg-pc-accent/10 text-pc-accent font-medium'
+              : 'text-pc-text-secondary hover:bg-pc-elevated/60 hover:text-pc-text',
+          ].join(' ')}
           title={e.label}
         >
           <span className="truncate">{e.label}</span>
@@ -370,18 +367,18 @@ export default function SectionNavigator({
           <div key={s.key}>
             <div
               className={[
-                "group mx-1.5 flex items-center gap-1 rounded-[var(--radius-sm)]",
-                "transition-colors",
-                active
-                  ? "bg-pc-accent/10"
-                  : "hover:bg-pc-elevated/60",
-              ].join(" ")}
+                'group mx-1.5 flex items-center gap-1 rounded-[var(--radius-sm)]',
+                'transition-colors',
+                active ? 'bg-pc-accent/10' : 'hover:bg-pc-elevated/60',
+              ].join(' ')}
             >
               {hasKids ? (
                 <button
                   type="button"
                   onClick={() => toggle(s.key)}
-                  aria-label={isOpen ? t('section_nav.collapse') : t('section_nav.expand')}
+                  aria-label={
+                    isOpen ? t('section_nav.collapse') : t('section_nav.expand')
+                  }
                   aria-expanded={isOpen}
                   className="flex-shrink-0 p-1.5 text-pc-text-muted hover:text-pc-text"
                 >
@@ -408,16 +405,14 @@ export default function SectionNavigator({
                 // navigator hides once something is selected) there was
                 // no way to reach the section page or add to an empty one.
                 onClick={() => onSelectSection(s.key)}
-                aria-current={
-                  active || sectionSelected ? "page" : undefined
-                }
+                aria-current={active || sectionSelected ? 'page' : undefined}
                 className={[
-                  "flex-1 min-w-0 text-left text-sm py-1.5 pr-1 transition-colors truncate rounded-[var(--radius-sm)]",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset",
+                  'flex-1 min-w-0 text-left text-sm py-1.5 pr-1 transition-colors truncate rounded-[var(--radius-sm)]',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset',
                   active || sectionSelected
-                    ? "text-pc-accent font-medium"
-                    : "text-pc-text-secondary group-hover:text-pc-text",
-                ].join(" ")}
+                    ? 'text-pc-accent font-medium'
+                    : 'text-pc-text-secondary group-hover:text-pc-text',
+                ].join(' ')}
               >
                 <span className="truncate">{s.label}</span>
               </button>
@@ -448,7 +443,9 @@ export default function SectionNavigator({
   );
 
   return (
-    <aside className={`w-full md:w-[300px] flex-shrink-0 border-r border-pc-border flex flex-col min-h-0 ${className}`}>
+    <aside
+      className={`w-full md:w-[300px] flex-shrink-0 border-r border-pc-border flex flex-col min-h-0 ${className}`}
+    >
       {/* Search box */}
       <div className="p-3 border-b border-pc-border">
         <div className="relative">
@@ -475,7 +472,7 @@ export default function SectionNavigator({
           searchHits && searchHits.length > 0 ? (
             <div role="group" className="flex flex-col">
               {searchHits.map((h, i) => {
-                if (h.kind === "section") {
+                if (h.kind === 'section') {
                   const active = h.section.key === activeSectionKey;
                   return (
                     <button
@@ -484,15 +481,15 @@ export default function SectionNavigator({
                       role="treeitem"
                       data-nav-row
                       onClick={() => onSelectSection(h.section.key)}
-                      aria-current={active ? "page" : undefined}
+                      aria-current={active ? 'page' : undefined}
                       className={[
-                        "mx-1.5 flex items-center justify-between gap-2 rounded-[var(--radius-sm)]",
-                        "px-2.5 py-1.5 text-sm text-left transition-colors",
-                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset",
+                        'mx-1.5 flex items-center justify-between gap-2 rounded-[var(--radius-sm)]',
+                        'px-2.5 py-1.5 text-sm text-left transition-colors',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset',
                         active
-                          ? "bg-pc-accent/10 text-pc-accent font-medium"
-                          : "text-pc-text-secondary hover:bg-pc-elevated/60 hover:text-pc-text",
-                      ].join(" ")}
+                          ? 'bg-pc-accent/10 text-pc-accent font-medium'
+                          : 'text-pc-text-secondary hover:bg-pc-elevated/60 hover:text-pc-text',
+                      ].join(' ')}
                     >
                       <span className="truncate">{h.section.label}</span>
                       <span className="text-[10px] uppercase tracking-wider text-pc-text-faint flex-shrink-0">
@@ -509,15 +506,15 @@ export default function SectionNavigator({
                     role="treeitem"
                     data-nav-row
                     onClick={() => onNavigate(h.entity.url)}
-                    aria-current={sel ? "page" : undefined}
+                    aria-current={sel ? 'page' : undefined}
                     className={[
-                      "mx-1.5 flex items-center justify-between gap-2 rounded-[var(--radius-sm)]",
-                      "px-2.5 py-1.5 text-sm text-left transition-colors",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset",
+                      'mx-1.5 flex items-center justify-between gap-2 rounded-[var(--radius-sm)]',
+                      'px-2.5 py-1.5 text-sm text-left transition-colors',
+                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-inset',
                       sel
-                        ? "bg-pc-accent/10 text-pc-accent font-medium"
-                        : "text-pc-text-secondary hover:bg-pc-elevated/60 hover:text-pc-text",
-                    ].join(" ")}
+                        ? 'bg-pc-accent/10 text-pc-accent font-medium'
+                        : 'text-pc-text-secondary hover:bg-pc-elevated/60 hover:text-pc-text',
+                    ].join(' ')}
                     title={`${h.section.label} · ${h.entity.label}`}
                   >
                     <span className="truncate">{h.entity.label}</span>

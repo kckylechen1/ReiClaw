@@ -1,14 +1,28 @@
 import { Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout, { PHONE_CHAT_MEDIA } from '../components/layout/Layout';
-import { AgentChat, AgentsList, Config, Cron, Dashboard, Logs, Monitor, Pairing, Skills, Review } from './lazyPages';
+import {
+  AgentChat,
+  AgentsList,
+  Config,
+  Cron,
+  Dashboard,
+  Logs,
+  Monitor,
+  Pairing,
+  Skills,
+  Review,
+} from './lazyPages';
 
 function RouteFallback() {
   return (
     <div className="min-h-[60vh] flex items-center justify-center">
       <div
         className="h-8 w-8 border-2 rounded-full animate-spin"
-        style={{ borderColor: 'var(--pc-border)', borderTopColor: 'var(--pc-accent)' }}
+        style={{
+          borderColor: 'var(--pc-border)',
+          borderTopColor: 'var(--pc-accent)',
+        }}
       />
     </div>
   );
@@ -18,7 +32,12 @@ function Home() {
   const { key, search, hash } = useLocation();
   // Only a fresh phone launch. Keep explicit dashboard links, the drawer's
   // Home action and desktop navigation intact.
-  if (key === 'default' && !search && !hash && window.matchMedia(PHONE_CHAT_MEDIA).matches) {
+  if (
+    key === 'default' &&
+    !search &&
+    !hash &&
+    window.matchMedia(PHONE_CHAT_MEDIA).matches
+  ) {
     return <Navigate to="/agent" replace />;
   }
   return <Dashboard />;
@@ -35,7 +54,10 @@ export const Router = () => (
         <Route path="/review" element={<Review />} />
         <Route path="/cron" element={<Cron />} />
         <Route path="/skills" element={<Skills />} />
-        <Route path="/memory" element={<Navigate to="/?tab=memories" replace />} />
+        <Route
+          path="/memory"
+          element={<Navigate to="/?tab=memories" replace />}
+        />
         <Route path="/config" element={<Config />} />
         <Route path="/config/:section" element={<Config />} />
         <Route path="/config/:section/:type" element={<Config />} />
@@ -48,4 +70,4 @@ export const Router = () => (
       </Route>
     </Routes>
   </Suspense>
-)
+);

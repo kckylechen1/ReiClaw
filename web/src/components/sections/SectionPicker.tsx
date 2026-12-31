@@ -10,13 +10,13 @@
 // buttons are owned by the parent (Config) so the picker stays
 // a pure list view — no duplicate buttons.
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check } from "lucide-react";
-import { fuzzyFilter } from "../../lib/fuzzy";
-import { ApiError, getSectionPicker, type PickerItem } from "../../lib/api";
-import { Badge, Button } from "@/components/ui";
-import type { BadgeTone } from "@/components/ui";
-import { t } from "@/lib/i18n";
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Check } from 'lucide-react';
+import { fuzzyFilter } from '../../lib/fuzzy';
+import { ApiError, getSectionPicker, type PickerItem } from '../../lib/api';
+import { Badge, Button } from '@/components/ui';
+import type { BadgeTone } from '@/components/ui';
+import { t } from '@/lib/i18n';
 
 interface SectionPickerProps {
   /** Section key, e.g. 'providers'. */
@@ -42,7 +42,7 @@ export default function SectionPicker({
   const [items, setItems] = useState<PickerItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState('');
   const [highlightIdx, setHighlightIdx] = useState(0);
   const filterRef = useRef<HTMLInputElement>(null);
 
@@ -50,7 +50,7 @@ export default function SectionPicker({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setFilter("");
+    setFilter('');
     setHighlightIdx(0);
     getSectionPicker(sectionKey)
       .then((resp) => {
@@ -63,7 +63,7 @@ export default function SectionPicker({
           setError(`[${e.envelope.code}] ${e.envelope.message}`);
         } else {
           setError(
-            `${t("section_picker.load_failed_prefix")}${sectionKey}: ${e instanceof Error ? e.message : String(e)}`,
+            `${t('section_picker.load_failed_prefix')}${sectionKey}: ${e instanceof Error ? e.message : String(e)}`,
           );
         }
       })
@@ -86,16 +86,16 @@ export default function SectionPicker({
   );
 
   const handleKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       setHighlightIdx((idx) => Math.min(idx + 1, filtered.length - 1));
-    } else if (e.key === "ArrowUp") {
+    } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setHighlightIdx((idx) => Math.max(idx - 1, 0));
-    } else if (e.key === "Enter" && filtered[highlightIdx]) {
+    } else if (e.key === 'Enter' && filtered[highlightIdx]) {
       e.preventDefault();
       onPick(filtered[highlightIdx]);
-    } else if (e.key === "Escape" && onSkip) {
+    } else if (e.key === 'Escape' && onSkip) {
       e.preventDefault();
       onSkip();
     }
@@ -107,8 +107,8 @@ export default function SectionPicker({
         <div
           className="h-8 w-8 border-2 rounded-full animate-spin"
           style={{
-            borderColor: "var(--pc-border)",
-            borderTopColor: "var(--pc-accent)",
+            borderColor: 'var(--pc-border)',
+            borderTopColor: 'var(--pc-accent)',
           }}
         />
       </div>
@@ -134,17 +134,17 @@ export default function SectionPicker({
           setHighlightIdx(0);
         }}
         onKeyDown={handleKey}
-        placeholder={t("section_picker.filter_placeholder")}
+        placeholder={t('section_picker.filter_placeholder')}
         className="w-full px-3 py-2.5 text-sm rounded-[var(--radius-md)] bg-pc-input border border-pc-border text-pc-text placeholder:text-pc-text-faint focus-visible:outline-none focus-visible:border-pc-border-strong focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]"
       />
 
       <div
         className="rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface divide-y divide-pc-border overflow-y-auto"
-        style={{ maxHeight: "60vh" }}
+        style={{ maxHeight: '60vh' }}
       >
         {filtered.length === 0 ? (
           <div className="px-4 py-6 text-sm text-center text-pc-text-muted">
-            {t("section_picker.no_matches")}
+            {t('section_picker.no_matches')}
           </div>
         ) : (
           filtered.map((item, idx) => (
@@ -154,9 +154,9 @@ export default function SectionPicker({
               onClick={() => onPick(item)}
               onMouseEnter={() => setHighlightIdx(idx)}
               className={[
-                "w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors",
-                idx === highlightIdx ? "bg-pc-accent/10" : "bg-transparent",
-              ].join(" ")}
+                'w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors',
+                idx === highlightIdx ? 'bg-pc-accent/10' : 'bg-transparent',
+              ].join(' ')}
             >
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium text-pc-text">
@@ -188,7 +188,7 @@ export default function SectionPicker({
         <div>
           <Button variant="ghost" size="md" onClick={onBack}>
             <ArrowLeft className="h-4 w-4" />
-            {t("common.back")}
+            {t('common.back')}
           </Button>
         </div>
       )}
@@ -204,10 +204,10 @@ export default function SectionPicker({
 // surfaces.
 export function badgeIsGood(badge: string | undefined): boolean {
   return (
-    badge === "configured" ||
-    badge === "active" ||
-    badge === "set" ||
-    badge === "created"
+    badge === 'configured' ||
+    badge === 'active' ||
+    badge === 'set' ||
+    badge === 'created'
   );
 }
 
@@ -215,7 +215,7 @@ export function badgeIsGood(badge: string | undefined): boolean {
 // itself is rendered verbatim — only the tint is chosen here, so no
 // section/option names are hardcoded.
 export function badgeTone(badge: string): BadgeTone {
-  if (badgeIsGood(badge)) return "ok";
-  if (badge === "needs setup") return "warn";
-  return "neutral";
+  if (badgeIsGood(badge)) return 'ok';
+  if (badge === 'needs setup') return 'warn';
+  return 'neutral';
 }

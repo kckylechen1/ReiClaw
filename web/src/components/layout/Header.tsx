@@ -1,6 +1,13 @@
 import { useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { LogOut, Settings, ChevronDown, Menu, Globe, Search } from 'lucide-react';
+import {
+  LogOut,
+  Settings,
+  ChevronDown,
+  Menu,
+  Globe,
+  Search,
+} from 'lucide-react';
 import { t, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useLocaleContext } from '@/App';
 import { useAuth } from '@/hooks/useAuth';
@@ -46,7 +53,12 @@ interface HeaderProps {
   phoneChat?: boolean;
 }
 
-export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, phoneChat = false }: HeaderProps) {
+export default function Header({
+  onMenuToggle,
+  onOpenPalette,
+  onOpenSettings,
+  phoneChat = false,
+}: HeaderProps) {
   const location = useLocation();
   const { logout } = useAuth();
   const { locale, setAppLocale } = useLocaleContext();
@@ -71,47 +83,78 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
   return (
     <>
       <header
-        className={phoneChat ? 'phone-chat-drawer-controls' : 'h-14 flex items-center justify-between px-6 border-b animate-fade-in relative'}
-        style={phoneChat ? undefined : { background: 'var(--pc-bg-surface)', borderColor: 'var(--pc-border)', backdropFilter: 'blur(12px)', zIndex: 100 }}
+        className={
+          phoneChat
+            ? 'phone-chat-drawer-controls'
+            : 'h-14 flex items-center justify-between px-6 border-b animate-fade-in relative'
+        }
+        style={
+          phoneChat
+            ? undefined
+            : {
+                background: 'var(--pc-bg-surface)',
+                borderColor: 'var(--pc-border)',
+                backdropFilter: 'blur(12px)',
+                zIndex: 100,
+              }
+        }
       >
-        {!phoneChat && <div className="flex items-center gap-3 min-w-0">
-          {/* Hamburger — opens the mobile drawer; hidden on desktop where the
+        {!phoneChat && (
+          <div className="flex items-center gap-3 min-w-0">
+            {/* Hamburger — opens the mobile drawer; hidden on desktop where the
               slim rail is always present. */}
-          <Button
-            variant="ghost"
-            onClick={onMenuToggle}
-            className="md:hidden h-9 w-9 -ml-1.5 border-transparent px-0 shrink-0"
-            aria-label={t('header.open_menu')}
-          >
-            <Menu className="h-5 w-5 shrink-0" />
-          </Button>
+            <Button
+              variant="ghost"
+              onClick={onMenuToggle}
+              className="md:hidden h-9 w-9 -ml-1.5 border-transparent px-0 shrink-0"
+              aria-label={t('header.open_menu')}
+            >
+              <Menu className="h-5 w-5 shrink-0" />
+            </Button>
 
-          {/* Page title — the primary on-screen label for the current section
+            {/* Page title — the primary on-screen label for the current section
               now that the rail is icon-only. Truncates (rather than pushing the
               action cluster) so the right-side icons never get squeezed. */}
-          <h1
-            className={`h-9 leading-9 text-lg font-semibold tracking-tight truncate min-w-0 ${
-              titleKey === 'nav.cron' || titleKey === 'nav.pairing' ? 'max-[420px]:hidden' : ''
-            }`}
-            style={{ color: 'var(--pc-text-primary)' }}
-          >{pageTitle}</h1>
-        </div>}
+            <h1
+              className={`h-9 leading-9 text-lg font-semibold tracking-tight truncate min-w-0 ${
+                titleKey === 'nav.cron' || titleKey === 'nav.pairing'
+                  ? 'max-[420px]:hidden'
+                  : ''
+              }`}
+              style={{ color: 'var(--pc-text-primary)' }}
+            >
+              {pageTitle}
+            </h1>
+          </div>
+        )}
 
         {/* Right-side controls. shrink-0 so the title yields first and these
             keep their size (icons here are flex items that would otherwise
             collapse in a tight row). */}
-        <div className={phoneChat ? 'flex items-center justify-between gap-1' : 'flex items-center gap-2 h-9 shrink-0'}>
+        <div
+          className={
+            phoneChat
+              ? 'flex items-center justify-between gap-1'
+              : 'flex items-center gap-2 h-9 shrink-0'
+          }
+        >
           {/* Command-palette trigger — styled like a search field. Opens the
               palette; the same action is bound globally to ⌘K / Ctrl+K, shown
               as a hint chip on the right. */}
           <button
             type="button"
             onClick={onOpenPalette}
-            className={phoneChat ? 'hidden' : 'hidden sm:flex h-9 items-center gap-2 rounded-[var(--radius-md)] border border-pc-border bg-pc-input pl-2.5 pr-2 text-sm text-pc-text-muted transition-colors hover:border-pc-border-strong hover:text-pc-text-secondary hover:bg-[var(--pc-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-surface'}
+            className={
+              phoneChat
+                ? 'hidden'
+                : 'hidden sm:flex h-9 items-center gap-2 rounded-[var(--radius-md)] border border-pc-border bg-pc-input pl-2.5 pr-2 text-sm text-pc-text-muted transition-colors hover:border-pc-border-strong hover:text-pc-text-secondary hover:bg-[var(--pc-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-surface'
+            }
             aria-label={t('nav.cmdk.placeholder')}
           >
             <Search className="h-[20px] w-[20px] shrink-0" aria-hidden="true" />
-            <span className="hidden md:inline w-32 text-left">{t('nav.cmdk.placeholder')}</span>
+            <span className="hidden md:inline w-32 text-left">
+              {t('nav.cmdk.placeholder')}
+            </span>
             <kbd className="ml-1 flex items-center gap-0.5 rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 text-[11px] font-mono text-pc-text-faint">
               <span className="text-[13px] leading-none">⌘</span>K
             </kbd>
@@ -121,7 +164,11 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
           <Button
             variant="ghost"
             onClick={onOpenPalette}
-            className={phoneChat ? 'chat-touch-icon border-transparent px-0' : 'sm:hidden h-9 w-9 border-transparent px-0'}
+            className={
+              phoneChat
+                ? 'chat-touch-icon border-transparent px-0'
+                : 'sm:hidden h-9 w-9 border-transparent px-0'
+            }
             aria-label={t('nav.cmdk.placeholder')}
           >
             <Search className="h-[20px] w-[20px] shrink-0" />
@@ -131,7 +178,11 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
           <Button
             variant="ghost"
             onClick={onOpenSettings}
-            className={phoneChat ? 'chat-touch-icon border-transparent px-0' : 'h-9 w-9 border-transparent px-0'}
+            className={
+              phoneChat
+                ? 'chat-touch-icon border-transparent px-0'
+                : 'h-9 w-9 border-transparent px-0'
+            }
             aria-label={t('settings.title')}
           >
             <Settings className="h-[20px] w-[20px] shrink-0" />
@@ -144,12 +195,22 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
               onClick={() => setLangOpen(!langOpen)}
               aria-expanded={langOpen}
               aria-label={t('settings.language')}
-              className={phoneChat ? 'min-h-11 px-2 text-xs font-semibold gap-1.5' : 'h-9 px-3 text-xs font-semibold gap-1.5'}
+              className={
+                phoneChat
+                  ? 'min-h-11 px-2 text-xs font-semibold gap-1.5'
+                  : 'h-9 px-3 text-xs font-semibold gap-1.5'
+              }
               style={{ background: 'var(--pc-bg-elevated)' }}
             >
               <Globe className="h-[20px] w-[20px] shrink-0" />
               {locale.toUpperCase()}
-              <ChevronDown className="h-3 w-3 shrink-0" style={{ transform: langOpen ? 'rotate(180deg)' : undefined, transition: 'transform 0.15s' }} />
+              <ChevronDown
+                className="h-3 w-3 shrink-0"
+                style={{
+                  transform: langOpen ? 'rotate(180deg)' : undefined,
+                  transition: 'transform 0.15s',
+                }}
+              />
             </Button>
 
             {langOpen && (
@@ -158,7 +219,9 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
                 style={{
                   background: 'var(--pc-bg-elevated)',
                   borderColor: 'var(--pc-border)',
-                  maxHeight: phoneChat ? 'min(360px, calc(var(--phone-chat-height) - 9rem))' : '360px',
+                  maxHeight: phoneChat
+                    ? 'min(360px, calc(var(--phone-chat-height) - 9rem))'
+                    : '360px',
                   overflowY: 'auto',
                   minWidth: '200px',
                   right: phoneChat ? '-2.5rem' : undefined,
@@ -175,8 +238,14 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
                     }}
                     className={`w-full px-3 py-2 text-xs text-left flex items-center gap-2.5 transition-colors ${phoneChat ? 'min-h-11' : ''}`}
                     style={{
-                      color: code === locale ? 'var(--pc-accent)' : 'var(--pc-text-secondary)',
-                      background: code === locale ? 'var(--pc-accent-glow)' : 'transparent',
+                      color:
+                        code === locale
+                          ? 'var(--pc-accent)'
+                          : 'var(--pc-text-secondary)',
+                      background:
+                        code === locale
+                          ? 'var(--pc-accent-glow)'
+                          : 'transparent',
                       fontWeight: code === locale ? 600 : 400,
                     }}
                     onMouseEnter={(e) => {
@@ -188,12 +257,15 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
                     onMouseLeave={(e) => {
                       if (code !== locale) {
                         e.currentTarget.style.background = 'transparent';
-                        e.currentTarget.style.color = 'var(--pc-text-secondary)';
+                        e.currentTarget.style.color =
+                          'var(--pc-text-secondary)';
                       }
                     }}
                   >
                     <span className="flex-1">{name}</span>
-                    <span className="font-mono opacity-40">{code.toUpperCase()}</span>
+                    <span className="font-mono opacity-40">
+                      {code.toUpperCase()}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -208,7 +280,9 @@ export default function Header({ onMenuToggle, onOpenPalette, onOpenSettings, ph
             aria-label={t('auth.logout')}
           >
             <LogOut className="h-[20px] w-[20px] shrink-0" />
-            {!phoneChat && <span className="hidden sm:inline">{t('auth.logout')}</span>}
+            {!phoneChat && (
+              <span className="hidden sm:inline">{t('auth.logout')}</span>
+            )}
           </Button>
         </div>
       </header>

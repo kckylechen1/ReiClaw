@@ -8,9 +8,9 @@
 // filtered, keyboard-navigable listbox. Typing filters the list and is accepted
 // verbatim (free text), so values not in the list still work.
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, ChevronsUpDown } from "lucide-react";
-import { t } from "@/lib/i18n";
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Check, ChevronsUpDown } from 'lucide-react';
+import { t } from '@/lib/i18n';
 
 export interface ComboBoxProps {
   /** Current value. Free text is allowed — not restricted to `options`. */
@@ -32,7 +32,7 @@ export interface ComboBoxProps {
    * suggestions over mostly-free text.
    */
   openOnFocus?: boolean;
-  "aria-label"?: string;
+  'aria-label'?: string;
 }
 
 export function ComboBox({
@@ -41,10 +41,10 @@ export function ComboBox({
   options,
   id,
   placeholder,
-  emptyText = t("combobox.no_matches"),
-  className = "",
+  emptyText = t('combobox.no_matches'),
+  className = '',
   openOnFocus = false,
-  "aria-label": ariaLabel,
+  'aria-label': ariaLabel,
 }: ComboBoxProps) {
   const [open, setOpen] = useState(false);
   // Highlighted option index (keyboard navigation).
@@ -72,8 +72,8 @@ export function ComboBox({
         setOpen(false);
       }
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
   // Keep the highlighted option in range and scrolled into view.
@@ -84,7 +84,7 @@ export function ComboBox({
     if (!open) return;
     listRef.current
       ?.querySelector<HTMLElement>(`[data-cb-index="${active}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+      ?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
 
   const select = (opt: string) => {
@@ -94,14 +94,14 @@ export function ComboBox({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) {
         setOpen(true);
         return;
       }
       setActive((a) => (filtered.length ? (a + 1) % filtered.length : 0));
-    } else if (e.key === "ArrowUp") {
+    } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (!open) {
         setOpen(true);
@@ -110,13 +110,13 @@ export function ComboBox({
       setActive((a) =>
         filtered.length ? (a - 1 + filtered.length) % filtered.length : 0,
       );
-    } else if (e.key === "Enter") {
+    } else if (e.key === 'Enter') {
       const opt = filtered[active];
       if (open && opt) {
         e.preventDefault();
         select(opt);
       }
-    } else if (e.key === "Escape") {
+    } else if (e.key === 'Escape') {
       if (open) {
         e.preventDefault();
         setOpen(false);
@@ -152,7 +152,7 @@ export function ComboBox({
         <button
           type="button"
           tabIndex={-1}
-          aria-label={open ? t("combobox.close_list") : t("combobox.open_list")}
+          aria-label={open ? t('combobox.close_list') : t('combobox.open_list')}
           // mousedown (not click) + preventDefault keeps focus on the input so
           // there's no focus→reopen race when toggling closed.
           onMouseDown={(e) => {
@@ -173,7 +173,9 @@ export function ComboBox({
           className="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-[var(--radius-md)] border border-pc-border bg-pc-surface p-1 shadow-[var(--pc-shadow-md)]"
         >
           {filtered.length === 0 ? (
-            <li className="px-3 py-2 text-xs text-pc-text-muted">{emptyText}</li>
+            <li className="px-3 py-2 text-xs text-pc-text-muted">
+              {emptyText}
+            </li>
           ) : (
             filtered.map((opt, i) => {
               const sel = opt === value;
@@ -188,14 +190,14 @@ export function ComboBox({
                     onMouseMove={() => setActive(i)}
                     onClick={() => select(opt)}
                     className={[
-                      "flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-sm transition-colors",
+                      'flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-sm transition-colors',
                       act
-                        ? "bg-pc-accent/10 text-pc-text"
-                        : "text-pc-text-secondary hover:bg-pc-elevated/60",
-                    ].join(" ")}
+                        ? 'bg-pc-accent/10 text-pc-text'
+                        : 'text-pc-text-secondary hover:bg-pc-elevated/60',
+                    ].join(' ')}
                   >
                     <Check
-                      className={`h-3.5 w-3.5 shrink-0 ${sel ? "text-pc-accent" : "opacity-0"}`}
+                      className={`h-3.5 w-3.5 shrink-0 ${sel ? 'text-pc-accent' : 'opacity-0'}`}
                     />
                     <span className="truncate">{opt}</span>
                   </button>

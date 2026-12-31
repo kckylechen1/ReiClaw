@@ -37,7 +37,6 @@ interface Props {
 }
 
 export default function PersonalityEditor({ agent }: Props) {
-
   const [index, setIndex] = useState<PersonalityIndex | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [buffers, setBuffers] = useState<Record<string, BufferState>>({});
@@ -65,7 +64,9 @@ export default function PersonalityEditor({ agent }: Props) {
       // If any file already exists, skip the starter-template picker —
       // the user has already authored at least one and shouldn't have
       // to dismiss a "fresh start" prompt every time they revisit.
-      setPick((prev) => prev ?? (resp.files.some((f) => f.exists) ? 'blank' : null));
+      setPick(
+        (prev) => prev ?? (resp.files.some((f) => f.exists) ? 'blank' : null),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -146,7 +147,6 @@ export default function PersonalityEditor({ agent }: Props) {
   useEffect(() => {
     void loadIndex();
   }, [loadIndex]);
-
 
   const loadFile = useCallback(
     async (filename: string) => {
@@ -271,7 +271,9 @@ export default function PersonalityEditor({ agent }: Props) {
           color: 'var(--pc-text-muted)',
         }}
       >
-        {error ? `${t('personality.load_failed_prefix')}${error}` : t('common.loading')}
+        {error
+          ? `${t('personality.load_failed_prefix')}${error}`
+          : t('common.loading')}
       </div>
     );
   }
@@ -293,8 +295,13 @@ export default function PersonalityEditor({ agent }: Props) {
               background: 'var(--pc-bg-surface)',
             }}
           >
-            <div className="font-semibold mb-1" style={{ color: 'var(--pc-text-primary)' }}>
-              {seeding ? t('personality.loading_templates') : t('personality.use_default_templates')}
+            <div
+              className="font-semibold mb-1"
+              style={{ color: 'var(--pc-text-primary)' }}
+            >
+              {seeding
+                ? t('personality.loading_templates')
+                : t('personality.use_default_templates')}
             </div>
             <div className="text-xs" style={{ color: 'var(--pc-text-muted)' }}>
               {t('personality.use_default_templates_desc')}
@@ -309,7 +316,10 @@ export default function PersonalityEditor({ agent }: Props) {
               background: 'var(--pc-bg-surface)',
             }}
           >
-            <div className="font-semibold mb-1" style={{ color: 'var(--pc-text-primary)' }}>
+            <div
+              className="font-semibold mb-1"
+              style={{ color: 'var(--pc-text-primary)' }}
+            >
               {t('personality.start_blank')}
             </div>
             <div className="text-xs" style={{ color: 'var(--pc-text-muted)' }}>
@@ -372,7 +382,9 @@ export default function PersonalityEditor({ agent }: Props) {
               className="text-xs px-3 py-1 transition-colors"
               style={{
                 background: !preview ? 'var(--pc-accent-glow)' : 'transparent',
-                color: !preview ? 'var(--pc-accent)' : 'var(--pc-text-secondary)',
+                color: !preview
+                  ? 'var(--pc-accent)'
+                  : 'var(--pc-text-secondary)',
                 fontWeight: !preview ? 600 : 400,
               }}
             >
@@ -384,7 +396,9 @@ export default function PersonalityEditor({ agent }: Props) {
               className="text-xs px-3 py-1 transition-colors"
               style={{
                 background: preview ? 'var(--pc-accent-glow)' : 'transparent',
-                color: preview ? 'var(--pc-accent)' : 'var(--pc-text-secondary)',
+                color: preview
+                  ? 'var(--pc-accent)'
+                  : 'var(--pc-text-secondary)',
                 fontWeight: preview ? 600 : 400,
               }}
             >
@@ -404,7 +418,9 @@ export default function PersonalityEditor({ agent }: Props) {
               {(activeBuf?.draft ?? '').trim().length > 0 ? (
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
+                  rehypePlugins={[
+                    [rehypeHighlight, { detect: true, ignoreMissing: true }],
+                  ]}
                 >
                   {activeBuf?.draft ?? ''}
                 </ReactMarkdown>
@@ -438,15 +454,18 @@ export default function PersonalityEditor({ agent }: Props) {
             style={{ color: 'var(--pc-text-muted)' }}
           >
             <span>
-              {charCount.toLocaleString()} / {maxChars.toLocaleString()} {t('personality.chars')}
+              {charCount.toLocaleString()} / {maxChars.toLocaleString()}{' '}
+              {t('personality.chars')}
               {overLimit && (
                 <span style={{ color: 'var(--color-status-error)' }}>
-                  {' '}— {t('personality.over_limit')}
+                  {' '}
+                  — {t('personality.over_limit')}
                 </span>
               )}
               {activeBuf?.truncated && (
                 <span style={{ color: 'var(--color-status-warn)' }}>
-                  {' '}— {t('personality.truncated_warning')}
+                  {' '}
+                  — {t('personality.truncated_warning')}
                 </span>
               )}
             </span>
@@ -508,7 +527,8 @@ export default function PersonalityEditor({ agent }: Props) {
           }}
         >
           <div style={{ color: 'var(--pc-text-primary)' }}>
-            <strong>{conflict.filename}</strong> {t('personality.conflict_message')}
+            <strong>{conflict.filename}</strong>{' '}
+            {t('personality.conflict_message')}
           </div>
           <div className="flex gap-2 flex-wrap">
             <button
@@ -583,7 +603,11 @@ function PersonalityTab({ entry, active, dirty, onSelect }: TabProps) {
             ? 'var(--color-status-success)'
             : 'var(--pc-border)',
         }}
-        title={entry.exists ? t('personality.tab_saved') : t('personality.tab_not_created')}
+        title={
+          entry.exists
+            ? t('personality.tab_saved')
+            : t('personality.tab_not_created')
+        }
       />
       <span>{entry.filename}</span>
       {dirty && (

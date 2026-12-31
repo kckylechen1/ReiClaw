@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ChevronDown, ChevronUp, Pause, Play, Plus, RefreshCw, X } from 'lucide-react';
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import type { LogEvent, LogsQueryParams, LogsResponse } from '@/lib/api';
 import { usePolling } from '@/hooks/usePolling';
@@ -67,7 +76,10 @@ const DEFAULT_FILTER: FilterState = {
 
 // Level styling keyed off severity number, expressed as token classes
 // (status-error / warning / info for the level, neutral muted for trace/debug).
-function severityClasses(severityNumber: number): { text: string; chip: string } {
+function severityClasses(severityNumber: number): {
+  text: string;
+  chip: string;
+} {
   if (severityNumber >= 17) {
     return {
       text: 'text-status-error',
@@ -164,8 +176,12 @@ export default function Logs() {
   // deserialize to `null`) so `loadOlder`'s `!== null` check treats an
   // old-daemon omitted field the same as an explicit-null field and
   // routes through the legacy cursor branch instead of no-cursor.
-  const [cursorOlderOffset, setCursorOlderOffset] = useState<number | null>(null);
-  const [cursorOlderLegacy, setCursorOlderLegacy] = useState<[string, string] | null>(null);
+  const [cursorOlderOffset, setCursorOlderOffset] = useState<number | null>(
+    null,
+  );
+  const [cursorOlderLegacy, setCursorOlderLegacy] = useState<
+    [string, string] | null
+  >(null);
   const [atEnd, setAtEnd] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -196,7 +212,8 @@ export default function Logs() {
       const byId = new Map<string, LogEvent>();
       // incoming arrives newest-first per API contract
       for (const event of incoming) byId.set(event.id, event);
-      for (const event of prev) if (!byId.has(event.id)) byId.set(event.id, event);
+      for (const event of prev)
+        if (!byId.has(event.id)) byId.set(event.id, event);
       const merged = Array.from(byId.values());
       merged.sort((left, right) =>
         right['@timestamp'].localeCompare(left['@timestamp']),
@@ -213,7 +230,9 @@ export default function Logs() {
       const sinceTs = filterRef.current.sinceDaemonStart
         ? daemonStartedAtRef.current || undefined
         : undefined;
-      const response = await fetchLogs(buildQueryParams(filterRef.current, { sinceTs }));
+      const response = await fetchLogs(
+        buildQueryParams(filterRef.current, { sinceTs }),
+      );
       // Superseded by a newer load (e.g. filter changed mid-flight): drop the
       // result entirely so we never overwrite the list with stale rows.
       if (seq !== loadSeqRef.current) return;
@@ -261,8 +280,10 @@ export default function Logs() {
         );
         if (isStale()) return;
         if (response.events.length > 0) mergeNewer(response.events);
-        if (response.daemon_started_at) setDaemonStartedAt(response.daemon_started_at);
-        if (response.attribution_keys?.length) setAttributionKeys(response.attribution_keys);
+        if (response.daemon_started_at)
+          setDaemonStartedAt(response.daemon_started_at);
+        if (response.attribution_keys?.length)
+          setAttributionKeys(response.attribution_keys);
       } catch {
         // Polling errors are silent — they'd cascade otherwise. Manual
         // Refresh surfaces errors prominently.
@@ -307,7 +328,8 @@ export default function Logs() {
       setEvents((prev) => {
         const byId = new Map<string, LogEvent>();
         for (const event of prev) byId.set(event.id, event);
-        for (const event of response.events) if (!byId.has(event.id)) byId.set(event.id, event);
+        for (const event of response.events)
+          if (!byId.has(event.id)) byId.set(event.id, event);
         const merged = Array.from(byId.values());
         merged.sort((left, right) =>
           right['@timestamp'].localeCompare(left['@timestamp']),
@@ -416,7 +438,9 @@ export default function Logs() {
                 onClick={() => void initialLoad()}
                 disabled={loading}
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                />
                 {t('common.refresh')}
               </Button>
             </>
@@ -428,7 +452,9 @@ export default function Logs() {
         <input
           type="search"
           value={filter.q}
-          onChange={(event) => setFilter((prev) => ({ ...prev, q: event.target.value }))}
+          onChange={(event) =>
+            setFilter((prev) => ({ ...prev, q: event.target.value }))
+          }
           placeholder={t('logs.search_placeholder')}
           className={`${CONTROL_CLASS} min-w-[220px] flex-1`}
         />
@@ -438,7 +464,9 @@ export default function Logs() {
             setFilter((prev) => ({
               ...prev,
               severityMin:
-                event.target.value === '' ? '' : Number.parseInt(event.target.value, 10),
+                event.target.value === ''
+                  ? ''
+                  : Number.parseInt(event.target.value, 10),
             }))
           }
           className={CONTROL_CLASS}
@@ -451,7 +479,9 @@ export default function Logs() {
         </select>
         <select
           value={filter.category}
-          onChange={(event) => setFilter((prev) => ({ ...prev, category: event.target.value }))}
+          onChange={(event) =>
+            setFilter((prev) => ({ ...prev, category: event.target.value }))
+          }
           className={CONTROL_CLASS}
         >
           {CATEGORY_OPTIONS.map((option) => (
@@ -462,7 +492,9 @@ export default function Logs() {
         </select>
         <select
           value={filter.outcome}
-          onChange={(event) => setFilter((prev) => ({ ...prev, outcome: event.target.value }))}
+          onChange={(event) =>
+            setFilter((prev) => ({ ...prev, outcome: event.target.value }))
+          }
           className={CONTROL_CLASS}
         >
           {OUTCOME_OPTIONS.map((option) => (
@@ -474,7 +506,9 @@ export default function Logs() {
         <input
           type="text"
           value={filter.action}
-          onChange={(event) => setFilter((prev) => ({ ...prev, action: event.target.value }))}
+          onChange={(event) =>
+            setFilter((prev) => ({ ...prev, action: event.target.value }))
+          }
           placeholder="event.action"
           className={`${CONTROL_CLASS} w-[160px]`}
         />
@@ -483,7 +517,10 @@ export default function Logs() {
             type="checkbox"
             checked={filter.hideInternal}
             onChange={(event) =>
-              setFilter((prev) => ({ ...prev, hideInternal: event.target.checked }))
+              setFilter((prev) => ({
+                ...prev,
+                hideInternal: event.target.checked,
+              }))
             }
             style={{ accentColor: 'var(--pc-accent)' }}
           />
@@ -494,7 +531,10 @@ export default function Logs() {
             type="checkbox"
             checked={filter.sinceDaemonStart}
             onChange={(event) =>
-              setFilter((prev) => ({ ...prev, sinceDaemonStart: event.target.checked }))
+              setFilter((prev) => ({
+                ...prev,
+                sinceDaemonStart: event.target.checked,
+              }))
             }
             style={{ accentColor: 'var(--pc-accent)' }}
           />
@@ -510,7 +550,8 @@ export default function Logs() {
           ) : (
             <ChevronDown className="h-3 w-3" />
           )}
-          zeroclaw.* {activeFieldKeys.length > 0 && `(${activeFieldKeys.length})`}
+          zeroclaw.*{' '}
+          {activeFieldKeys.length > 0 && `(${activeFieldKeys.length})`}
         </button>
       </div>
 
@@ -609,7 +650,10 @@ export default function Logs() {
               variant="ghost"
               size="sm"
               onClick={() => void loadOlder()}
-              disabled={loadingOlder || (cursorOlderOffset === null && cursorOlderLegacy === null)}
+              disabled={
+                loadingOlder ||
+                (cursorOlderOffset === null && cursorOlderLegacy === null)
+              }
             >
               {loadingOlder ? t('common.loading') : t('logs.load_older')}
             </Button>
@@ -662,7 +706,8 @@ function LogRow({
   const attributionEntries = Object.entries(attribution).filter(
     ([key, value]) => key !== 'duration_ms' && value !== '' && value !== null,
   );
-  const hasMessage = typeof event.message === 'string' && event.message.length > 0;
+  const hasMessage =
+    typeof event.message === 'string' && event.message.length > 0;
   return (
     <div className="rounded-[var(--radius-md)] px-3 py-2 border border-pc-border bg-pc-code text-xs font-mono">
       <div className="flex items-start gap-3">

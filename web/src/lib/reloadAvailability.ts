@@ -21,12 +21,7 @@ import { useEffect, useState } from 'react';
 import { getPublicHealth } from './api';
 import { standaloneClient } from './basePath';
 
-const LOOPBACK_HOSTNAMES = new Set([
-  'localhost',
-  '127.0.0.1',
-  '::1',
-  '[::1]',
-]);
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 /**
  * True when the page is served from a loopback origin. The gateway always

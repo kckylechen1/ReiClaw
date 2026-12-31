@@ -89,8 +89,12 @@ export default function ToolPermissionGrid({
   level = 'supervised',
 }: ToolPermissionGridProps) {
   const cacheKey = agent ?? '';
-  const [catalog, setCatalog] = useState<CatalogEntry[] | null>(() => peekToolCatalog(cacheKey));
-  const [loading, setLoading] = useState(() => peekToolCatalog(cacheKey) === null);
+  const [catalog, setCatalog] = useState<CatalogEntry[] | null>(() =>
+    peekToolCatalog(cacheKey),
+  );
+  const [loading, setLoading] = useState(
+    () => peekToolCatalog(cacheKey) === null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [customName, setCustomName] = useState('');
@@ -117,7 +121,9 @@ export default function ToolPermissionGrid({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : t('tool_picker.load_failed'));
+          setError(
+            err instanceof Error ? err.message : t('tool_picker.load_failed'),
+          );
           setCatalog([]);
           setLoading(false);
         }
@@ -132,9 +138,18 @@ export default function ToolPermissionGrid({
     () => new Set(realAllowedTools(value.allowedTools)),
     [value.allowedTools],
   );
-  const excludedSet = useMemo(() => new Set(value.excludedTools), [value.excludedTools]);
-  const autoApproveSet = useMemo(() => new Set(value.autoApprove), [value.autoApprove]);
-  const alwaysAskSet = useMemo(() => new Set(value.alwaysAsk), [value.alwaysAsk]);
+  const excludedSet = useMemo(
+    () => new Set(value.excludedTools),
+    [value.excludedTools],
+  );
+  const autoApproveSet = useMemo(
+    () => new Set(value.autoApprove),
+    [value.autoApprove],
+  );
+  const alwaysAskSet = useMemo(
+    () => new Set(value.alwaysAsk),
+    [value.alwaysAsk],
+  );
 
   const permissionCatalog = useMemo(() => catalog ?? [], [catalog]);
 
@@ -154,22 +169,31 @@ export default function ToolPermissionGrid({
     for (const n of value.excludedTools) if (!byName.has(n)) names.add(n);
     for (const n of value.autoApprove) if (!byName.has(n)) names.add(n);
     for (const n of value.alwaysAsk) if (!byName.has(n)) names.add(n);
-    return [...names].map((name): Row => ({
-      name,
-      description:
-        name === APPROVAL_WILDCARD
-          ? t('tool_permission_grid.wildcard_desc')
-          : t('tool_picker.unknown_tool_desc'),
-      group: 'unknown',
-    }));
-  }, [byName, realAllowSet, value.excludedTools, value.autoApprove, value.alwaysAsk]);
+    return [...names].map(
+      (name): Row => ({
+        name,
+        description:
+          name === APPROVAL_WILDCARD
+            ? t('tool_permission_grid.wildcard_desc')
+            : t('tool_picker.unknown_tool_desc'),
+        group: 'unknown',
+      }),
+    );
+  }, [
+    byName,
+    realAllowSet,
+    value.excludedTools,
+    value.autoApprove,
+    value.alwaysAsk,
+  ]);
 
   const catalogRows = useMemo(
-    (): Row[] => permissionCatalog.map((e) => ({
-      name: e.name,
-      description: e.description,
-      group: e.group,
-    })),
+    (): Row[] =>
+      permissionCatalog.map((e) => ({
+        name: e.name,
+        description: e.description,
+        group: e.group,
+      })),
     [permissionCatalog],
   );
 
@@ -178,7 +202,9 @@ export default function ToolPermissionGrid({
     const all = [...unknownRows, ...catalogRows];
     if (!q) return all;
     return all.filter(
-      (r) => r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q),
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.description.toLowerCase().includes(q),
     );
   }, [unknownRows, catalogRows, search]);
 
@@ -243,7 +269,9 @@ export default function ToolPermissionGrid({
     );
   }
 
-  const authorizationRows = filtered.filter((r) => !isApprovalOnlyWildcard(r.name));
+  const authorizationRows = filtered.filter(
+    (r) => !isApprovalOnlyWildcard(r.name),
+  );
   const allowedCount = authorizationRows.filter((r) => {
     const s = authState(r.name);
     return strict ? s === 'allow' : s !== 'deny';
@@ -254,7 +282,9 @@ export default function ToolPermissionGrid({
   const listId = id ? `${id}-rows` : undefined;
   const customInputId = id ? `${id}-custom-tool` : undefined;
   const canAddCustom = !disabled && customName.trim().length > 0;
-  const customNameIsApprovalOnlyWildcard = isApprovalOnlyWildcard(customName.trim());
+  const customNameIsApprovalOnlyWildcard = isApprovalOnlyWildcard(
+    customName.trim(),
+  );
   // full/readonly bypass approval PROMPTS, but the approval lists stay live
   // (editable) because they still take effect on other runtime paths. A visible
   // banner - not a row lock - identifies them as stored overrides.
@@ -289,7 +319,9 @@ export default function ToolPermissionGrid({
             onClick={() => setStrict(!strict)}
             className={[
               'relative inline-flex h-[22px] w-[38px] flex-shrink-0 items-center rounded-full border transition-colors',
-              strict ? 'bg-pc-accent border-pc-accent' : 'bg-pc-input border-pc-border-strong',
+              strict
+                ? 'bg-pc-accent border-pc-accent'
+                : 'bg-pc-input border-pc-border-strong',
               disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
               'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]/40',
             ].join(' ')}
@@ -301,7 +333,10 @@ export default function ToolPermissionGrid({
               ].join(' ')}
             />
           </button>
-          <label htmlFor={strictId} className="font-medium text-pc-text-secondary cursor-pointer">
+          <label
+            htmlFor={strictId}
+            className="font-medium text-pc-text-secondary cursor-pointer"
+          >
             {t('tool_permission_grid.strict_allowlist')}
           </label>
           <span className="text-xs text-pc-text-faint">
@@ -438,7 +473,10 @@ export default function ToolPermissionGrid({
           className="max-h-96 overflow-y-auto rounded-[var(--radius-md)] border border-pc-border bg-pc-surface divide-y divide-pc-border/60"
         >
           {unknownFiltered.length > 0 && (
-            <RowGroup label={t('tool_picker.group_unknown')} count={unknownFiltered.length}>
+            <RowGroup
+              label={t('tool_picker.group_unknown')}
+              count={unknownFiltered.length}
+            >
               {unknownFiltered.map((r) => (
                 <PermissionRow
                   key={r.name}
@@ -449,7 +487,9 @@ export default function ToolPermissionGrid({
                   apprState={apprState(r.name)}
                   mcpAutoAdmitted={mcpAutoAdmitted(r.name)}
                   alwaysAskWildcardLocked={alwaysAskWildcardLocked(r.name)}
-                  autoApproveWildcardApplies={autoApproveWildcardApplies(r.name)}
+                  autoApproveWildcardApplies={autoApproveWildcardApplies(
+                    r.name,
+                  )}
                   onAuth={(s) => setAuth(r.name, s)}
                   onAppr={(s) => setApproval(r.name, s)}
                 />
@@ -457,7 +497,10 @@ export default function ToolPermissionGrid({
             </RowGroup>
           )}
           {agentFiltered.length > 0 && (
-            <RowGroup label={t('tool_picker.group_agent')} count={agentFiltered.length}>
+            <RowGroup
+              label={t('tool_picker.group_agent')}
+              count={agentFiltered.length}
+            >
               {agentFiltered.map((r) => (
                 <PermissionRow
                   key={r.name}
@@ -468,7 +511,9 @@ export default function ToolPermissionGrid({
                   apprState={apprState(r.name)}
                   mcpAutoAdmitted={mcpAutoAdmitted(r.name)}
                   alwaysAskWildcardLocked={alwaysAskWildcardLocked(r.name)}
-                  autoApproveWildcardApplies={autoApproveWildcardApplies(r.name)}
+                  autoApproveWildcardApplies={autoApproveWildcardApplies(
+                    r.name,
+                  )}
                   onAuth={(s) => setAuth(r.name, s)}
                   onAppr={(s) => setApproval(r.name, s)}
                 />
@@ -617,7 +662,9 @@ function PermissionRow({
     <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px_120px] items-center gap-2 sm:gap-3 px-3 py-2.5">
       <div className={denied ? 'min-w-0 opacity-55' : 'min-w-0'}>
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[13px] text-pc-text truncate">{row.name}</span>
+          <span className="font-mono text-[13px] text-pc-text truncate">
+            {row.name}
+          </span>
           {mcpAutoAdmitted && (
             <span
               className="text-[10px] uppercase tracking-wide text-pc-accent flex-shrink-0"
@@ -632,7 +679,9 @@ function PermissionRow({
             </span>
           )}
         </div>
-        <p className="text-xs text-pc-text-muted mt-0.5 truncate">{row.description}</p>
+        <p className="text-xs text-pc-text-muted mt-0.5 truncate">
+          {row.description}
+        </p>
       </div>
 
       <div className="flex items-center justify-between gap-2 sm:block">
@@ -653,7 +702,12 @@ function PermissionRow({
             ariaLabel={authAxisLabel}
             onChange={onAuth}
             options={[
-              { value: 'deny', icon: X, tone: 'error', title: t('tool_permission_grid.auth_deny_title') },
+              {
+                value: 'deny',
+                icon: X,
+                tone: 'error',
+                title: t('tool_permission_grid.auth_deny_title'),
+              },
               {
                 value: 'inherit',
                 icon: Minus,

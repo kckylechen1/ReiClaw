@@ -50,7 +50,9 @@ export function StatCard({
           <div className="text-[11px] font-medium uppercase tracking-wide text-pc-text-faint">
             {label}
           </div>
-          <div className={`mt-1.5 text-2xl font-semibold leading-tight ${valueTone[tone]}`}>
+          <div
+            className={`mt-1.5 text-2xl font-semibold leading-tight ${valueTone[tone]}`}
+          >
             {value}
           </div>
           {sublabel != null && (

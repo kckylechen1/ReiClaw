@@ -52,14 +52,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [token, setTokenState] = useState<string | null>(readToken);
   const [authenticated, setAuthenticated] = useState<boolean>(checkAuth);
   const [requiresPairing, setRequiresPairing] = useState<boolean>(true);
-  const [loading, setLoading] = useState<boolean>(standaloneClient || !checkAuth());
+  const [loading, setLoading] = useState<boolean>(
+    standaloneClient || !checkAuth(),
+  );
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
   // On mount: check if server requires pairing at all
   useEffect(() => {
     if (!standaloneClient && checkAuth()) return;
     if (standaloneClient && window.location.protocol !== 'https:') {
-      setConnectionError('Open the private HTTPS address to connect to ReiClaw.');
+      setConnectionError(
+        'Open the private HTTPS address to connect to ReiClaw.',
+      );
       setLoading(false);
       return;
     }
@@ -68,7 +72,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
       .then((health) => {
         if (cancelled) return;
         if (standaloneClient && health.require_pairing !== true) {
-          setConnectionError('Enable pairing on the gateway before connecting this device.');
+          setConnectionError(
+            'Enable pairing on the gateway before connecting this device.',
+          );
         } else if (health.require_pairing === false) {
           setRequiresPairing(false);
           setAuthenticated(true);
@@ -76,7 +82,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
       })
       .catch(() => {
         if (!cancelled && standaloneClient) {
-          setConnectionError('Cannot reach the gateway. Check your private connection.');
+          setConnectionError(
+            'Cannot reach the gateway. Check your private connection.',
+          );
         }
       })
       .finally(() => {

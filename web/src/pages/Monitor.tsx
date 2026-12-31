@@ -30,7 +30,10 @@ interface CategoryFetch {
  * category whose query failed or lagged behind the others, permanently
  * skipping them. A failed fetch returns no cursor advance.
  */
-function fetchCategory(category: string, sinceTs?: string): Promise<CategoryFetch> {
+function fetchCategory(
+  category: string,
+  sinceTs?: string,
+): Promise<CategoryFetch> {
   return getLogs({
     category,
     limit: PAGE_LIMIT,
@@ -43,7 +46,12 @@ function fetchCategory(category: string, sinceTs?: string): Promise<CategoryFetc
       failed: false,
       daemonStartedAt: res.daemon_started_at || null,
     }))
-    .catch(() => ({ events: [], atEnd: true, failed: true, daemonStartedAt: null }));
+    .catch(() => ({
+      events: [],
+      atEnd: true,
+      failed: true,
+      daemonStartedAt: null,
+    }));
 }
 
 interface TimelineRow {
@@ -79,7 +87,9 @@ function toRow(event: LogEvent): TimelineRow {
     detailParts.push(`attachments=${attrs.attachments}`);
   }
   return {
-    key: event.id ?? `${event['@timestamp']}-${event.event?.action}-${detailParts.join(',')}`,
+    key:
+      event.id ??
+      `${event['@timestamp']}-${event.event?.action}-${detailParts.join(',')}`,
     timestamp: event['@timestamp'] ?? '',
     severity: event.severity_text ?? 'INFO',
     action: event.event?.action ?? '',
@@ -119,7 +129,9 @@ export default function Monitor() {
   const mountedRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const refresh = useCallback(async () => {
@@ -130,7 +142,12 @@ export default function Monitor() {
     try {
       const batches = await Promise.all(
         TIMELINE_CATEGORIES.map((category) =>
-          fetchCategory(category, sinceRef.current[category] ?? daemonStartedAtRef.current ?? undefined).then((result) => ({
+          fetchCategory(
+            category,
+            sinceRef.current[category] ??
+              daemonStartedAtRef.current ??
+              undefined,
+          ).then((result) => ({
             category,
             result,
           })),
@@ -145,8 +162,11 @@ export default function Monitor() {
       let daemonStartedAt = daemonStartedAtRef.current;
       for (const { result } of batches) {
         const start = result.daemonStartedAt;
-        if (start && Number.isFinite(Date.parse(start)) &&
-            (!daemonStartedAt || Date.parse(start) > Date.parse(daemonStartedAt))) {
+        if (
+          start &&
+          Number.isFinite(Date.parse(start)) &&
+          (!daemonStartedAt || Date.parse(start) > Date.parse(daemonStartedAt))
+        ) {
           daemonStartedAt = start;
         }
       }
@@ -159,14 +179,19 @@ export default function Monitor() {
       let anyFailed = false;
       let anyTruncated = false;
       for (const { category, result } of batches) {
-        if (result.failed || !daemonStartedAt || result.daemonStartedAt !== daemonStartedAt) {
+        if (
+          result.failed ||
+          !daemonStartedAt ||
+          result.daemonStartedAt !== daemonStartedAt
+        ) {
           anyFailed = true;
           continue;
         }
         // The first fetch has no cursor yet, so it can include persisted rows
         // from before this daemon started. They do not belong in this timeline.
-        const events = result.events.filter((event) =>
-          Date.parse(event['@timestamp']) >= Date.parse(daemonStartedAt),
+        const events = result.events.filter(
+          (event) =>
+            Date.parse(event['@timestamp']) >= Date.parse(daemonStartedAt),
         );
         for (const event of events) {
           const row = toRow(event);
@@ -174,7 +199,9 @@ export default function Monitor() {
         }
         if (events.length > 0) {
           const newest = events.reduce((acc, event) =>
-            (event['@timestamp'] ?? '') > (acc['@timestamp'] ?? '') ? event : acc,
+            (event['@timestamp'] ?? '') > (acc['@timestamp'] ?? '')
+              ? event
+              : acc,
           );
           sinceRef.current[category] = newest['@timestamp'];
         } else {
@@ -193,7 +220,9 @@ export default function Monitor() {
       const kept = merged.slice(0, MAX_ROWS);
       // Latch API-page and merged-timeline truncation: older skipped or
       // pruned events cannot return on a quiet incremental poll.
-      setTruncated((prev) => prev || anyTruncated || merged.length > kept.length);
+      setTruncated(
+        (prev) => prev || anyTruncated || merged.length > kept.length,
+      );
       if (merged.length > kept.length) {
         const keepKeys = new Set(kept.map((row) => row.key));
         for (const key of rowsRef.current.keys()) {
@@ -215,7 +244,9 @@ export default function Monitor() {
     <div className="flex flex-col h-full">
       <header className="flex items-center justify-between px-6 py-4 border-b border-pc-border">
         <div>
-          <h1 className="text-lg font-semibold text-pc-text">{t('monitor.title')}</h1>
+          <h1 className="text-lg font-semibold text-pc-text">
+            {t('monitor.title')}
+          </h1>
           <p className="text-xs text-pc-text-muted">{t('monitor.subtitle')}</p>
         </div>
         <div className="flex items-center gap-2">
@@ -226,7 +257,11 @@ export default function Monitor() {
             aria-label={auto ? t('monitor.pause') : t('monitor.auto')}
             title={auto ? t('monitor.pause') : t('monitor.auto')}
           >
-            {auto ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {auto ? (
+              <Pause className="h-3.5 w-3.5" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
             {auto ? t('monitor.pause') : t('monitor.auto')}
           </button>
           <button
@@ -235,7 +270,9 @@ export default function Monitor() {
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-[var(--radius-md)] border border-pc-border bg-pc-elevated text-pc-text hover:border-pc-accent transition-colors"
             aria-label={t('monitor.refresh')}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
             {t('monitor.refresh')}
           </button>
         </div>
@@ -243,10 +280,14 @@ export default function Monitor() {
 
       <div className="flex-1 overflow-auto px-6 py-4">
         {failed && (
-          <p role="alert" className="mb-3 text-sm text-amber-500">{t('monitor.load_error')}</p>
+          <p role="alert" className="mb-3 text-sm text-amber-500">
+            {t('monitor.load_error')}
+          </p>
         )}
         {truncated && (
-          <p className="mb-3 text-xs text-amber-500">{t('monitor.truncated')}</p>
+          <p className="mb-3 text-xs text-amber-500">
+            {t('monitor.truncated')}
+          </p>
         )}
         {loading && rows.length === 0 ? (
           <p className="text-sm text-pc-text-muted">{t('monitor.loading')}</p>
@@ -256,10 +297,18 @@ export default function Monitor() {
           <table className="w-full text-xs">
             <thead>
               <tr className="text-left text-pc-text-muted border-b border-pc-border">
-                <th className="py-2 pr-3 font-medium">{t('monitor.col.time')}</th>
-                <th className="py-2 pr-3 font-medium">{t('monitor.col.action')}</th>
-                <th className="py-2 pr-3 font-medium">{t('monitor.col.surface')}</th>
-                <th className="py-2 pr-3 font-medium">{t('monitor.col.turn')}</th>
+                <th className="py-2 pr-3 font-medium">
+                  {t('monitor.col.time')}
+                </th>
+                <th className="py-2 pr-3 font-medium">
+                  {t('monitor.col.action')}
+                </th>
+                <th className="py-2 pr-3 font-medium">
+                  {t('monitor.col.surface')}
+                </th>
+                <th className="py-2 pr-3 font-medium">
+                  {t('monitor.col.turn')}
+                </th>
                 <th className="py-2 font-medium">{t('monitor.col.detail')}</th>
               </tr>
             </thead>
@@ -269,7 +318,9 @@ export default function Monitor() {
                   key={row.key}
                   className={`border-b border-pc-border/50 ${row.isTurnLifecycle ? 'text-pc-text' : 'text-pc-text-muted'}`}
                 >
-                  <td className="py-1.5 pr-3 font-mono whitespace-nowrap">{timeOfDay(row.timestamp)}</td>
+                  <td className="py-1.5 pr-3 font-mono whitespace-nowrap">
+                    {timeOfDay(row.timestamp)}
+                  </td>
                   <td className="py-1.5 pr-3 whitespace-nowrap">
                     <span
                       className={`inline-block px-1.5 py-0.5 rounded-[var(--radius-sm)] font-medium ${
@@ -285,12 +336,19 @@ export default function Monitor() {
                   </td>
                   <td className="py-1.5 pr-3 whitespace-nowrap">
                     {row.agent || '—'}
-                    {row.session ? <span className="text-pc-text-muted"> · {shortId(row.session)}</span> : null}
+                    {row.session ? (
+                      <span className="text-pc-text-muted">
+                        {' '}
+                        · {shortId(row.session)}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="py-1.5 pr-3 font-mono whitespace-nowrap text-pc-text-muted">
                     {shortId(row.turnId || row.requestId) || '—'}
                   </td>
-                  <td className="py-1.5 font-mono text-pc-text-muted">{row.detail}</td>
+                  <td className="py-1.5 font-mono text-pc-text-muted">
+                    {row.detail}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -30,14 +30,17 @@ const TITLE_KEYS: Record<string, string> = {
   memory: 'nav.memory',
 };
 
-export const PHONE_CHAT_MEDIA = '(max-width: 767px), (max-width: 1023px) and (max-height: 499px)';
+export const PHONE_CHAT_MEDIA =
+  '(max-width: 767px), (max-width: 1023px) and (max-height: 499px)';
 
 export default function Layout() {
   const { pathname } = useLocation();
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isChat = pathname.startsWith('/agent/');
-  const [phoneSize, setPhoneSize] = useState(() => window.matchMedia(PHONE_CHAT_MEDIA).matches);
+  const [phoneSize, setPhoneSize] = useState(
+    () => window.matchMedia(PHONE_CHAT_MEDIA).matches,
+  );
   const phone = isChat && phoneSize;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -102,21 +105,39 @@ export default function Layout() {
     <Header
       phoneChat={phone}
       onMenuToggle={() => setSidebarOpen((open) => !open)}
-      onOpenPalette={() => { setSidebarOpen(false); openPalette(); }}
-      onOpenSettings={() => { setSidebarOpen(false); setSettingsOpen(true); }}
+      onOpenPalette={() => {
+        setSidebarOpen(false);
+        openPalette();
+      }}
+      onOpenSettings={() => {
+        setSidebarOpen(false);
+        setSettingsOpen(true);
+      }}
     />
   );
 
   return (
-    <div ref={viewportRef} className={`${phone ? 'phone-chat-viewport' : 'min-h-screen'} bg-pc-base text-pc-text`}>
+    <div
+      ref={viewportRef}
+      className={`${phone ? 'phone-chat-viewport' : 'min-h-screen'} bg-pc-base text-pc-text`}
+    >
       {/* Fixed slim icon rail (desktop) + drawer (mobile). */}
-      <div className={phone ? 'phone-chat-sidebar' : 'contents'} data-open={sidebarOpen}>
-        <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} mobileFooter={phone ? header : undefined} />
+      <div
+        className={phone ? 'phone-chat-sidebar' : 'contents'}
+        data-open={sidebarOpen}
+      >
+        <Sidebar
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          mobileFooter={phone ? header : undefined}
+        />
       </div>
 
       {/* Main area — offset by the fixed 56px rail on desktop, full-width on
           mobile. The rail is always slim, so the offset is constant. */}
-      <div className={`flex flex-col min-w-0 ${phone ? 'h-full' : 'h-screen md:ml-14'}`}>
+      <div
+        className={`flex flex-col min-w-0 ${phone ? 'h-full' : 'h-screen md:ml-14'}`}
+      >
         {!phone && header}
         <ReloadBanner />
         <UnsavedChangesBanner />
@@ -127,7 +148,9 @@ export default function Layout() {
             changes within a page (e.g. /config/providers → /config/browser).
             Keying on the full pathname remounted the entire route tree
             on every section click and reset scroll/state. */}
-        <main className={`flex-1 min-h-0 ${phone ? 'relative overflow-hidden' : 'overflow-y-auto'}`}>
+        <main
+          className={`flex-1 min-h-0 ${phone ? 'relative overflow-hidden' : 'overflow-y-auto'}`}
+        >
           {phone && (
             <button
               type="button"
@@ -148,7 +171,10 @@ export default function Layout() {
       {/* Command palette — mounted once for the whole app. Toggled globally
           via ⌘K / Ctrl+K and from the Header search trigger. */}
       <CommandPalette open={paletteOpen} onClose={closePalette} />
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

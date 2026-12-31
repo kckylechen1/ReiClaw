@@ -66,7 +66,9 @@ export default function EntityEnabledToggle({
           onClick={() => void apply(!enabled, false)}
           disabled={busy}
           aria-pressed={enabled}
-          aria-label={enabled ? t('entity_toggle.disable') : t('entity_toggle.enable')}
+          aria-label={
+            enabled ? t('entity_toggle.disable') : t('entity_toggle.enable')
+          }
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors disabled:opacity-50"
           style={{
             background: enabled

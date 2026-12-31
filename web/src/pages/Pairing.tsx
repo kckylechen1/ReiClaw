@@ -38,7 +38,13 @@ export default function Pairing() {
       if (res.ok) {
         const data = await res.json();
         const rows: Device[] = data.devices || [];
-        setDevices(rows.sort((a, b) => Number(b.id === data.current_device_id) - Number(a.id === data.current_device_id)));
+        setDevices(
+          rows.sort(
+            (a, b) =>
+              Number(b.id === data.current_device_id) -
+              Number(a.id === data.current_device_id),
+          ),
+        );
         setCurrentId(data.current_device_id ?? null);
         setUnauthorized(false);
       } else if (res.status === 401 || res.status === 403) {
@@ -71,7 +77,9 @@ export default function Pairing() {
       });
   }, []);
 
-  useEffect(() => { fetchDevices(); }, [fetchDevices]);
+  useEffect(() => {
+    fetchDevices();
+  }, [fetchDevices]);
 
   const handleInitiatePairing = async () => {
     try {
@@ -86,7 +94,11 @@ export default function Pairing() {
         setError(t('pairing.generate_error'));
       }
     } catch (err) {
-      setError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.generate_error'));
+      setError(
+        err instanceof OwnerKeyRequiredError
+          ? err.message
+          : t('pairing.generate_error'),
+      );
     }
   };
 
@@ -97,12 +109,16 @@ export default function Pairing() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        setDevices(devices.filter(d => d.id !== deviceId));
+        setDevices(devices.filter((d) => d.id !== deviceId));
       } else {
         setError(t('pairing.revoke_error'));
       }
     } catch (err) {
-      setError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.revoke_error'));
+      setError(
+        err instanceof OwnerKeyRequiredError
+          ? err.message
+          : t('pairing.revoke_error'),
+      );
     } finally {
       setPendingRevoke(null);
     }
@@ -166,9 +182,7 @@ export default function Pairing() {
             <p className="font-medium text-pc-text-secondary">
               {t('pairing.unpaired_title')}
             </p>
-            <p className="mt-1">
-              {t('pairing.unpaired_hint')}
-            </p>
+            <p className="mt-1">{t('pairing.unpaired_hint')}</p>
           </div>
         ) : devices.length === 0 ? (
           <div className="p-8 text-center text-sm text-pc-text-muted">
@@ -181,8 +195,12 @@ export default function Pairing() {
                 <tr className="border-b border-pc-border text-left text-xs uppercase tracking-wider text-pc-text-muted">
                   <th className="px-5 py-3 font-medium">{t('pairing.name')}</th>
                   <th className="px-5 py-3 font-medium">{t('pairing.type')}</th>
-                  <th className="px-5 py-3 font-medium">{t('pairing.paired')}</th>
-                  <th className="px-5 py-3 font-medium">{t('pairing.last_seen')}</th>
+                  <th className="px-5 py-3 font-medium">
+                    {t('pairing.paired')}
+                  </th>
+                  <th className="px-5 py-3 font-medium">
+                    {t('pairing.last_seen')}
+                  </th>
                   <th className="px-5 py-3 font-medium">{t('pairing.ip')}</th>
                   <th className="px-5 py-3 font-medium text-right">
                     {t('pairing.actions')}
@@ -197,10 +215,16 @@ export default function Pairing() {
                   >
                     <td className="col-span-2 min-w-0 md:px-5 md:py-3 text-pc-text">
                       {device.id === currentId && (
-                        <span className="inline-block mr-2 rounded bg-pc-accent/10 px-2 py-1 text-xs text-pc-accent">This device</span>
+                        <span className="inline-block mr-2 rounded bg-pc-accent/10 px-2 py-1 text-xs text-pc-accent">
+                          This device
+                        </span>
                       )}
-                      <span className="break-words">{device.name || t('pairing.unnamed')}</span>
-                      <code className="block mt-1 text-xs text-pc-text-secondary select-all break-all md:whitespace-nowrap">{device.id}</code>
+                      <span className="break-words">
+                        {device.name || t('pairing.unnamed')}
+                      </span>
+                      <code className="block mt-1 text-xs text-pc-text-secondary select-all break-all md:whitespace-nowrap">
+                        {device.id}
+                      </code>
                     </td>
                     <td className="md:px-5 md:py-3 text-pc-text-secondary">
                       {device.device_type || t('pairing.unknown')}
@@ -210,7 +234,9 @@ export default function Pairing() {
                       {new Date(device.paired_at).toLocaleDateString()}
                     </td>
                     <td className="col-start-1 md:px-5 md:py-3 text-xs text-pc-text-muted">
-                      <span className="md:hidden">{t('pairing.last_seen')} </span>
+                      <span className="md:hidden">
+                        {t('pairing.last_seen')}{' '}
+                      </span>
                       {new Date(device.last_seen).toLocaleString()}
                     </td>
                     <td className="col-start-1 md:px-5 md:py-3 font-mono text-xs break-all text-pc-text-secondary">
@@ -246,7 +272,9 @@ export default function Pairing() {
               {pendingRevoke?.name || t('pairing.this_device')}
             </span>
             {t('pairing.revoke_message_suffix')}
-            <code className="block mt-2 break-all text-xs">{pendingRevoke?.id}</code>
+            <code className="block mt-2 break-all text-xs">
+              {pendingRevoke?.id}
+            </code>
           </>
         }
         confirmLabel={t('pairing.revoke')}

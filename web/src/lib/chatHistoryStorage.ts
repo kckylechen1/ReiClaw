@@ -37,43 +37,72 @@ export function loadChatHistory(sessionId: string): {
   try {
     const raw = localStorage.getItem(storageKey(sessionId));
     if (!raw) return { messages: [] };
-    const { messages, pending } = JSON.parse(raw) as { messages?: PersistedChatBubble[]; pending?: CachedTurn };
+    const { messages, pending } = JSON.parse(raw) as {
+      messages?: PersistedChatBubble[];
+      pending?: CachedTurn;
+    };
     if (!Array.isArray(messages)) return { messages: [] };
     if (!pending) return { messages };
-    const index = messages.findIndex(m => m.id === pending.requestId && m.local && m.role === 'user');
+    const index = messages.findIndex(
+      (m) => m.id === pending.requestId && m.local && m.role === 'user',
+    );
     const prompt = messages[index];
-    if (!prompt || typeof pending.requestId !== 'string') return { messages: [] };
-    return { messages: messages.slice(0, index), pending: { ...pending, prompt } };
+    if (!prompt || typeof pending.requestId !== 'string')
+      return { messages: [] };
+    return {
+      messages: messages.slice(0, index),
+      pending: { ...pending, prompt },
+    };
   } catch {
     return { messages: [] };
   }
 }
 
-export function saveChatHistory(sessionId: string, messages: PersistedChatBubble[], turn?: CachedTurn | null): void {
+export function saveChatHistory(
+  sessionId: string,
+  messages: PersistedChatBubble[],
+  turn?: CachedTurn | null,
+): void {
   try {
     if (turn === undefined) {
       const previous = localStorage.getItem(storageKey(sessionId));
       if (previous && JSON.parse(previous)?.pending) return;
     }
-    const index = turn ? messages.findIndex(m => m.id === turn.requestId && m.local && m.role === 'user') : -1;
+    const index = turn
+      ? messages.findIndex(
+          (m) => m.id === turn.requestId && m.local && m.role === 'user',
+        )
+      : -1;
     // Replay reconstructs the active tail. Keep the prompt even after a long
     // run would otherwise have pushed it out of the bounded browser mirror.
-    const slice = (index < 0 ? messages : messages.slice(0, index + 1)).slice(-MAX_MESSAGES);
-    localStorage.setItem(storageKey(sessionId), JSON.stringify({ messages: slice, pending: index < 0 ? undefined : turn }));
+    const slice = (index < 0 ? messages : messages.slice(0, index + 1)).slice(
+      -MAX_MESSAGES,
+    );
+    localStorage.setItem(
+      storageKey(sessionId),
+      JSON.stringify({
+        messages: slice,
+        pending: index < 0 ? undefined : turn,
+      }),
+    );
   } catch {
     // QuotaExceeded or private mode
   }
 }
 
 /** Preserve recorded times. Only undated or invalid legacy rows need a fallback. */
-export function mapServerMessagesToPersisted(rows: SessionMessageRow[]): PersistedChatBubble[] {
+export function mapServerMessagesToPersisted(
+  rows: SessionMessageRow[],
+): PersistedChatBubble[] {
   const base = Date.now() - rows.length * 1000;
   const out: PersistedChatBubble[] = [];
   let idx = 0;
   for (const row of rows) {
     if (row.role === 'system') continue;
     const recorded = row.created_at ? Date.parse(row.created_at) : NaN;
-    const ts = new Date(Number.isFinite(recorded) ? recorded : base + idx * 1000).toISOString();
+    const ts = new Date(
+      Number.isFinite(recorded) ? recorded : base + idx * 1000,
+    ).toISOString();
     idx += 1;
     if (row.role === 'user') {
       out.push({
@@ -104,9 +133,7 @@ export function mapServerMessagesToPersisted(rows: SessionMessageRow[]): Persist
   return out;
 }
 
-export function persistedToUiMessages(
-  rows: PersistedChatBubble[],
-): Array<{
+export function persistedToUiMessages(rows: PersistedChatBubble[]): Array<{
   id: string;
   role: 'user' | 'agent';
   content: string;
@@ -144,22 +171,24 @@ export function uiMessagesToPersisted(
     timestamp: Date;
   }>,
 ): PersistedChatBubble[] {
-  return messages
-    // Skip messages flagged `ephemeral: true` (web slash-command output like
-    // /help, /model banners, unknown-command notices). They are throwaway UI
-    // feedback and must not be re-hydrated as fake assistant replies on reload. #7137
-    .filter((m) => !m.ephemeral)
-    .map((m) => ({
-      id: m.id,
-      role: m.role,
-      content: m.content,
-      hasAttachments: m.hasAttachments,
-      thinking: m.thinking,
-      markdown: m.markdown,
-      // Preserve the verbatim-user-input flag so reloaded bubbles still skip
-      // server-timestamp stripping.
-      local: m.local,
-      toolCall: m.toolCall,
-      timestamp: m.timestamp.toISOString(),
-    }));
+  return (
+    messages
+      // Skip messages flagged `ephemeral: true` (web slash-command output like
+      // /help, /model banners, unknown-command notices). They are throwaway UI
+      // feedback and must not be re-hydrated as fake assistant replies on reload. #7137
+      .filter((m) => !m.ephemeral)
+      .map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        hasAttachments: m.hasAttachments,
+        thinking: m.thinking,
+        markdown: m.markdown,
+        // Preserve the verbatim-user-input flag so reloaded bubbles still skip
+        // server-timestamp stripping.
+        local: m.local,
+        toolCall: m.toolCall,
+        timestamp: m.timestamp.toISOString(),
+      }))
+  );
 }

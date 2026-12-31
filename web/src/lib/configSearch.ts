@@ -15,9 +15,14 @@
 // contributes its own section item, and a total fetch failure resolves to an
 // empty list so the palette keeps showing its nav destinations.
 
-import { getMapKeys, getSectionPicker, getSections, type SectionInfo } from "./api";
-import { managedSections } from "./managedSections";
-import { badgeIsGood } from "../components/sections/SectionPicker";
+import {
+  getMapKeys,
+  getSectionPicker,
+  getSections,
+  type SectionInfo,
+} from './api';
+import { managedSections } from './managedSections';
+import { badgeIsGood } from '../components/sections/SectionPicker';
 
 /** A flat, jump-to-able config search target. */
 export interface ConfigSearchItem {
@@ -28,12 +33,12 @@ export interface ConfigSearchItem {
   /** Form URL navigated to on select — same scheme Config.tsx deep-links use. */
   url: string;
   /** Coarse bucket used for the palette's grouped headers + matching weight. */
-  group: "Config section" | "Config entry";
+  group: 'Config section' | 'Config entry';
 }
 
 // Same predicate SectionNavigator uses: only these two shapes have children.
 function sectionHasChildren(s: SectionInfo): boolean {
-  return s.shape === "one_tier_alias_map" || s.shape === "typed_family_map";
+  return s.shape === 'one_tier_alias_map' || s.shape === 'typed_family_map';
 }
 
 // Build the section-level item every section contributes (its own jump target).
@@ -42,7 +47,7 @@ function sectionItem(s: SectionInfo): ConfigSearchItem {
     label: s.label,
     sublabel: s.group,
     url: `/config/${encodeURIComponent(s.key)}`,
-    group: "Config section",
+    group: 'Config section',
   };
 }
 
@@ -54,21 +59,21 @@ function sectionItem(s: SectionInfo): ConfigSearchItem {
 // Any per-section/per-type fetch error is swallowed so one bad section can't
 // sink the whole index.
 async function loadEntities(section: SectionInfo): Promise<ConfigSearchItem[]> {
-  if (section.shape === "one_tier_alias_map") {
+  if (section.shape === 'one_tier_alias_map') {
     try {
       const { keys } = await getMapKeys(section.key);
       return keys.map((alias) => ({
         label: alias,
         sublabel: section.label,
         url: `/config/${encodeURIComponent(section.key)}/${encodeURIComponent(alias)}`,
-        group: "Config entry" as const,
+        group: 'Config entry' as const,
       }));
     } catch {
       return [];
     }
   }
 
-  if (section.shape === "typed_family_map") {
+  if (section.shape === 'typed_family_map') {
     let configuredTypes: string[] = [];
     try {
       const picker = await getSectionPicker(section.key);
@@ -91,7 +96,7 @@ async function loadEntities(section: SectionInfo): Promise<ConfigSearchItem[]> {
           label: `${type} / ${alias}`,
           sublabel: section.label,
           url: `/config/${encodeURIComponent(section.key)}/${encodeURIComponent(type)}/${encodeURIComponent(alias)}`,
-          group: "Config entry",
+          group: 'Config entry',
         });
       }
     }
@@ -115,7 +120,7 @@ async function build(): Promise<ConfigSearchItem[]> {
   const childSections = sections.filter(sectionHasChildren);
   const entityLists = await Promise.allSettled(childSections.map(loadEntities));
   for (const r of entityLists) {
-    if (r.status === "fulfilled") items.push(...r.value);
+    if (r.status === 'fulfilled') items.push(...r.value);
   }
 
   return items;
@@ -166,6 +171,6 @@ export function clearConfigSearchCache(): void {
 // event is dispatched by the config-mutating calls in api.ts (patchConfig,
 // deleteMapKey, selectSectionItem); a browser event keeps this decoupled and
 // avoids a circular import (this module imports from api.ts).
-if (typeof window !== "undefined") {
-  window.addEventListener("reiclaw-config-mutated", clearConfigSearchCache);
+if (typeof window !== 'undefined') {
+  window.addEventListener('reiclaw-config-mutated', clearConfigSearchCache);
 }

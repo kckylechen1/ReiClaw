@@ -76,7 +76,9 @@ export const MANAGED_SECTIONS: readonly string[] = Object.keys(FIELDS);
 
 /** Keep the managed sections, in the order above. */
 export function managedSections<T extends { key: string }>(sections: T[]): T[] {
-  return MANAGED_SECTIONS.flatMap((key) => sections.filter((s) => s.key === key));
+  return MANAGED_SECTIONS.flatMap((key) =>
+    sections.filter((s) => s.key === key),
+  );
 }
 
 export interface ManagedField {
@@ -92,17 +94,26 @@ export interface ManagedField {
 
 /** The fields shown for one entity (`agents.main`) or plain section (`tasks`). */
 export function managedFields(prefix: string): ManagedField[] {
-  const under = (section: string) => prefix === section || prefix.startsWith(`${section}.`);
+  const under = (section: string) =>
+    prefix === section || prefix.startsWith(`${section}.`);
   const section = MANAGED_SECTIONS.find(under);
-  const fields = section ? FIELDS[section] : under(MODEL_RATES) ? RATE_FIELDS : {};
+  const fields = section
+    ? FIELDS[section]
+    : under(MODEL_RATES)
+      ? RATE_FIELDS
+      : {};
   return Object.entries(fields ?? {}).map(([name, source]) => {
     const path = `${prefix}.${name}`;
     if (!/^(tasks\.reminder_target|tachi\.result_notification)\./.test(path)) {
       return { path, name, source };
     }
     const whenUnset = {
-      path, category: '', kind: 'string', type_hint: 'Option<String>',
-      populated: false, is_secret: false,
+      path,
+      category: '',
+      kind: 'string',
+      type_hint: 'Option<String>',
+      populated: false,
+      is_secret: false,
     };
     return { path, name, source, whenUnset };
   });

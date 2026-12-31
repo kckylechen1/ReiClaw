@@ -3,10 +3,7 @@ import { Link } from 'react-router-dom';
 import { ExternalLink, X } from 'lucide-react';
 import { Button } from '@/components/ui';
 import FieldForm from '@/components/sections/FieldForm';
-import {
-  useFocusTrap,
-  FOCUSABLE_SELECTOR_FORM,
-} from '@/hooks/useFocusTrap';
+import { useFocusTrap, FOCUSABLE_SELECTOR_FORM } from '@/hooks/useFocusTrap';
 import { t } from '@/lib/i18n';
 
 export interface DoctorFixModalProps {
@@ -110,7 +107,12 @@ export default function DoctorFixModal({
 
         {/* Body — the entity's editable fields. FieldForm owns its own Save. */}
         <div className="px-6 py-4 max-h-[60vh] overflow-y-auto">
-          <FieldForm prefix={prefix} drift={[]} onSaved={() => undefined} inlineSaveBar />
+          <FieldForm
+            prefix={prefix}
+            drift={[]}
+            onSaved={() => undefined}
+            inlineSaveBar
+          />
         </div>
 
         {/* Footer — escape hatch to the full config page + close. */}

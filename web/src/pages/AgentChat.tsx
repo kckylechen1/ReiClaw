@@ -1,6 +1,30 @@
 import { memo, useState, useEffect, useRef, useCallback } from 'react';
-import { Navigate, useNavigate, useOutletContext, useParams } from 'react-router-dom';
-import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Minimize2, Maximize2, ChevronDown, Wrench, BarChart2, Quote, Paperclip, Camera, Ellipsis, MessagesSquare } from 'lucide-react';
+import {
+  Navigate,
+  useNavigate,
+  useOutletContext,
+  useParams,
+} from 'react-router-dom';
+import {
+  Send,
+  Square,
+  Bot,
+  User,
+  AlertCircle,
+  Copy,
+  Check,
+  X,
+  Minimize2,
+  Maximize2,
+  ChevronDown,
+  Wrench,
+  BarChart2,
+  Quote,
+  Paperclip,
+  Camera,
+  Ellipsis,
+  MessagesSquare,
+} from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
@@ -50,9 +74,12 @@ function fmtTokens(n: number): string {
 }
 
 /** Context bar component showing context window usage. */
-function ContextBar({ contextMaxTokens, contextInputTokens }: { 
-  contextMaxTokens: number | null; 
-  contextInputTokens: number | null; 
+function ContextBar({
+  contextMaxTokens,
+  contextInputTokens,
+}: {
+  contextMaxTokens: number | null;
+  contextInputTokens: number | null;
 }) {
   if (!contextMaxTokens) return null;
 
@@ -67,8 +94,17 @@ function ContextBar({ contextMaxTokens, contextInputTokens }: {
   const label = `ctx: ${fmtTokens(used).padStart(7)} / ${fmtTokens(max).padStart(7)}  [${bar}]  ${pct.toFixed(0)}%`;
 
   return (
-    <div className="chat-context-bar px-4 py-1.5 border-b text-[11px] font-mono flex items-center gap-2" style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}>
-      <BarChart2 className="h-3 w-3 shrink-0" style={{ color: 'var(--pc-text-muted)' }} />
+    <div
+      className="chat-context-bar px-4 py-1.5 border-b text-[11px] font-mono flex items-center gap-2"
+      style={{
+        borderColor: 'var(--pc-border)',
+        background: 'var(--pc-bg-surface)',
+      }}
+    >
+      <BarChart2
+        className="h-3 w-3 shrink-0"
+        style={{ color: 'var(--pc-text-muted)' }}
+      />
       <span style={{ color: 'var(--pc-text-secondary)' }}>{label}</span>
     </div>
   );
@@ -95,13 +131,24 @@ function ChatLaunch() {
   const [target, setTarget] = useState<string>();
   useEffect(() => {
     let stale = false;
-    loadAgentPickerSummaries().then(launchAlias).catch(() => undefined).then(alias => {
-      if (!stale) setTarget(alias ? `/agent/${encodeURIComponent(alias)}` : '/agents');
-    });
-    return () => { stale = true; };
+    loadAgentPickerSummaries()
+      .then(launchAlias)
+      .catch(() => undefined)
+      .then((alias) => {
+        if (!stale)
+          setTarget(alias ? `/agent/${encodeURIComponent(alias)}` : '/agents');
+      });
+    return () => {
+      stale = true;
+    };
   }, []);
-  return target ? <Navigate to={target} replace /> :
-    <p role="status" className="m-auto text-sm text-pc-text-secondary">Opening chat…</p>;
+  return target ? (
+    <Navigate to={target} replace />
+  ) : (
+    <p role="status" className="m-auto text-sm text-pc-text-secondary">
+      Opening chat…
+    </p>
+  );
 }
 
 /** Status snapshot a chat pane pushes up to the workspace tab bar. */
@@ -166,71 +213,99 @@ export function AgentChatInner({
   } = useAgent();
 
   const [dialog, setDialog] = useState<'picker' | 'delete' | null>(null);
-  const { draft, saveDraft, clearDraft } = useDraft(draftKey(agentAlias, sessionId));
+  const { draft, saveDraft, clearDraft } = useDraft(
+    draftKey(agentAlias, sessionId),
+  );
   const [input, setInput] = useState(draft);
   // The gateway also reserves /btw after the documented // escape is removed.
   const sideQuestion = sideQueryQuestion(input.trim().replace(/^\/\//, '/'));
   const isSideQuery = sideQuestion !== null;
-  const [attachments, setAttachments] = useState<{ id: string; name: string }[]>([]);
+  const [attachments, setAttachments] = useState<
+    { id: string; name: string }[]
+  >([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const upload = useRef<AbortController | null>(null);
   useEffect(() => () => upload.current?.abort(), []);
-  const blocked = uploadingAttachment || attachments.length
-    ? 'Finish uploading and send or remove attachments before switching or deleting.'
-    : conversationBusy ? 'Wait for the current activity to finish before switching or deleting.' : null;
+  const blocked =
+    uploadingAttachment || attachments.length
+      ? 'Finish uploading and send or remove attachments before switching or deleting.'
+      : conversationBusy
+        ? 'Wait for the current activity to finish before switching or deleting.'
+        : null;
   useEffect(() => {
     if (!visible || (dialog === 'delete' && blocked)) setDialog(null);
   }, [visible, dialog, blocked]);
-  const canAttach = connected && !isSideQuery && (!typing || (canSteer && !steeringPending)) && !uploadingAttachment;
+  const canAttach =
+    connected &&
+    !isSideQuery &&
+    (!typing || (canSteer && !steeringPending)) &&
+    !uploadingAttachment;
 
   /** Upload selected files as scoped attachments. Invalid types/sizes and
    * files past the per-message cap are rejected client-side with a notice;
    * server-side scope/authorization remains the enforcing boundary. */
-  const addAttachmentFiles = useCallback(async (list: FileList | File[]) => {
-    setAttachmentError(null);
-    // Mirror the server's per-type caps client-side: images up to 2 MiB,
-    // text/JSON up to 64 KiB, nothing empty — a file the server would 4xx
-    // never gets a "try again" message that cannot succeed.
-    const accepted = Array.from(list).filter((file) => {
-      if (!ATTACHMENT_ACCEPTED_MIME.includes(file.type as never)) return false;
-      if (file.size === 0) return false;
-      if (file.size > attachmentMaxBytes(file.type)) return false;
-      return true;
-    });
-    if (accepted.length !== Array.from(list).length) {
-      setAttachmentError(t('agent.attach_rejected'));
-    }
-    if (accepted.length === 0) return;
-    const controller = new AbortController();
-    upload.current = controller;
-    setUploadingAttachment(true);
-    // Concurrent batches are blocked while uploading (paperclip disabled,
-    // drop guarded), so the closure count is authoritative for this batch.
-    let count = attachments.length;
-    try {
-      for (const file of accepted) {
-        if (count >= ATTACHMENT_MAX_PER_MESSAGE) {
-          setAttachmentError(t('agent.attach_limit').replace('{n}', String(ATTACHMENT_MAX_PER_MESSAGE)));
-          break;
-        }
-        const info = await uploadAttachment(sessionId, agentAlias, file, controller.signal);
-        if (controller.signal.aborted) return;
-        count += 1;
-        // Persist each success immediately: a later failure must not
-        // discard handles the server already accepted (they expire on
-        // their own after the TTL).
-        setAttachments((prev) => [...prev, { id: info.id, name: info.file_name }]);
+  const addAttachmentFiles = useCallback(
+    async (list: FileList | File[]) => {
+      setAttachmentError(null);
+      // Mirror the server's per-type caps client-side: images up to 2 MiB,
+      // text/JSON up to 64 KiB, nothing empty — a file the server would 4xx
+      // never gets a "try again" message that cannot succeed.
+      const accepted = Array.from(list).filter((file) => {
+        if (!ATTACHMENT_ACCEPTED_MIME.includes(file.type as never))
+          return false;
+        if (file.size === 0) return false;
+        if (file.size > attachmentMaxBytes(file.type)) return false;
+        return true;
+      });
+      if (accepted.length !== Array.from(list).length) {
+        setAttachmentError(t('agent.attach_rejected'));
       }
-    } catch {
-      setAttachmentError(t('agent.attach_failed'));
-    } finally {
-      upload.current = null;
-      setUploadingAttachment(false);
-    }
-  }, [agentAlias, sessionId, attachments.length]);
+      if (accepted.length === 0) return;
+      const controller = new AbortController();
+      upload.current = controller;
+      setUploadingAttachment(true);
+      // Concurrent batches are blocked while uploading (paperclip disabled,
+      // drop guarded), so the closure count is authoritative for this batch.
+      let count = attachments.length;
+      try {
+        for (const file of accepted) {
+          if (count >= ATTACHMENT_MAX_PER_MESSAGE) {
+            setAttachmentError(
+              t('agent.attach_limit').replace(
+                '{n}',
+                String(ATTACHMENT_MAX_PER_MESSAGE),
+              ),
+            );
+            break;
+          }
+          const info = await uploadAttachment(
+            sessionId,
+            agentAlias,
+            file,
+            controller.signal,
+          );
+          if (controller.signal.aborted) return;
+          count += 1;
+          // Persist each success immediately: a later failure must not
+          // discard handles the server already accepted (they expire on
+          // their own after the TTL).
+          setAttachments((prev) => [
+            ...prev,
+            { id: info.id, name: info.file_name },
+          ]);
+        }
+      } catch {
+        setAttachmentError(t('agent.attach_failed'));
+      } finally {
+        upload.current = null;
+        setUploadingAttachment(false);
+      }
+    },
+    [agentAlias, sessionId, attachments.length],
+  );
   const pickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.currentTarget.files ?? []);
     e.currentTarget.value = '';
@@ -242,7 +317,11 @@ export function AgentChatInner({
   const [showCommandHint, setShowCommandHint] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [compact, setCompact] = useState(() => {
-    try { return localStorage.getItem('reiclaw_chat_compact') === '1'; } catch { return false; }
+    try {
+      return localStorage.getItem('reiclaw_chat_compact') === '1';
+    } catch {
+      return false;
+    }
   });
   // Tool execution is plumbing, not chat. Default off so tool_call /
   // tool_result frames do not surface inline in the conversation transcript.
@@ -251,7 +330,11 @@ export function AgentChatInner({
   // filters them at render time so toggling on retroactively reveals prior
   // tool activity.
   const [showToolActivity, setShowToolActivity] = useState(() => {
-    try { return localStorage.getItem('reiclaw_show_tool_activity') === '1'; } catch { return false; }
+    try {
+      return localStorage.getItem('reiclaw_show_tool_activity') === '1';
+    } catch {
+      return false;
+    }
   });
 
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -267,19 +350,39 @@ export function AgentChatInner({
 
   const waitingForApproval = Boolean(pendingApproval);
   useEffect(() => {
-    onStatus?.({ typing, connected, waitingForApproval, stopping: stopRequested, latestReplyId });
-  }, [typing, connected, waitingForApproval, stopRequested, latestReplyId, onStatus]);
+    onStatus?.({
+      typing,
+      connected,
+      waitingForApproval,
+      stopping: stopRequested,
+      latestReplyId,
+    });
+  }, [
+    typing,
+    connected,
+    waitingForApproval,
+    stopRequested,
+    latestReplyId,
+    onStatus,
+  ]);
 
   // Scroll the pane, and let readers stay on earlier messages while streaming.
   // biome-ignore lint/correctness/useExhaustiveDependencies: message and streaming state changes intentionally trigger auto-scroll
   useEffect(() => {
     const transcript = transcriptRef.current;
-    if (visible && transcript && followLatest.current) transcript.scrollTop = transcript.scrollHeight;
+    if (visible && transcript && followLatest.current)
+      transcript.scrollTop = transcript.scrollHeight;
   }, [visible, messages, typing, streamingContent, streamingThinking]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
-    if (!phone || !visible || !transcript || typeof ResizeObserver === 'undefined') return;
+    if (
+      !phone ||
+      !visible ||
+      !transcript ||
+      typeof ResizeObserver === 'undefined'
+    )
+      return;
     const observer = new ResizeObserver(() => {
       if (followLatest.current) transcript.scrollTop = transcript.scrollHeight;
     });
@@ -287,9 +390,14 @@ export function AgentChatInner({
     return () => observer.disconnect();
   }, [phone, visible]);
 
-  useOutsideDismiss(toolsRef, phone && visible, () => {
-    if (toolsRef.current?.open) toolsRef.current.open = false;
-  }, 'pointerdown');
+  useOutsideDismiss(
+    toolsRef,
+    phone && visible,
+    () => {
+      if (toolsRef.current?.open) toolsRef.current.open = false;
+    },
+    'pointerdown',
+  );
 
   // Close model dropdown when clicking outside
   useOutsideDismiss(modelDropdownRef, true, () => setShowModelDropdown(false));
@@ -300,73 +408,98 @@ export function AgentChatInner({
    * Local commands drive existing session primitives; /btw uses a separate,
    * read-only gateway request and keeps its output out of chat history.
    */
-  const runCommand = useCallback((trimmed: string): boolean => {
-    if (!isSlashCommand(trimmed)) return false;
+  const runCommand = useCallback(
+    (trimmed: string): boolean => {
+      if (!isSlashCommand(trimmed)) return false;
 
-    const { command, args } = parseCommand(trimmed);
-    switch (command) {
-      case 'btw':
-        return sendSideQuery(args, attachments.map((attachment) => attachment.id));
+      const { command, args } = parseCommand(trimmed);
+      switch (command) {
+        case 'btw':
+          return sendSideQuery(
+            args,
+            attachments.map((attachment) => attachment.id),
+          );
 
-      case 'help':
-        addLocalMessage(helpText());
-        return true;
-
-      case 'clear':
-      case 'new':
-        if (blocked) {
-          addLocalMessage(blocked);
-          return false;
-        }
-        if (command === 'new') selectConversation();
-        else setDialog('delete');
-        return true;
-
-      case 'model': {
-        const name = args.trim();
-        if (!name) {
-          const current = currentModel
-            ? t('agent.cmd_model_current').replace('{model}', currentModel)
-            : t('agent.cmd_model_none');
-          const list = availableModels.length > 0
-            ? `\n${t('agent.cmd_model_available').replace('{models}', availableModels.join(', '))}`
-            : '';
-          addLocalMessage(`${current}${list}`);
+        case 'help':
+          addLocalMessage(helpText());
           return true;
-        }
-        if (name === currentModel) {
-          addLocalMessage(t('agent.cmd_model_current').replace('{model}', name));
+
+        case 'clear':
+        case 'new':
+          if (blocked) {
+            addLocalMessage(blocked);
+            return false;
+          }
+          if (command === 'new') selectConversation();
+          else setDialog('delete');
           return true;
-        }
-        if (availableModels.length > 0 && !availableModels.includes(name)) {
+
+        case 'model': {
+          const name = args.trim();
+          if (!name) {
+            const current = currentModel
+              ? t('agent.cmd_model_current').replace('{model}', currentModel)
+              : t('agent.cmd_model_none');
+            const list =
+              availableModels.length > 0
+                ? `\n${t('agent.cmd_model_available').replace('{models}', availableModels.join(', '))}`
+                : '';
+            addLocalMessage(`${current}${list}`);
+            return true;
+          }
+          if (name === currentModel) {
+            addLocalMessage(
+              t('agent.cmd_model_current').replace('{model}', name),
+            );
+            return true;
+          }
+          if (availableModels.length > 0 && !availableModels.includes(name)) {
+            addLocalMessage(
+              t('agent.cmd_model_unknown')
+                .replace('{model}', name)
+                .replace('{models}', availableModels.join(', ')),
+            );
+            return true;
+          }
+          // switchModel silently no-ops while another switch is in flight, which
+          // looks like the command was ignored. Surface that state explicitly. #7137
+          if (modelLoading) {
+            addLocalMessage(t('agent.cmd_model_busy'));
+            return true;
+          }
           addLocalMessage(
-            t('agent.cmd_model_unknown')
-              .replace('{model}', name)
-              .replace('{models}', availableModels.join(', ')),
+            t('agent.cmd_model_switching').replace('{model}', name),
+          );
+          // Reuse the existing model-switch path (config write + socket rebuild).
+          void switchModel(name).catch(() => {
+            // switchModel surfaces its own error via context `error` state, but
+            // the user just typed a command and expects inline feedback there too.
+            addLocalMessage(
+              t('agent.cmd_model_failed').replace('{model}', name),
+            );
+          });
+          return true;
+        }
+
+        default:
+          addLocalMessage(
+            t('agent.cmd_unknown').replace('{cmd}', `/${command}`),
           );
           return true;
-        }
-        // switchModel silently no-ops while another switch is in flight, which
-        // looks like the command was ignored. Surface that state explicitly. #7137
-        if (modelLoading) {
-          addLocalMessage(t('agent.cmd_model_busy'));
-          return true;
-        }
-        addLocalMessage(t('agent.cmd_model_switching').replace('{model}', name));
-        // Reuse the existing model-switch path (config write + socket rebuild).
-        void switchModel(name).catch(() => {
-          // switchModel surfaces its own error via context `error` state, but
-          // the user just typed a command and expects inline feedback there too.
-          addLocalMessage(t('agent.cmd_model_failed').replace('{model}', name));
-        });
-        return true;
       }
-
-      default:
-        addLocalMessage(t('agent.cmd_unknown').replace('{cmd}', `/${command}`));
-        return true;
-    }
-  }, [addLocalMessage, blocked, selectConversation, currentModel, availableModels, switchModel, modelLoading, sendSideQuery, attachments]);
+    },
+    [
+      addLocalMessage,
+      blocked,
+      selectConversation,
+      currentModel,
+      availableModels,
+      switchModel,
+      modelLoading,
+      sendSideQuery,
+      attachments,
+    ],
+  );
 
   const handleSend = () => {
     const trimmed = input.trim();
@@ -419,7 +552,12 @@ export function AgentChatInner({
     // A phone keyboard's Return key also finishes dictation and composes text.
     // Keep the draft editable until Send is tapped.
     if (phone && !e.ctrlKey && !e.metaKey) return;
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isComposingRef.current) {
+    if (
+      e.key === 'Enter' &&
+      !e.shiftKey &&
+      !e.nativeEvent.isComposing &&
+      !isComposingRef.current
+    ) {
       e.preventDefault();
       handleSend();
     }
@@ -431,7 +569,8 @@ export function AgentChatInner({
     // Show the command popover while typing the command token (a single
     // leading '/' with no space yet). Hide once the user moves to arguments or
     // the token no longer matches any command.
-    const showHint = /^\/[^/\s]*$/.test(value) && matchCommands(value.slice(1)).length > 0;
+    const showHint =
+      /^\/[^/\s]*$/.test(value) && matchCommands(value.slice(1)).length > 0;
     setShowCommandHint(showHint);
     e.target.style.height = 'auto';
     e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
@@ -454,13 +593,19 @@ export function AgentChatInner({
   const handleCopy = useCallback((msgId: string, content: string) => {
     const onSuccess = () => {
       setCopiedId(msgId);
-      setTimeout(() => setCopiedId((prev) => (prev === msgId ? null : prev)), 2000);
+      setTimeout(
+        () => setCopiedId((prev) => (prev === msgId ? null : prev)),
+        2000,
+      );
     };
 
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(content).then(onSuccess).catch(() => {
-        fallbackCopy(content) && onSuccess();
-      });
+      navigator.clipboard
+        .writeText(content)
+        .then(onSuccess)
+        .catch(() => {
+          fallbackCopy(content) && onSuccess();
+        });
     } else {
       fallbackCopy(content) && onSuccess();
     }
@@ -474,23 +619,29 @@ export function AgentChatInner({
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
-  const handleUseAsToneExample = useCallback((msgId: string) => {
-    const rows: ChatRow[] = messagesRef.current.map((m) => ({
-      id: m.id,
-      role: m.role,
-      text: messageText(m),
-      plain: !m.toolCall && !m.notice && !m.ephemeral,
-    }));
-    const draft = pinnedExemplarDraft(rows, msgId);
-    if (!draft) return;
-    navigate(`/review?agent=${encodeURIComponent(agentAlias)}`, {
-      state: { toneExemplarDraft: { agent: agentAlias, ...draft } },
-    });
-  }, [agentAlias, navigate]);
+  const handleUseAsToneExample = useCallback(
+    (msgId: string) => {
+      const rows: ChatRow[] = messagesRef.current.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: messageText(m),
+        plain: !m.toolCall && !m.notice && !m.ephemeral,
+      }));
+      const draft = pinnedExemplarDraft(rows, msgId);
+      if (!draft) return;
+      navigate(`/review?agent=${encodeURIComponent(agentAlias)}`, {
+        state: { toneExemplarDraft: { agent: agentAlias, ...draft } },
+      });
+    },
+    [agentAlias, navigate],
+  );
 
-  const handleDeleteMessage = useCallback((msgId: string) => {
-    deleteMessage(msgId);
-  }, [deleteMessage]);
+  const handleDeleteMessage = useCallback(
+    (msgId: string) => {
+      deleteMessage(msgId);
+    },
+    [deleteMessage],
+  );
 
   const showConversations = () => {
     if (phone && toolsRef.current) toolsRef.current.open = false;
@@ -514,7 +665,11 @@ export function AgentChatInner({
   const toggleCompact = useCallback(() => {
     setCompact((prev) => {
       const next = !prev;
-      try { localStorage.setItem('reiclaw_chat_compact', next ? '1' : '0'); } catch { /* noop */ }
+      try {
+        localStorage.setItem('reiclaw_chat_compact', next ? '1' : '0');
+      } catch {
+        /* noop */
+      }
       return next;
     });
   }, []);
@@ -522,7 +677,11 @@ export function AgentChatInner({
   const toggleToolActivity = useCallback(() => {
     setShowToolActivity((prev) => {
       const next = !prev;
-      try { localStorage.setItem('reiclaw_show_tool_activity', next ? '1' : '0'); } catch { /* noop */ }
+      try {
+        localStorage.setItem('reiclaw_show_tool_activity', next ? '1' : '0');
+      } catch {
+        /* noop */
+      }
       return next;
     });
   }, []);
@@ -549,7 +708,10 @@ export function AgentChatInner({
        Hoisting the opt-out to the outermost container covers all of them
        with a single ancestor. Static UI chrome here localizes through
        t() i18n, so losing browser translation on it is intentional. */
-    <div translate="no" className="notranslate flex flex-col h-full min-h-0 min-w-0">
+    <div
+      translate="no"
+      className="notranslate flex flex-col h-full min-h-0 min-w-0"
+    >
       <details
         ref={toolsRef}
         open={!phone}
@@ -561,34 +723,70 @@ export function AgentChatInner({
           }
         }}
       >
-        <summary className={phone ? 'chat-touch-icon' : 'hidden'} aria-label="Conversation options">
+        <summary
+          className={phone ? 'chat-touch-icon' : 'hidden'}
+          aria-label="Conversation options"
+        >
           <Ellipsis aria-hidden="true" size={22} />
         </summary>
-        <div className={phone ? 'phone-chat-popover phone-chat-tools-menu' : 'contents'}>
+        <div
+          className={
+            phone ? 'phone-chat-popover phone-chat-tools-menu' : 'contents'
+          }
+        >
           {/* Header with model selector */}
-          <div className={`chat-model-header flex min-w-0 items-center gap-2 px-4 py-2 border-b border-pc-border bg-pc-surface ${phone ? 'flex-col' : ''}`}>
-            {!phone && <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Bot className="h-4 w-4 shrink-0 text-pc-accent" />
-              <span className="truncate text-sm font-medium text-pc-text" title={agentAlias}>{agentAlias}</span>
-            </div>}
-            <Button variant="ghost" size="sm" onClick={showConversations} aria-haspopup="dialog"
-              className={phone ? undefined : 'min-w-0 max-w-[42%]'} title="Conversations" aria-label="Conversations">
+          <div
+            className={`chat-model-header flex min-w-0 items-center gap-2 px-4 py-2 border-b border-pc-border bg-pc-surface ${phone ? 'flex-col' : ''}`}
+          >
+            {!phone && (
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Bot className="h-4 w-4 shrink-0 text-pc-accent" />
+                <span
+                  className="truncate text-sm font-medium text-pc-text"
+                  title={agentAlias}
+                >
+                  {agentAlias}
+                </span>
+              </div>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={showConversations}
+              aria-haspopup="dialog"
+              className={phone ? undefined : 'min-w-0 max-w-[42%]'}
+              title="Conversations"
+              aria-label="Conversations"
+            >
               <MessagesSquare size={16} className="shrink-0" />
               <span className="truncate">Conversations</span>
             </Button>
 
-            <div className={phone ? 'relative' : 'relative min-w-0 max-w-[38%]'} ref={modelDropdownRef}>
+            <div
+              className={phone ? 'relative' : 'relative min-w-0 max-w-[38%]'}
+              ref={modelDropdownRef}
+            >
               <button
                 type="button"
                 onClick={() => setShowModelDropdown((v) => !v)}
-                disabled={modelLoading || typing || (availableModels.length === 0 && currentModel === null)}
+                disabled={
+                  modelLoading ||
+                  typing ||
+                  (availableModels.length === 0 && currentModel === null)
+                }
                 aria-expanded={showModelDropdown}
                 className="chat-model-button flex max-w-full items-center gap-2 px-3 h-7 rounded-[var(--radius-md)] text-xs font-medium border border-pc-border bg-pc-elevated text-pc-text-secondary transition-colors hover:text-pc-text hover:border-pc-border-strong disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]"
               >
-                <span className="max-w-[180px] truncate" title={currentModel ?? undefined}>
+                <span
+                  className="max-w-[180px] truncate"
+                  title={currentModel ?? undefined}
+                >
                   {modelLoading
                     ? t('agent.model_switching')
-                    : (currentModel ?? (availableModels.length === 0 ? t('agent.model_loading') : t('agent.select_model')))}
+                    : (currentModel ??
+                      (availableModels.length === 0
+                        ? t('agent.model_loading')
+                        : t('agent.select_model')))}
                 </span>
                 <ChevronDown className="h-3 w-3" />
               </button>
@@ -627,35 +825,61 @@ export function AgentChatInner({
                 aria-label={t('agent.compact_mode')}
                 aria-pressed={compact}
               >
-                {compact ? <Maximize2 className="h-3 w-3" /> : <Minimize2 className="h-3 w-3" />}
+                {compact ? (
+                  <Maximize2 className="h-3 w-3" />
+                ) : (
+                  <Minimize2 className="h-3 w-3" />
+                )}
                 {t('agent.compact_mode')}
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={toggleToolActivity}
-                aria-label={showToolActivity ? t('agent.tool_activity_hide') : t('agent.tool_activity_show')}
+                aria-label={
+                  showToolActivity
+                    ? t('agent.tool_activity_hide')
+                    : t('agent.tool_activity_show')
+                }
                 aria-pressed={showToolActivity}
               >
                 <Wrench className="h-3 w-3" />
-                {showToolActivity ? t('agent.tool_activity_hide') : t('agent.tool_activity_show')}
+                {showToolActivity
+                  ? t('agent.tool_activity_hide')
+                  : t('agent.tool_activity_show')}
               </Button>
             </div>
           )}
 
-          {phone && <ContextBar contextMaxTokens={contextMaxTokens} contextInputTokens={contextInputTokens} />}
+          {phone && (
+            <ContextBar
+              contextMaxTokens={contextMaxTokens}
+              contextInputTokens={contextInputTokens}
+            />
+          )}
         </div>
       </details>
 
-      {visible && dialog === 'picker' && <ConversationPicker agent={agentAlias} blocked={blocked}
-        onClose={() => setDialog(null)} onDelete={() => setDialog('delete')} />}
-      <ConfirmDialog open={visible && dialog === 'delete'} title="Delete conversation?" danger
+      {visible && dialog === 'picker' && (
+        <ConversationPicker
+          agent={agentAlias}
+          blocked={blocked}
+          onClose={() => setDialog(null)}
+          onDelete={() => setDialog('delete')}
+        />
+      )}
+      <ConfirmDialog
+        open={visible && dialog === 'delete'}
+        title="Delete conversation?"
+        danger
         message={`Delete the current conversation with ${agentAlias}, including its history and draft? The current chat reply will stop. Delegated tasks may continue. This cannot be undone.`}
-        confirmLabel="Delete" onClose={() => setDialog(null)}
+        confirmLabel="Delete"
+        onClose={() => setDialog(null)}
         onConfirm={() => {
           setDialog(null);
           if (!blocked) clearAllMessages();
-        }} />
+        }}
+      />
 
       {/* Connection status bar */}
       {error && (
@@ -670,7 +894,8 @@ export function AgentChatInner({
         ref={transcriptRef}
         onScroll={(e) => {
           const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
-          if (clientHeight) followLatest.current = scrollHeight - scrollTop - clientHeight < 48;
+          if (clientHeight)
+            followLatest.current = scrollHeight - scrollTop - clientHeight < 48;
         }}
         className={`chat-transcript flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 ${compact ? 'space-y-1.5' : 'space-y-4'}`}
       >
@@ -679,8 +904,12 @@ export function AgentChatInner({
             <div className="h-14 w-14 rounded-[var(--radius-lg)] flex items-center justify-center mb-4 bg-pc-accent/10">
               <Bot className="h-7 w-7 text-pc-accent" />
             </div>
-            <p className="text-base font-semibold mb-1 text-pc-text">{t('agentchat.empty_title')}</p>
-            <p className="text-sm text-pc-text-muted">{t('agent.start_conversation')}</p>
+            <p className="text-base font-semibold mb-1 text-pc-text">
+              {t('agentchat.empty_title')}
+            </p>
+            <p className="text-sm text-pc-text-muted">
+              {t('agent.start_conversation')}
+            </p>
           </div>
         )}
 
@@ -709,11 +938,20 @@ export function AgentChatInner({
               <div className="chat-bubble rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated text-pc-text min-w-0 max-w-[75%]">
                 {streamingThinking && (
                   <details className="mb-2" open={!streamingContent}>
-                    <summary className="text-xs cursor-pointer select-none text-pc-text-muted">{t('agentchat.thinking')}{!streamingContent && '...'}</summary>
-                    <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">{streamingThinking}</pre>
+                    <summary className="text-xs cursor-pointer select-none text-pc-text-muted">
+                      {t('agentchat.thinking')}
+                      {!streamingContent && '...'}
+                    </summary>
+                    <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">
+                      {streamingThinking}
+                    </pre>
                   </details>
                 )}
-                {streamingContent && <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{streamingContent}</p>}
+                {streamingContent && (
+                  <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
+                    {streamingContent}
+                  </p>
+                )}
               </div>
             ) : (
               <div className="rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated flex items-center gap-1.5">
@@ -724,12 +962,14 @@ export function AgentChatInner({
             )}
           </div>
         )}
-
       </div>
 
       {/* Tool approval banner — supervised-mode consent prompt (#6522). */}
       {pendingApproval && (
-        <ApprovalBanner pending={pendingApproval} onRespond={respondToApproval} />
+        <ApprovalBanner
+          pending={pendingApproval}
+          onRespond={respondToApproval}
+        />
       )}
 
       {/* Input area */}
@@ -739,7 +979,10 @@ export function AgentChatInner({
           <div className="relative max-w-4xl mx-auto">
             <div
               className="chat-command-picker absolute bottom-1 left-0 rounded-xl border shadow-lg z-50 py-1 min-w-[260px] overflow-y-auto"
-              style={{ background: 'var(--pc-bg-elevated)', borderColor: 'var(--pc-border)' }}
+              style={{
+                background: 'var(--pc-bg-elevated)',
+                borderColor: 'var(--pc-border)',
+              }}
             >
               <div
                 className="px-3 py-1 text-[10px] uppercase tracking-wide"
@@ -755,11 +998,25 @@ export function AgentChatInner({
                   onClick={() => applyCommandHint(spec)}
                   className="w-full text-left px-3 py-2 text-xs transition-colors flex items-center gap-2"
                   style={{ color: 'var(--pc-text-primary)' }}
-                  onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--pc-bg-surface)'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = 'var(--pc-bg-surface)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                  }}
                 >
-                  <span className="font-mono font-medium" style={{ color: 'var(--pc-accent)' }}>{spec.usage}</span>
-                  <span className="truncate" style={{ color: 'var(--pc-text-muted)' }}>{t(spec.descriptionKey)}</span>
+                  <span
+                    className="font-mono font-medium"
+                    style={{ color: 'var(--pc-accent)' }}
+                  >
+                    {spec.usage}
+                  </span>
+                  <span
+                    className="truncate"
+                    style={{ color: 'var(--pc-text-muted)' }}
+                  >
+                    {t(spec.descriptionKey)}
+                  </span>
                 </button>
               ))}
             </div>
@@ -775,8 +1032,14 @@ export function AgentChatInner({
             onChange={pickFiles}
           />
           {phone && (
-            <input ref={photoInputRef} type="file" accept="image/*" capture="environment"
-              className="hidden" onChange={pickFiles} />
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={pickFiles}
+            />
           )}
           {(attachments.length > 0 || attachmentError) && (
             <div className="chat-attachments flex flex-wrap items-center gap-1 pb-1 text-xs">
@@ -785,11 +1048,17 @@ export function AgentChatInner({
                   key={a.id}
                   className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-pc-border bg-pc-input pl-2 text-pc-text"
                 >
-                  <span className="truncate" title={a.name}>{a.name}</span>
+                  <span className="truncate" title={a.name}>
+                    {a.name}
+                  </span>
                   <button
                     type="button"
                     aria-label={t('agent.attach_remove')}
-                    onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                    onClick={() =>
+                      setAttachments((prev) =>
+                        prev.filter((x) => x.id !== a.id),
+                      )
+                    }
                     className="chat-attachment-remove p-2 text-pc-text-muted hover:text-pc-text"
                   >
                     <X className="h-3 w-3" />
@@ -797,7 +1066,9 @@ export function AgentChatInner({
                 </span>
               ))}
               {attachmentError && (
-                <span className="w-full text-status-error" role="alert">{attachmentError}</span>
+                <span className="w-full text-status-error" role="alert">
+                  {attachmentError}
+                </span>
               )}
             </div>
           )}
@@ -823,13 +1094,21 @@ export function AgentChatInner({
                   void addAttachmentFiles(e.dataTransfer.files);
                 }
               }}
-              onCompositionStart={() => { isComposingRef.current = true; }}
-              onCompositionEnd={() => { isComposingRef.current = false; }}
-              placeholder={!connected
-                ? t('agent.connecting')
-                : typing
-                  ? canSteer ? t(phone ? 'agent.steer' : 'agent.steer_placeholder') : t(phone ? 'agent.btw_send' : 'agent.btw_placeholder')
-                  : t('agent.type_message')}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+              }}
+              placeholder={
+                !connected
+                  ? t('agent.connecting')
+                  : typing
+                    ? canSteer
+                      ? t(phone ? 'agent.steer' : 'agent.steer_placeholder')
+                      : t(phone ? 'agent.btw_send' : 'agent.btw_placeholder')
+                    : t('agent.type_message')
+              }
               disabled={!connected}
               className="chat-message-input flex-1 min-w-0 px-4 text-sm resize-none rounded-[var(--radius-md)] border border-pc-border bg-pc-input text-pc-text placeholder:text-pc-text-muted transition-colors focus:outline-none focus:border-pc-accent focus:ring-2 focus:ring-pc-accent/30 disabled:opacity-40"
             />
@@ -842,12 +1121,19 @@ export function AgentChatInner({
               title={t('agent.attach')}
               className="chat-composer-button chat-attach-button flex-shrink-0 w-10 px-0"
             >
-              <Paperclip className={`h-4 w-4 ${uploadingAttachment ? 'animate-pulse' : ''}`} />
+              <Paperclip
+                className={`h-4 w-4 ${uploadingAttachment ? 'animate-pulse' : ''}`}
+              />
             </Button>
             {phone && !typing && (
-              <Button variant="ghost" size="md" disabled={!canAttach}
-                aria-label="Take a photo" onClick={() => photoInputRef.current?.click()}
-                className="chat-composer-button chat-attach-button px-0">
+              <Button
+                variant="ghost"
+                size="md"
+                disabled={!canAttach}
+                aria-label="Take a photo"
+                onClick={() => photoInputRef.current?.click()}
+                className="chat-composer-button chat-attach-button px-0"
+              >
                 <Camera className="h-[18px] w-[18px]" />
               </Button>
             )}
@@ -856,14 +1142,35 @@ export function AgentChatInner({
                 variant="primary"
                 size="md"
                 onClick={handleSend}
-                disabled={!connected || !input.trim() || (!isSideQuery && steeringPending) || uploadingAttachment}
-                aria-label={t(isSideQuery ? 'agent.btw_send' : steeringPending ? 'agent.steer_pending' : 'agent.steer')}
+                disabled={
+                  !connected ||
+                  !input.trim() ||
+                  (!isSideQuery && steeringPending) ||
+                  uploadingAttachment
+                }
+                aria-label={t(
+                  isSideQuery
+                    ? 'agent.btw_send'
+                    : steeringPending
+                      ? 'agent.steer_pending'
+                      : 'agent.steer',
+                )}
                 title={t(isSideQuery ? 'agent.btw_send' : 'agent.steer')}
-                className={phone ? 'chat-composer-button flex-shrink-0 w-10 px-0' : undefined}
+                className={
+                  phone
+                    ? 'chat-composer-button flex-shrink-0 w-10 px-0'
+                    : undefined
+                }
               >
-                {phone
-                  ? <Send className="h-4 w-4" aria-hidden="true" />
-                  : isSideQuery ? t('agent.btw_send') : steeringPending ? t('agent.steer_pending') : t('agent.steer')}
+                {phone ? (
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                ) : isSideQuery ? (
+                  t('agent.btw_send')
+                ) : steeringPending ? (
+                  t('agent.steer_pending')
+                ) : (
+                  t('agent.steer')
+                )}
               </Button>
             )}
             {typing ? (
@@ -873,10 +1180,17 @@ export function AgentChatInner({
                 onClick={handleAbort}
                 disabled={stopRequested}
                 className="chat-composer-button flex-shrink-0 w-10 px-0"
-                aria-label={stopRequested ? t('agent.stop_requested') : t('agent.stop')}
-                title={stopRequested ? t('agent.stop_requested') : t('agent.stop')}
+                aria-label={
+                  stopRequested ? t('agent.stop_requested') : t('agent.stop')
+                }
+                title={
+                  stopRequested ? t('agent.stop_requested') : t('agent.stop')
+                }
               >
-                <Square className={`h-4 w-4 ${stopRequested ? 'animate-pulse' : ''}`} fill="currentColor" />
+                <Square
+                  className={`h-4 w-4 ${stopRequested ? 'animate-pulse' : ''}`}
+                  fill="currentColor"
+                />
               </Button>
             ) : (
               <Button
@@ -892,27 +1206,45 @@ export function AgentChatInner({
             )}
           </div>
         </div>
-        {!phone && <div className="flex items-center justify-between mt-2 gap-2 max-w-4xl mx-auto">
-          <div className="flex items-center gap-2">
-            <span
-              className="status-dot"
-              style={typing
-                ? { background: 'var(--pc-accent)', boxShadow: '0 0 6px var(--pc-accent)' }
-                : connected
-                  ? { background: 'var(--color-status-success)', boxShadow: '0 0 6px var(--color-status-success)' }
-                  : { background: 'var(--color-status-error)', boxShadow: '0 0 6px var(--color-status-error)' }
-              }
+        {!phone && (
+          <div className="flex items-center justify-between mt-2 gap-2 max-w-4xl mx-auto">
+            <div className="flex items-center gap-2">
+              <span
+                className="status-dot"
+                style={
+                  typing
+                    ? {
+                        background: 'var(--pc-accent)',
+                        boxShadow: '0 0 6px var(--pc-accent)',
+                      }
+                    : connected
+                      ? {
+                          background: 'var(--color-status-success)',
+                          boxShadow: '0 0 6px var(--color-status-success)',
+                        }
+                      : {
+                          background: 'var(--color-status-error)',
+                          boxShadow: '0 0 6px var(--color-status-error)',
+                        }
+                }
+              />
+              <span
+                className="text-[10px]"
+                style={{ color: 'var(--pc-text-faint)' }}
+              >
+                {typing
+                  ? t('agent.running')
+                  : connected
+                    ? t('agent.connected_status')
+                    : t('agent.disconnected_status')}
+              </span>
+            </div>
+            <ContextBar
+              contextMaxTokens={contextMaxTokens}
+              contextInputTokens={contextInputTokens}
             />
-            <span className="text-[10px]" style={{ color: 'var(--pc-text-faint)' }}>
-              {typing
-                ? t('agent.running')
-                : connected
-                  ? t('agent.connected_status')
-                  : t('agent.disconnected_status')}
-            </span>
           </div>
-          <ContextBar contextMaxTokens={contextMaxTokens} contextInputTokens={contextInputTokens} />
-        </div>}
+        )}
       </div>
     </div>
   );
@@ -924,7 +1256,8 @@ export function AgentChatInner({
 // don't try — we just strip the prefix for display and copy; the bubble shows
 // its own wall-clock caption separately. Anchored to the start so a bracketed
 // datetime appearing mid-message (a log line, an error report) is left intact.
-const SERVER_TIMESTAMP_RE = /^\s*\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [^\]]+\]\s*/;
+const SERVER_TIMESTAMP_RE =
+  /^\s*\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [^\]]+\]\s*/;
 
 function stripServerTimestamp(content: string): string {
   return content.replace(SERVER_TIMESTAMP_RE, '');
@@ -933,7 +1266,9 @@ function stripServerTimestamp(content: string): string {
 // A restored attachment caption is the exact submitted text, even if the
 // user quoted a timestamp. Copy and tone examples use the same text.
 function messageText(msg: ChatMessage): string {
-  return msg.local || msg.ephemeral || msg.hasAttachments ? msg.content : stripServerTimestamp(msg.content);
+  return msg.local || msg.ephemeral || msg.hasAttachments
+    ? msg.content
+    : stripServerTimestamp(msg.content);
 }
 
 // Each chat message is rendered through this memoized component so that
@@ -967,7 +1302,9 @@ const MessageItem = memo(function MessageItem({
   return (
     <div
       className={`chat-message group flex items-start ${compact ? 'gap-2' : 'gap-3'} ${
-        msg.role === 'user' ? 'flex-row-reverse animate-slide-in-right' : 'animate-slide-in-left'
+        msg.role === 'user'
+          ? 'flex-row-reverse animate-slide-in-right'
+          : 'animate-slide-in-left'
       }`}
       style={{ animationDelay: `${Math.min(idx * 30, 200)}ms` }}
     >
@@ -977,8 +1314,8 @@ const MessageItem = memo(function MessageItem({
             msg.notice
               ? 'bg-status-warning/10 border-status-warning/30'
               : msg.role === 'user'
-              ? 'bg-pc-accent/15 border-pc-accent/30'
-              : 'bg-pc-elevated border-pc-border'
+                ? 'bg-pc-accent/15 border-pc-accent/30'
+                : 'bg-pc-elevated border-pc-border'
           }`}
         >
           {msg.notice ? (
@@ -996,12 +1333,14 @@ const MessageItem = memo(function MessageItem({
             msg.notice
               ? 'bg-status-warning/5 border-status-warning/30'
               : msg.role === 'user'
-              ? 'bg-pc-accent/10 border-pc-accent/20'
-              : 'bg-pc-elevated border-pc-border'
+                ? 'bg-pc-accent/10 border-pc-accent/20'
+                : 'bg-pc-elevated border-pc-border'
           }`}
         >
           {msg.sideQuery && (
-            <p className="text-[10px] mb-1 text-pc-text-muted">{t('agent.btw_label')}</p>
+            <p className="text-[10px] mb-1 text-pc-text-muted">
+              {t('agent.btw_label')}
+            </p>
           )}
           {msg.hasAttachments && (
             <p className="flex items-center gap-1 text-xs text-pc-text-secondary">
@@ -1010,39 +1349,74 @@ const MessageItem = memo(function MessageItem({
           )}
           {msg.thinking && (
             <details className="mb-2">
-              <summary className="text-xs cursor-pointer select-none text-pc-text-muted">{t('agentchat.thinking')}</summary>
-              <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">{msg.thinking}</pre>
+              <summary className="text-xs cursor-pointer select-none text-pc-text-muted">
+                {t('agentchat.thinking')}
+              </summary>
+              <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">
+                {msg.thinking}
+              </pre>
             </details>
           )}
           {msg.toolCall ? (
             <ToolCallCard toolCall={msg.toolCall} />
           ) : msg.markdown ? (
-            <div className={`${compact ? 'text-xs' : 'text-sm'} break-words leading-relaxed chat-markdown`}><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{cleanContent}</ReactMarkdown></div>
+            <div
+              className={`${compact ? 'text-xs' : 'text-sm'} break-words leading-relaxed chat-markdown`}
+            >
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={markdownComponents}
+              >
+                {cleanContent}
+              </ReactMarkdown>
+            </div>
           ) : (
-            <p className={`${compact ? 'text-xs' : 'text-sm'} whitespace-pre-wrap break-words leading-relaxed`}>{cleanContent}</p>
+            <p
+              className={`${compact ? 'text-xs' : 'text-sm'} whitespace-pre-wrap break-words leading-relaxed`}
+            >
+              {cleanContent}
+            </p>
           )}
           {!compact && (
-            <p className={phone ? 'text-[11px] mt-1 text-pc-text-secondary' : 'text-[10px] mt-1.5 text-pc-text-faint'}>
-              {msg.timestamp.toLocaleTimeString(undefined, phone ? { hour: '2-digit', minute: '2-digit' } : undefined)}
+            <p
+              className={
+                phone
+                  ? 'text-[11px] mt-1 text-pc-text-secondary'
+                  : 'text-[10px] mt-1.5 text-pc-text-faint'
+              }
+            >
+              {msg.timestamp.toLocaleTimeString(
+                undefined,
+                phone ? { hour: '2-digit', minute: '2-digit' } : undefined,
+              )}
             </p>
           )}
         </div>
         <details open={!phone} className={phone ? '' : 'contents'}>
-          <summary aria-label="Message actions" className={phone
-            ? `chat-touch-icon absolute top-0 ${msg.role === 'user' ? 'end-full' : 'start-full'}`
-            : 'hidden'}>
+          <summary
+            aria-label="Message actions"
+            className={
+              phone
+                ? `chat-touch-icon absolute top-0 ${msg.role === 'user' ? 'end-full' : 'start-full'}`
+                : 'hidden'
+            }
+          >
             <Ellipsis size={17} aria-hidden="true" />
           </summary>
           <div className="chat-message-actions flex items-center justify-end gap-1 mt-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
-            {msg.role === 'agent' && !msg.toolCall && !msg.notice && !msg.ephemeral && cleanContent.trim() && (
-              <button
-                onClick={() => onToneExample(msg.id)}
-                className="flex items-center gap-1 p-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
-              >
-                <Quote className="h-3.5 w-3.5" />
-                {t('agent.use_as_tone_example')}
-              </button>
-            )}
+            {msg.role === 'agent' &&
+              !msg.toolCall &&
+              !msg.notice &&
+              !msg.ephemeral &&
+              cleanContent.trim() && (
+                <button
+                  onClick={() => onToneExample(msg.id)}
+                  className="flex items-center gap-1 p-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
+                >
+                  <Quote className="h-3.5 w-3.5" />
+                  {t('agent.use_as_tone_example')}
+                </button>
+              )}
             <button
               onClick={() => onCopy(msg.id, cleanContent)}
               aria-label={t('agent.copy_message')}

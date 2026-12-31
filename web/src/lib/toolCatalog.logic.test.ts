@@ -11,16 +11,24 @@ const agentTool: ToolSpec = {
 };
 
 test('catalog settling preserves agent tools', () => {
-  const result = settleToolCatalogResult({ status: 'fulfilled', value: [agentTool] });
+  const result = settleToolCatalogResult({
+    status: 'fulfilled',
+    value: [agentTool],
+  });
 
-  assert.deepEqual(result.map((entry) => [entry.name, entry.group]), [
-    ['shell', 'agent'],
-  ]);
+  assert.deepEqual(
+    result.map((entry) => [entry.name, entry.group]),
+    [['shell', 'agent']],
+  );
 });
 
 test('catalog settling throws when agent tools fail', () => {
   assert.throws(
-    () => settleToolCatalogResult({ status: 'rejected', reason: new Error('agent catalog unavailable') }),
+    () =>
+      settleToolCatalogResult({
+        status: 'rejected',
+        reason: new Error('agent catalog unavailable'),
+      }),
     /agent catalog unavailable/,
   );
 });

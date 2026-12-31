@@ -9,10 +9,10 @@ import type {
   Session,
   ChannelDetail,
   SessionMessagesResponse,
-} from "../types/api";
-import { clearToken, getToken, setToken } from "./auth";
-import { apiOrigin, basePath } from "./basePath";
-import { ownerFetch } from "./ownerKey";
+} from '../types/api';
+import { clearToken, getToken, setToken } from './auth';
+import { apiOrigin, basePath } from './basePath';
+import { ownerFetch } from './ownerKey';
 
 // ---------------------------------------------------------------------------
 // Base fetch wrapper
@@ -20,8 +20,8 @@ import { ownerFetch } from "./ownerKey";
 
 export class UnauthorizedError extends Error {
   constructor() {
-    super("Unauthorized");
-    this.name = "UnauthorizedError";
+    super('Unauthorized');
+    this.name = 'UnauthorizedError';
   }
 }
 
@@ -43,7 +43,7 @@ export class ApiError extends Error {
     },
   ) {
     super(`[${envelope.code}] ${envelope.message}`);
-    this.name = "ApiError";
+    this.name = 'ApiError';
   }
 }
 
@@ -52,9 +52,9 @@ export class ApiError extends Error {
  * a backend rename or a typo fails `tsc` here instead of silently regressing
  * the behaviour that depends on the code.
  */
-export type ConfigApiCode = "config_changed_externally";
+export type ConfigApiCode = 'config_changed_externally';
 export const ConfigApiCodes = {
-  configChangedExternally: "config_changed_externally",
+  configChangedExternally: 'config_changed_externally',
 } as const satisfies Record<string, ConfigApiCode>;
 
 // A response reduced to the plain data the downstream logic needs, so it can be
@@ -87,32 +87,32 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const token = getToken();
   const url = `${apiOrigin}${basePath}${path}`;
-  const method = (options.method ?? "GET").toUpperCase();
+  const method = (options.method ?? 'GET').toUpperCase();
   // Only idempotent, body-less GETs are safe to coalesce. Skip coalescing when
   // the request carries custom headers (which could change the response) or an
   // AbortSignal — the cached entry closes over the FIRST caller's options, so a
   // later caller would silently get the wrong response and have its signal
   // ignored. Plain header-less, signal-less GETs still share one request.
   const coalesceKey =
-    method === "GET" && !options.body && !options.headers && !options.signal
-      ? `${token ?? ""} ${url}`
+    method === 'GET' && !options.body && !options.headers && !options.signal
+      ? `${token ?? ''} ${url}`
       : null;
 
   const doFetch = async (): Promise<RawResult> => {
     const headers = new Headers(options.headers);
     if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
+      headers.set('Authorization', `Bearer ${token}`);
     }
     if (
       options.body &&
-      typeof options.body === "string" &&
-      !headers.has("Content-Type")
+      typeof options.body === 'string' &&
+      !headers.has('Content-Type')
     ) {
-      headers.set("Content-Type", "application/json");
+      headers.set('Content-Type', 'application/json');
     }
     const response = await ownerFetch(url, { ...options, headers });
     const text =
-      response.status === 204 ? "" : await response.text().catch(() => "");
+      response.status === 204 ? '' : await response.text().catch(() => '');
     return {
       ok: response.ok,
       status: response.status,
@@ -137,7 +137,7 @@ export async function apiFetch<T = unknown>(
 
   if (result.status === 401) {
     clearToken();
-    window.dispatchEvent(new Event("reiclaw-unauthorized"));
+    window.dispatchEvent(new Event('reiclaw-unauthorized'));
     throw new UnauthorizedError();
   }
 
@@ -152,9 +152,9 @@ export async function apiFetch<T = unknown>(
         const parsed = JSON.parse(result.text);
         if (
           parsed &&
-          typeof parsed === "object" &&
-          typeof parsed.code === "string" &&
-          typeof parsed.message === "string"
+          typeof parsed === 'object' &&
+          typeof parsed.code === 'string' &&
+          typeof parsed.message === 'string'
         ) {
           throw new ApiError(result.status, parsed);
         }
@@ -180,7 +180,7 @@ export async function apiFetch<T = unknown>(
 function unwrapField<T>(value: T | Record<string, T>, key: string): T {
   if (
     value !== null &&
-    typeof value === "object" &&
+    typeof value === 'object' &&
     !Array.isArray(value) &&
     key in value
   ) {
@@ -198,29 +198,29 @@ function unwrapField<T>(value: T | Record<string, T>, key: string): T {
 
 /** Best-effort human label for the paired device, shown in the device list. */
 function pairingDeviceName(): string {
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   const browser = /Edg/.test(ua)
-    ? "Edge"
+    ? 'Edge'
     : /OPR|Opera/.test(ua)
-      ? "Opera"
+      ? 'Opera'
       : /Chrome/.test(ua)
-        ? "Chrome"
+        ? 'Chrome'
         : /Firefox/.test(ua)
-          ? "Firefox"
+          ? 'Firefox'
           : /Safari/.test(ua)
-            ? "Safari"
-            : "Browser";
+            ? 'Safari'
+            : 'Browser';
   const os = /Windows/.test(ua)
-    ? "Windows"
+    ? 'Windows'
     : /Android/.test(ua)
-      ? "Android"
+      ? 'Android'
       : /iPhone|iPad|iOS/.test(ua)
-        ? "iOS"
+        ? 'iOS'
         : /Mac/.test(ua)
-          ? "macOS"
+          ? 'macOS'
           : /Linux/.test(ua)
-            ? "Linux"
-            : "";
+            ? 'Linux'
+            : '';
   return os ? `${browser} on ${os}` : browser;
 }
 
@@ -230,17 +230,17 @@ export async function pair(code: string): Promise<{ token: string }> {
   // can be revoked. /pair only persists the bearer token, leaving the device
   // invisible/unmanageable in the UI. Both are unauthenticated (code-gated).
   const response = await fetch(`${basePath}/api/pair`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       code,
       device_name: pairingDeviceName(),
-      device_type: "browser",
+      device_type: 'browser',
     }),
   });
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
+    const text = await response.text().catch(() => '');
     throw new Error(
       `Pairing failed (${response.status}): ${text || response.statusText}`,
     );
@@ -265,7 +265,7 @@ export async function getAdminPairCode(): Promise<{
     }>;
   }
 
-  const response = await fetch("/admin/paircode");
+  const response = await fetch('/admin/paircode');
   if (!response.ok) {
     throw new Error(`Failed to fetch pairing code (${response.status})`);
   }
@@ -307,14 +307,14 @@ export async function getPublicHealth(): Promise<{
  * non-default agent.
  */
 export function getStatus(agent?: string): Promise<StatusResponse> {
-  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : "";
+  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : '';
   return apiFetch<StatusResponse>(`/api/status${qs}`);
 }
 
 export function getHealth(): Promise<HealthSnapshot> {
   return apiFetch<HealthSnapshot | { health: HealthSnapshot }>(
-    "/api/health",
-  ).then((data) => unwrapField(data, "health"));
+    '/api/health',
+  ).then((data) => unwrapField(data, 'health'));
 }
 
 // ---------------------------------------------------------------------------
@@ -398,7 +398,7 @@ export interface ListResponse {
 }
 
 export interface PatchOp {
-  op: "add" | "replace" | "remove" | "test";
+  op: 'add' | 'replace' | 'remove' | 'test';
   path: string;
   value?: unknown;
 }
@@ -440,14 +440,14 @@ export function putProp(
   value: unknown,
   comment?: string,
 ): Promise<PropResponse> {
-  return apiFetch<PropResponse>("/api/config/prop", {
-    method: "PUT",
+  return apiFetch<PropResponse>('/api/config/prop', {
+    method: 'PUT',
     body: JSON.stringify({ path, value, comment }),
   });
 }
 
 export function listProps(prefix?: string): Promise<ListResponse> {
-  const q = prefix ? `?prefix=${encodeURIComponent(prefix)}` : "";
+  const q = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
   return apiFetch<ListResponse>(`/api/config/list${q}`);
 }
 
@@ -461,28 +461,27 @@ export async function patchConfig(
     overrideDrift?: boolean;
   },
 ): Promise<PatchResponse> {
-  const result = await apiFetch<PatchResponse>("/api/config", {
-    method: "PATCH",
+  const result = await apiFetch<PatchResponse>('/api/config', {
+    method: 'PATCH',
     body: JSON.stringify(ops),
     ...(opts?.overrideDrift
-      ? { headers: { "X-ZeroClaw-Override-Drift": "true" } }
+      ? { headers: { 'X-ZeroClaw-Override-Drift': 'true' } }
       : {}),
   });
   // Config structure changed: notify listeners (e.g. the ⌘K search index)
   // so they can invalidate caches. Decoupled via a browser event to avoid a
   // circular import (configSearch.ts imports from this module).
-  window.dispatchEvent(new Event("reiclaw-config-mutated"));
+  window.dispatchEvent(new Event('reiclaw-config-mutated'));
   return result;
 }
 
 export function getDrift(): Promise<{ drifted: DriftEntry[] }> {
-  return apiFetch<{ drifted: DriftEntry[] }>("/api/config/drift");
+  return apiFetch<{ drifted: DriftEntry[] }>('/api/config/drift');
 }
 
 export function getReloadStatus(): Promise<{ pending_reload: boolean }> {
-  return apiFetch<{ pending_reload: boolean }>("/api/config/reload-status");
+  return apiFetch<{ pending_reload: boolean }>('/api/config/reload-status');
 }
-
 
 // ── Personality files ────────────────────────────────────────────────
 
@@ -512,14 +511,14 @@ export interface PersonalityPutResult {
 }
 
 export interface PersonalityConflict {
-  error: "personality_disk_drift";
+  error: 'personality_disk_drift';
   filename: string;
   current_content: string;
   current_mtime_ms: number | null;
 }
 
 function agentQuery(agent?: string): string {
-  return agent ? `?agent=${encodeURIComponent(agent)}` : "";
+  return agent ? `?agent=${encodeURIComponent(agent)}` : '';
 }
 
 export interface PersonalityTemplate {
@@ -542,19 +541,19 @@ export interface PersonalityTemplateOverrides {
 
 export function getPersonalityTemplates(
   overrides: PersonalityTemplateOverrides = {},
-  preset = "default",
+  preset = 'default',
   agent?: string,
 ): Promise<PersonalityTemplatesResponse> {
   const params = new URLSearchParams();
-  params.set("preset", preset);
-  if (agent) params.set("agent", agent);
-  if (overrides.agent_name) params.set("agent_name", overrides.agent_name);
-  if (overrides.user_name) params.set("user_name", overrides.user_name);
-  if (overrides.timezone) params.set("timezone", overrides.timezone);
+  params.set('preset', preset);
+  if (agent) params.set('agent', agent);
+  if (overrides.agent_name) params.set('agent_name', overrides.agent_name);
+  if (overrides.user_name) params.set('user_name', overrides.user_name);
+  if (overrides.timezone) params.set('timezone', overrides.timezone);
   if (overrides.communication_style)
-    params.set("communication_style", overrides.communication_style);
+    params.set('communication_style', overrides.communication_style);
   if (overrides.include_memory !== undefined)
-    params.set("include_memory", String(overrides.include_memory));
+    params.set('include_memory', String(overrides.include_memory));
   return apiFetch<PersonalityTemplatesResponse>(
     `/api/personality/templates?${params}`,
   );
@@ -576,7 +575,7 @@ export function getPersonalityFile(
 export class PersonalityConflictError extends Error {
   constructor(public conflict: PersonalityConflict) {
     super(`personality file changed on disk: ${conflict.filename}`);
-    this.name = "PersonalityConflictError";
+    this.name = 'PersonalityConflictError';
   }
 }
 
@@ -589,10 +588,10 @@ export async function putPersonalityFile(
 ): Promise<PersonalityPutResult> {
   const url = `/api/personality/${encodeURIComponent(filename)}${agentQuery(agent)}`;
   const token = getToken();
-  const headers = new Headers({ "Content-Type": "application/json" });
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (token) headers.set('Authorization', `Bearer ${token}`);
   const response = await ownerFetch(`${apiOrigin}${basePath}${url}`, {
-    method: "PUT",
+    method: 'PUT',
     headers,
     body: JSON.stringify({
       content,
@@ -601,20 +600,20 @@ export async function putPersonalityFile(
   });
   if (response.status === 401) {
     clearToken();
-    window.dispatchEvent(new Event("reiclaw-unauthorized"));
+    window.dispatchEvent(new Event('reiclaw-unauthorized'));
     throw new UnauthorizedError();
   }
   if (response.status === 409) {
     const body = (await response
       .json()
       .catch(() => null)) as PersonalityConflict | null;
-    if (body && body.error === "personality_disk_drift") {
+    if (body && body.error === 'personality_disk_drift') {
       throw new PersonalityConflictError(body);
     }
-    throw new Error("API 409: personality file changed on disk");
+    throw new Error('API 409: personality file changed on disk');
   }
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
+    const text = await response.text().catch(() => '');
     throw new Error(`API ${response.status}: ${text || response.statusText}`);
   }
   return (await response.json()) as PersonalityPutResult;
@@ -687,7 +686,7 @@ export interface SkillDocument {
 }
 
 /** Where a skill in an agent's effective set was loaded from. */
-export type AgentSkillOrigin = "workspace" | "bundle";
+export type AgentSkillOrigin = 'workspace' | 'bundle';
 
 /**
  * A lower-precedence same-name skill that a winning skill shadowed (it did
@@ -708,9 +707,9 @@ export interface DroppedSkillEntry {
   origin: string;
   /** Stable machine-readable reason tag. */
   reason_kind:
-    | "audit_findings"
-    | "audit_error"
-    | "manifest_parse_error"
+    | 'audit_findings'
+    | 'audit_error'
+    | 'manifest_parse_error'
     | string;
   /** Human-readable detail (the audit summary / error text). */
   reason: string;
@@ -745,7 +744,7 @@ export interface SkillCreateRequest {
 }
 
 export function listSkillBundles(): Promise<{ bundles: SkillBundleEntry[] }> {
-  return apiFetch("/api/skills/bundles");
+  return apiFetch('/api/skills/bundles');
 }
 
 /** One kind's capability row from the backend slash-option kind registry. The
@@ -763,7 +762,7 @@ export interface SlashOptionKindDescriptor {
 export function listSlashOptionKinds(): Promise<{
   kinds: SlashOptionKindDescriptor[];
 }> {
-  return apiFetch("/api/skills/slash-option-kinds");
+  return apiFetch('/api/skills/slash-option-kinds');
 }
 
 export function listSkillsInBundle(
@@ -778,9 +777,7 @@ export function listSkillsInBundle(
  * Unlike {@link listSkillsInBundle} (which only sees configured bundles),
  * this reflects what the agent can really use.
  */
-export function listAgentSkills(
-  alias: string,
-): Promise<{
+export function listAgentSkills(alias: string): Promise<{
   agent: string;
   skills: AgentSkillEntry[];
   dropped?: DroppedSkillEntry[];
@@ -805,8 +802,8 @@ export function writeSkill(
   return apiFetch(
     `/api/skills/bundles/${encodeURIComponent(bundle)}/skills/${encodeURIComponent(name)}`,
     {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     },
   );
@@ -817,8 +814,8 @@ export function createSkill(
   body: SkillCreateRequest,
 ): Promise<{ bundle: string; name: string; directory: string }> {
   return apiFetch(`/api/skills/bundles/${encodeURIComponent(bundle)}/skills`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
 }
@@ -828,10 +825,10 @@ export function deleteSkill(
   name: string,
   purge = false,
 ): Promise<void> {
-  const q = purge ? "?purge=true" : "";
+  const q = purge ? '?purge=true' : '';
   return apiFetch(
     `/api/skills/bundles/${encodeURIComponent(bundle)}/skills/${encodeURIComponent(name)}${q}`,
-    { method: "DELETE" },
+    { method: 'DELETE' },
   );
 }
 
@@ -850,20 +847,20 @@ let configSchemaCache: Promise<JsonSchema> | null = null;
 
 export function fetchConfigSchema(): Promise<JsonSchema> {
   if (!configSchemaCache) {
-    configSchemaCache = apiFetch<JsonSchema>("/api/config", {
-      method: "OPTIONS",
+    configSchemaCache = apiFetch<JsonSchema>('/api/config', {
+      method: 'OPTIONS',
     }).catch(() => undefined);
   }
   return configSchemaCache;
 }
 
 function resolveRef(node: unknown, root: unknown): unknown {
-  if (!node || typeof node !== "object") return node;
+  if (!node || typeof node !== 'object') return node;
   const ref = (node as { $ref?: unknown }).$ref;
-  if (typeof ref !== "string" || !ref.startsWith("#/")) return node;
+  if (typeof ref !== 'string' || !ref.startsWith('#/')) return node;
   let target: unknown = root;
-  for (const seg of ref.slice(2).split("/")) {
-    if (target && typeof target === "object")
+  for (const seg of ref.slice(2).split('/')) {
+    if (target && typeof target === 'object')
       target = (target as Record<string, unknown>)[seg];
     else return node;
   }
@@ -873,15 +870,15 @@ function resolveRef(node: unknown, root: unknown): unknown {
 // `Option<T>` serializes as `{ anyOf: [<T schema>, { type: "null" }] }`.
 // Take the non-null branch so traversal can dive into the inner type.
 function unwrapOptional(node: unknown): unknown {
-  if (!node || typeof node !== "object") return node;
+  if (!node || typeof node !== 'object') return node;
   const anyOf = (node as { anyOf?: unknown[] }).anyOf;
   if (!Array.isArray(anyOf)) return node;
   const nonNull = anyOf.find((b) => {
-    if (!b || typeof b !== "object") return false;
+    if (!b || typeof b !== 'object') return false;
     const t = (b as { type?: unknown }).type;
     return (
-      t !== "null" &&
-      !(Array.isArray(t) && t.includes("null") && t.length === 1)
+      t !== 'null' &&
+      !(Array.isArray(t) && t.includes('null') && t.length === 1)
     );
   });
   return nonNull ?? node;
@@ -907,17 +904,17 @@ export function descriptionForPath(
   if (!schema) return null;
   let cur: unknown = schema;
   let last: unknown = null;
-  for (const seg of kebabPath.split(".")) {
+  for (const seg of kebabPath.split('.')) {
     cur = resolveAndUnwrap(cur, schema);
-    if (!cur || typeof cur !== "object") return null;
-    const snake = seg.replace(/-/g, "_");
+    if (!cur || typeof cur !== 'object') return null;
+    const snake = seg.replace(/-/g, '_');
     const props = (cur as { properties?: Record<string, unknown> }).properties;
     const additional = (cur as { additionalProperties?: unknown })
       .additionalProperties;
     // biome-ignore lint/suspicious/noPrototypeBuiltins: tsconfig.app.json targets ES2020 where Object.hasOwn is unavailable
     if (props && Object.prototype.hasOwnProperty.call(props, snake)) {
       last = props[snake];
-    } else if (additional && typeof additional === "object") {
+    } else if (additional && typeof additional === 'object') {
       // `HashMap<String, T>` parent: current segment is a user-supplied
       // map key (e.g. provider name); dive into the value schema.
       last = additional;
@@ -929,12 +926,12 @@ export function descriptionForPath(
   // Wrapper carries the field's own `///` doc comment; the resolved
   // type's description is a fallback for fields that ref a typed config.
   const wrapDesc = (last as { description?: unknown } | null)?.description;
-  if (typeof wrapDesc === "string" && wrapDesc.length > 0) return wrapDesc;
+  if (typeof wrapDesc === 'string' && wrapDesc.length > 0) return wrapDesc;
   const resolved = resolveAndUnwrap(last, schema) as {
     description?: unknown;
   } | null;
   const innerDesc = resolved?.description;
-  return typeof innerDesc === "string" && innerDesc.length > 0
+  return typeof innerDesc === 'string' && innerDesc.length > 0
     ? innerDesc
     : null;
 }
@@ -949,7 +946,7 @@ export function descriptionForPath(
 export interface TemplateEntry {
   path: string;
   /** 'map' for HashMap<String, T>; 'list' for Vec<T>. */
-  kind: "map" | "list";
+  kind: 'map' | 'list';
   /** Rust value type, for display only. */
   value_type: string;
   /** Doc comment from the schema field — describes what the user is adding. */
@@ -961,7 +958,7 @@ export interface TemplatesResponse {
 }
 
 export function getTemplates(): Promise<TemplatesResponse> {
-  return apiFetch<TemplatesResponse>("/api/config/templates");
+  return apiFetch<TemplatesResponse>('/api/config/templates');
 }
 
 export interface MapKeyResponse {
@@ -982,7 +979,7 @@ export function createMapKey(
 ): Promise<MapKeyResponse> {
   return apiFetch<MapKeyResponse>(
     `/api/config/map-key?path=${encodeURIComponent(path)}&key=${encodeURIComponent(key)}`,
-    { method: "POST" },
+    { method: 'POST' },
   );
 }
 
@@ -1000,7 +997,7 @@ export interface CatalogResponse {
 }
 
 export function getCatalog(): Promise<CatalogResponse> {
-  return apiFetch<CatalogResponse>("/api/config/catalog");
+  return apiFetch<CatalogResponse>('/api/config/catalog');
 }
 
 export interface ModelPricing {
@@ -1021,7 +1018,10 @@ export interface ModelsResponse {
   live: boolean;
 }
 
-export function getCatalogModels(provider: string, alias?: string): Promise<ModelsResponse> {
+export function getCatalogModels(
+  provider: string,
+  alias?: string,
+): Promise<ModelsResponse> {
   const params = new URLSearchParams({ provider });
   if (alias) params.set('alias', alias);
   return apiFetch<ModelsResponse>(
@@ -1057,10 +1057,10 @@ export interface SectionInfo {
    *  without hardcoded section keys.
    *  `null` / `undefined` for sections that aren't part of the canonical list. */
   shape?:
-    | "direct_form"
-    | "one_tier_alias_map"
-    | "typed_family_map"
-    | "backend_picker"
+    | 'direct_form'
+    | 'one_tier_alias_map'
+    | 'typed_family_map'
+    | 'backend_picker'
     | null;
   /** Backend-owned cost-rate category for this section, emitted from
    *  `cost_category_for_provider_section`. One of `models` / `tts` /
@@ -1074,7 +1074,7 @@ export interface SectionsResponse {
 }
 
 export function getSections(): Promise<SectionsResponse> {
-  return apiFetch<SectionsResponse>("/api/config/sections");
+  return apiFetch<SectionsResponse>('/api/config/sections');
 }
 
 export interface AgentOptionsResponse {
@@ -1090,7 +1090,7 @@ export interface AgentOptionsResponse {
 }
 
 export function getAgentOptions(): Promise<AgentOptionsResponse> {
-  return apiFetch<AgentOptionsResponse>("/api/config/agent-options");
+  return apiFetch<AgentOptionsResponse>('/api/config/agent-options');
 }
 
 export interface ResolveAliasSourceResponse {
@@ -1147,8 +1147,8 @@ export async function selectSectionItem(
   const result = await apiFetch<SelectItemResponse>(
     `/api/config/sections/${encodeURIComponent(section)}/items/${encodeURIComponent(key)}`,
     {
-      method: "POST",
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      method: 'POST',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body,
     },
   );
@@ -1156,7 +1156,7 @@ export async function selectSectionItem(
   // listeners (e.g. the ⌘K search index) to invalidate their caches.
   // Decoupled via a browser event to avoid a circular import
   // (configSearch.ts imports from this module).
-  window.dispatchEvent(new Event("reiclaw-config-mutated"));
+  window.dispatchEvent(new Event('reiclaw-config-mutated'));
   return result;
 }
 // ── Map-keyed alias CRUD ─────────────────────────────────────────────
@@ -1188,12 +1188,12 @@ export async function deleteMapKey(
 ): Promise<MapKeyMutResponse> {
   const result = await apiFetch<MapKeyMutResponse>(
     `/api/config/map-key?path=${encodeURIComponent(path)}&key=${encodeURIComponent(key)}`,
-    { method: "DELETE" },
+    { method: 'DELETE' },
   );
   // An entity was removed: notify listeners (e.g. the ⌘K search index) to
   // invalidate their caches. Decoupled via a browser event to avoid a
   // circular import (configSearch.ts imports from this module).
-  window.dispatchEvent(new Event("reiclaw-config-mutated"));
+  window.dispatchEvent(new Event('reiclaw-config-mutated'));
   return result;
 }
 
@@ -1202,13 +1202,16 @@ export async function renameMapKey(
   from: string,
   to: string,
 ): Promise<MapKeyMutResponse> {
-  const result = await apiFetch<MapKeyMutResponse>("/api/config/rename-map-key", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, from, to }),
-  });
+  const result = await apiFetch<MapKeyMutResponse>(
+    '/api/config/rename-map-key',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, from, to }),
+    },
+  );
   // The alias changed: invalidate caches (⌘K search index, etc.).
-  window.dispatchEvent(new Event("reiclaw-config-mutated"));
+  window.dispatchEvent(new Event('reiclaw-config-mutated'));
   return result;
 }
 
@@ -1256,7 +1259,7 @@ export interface AdminResponse {
  * detect when the new instance is ready.
  */
 export function reloadDaemon(): Promise<AdminResponse> {
-  return apiFetch<AdminResponse>("/admin/reload", { method: "POST" });
+  return apiFetch<AdminResponse>('/admin/reload', { method: 'POST' });
 }
 
 // ---------------------------------------------------------------------------
@@ -1264,10 +1267,10 @@ export function reloadDaemon(): Promise<AdminResponse> {
 // ---------------------------------------------------------------------------
 
 export function getTools(agent?: string): Promise<ToolSpec[]> {
-  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : "";
+  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : '';
   return apiFetch<ToolSpec[] | { tools: ToolSpec[] }>(`/api/tools${qs}`).then(
     (data) => {
-      const result = unwrapField(data, "tools");
+      const result = unwrapField(data, 'tools');
       return Array.isArray(result) ? result : [];
     },
   );
@@ -1278,14 +1281,14 @@ export function getTools(agent?: string): Promise<ToolSpec[]> {
 // ---------------------------------------------------------------------------
 
 export function getCronJobs(): Promise<CronJob[]> {
-  return apiFetch<CronJob[] | { jobs: CronJob[] }>("/api/cron").then((data) => {
-    const result = unwrapField(data, "jobs");
+  return apiFetch<CronJob[] | { jobs: CronJob[] }>('/api/cron').then((data) => {
+    const result = unwrapField(data, 'jobs');
     return Array.isArray(result) ? result : [];
   });
 }
 
 export interface CronDelivery {
-  mode: "none" | "announce";
+  mode: 'none' | 'announce';
   channel?: string;
   to?: string;
   best_effort?: boolean;
@@ -1306,11 +1309,11 @@ export function addCronJob(body: {
   delivery?: CronDelivery;
   uses_memory?: boolean;
 }): Promise<CronJob> {
-  return apiFetch<CronJob | { status: string; job: CronJob }>("/api/cron", {
-    method: "POST",
+  return apiFetch<CronJob | { status: string; job: CronJob }>('/api/cron', {
+    method: 'POST',
     body: JSON.stringify(body),
   }).then((data) =>
-    typeof (data as { job?: CronJob }).job === "object"
+    typeof (data as { job?: CronJob }).job === 'object'
       ? (data as { job: CronJob }).job
       : (data as CronJob),
   );
@@ -1318,7 +1321,7 @@ export function addCronJob(body: {
 
 export function deleteCronJob(id: string): Promise<void> {
   return apiFetch<void>(`/api/cron/${encodeURIComponent(id)}`, {
-    method: "DELETE",
+    method: 'DELETE',
   });
 }
 
@@ -1337,7 +1340,7 @@ export function triggerCronJob(id: string): Promise<CronTriggerResult> {
   return apiFetch<CronTriggerResult>(
     `/api/cron/${encodeURIComponent(id)}/run`,
     {
-      method: "POST",
+      method: 'POST',
     },
   );
 }
@@ -1365,11 +1368,11 @@ export function patchCronJob(
   return apiFetch<CronJob | { status: string; job: CronJob }>(
     `/api/cron/${encodeURIComponent(id)}`,
     {
-      method: "PATCH",
+      method: 'PATCH',
       body: JSON.stringify(patch),
     },
   ).then((data) =>
-    typeof (data as { job?: CronJob }).job === "object"
+    typeof (data as { job?: CronJob }).job === 'object'
       ? (data as { job: CronJob }).job
       : (data as CronJob),
   );
@@ -1383,7 +1386,7 @@ export function getCronRuns(
   return apiFetch<CronRun[] | { runs: CronRun[] }>(
     `/api/cron/${encodeURIComponent(jobId)}/runs?${params}`,
   ).then((data) => {
-    const result = unwrapField(data, "runs");
+    const result = unwrapField(data, 'runs');
     return Array.isArray(result) ? result : [];
   });
 }
@@ -1395,14 +1398,14 @@ export interface CronSettings {
 }
 
 export function getCronSettings(): Promise<CronSettings> {
-  return apiFetch<CronSettings>("/api/cron/settings");
+  return apiFetch<CronSettings>('/api/cron/settings');
 }
 
 export function patchCronSettings(
   patch: Partial<CronSettings>,
 ): Promise<CronSettings> {
-  return apiFetch<CronSettings & { status: string }>("/api/cron/settings", {
-    method: "PATCH",
+  return apiFetch<CronSettings & { status: string }>('/api/cron/settings', {
+    method: 'PATCH',
     body: JSON.stringify(patch),
   });
 }
@@ -1417,14 +1420,14 @@ export function getMemory(
   agent?: string,
 ): Promise<MemoryEntry[]> {
   const params = new URLSearchParams();
-  if (query) params.set("query", query);
-  if (category) params.set("category", category);
-  if (agent) params.set("agent", agent);
+  if (query) params.set('query', query);
+  if (category) params.set('category', category);
+  if (agent) params.set('agent', agent);
   const qs = params.toString();
   return apiFetch<MemoryEntry[] | { entries: MemoryEntry[] }>(
-    `/api/memory${qs ? `?${qs}` : ""}`,
+    `/api/memory${qs ? `?${qs}` : ''}`,
   ).then((data) => {
-    const result = unwrapField(data, "entries");
+    const result = unwrapField(data, 'entries');
     return Array.isArray(result) ? result : [];
   });
 }
@@ -1435,16 +1438,16 @@ export function storeMemory(
   category?: string,
   agent?: string,
 ): Promise<void> {
-  return apiFetch<unknown>("/api/memory", {
-    method: "POST",
+  return apiFetch<unknown>('/api/memory', {
+    method: 'POST',
     body: JSON.stringify({ key, content, category, agent }),
   }).then(() => undefined);
 }
 
 export function deleteMemory(key: string, agent?: string): Promise<void> {
-  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : "";
+  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : '';
   return apiFetch<void>(`/api/memory/${encodeURIComponent(key)}${qs}`, {
-    method: "DELETE",
+    method: 'DELETE',
   });
 }
 
@@ -1454,12 +1457,12 @@ export function deleteMemory(key: string, agent?: string): Promise<void> {
 
 export function getCost(from?: Date, to?: Date): Promise<CostSummary> {
   const params = new URLSearchParams();
-  if (from) params.set("from", from.toISOString());
-  if (to) params.set("to", to.toISOString());
+  if (from) params.set('from', from.toISOString());
+  if (to) params.set('to', to.toISOString());
   const qs = params.toString();
-  const url = qs ? `/api/cost?${qs}` : "/api/cost";
+  const url = qs ? `/api/cost?${qs}` : '/api/cost';
   return apiFetch<CostSummary | { cost: CostSummary }>(url).then((data) =>
-    unwrapField(data, "cost"),
+    unwrapField(data, 'cost'),
   );
 }
 
@@ -1468,7 +1471,7 @@ export function getCost(from?: Date, to?: Date): Promise<CostSummary> {
 export function getCostForAgent(alias: string): Promise<CostSummary> {
   const url = `/api/cost?agent=${encodeURIComponent(alias)}`;
   return apiFetch<CostSummary | { cost: CostSummary }>(url).then((data) =>
-    unwrapField(data, "cost"),
+    unwrapField(data, 'cost'),
   );
 }
 
@@ -1484,14 +1487,14 @@ export const ATTACHMENT_MAX_TEXT_BYTES = 64 * 1024;
 export const ATTACHMENT_MAX_PER_MESSAGE = 4;
 /** MIME types the attachment endpoint accepts. */
 export const ATTACHMENT_ACCEPTED_MIME = [
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/json',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
 ] as const;
 
 export interface UploadedAttachment {
@@ -1510,7 +1513,7 @@ export interface UploadedAttachment {
  */
 /** Effective server-side byte cap for one file by MIME type. */
 export function attachmentMaxBytes(mime: string): number {
-  return mime.startsWith("text/") || mime === "application/json"
+  return mime.startsWith('text/') || mime === 'application/json'
     ? ATTACHMENT_MAX_TEXT_BYTES
     : ATTACHMENT_MAX_BYTES;
 }
@@ -1524,11 +1527,11 @@ export async function uploadAttachment(
   const qs = new URLSearchParams({
     session_id: sessionId,
     agent,
-    file_name: file.name || "attachment",
+    file_name: file.name || 'attachment',
   });
   return apiFetch<UploadedAttachment>(`/api/attachments?${qs}`, {
-    method: "POST",
-    headers: { "Content-Type": file.type || "text/plain" },
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'text/plain' },
     body: file,
     signal,
   });
@@ -1539,12 +1542,12 @@ export async function uploadAttachment(
 // ---------------------------------------------------------------------------
 
 export function getSessions(signal?: AbortSignal): Promise<Session[]> {
-  return apiFetch<Session[] | { sessions: Session[] }>("/api/sessions", { signal }).then(
-    (data) => {
-      const result = unwrapField(data, "sessions");
-      return Array.isArray(result) ? result : [];
-    },
-  );
+  return apiFetch<Session[] | { sessions: Session[] }>('/api/sessions', {
+    signal,
+  }).then((data) => {
+    const result = unwrapField(data, 'sessions');
+    return Array.isArray(result) ? result : [];
+  });
 }
 
 export function getSession(id: string): Promise<Session> {
@@ -1563,9 +1566,12 @@ export function getSessionMessages(
 }
 
 /** The rename handler adds gw_ itself, unlike the delete handler. */
-export function renameSession(id: string, name: string): Promise<{ session_id: string; name: string }> {
+export function renameSession(
+  id: string,
+  name: string,
+): Promise<{ session_id: string; name: string }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(id)}`, {
-    method: "PUT",
+    method: 'PUT',
     body: JSON.stringify({ name }),
   });
 }
@@ -1579,10 +1585,13 @@ export async function deleteSession(
   try {
     const result = await apiFetch<{ deleted: boolean; session_id?: string }>(
       `/api/sessions/${encodeURIComponent(sessionKey)}`,
-      { method: "DELETE" },
+      { method: 'DELETE' },
     );
-    if (result.deleted !== true || (result.session_id && result.session_id !== sessionKey)) {
-      throw new Error("Delete was not confirmed.");
+    if (
+      result.deleted !== true ||
+      (result.session_id && result.session_id !== sessionKey)
+    ) {
+      throw new Error('Delete was not confirmed.');
     }
     return result;
   } catch (error) {
@@ -1590,8 +1599,9 @@ export async function deleteSession(
       // A missing row is already gone. Persistence disabled also returns
       // 404, but it is not a receipt for deletion.
       const body = JSON.parse(error.result.text);
-      if (body?.error === "Session not found") return { deleted: false, absent: true };
-      if (body?.error === "Session persistence is disabled")
+      if (body?.error === 'Session not found')
+        return { deleted: false, absent: true };
+      if (body?.error === 'Session persistence is disabled')
         throw new SessionPersistenceDisabled(body.error);
     }
     throw error;
@@ -1605,7 +1615,7 @@ export async function deleteSession(
 export function abortSession(id: string): Promise<{ status: string }> {
   return apiFetch<{ status: string }>(
     `/api/sessions/${encodeURIComponent(id)}/abort`,
-    { method: "POST" },
+    { method: 'POST' },
   );
 }
 
@@ -1615,9 +1625,9 @@ export function abortSession(id: string): Promise<{ status: string }> {
 
 export function getChannels(): Promise<ChannelDetail[]> {
   return apiFetch<ChannelDetail[] | { channels: ChannelDetail[] }>(
-    "/api/channels",
+    '/api/channels',
   ).then((data) => {
-    const result = unwrapField(data, "channels");
+    const result = unwrapField(data, 'channels');
     return Array.isArray(result) ? result : [];
   });
 }
@@ -1629,7 +1639,7 @@ export function getChannels(): Promise<ChannelDetail[]> {
 /** Mirrors `zeroclaw_log::event::LogEvent` (Rust is the source of truth). */
 export interface LogEvent {
   id: string;
-  "@timestamp": string;
+  '@timestamp': string;
   severity_number: number;
   severity_text: string;
   event: { category: string; action: string; outcome?: string };
@@ -1690,16 +1700,15 @@ export function getLogs(params: LogsQueryParams = {}): Promise<LogsResponse> {
   const usp = new URLSearchParams();
   const { field_eq, ...rest } = params;
   for (const [key, value] of Object.entries(rest)) {
-    if (value === undefined || value === null || value === "") continue;
+    if (value === undefined || value === null || value === '') continue;
     usp.set(key, String(value));
   }
   if (field_eq) {
     for (const [key, value] of Object.entries(field_eq)) {
-      if (value === undefined || value === null || value === "") continue;
+      if (value === undefined || value === null || value === '') continue;
       usp.set(key, value);
     }
   }
   const qs = usp.toString();
-  return apiFetch<LogsResponse>(`/api/logs${qs ? `?${qs}` : ""}`);
+  return apiFetch<LogsResponse>(`/api/logs${qs ? `?${qs}` : ''}`);
 }
-

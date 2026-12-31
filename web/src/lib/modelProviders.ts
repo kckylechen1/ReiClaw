@@ -5,14 +5,14 @@
 // without re-deriving the list. Until the cache is primed, classification
 // defaults to remote (`false`) rather than guessing from a shadow list.
 
-import { getCatalog } from "./api";
+import { getCatalog } from './api';
 
 const localByName = new Map<string, boolean>();
 const displayByName = new Map<string, string>();
 let primePromise: Promise<void> | null = null;
 
 function normalize(provider: string): string {
-  return provider.replace(/-/g, "_");
+  return provider.replace(/-/g, '_');
 }
 
 // Prime the cache from the backend catalog. Idempotent and de-duplicated: N

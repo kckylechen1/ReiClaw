@@ -7,8 +7,8 @@
 // dark theme); this renders the same themed, keyboard-navigable listbox the
 // ComboBox uses. Click anywhere on the control opens it.
 
-import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronsUpDown } from "lucide-react";
+import { useEffect, useId, useRef, useState } from 'react';
+import { Check, ChevronsUpDown } from 'lucide-react';
 
 export interface SelectOption {
   value: string;
@@ -25,7 +25,7 @@ export interface SelectProps {
   placeholder?: string;
   /** Extra classes for the root wrapper. */
   className?: string;
-  "aria-label"?: string;
+  'aria-label'?: string;
 }
 
 export function Select({
@@ -34,8 +34,8 @@ export function Select({
   options,
   id,
   placeholder,
-  className = "",
-  "aria-label": ariaLabel,
+  className = '',
+  'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   // Highlighted option index (keyboard navigation).
@@ -64,8 +64,8 @@ export function Select({
         setOpen(false);
       }
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
   // Keep the highlighted option scrolled into view.
@@ -73,7 +73,7 @@ export function Select({
     if (!open) return;
     listRef.current
       ?.querySelector<HTMLElement>(`[data-idx="${active}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+      ?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
 
   const choose = (v: string) => {
@@ -83,22 +83,22 @@ export function Select({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) return setOpen(true);
       setActive((a) => (options.length ? (a + 1) % options.length : 0));
-    } else if (e.key === "ArrowUp") {
+    } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (!open) return setOpen(true);
       setActive((a) =>
         options.length ? (a - 1 + options.length) % options.length : 0,
       );
-    } else if (e.key === "Enter" || e.key === " ") {
+    } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (!open) return setOpen(true);
       const opt = options[active];
       if (opt) choose(opt.value);
-    } else if (e.key === "Escape") {
+    } else if (e.key === 'Escape') {
       if (open) {
         e.preventDefault();
         setOpen(false);
@@ -121,8 +121,8 @@ export function Select({
         onKeyDown={onKeyDown}
         className="input-electric flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-sm"
       >
-        <span className={selected ? "truncate" : "truncate text-pc-text-faint"}>
-          {selected ? selected.label : (placeholder ?? "")}
+        <span className={selected ? 'truncate' : 'truncate text-pc-text-faint'}>
+          {selected ? selected.label : (placeholder ?? '')}
         </span>
         <ChevronsUpDown className="h-4 w-4 shrink-0 text-pc-text-muted" />
       </button>
@@ -146,14 +146,14 @@ export function Select({
                   onMouseMove={() => setActive(i)}
                   onClick={() => choose(o.value)}
                   className={[
-                    "flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-sm transition-colors",
+                    'flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-sm transition-colors',
                     act
-                      ? "bg-pc-accent/10 text-pc-text"
-                      : "text-pc-text-secondary hover:bg-pc-elevated/60",
-                  ].join(" ")}
+                      ? 'bg-pc-accent/10 text-pc-text'
+                      : 'text-pc-text-secondary hover:bg-pc-elevated/60',
+                  ].join(' ')}
                 >
                   <Check
-                    className={`h-3.5 w-3.5 shrink-0 ${sel ? "text-pc-accent" : "opacity-0"}`}
+                    className={`h-3.5 w-3.5 shrink-0 ${sel ? 'text-pc-accent' : 'opacity-0'}`}
                   />
                   <span className="truncate">{o.label}</span>
                 </button>

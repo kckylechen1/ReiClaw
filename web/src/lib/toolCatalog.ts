@@ -3,13 +3,13 @@
 // place that fetches and caches it so the two components (and anything else
 // that needs the catalog) stay in sync instead of hitting the network twice.
 
-import { getTools } from "@/lib/api";
+import { getTools } from '@/lib/api';
 import {
   settleToolCatalogResult,
   type CatalogEntry,
-} from "./toolCatalog.logic";
+} from './toolCatalog.logic';
 
-export type { CatalogEntry } from "./toolCatalog.logic";
+export type { CatalogEntry } from './toolCatalog.logic';
 
 // Process-wide cache so re-mounting a consumer (e.g. reopening the Cron
 // modal, or switching config sections) doesn't re-hit the network. Keyed by
@@ -25,11 +25,11 @@ const catalogInflight = new Map<string, Promise<CatalogEntry[]>>();
  *  this agent. Lets a consumer seed its initial state without waiting on
  *  the `loadToolCatalog` promise when a previous mount already warmed it. */
 export function peekToolCatalog(agent?: string): CatalogEntry[] | null {
-  return catalogCache.get(agent ?? "") ?? null;
+  return catalogCache.get(agent ?? '') ?? null;
 }
 
 export function loadToolCatalog(agent?: string): Promise<CatalogEntry[]> {
-  const key = agent ?? "";
+  const key = agent ?? '';
   const cached = catalogCache.get(key);
   if (cached) return Promise.resolve(cached);
   const inflight = catalogInflight.get(key);

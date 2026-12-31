@@ -1,12 +1,12 @@
 import { SkillCard } from '@/components/SkillCard';
 import { getAgentOptions, listAgentSkills, readSkill } from '@/lib/api';
 import { t } from '@/lib/i18n';
-import type { AgentSkillEntry, DroppedSkillEntry, SkillDocument } from '@/lib/api';
-import {
-  BookOpen,
-  RefreshCw,
-  Search
-} from 'lucide-react';
+import type {
+  AgentSkillEntry,
+  DroppedSkillEntry,
+  SkillDocument,
+} from '@/lib/api';
+import { BookOpen, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 export default function Skills() {
@@ -55,7 +55,9 @@ export default function Skills() {
     setError(null);
     setExpandedKey(null);
     loadSkills(selectedAlias)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .catch((err: unknown) =>
+        setError(err instanceof Error ? err.message : String(err)),
+      )
       .finally(() => setLoading(false));
   }, [selectedAlias, loadSkills]);
 
@@ -63,7 +65,9 @@ export default function Skills() {
     if (!selectedAlias) return;
     setReloading(true);
     loadSkills(selectedAlias)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .catch((err: unknown) =>
+        setError(err instanceof Error ? err.message : String(err)),
+      )
       .finally(() => setReloading(false));
   };
 
@@ -79,7 +83,9 @@ export default function Skills() {
     if (!detailMap[key]) {
       readSkill(skill.bundle, skill.name)
         .then((doc) => setDetailMap((prev) => ({ ...prev, [key]: doc })))
-        .catch(() => { /* detail is best-effort */ });
+        .catch(() => {
+          /* detail is best-effort */
+        });
     }
   };
 
@@ -120,7 +126,10 @@ export default function Skills() {
       <div className="flex items-center justify-center h-64">
         <div
           className="h-8 w-8 border-2 rounded-full animate-spin"
-          style={{ borderColor: 'var(--pc-border)', borderTopColor: 'var(--pc-accent)' }}
+          style={{
+            borderColor: 'var(--pc-border)',
+            borderTopColor: 'var(--pc-accent)',
+          }}
         />
       </div>
     );
@@ -202,7 +211,8 @@ export default function Skills() {
                 className="text-xs"
                 style={{ color: 'var(--pc-text-muted)' }}
               >
-                <span className="font-mono">{d.name}</span> ({d.origin}) — {d.reason}
+                <span className="font-mono">{d.name}</span> ({d.origin}) —{' '}
+                {d.reason}
               </li>
             ))}
           </ul>

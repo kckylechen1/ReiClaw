@@ -112,7 +112,8 @@ export default function SkillsBundleEditor({ bundle }: Props) {
   }, [loadActive]);
 
   const dirty =
-    buffer !== null && JSON.stringify(buffer.draft) !== JSON.stringify(buffer.loaded);
+    buffer !== null &&
+    JSON.stringify(buffer.draft) !== JSON.stringify(buffer.loaded);
 
   const onSave = async () => {
     if (!active || !buffer) return;
@@ -181,7 +182,10 @@ export default function SkillsBundleEditor({ bundle }: Props) {
     }
   };
 
-  const setFrontmatterField = (field: keyof SkillFrontmatter, value: string) => {
+  const setFrontmatterField = (
+    field: keyof SkillFrontmatter,
+    value: string,
+  ) => {
     setBuffer((prev) =>
       prev
         ? {
@@ -190,7 +194,9 @@ export default function SkillsBundleEditor({ bundle }: Props) {
               ...prev.draft,
               frontmatter: {
                 ...prev.draft.frontmatter,
-                [field]: value || (field === 'name' || field === 'description' ? '' : null),
+                [field]:
+                  value ||
+                  (field === 'name' || field === 'description' ? '' : null),
               },
             },
           }
@@ -245,8 +251,12 @@ export default function SkillsBundleEditor({ bundle }: Props) {
             className="text-xs px-3 py-1.5 rounded-lg border transition-colors"
             style={{
               borderColor: 'var(--pc-border)',
-              background: s.name === active ? 'var(--pc-accent-glow)' : 'transparent',
-              color: s.name === active ? 'var(--pc-accent)' : 'var(--pc-text-secondary)',
+              background:
+                s.name === active ? 'var(--pc-accent-glow)' : 'transparent',
+              color:
+                s.name === active
+                  ? 'var(--pc-accent)'
+                  : 'var(--pc-text-secondary)',
               fontWeight: s.name === active ? 600 : 400,
             }}
           >
@@ -261,7 +271,10 @@ export default function SkillsBundleEditor({ bundle }: Props) {
               setError(null);
             }}
             className="text-xs px-3 py-1.5 rounded-lg border-dashed border"
-            style={{ borderColor: 'var(--pc-border)', color: 'var(--pc-text-muted)' }}
+            style={{
+              borderColor: 'var(--pc-border)',
+              color: 'var(--pc-text-muted)',
+            }}
           >
             {t('skills_bundle.new_skill')}
           </button>
@@ -290,10 +303,16 @@ export default function SkillsBundleEditor({ bundle }: Props) {
       {creating && (
         <div
           className="rounded-xl border p-4 flex flex-col gap-3"
-          style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}
+          style={{
+            borderColor: 'var(--pc-border)',
+            background: 'var(--pc-bg-surface)',
+          }}
         >
           <div className="flex flex-col gap-1">
-            <label className="text-xs" style={{ color: 'var(--pc-text-muted)' }}>
+            <label
+              className="text-xs"
+              style={{ color: 'var(--pc-text-muted)' }}
+            >
               {t('skills_bundle.name_label_create')}
             </label>
             <input
@@ -306,7 +325,10 @@ export default function SkillsBundleEditor({ bundle }: Props) {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-xs" style={{ color: 'var(--pc-text-muted)' }}>
+            <label
+              className="text-xs"
+              style={{ color: 'var(--pc-text-muted)' }}
+            >
               {t('skills_bundle.description_label_create')}
             </label>
             <textarea
@@ -393,7 +415,9 @@ export default function SkillsBundleEditor({ bundle }: Props) {
               disabled={!dirty || busy}
               onClick={() =>
                 setBuffer((prev) =>
-                  prev ? { ...prev, draft: structuredClone(prev.loaded) } : prev,
+                  prev
+                    ? { ...prev, draft: structuredClone(prev.loaded) }
+                    : prev,
                 )
               }
               className="btn-secondary text-sm"
@@ -412,9 +436,13 @@ export default function SkillsBundleEditor({ bundle }: Props) {
               </button>
             ) : (
               <>
-                <span className="text-xs" style={{ color: 'var(--pc-text-muted)' }}>
+                <span
+                  className="text-xs"
+                  style={{ color: 'var(--pc-text-muted)' }}
+                >
                   {t('skills_bundle.move_to_prefix')}{' '}
-                  <code>shared/skills/_deleted/</code>{t('skills_bundle.move_to_suffix')}
+                  <code>shared/skills/_deleted/</code>
+                  {t('skills_bundle.move_to_suffix')}
                 </span>
                 <button
                   type="button"
@@ -447,11 +475,18 @@ interface FrontmatterFormProps {
   onTagsChange: (tags: string[]) => void;
 }
 
-function FrontmatterForm({ value, onChange, onTagsChange }: FrontmatterFormProps) {
+function FrontmatterForm({
+  value,
+  onChange,
+  onTagsChange,
+}: FrontmatterFormProps) {
   return (
     <div
       className="rounded-xl border p-4 grid gap-3 md:grid-cols-2"
-      style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}
+      style={{
+        borderColor: 'var(--pc-border)',
+        background: 'var(--pc-bg-surface)',
+      }}
     >
       <Field
         label={t('skills_bundle.name_label_required')}
@@ -516,7 +551,8 @@ function TagsField({ tags, onTagsChange }: TagsFieldProps) {
 
   const setSlash = (on: boolean) =>
     onTagsChange(on ? [...tags, 'slash'] : tags.filter((t) => t !== 'slash'));
-  const removeTag = (tag: string) => onTagsChange(tags.filter((t) => t !== tag));
+  const removeTag = (tag: string) =>
+    onTagsChange(tags.filter((t) => t !== tag));
   const addTag = () => {
     const next = tagInput.trim().toLowerCase();
     setTagInput('');
@@ -552,7 +588,10 @@ function TagsField({ tags, onTagsChange }: TagsFieldProps) {
             <span
               key={tag}
               className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-md border"
-              style={{ borderColor: 'var(--pc-border)', color: 'var(--pc-text-secondary)' }}
+              style={{
+                borderColor: 'var(--pc-border)',
+                color: 'var(--pc-text-secondary)',
+              }}
             >
               {tag}
               <button
@@ -674,11 +713,17 @@ function SlashOptionsEditor({ options, onChange }: SlashOptionsEditorProps) {
   return (
     <div
       className="rounded-xl border p-4 flex flex-col gap-3"
-      style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}
+      style={{
+        borderColor: 'var(--pc-border)',
+        background: 'var(--pc-bg-surface)',
+      }}
     >
       <div className="flex items-center justify-between">
         <div className="flex flex-col">
-          <span className="text-sm" style={{ color: 'var(--pc-text-secondary)' }}>
+          <span
+            className="text-sm"
+            style={{ color: 'var(--pc-text-secondary)' }}
+          >
             Slash command options
           </span>
           <span className="text-xs" style={{ color: 'var(--pc-text-faint)' }}>
@@ -810,7 +855,10 @@ function SlashOptionCard({
             checked={option.required ?? false}
             onChange={(e) => onChange({ required: e.target.checked })}
           />
-          <span className="text-xs" style={{ color: 'var(--pc-text-secondary)' }}>
+          <span
+            className="text-xs"
+            style={{ color: 'var(--pc-text-secondary)' }}
+          >
             Required
           </span>
         </label>
@@ -822,7 +870,10 @@ function SlashOptionCard({
             disabled={index === 0}
             aria-label={`Move option ${index + 1} up`}
             className="text-xs px-1.5 py-0.5 rounded border disabled:opacity-30"
-            style={{ borderColor: 'var(--pc-border)', color: 'var(--pc-text-muted)' }}
+            style={{
+              borderColor: 'var(--pc-border)',
+              color: 'var(--pc-text-muted)',
+            }}
           >
             ↑
           </button>
@@ -832,7 +883,10 @@ function SlashOptionCard({
             disabled={index === count - 1}
             aria-label={`Move option ${index + 1} down`}
             className="text-xs px-1.5 py-0.5 rounded border disabled:opacity-30"
-            style={{ borderColor: 'var(--pc-border)', color: 'var(--pc-text-muted)' }}
+            style={{
+              borderColor: 'var(--pc-border)',
+              color: 'var(--pc-text-muted)',
+            }}
           >
             ↓
           </button>
@@ -931,13 +985,19 @@ function ChoicesEditor({ choices, onChange }: ChoicesEditorProps) {
     >
       <div className="flex items-center justify-between">
         <label className="text-xs" style={{ color: 'var(--pc-text-muted)' }}>
-          Choices <span style={{ color: 'var(--pc-text-faint)' }}>(optional, a fixed dropdown)</span>
+          Choices{' '}
+          <span style={{ color: 'var(--pc-text-faint)' }}>
+            (optional, a fixed dropdown)
+          </span>
         </label>
         <button
           type="button"
           onClick={add}
           className="text-xs px-2 py-0.5 rounded border"
-          style={{ borderColor: 'var(--pc-border)', color: 'var(--pc-text-muted)' }}
+          style={{
+            borderColor: 'var(--pc-border)',
+            color: 'var(--pc-text-muted)',
+          }}
         >
           + Choice
         </button>

@@ -1,12 +1,7 @@
 import { Link } from 'react-router-dom';
 import { t } from '@/lib/i18n';
 import type { AgentSkillEntry, SkillDocument } from '@/lib/api';
-import {
-  BookOpen,
-  ChevronDown,
-  ChevronRight,
-  Pencil,
-} from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, Pencil } from 'lucide-react';
 
 interface SkillCardProps {
   skill: AgentSkillEntry;
@@ -26,13 +21,19 @@ function originLabel(skill: AgentSkillEntry): string {
   }
 }
 
-export const SkillCard = ({ skill, onExpand, isExpanded, skillDetail }: SkillCardProps) => {
+export const SkillCard = ({
+  skill,
+  onExpand,
+  isExpanded,
+  skillDetail,
+}: SkillCardProps) => {
   // Only bundle skills can be expanded for detail / edited; other origins are
   // read-only list entries (#6700 read-only browser).
   const canExpand = skill.editable && !!onExpand;
-  const editHref = skill.editable && skill.bundle
-    ? `/config/skill_bundles/${encodeURIComponent(skill.bundle)}?tab=skills&skill=${encodeURIComponent(skill.name)}`
-    : null;
+  const editHref =
+    skill.editable && skill.bundle
+      ? `/config/skill_bundles/${encodeURIComponent(skill.bundle)}?tab=skills&skill=${encodeURIComponent(skill.name)}`
+      : null;
 
   const header = (
     <div className="flex items-start justify-between gap-2">
@@ -73,9 +74,7 @@ export const SkillCard = ({ skill, onExpand, isExpanded, skillDetail }: SkillCar
   );
 
   return (
-    <div
-      className="card overflow-hidden animate-slide-in-up flex flex-col justify-between"
-    >
+    <div className="card overflow-hidden animate-slide-in-up flex flex-col justify-between">
       {/* Card header — expand trigger (bundle skills only) */}
       {canExpand ? (
         <button
@@ -118,7 +117,8 @@ export const SkillCard = ({ skill, onExpand, isExpanded, skillDetail }: SkillCar
               .map((s) => `${s.origin}:${s.name}`)
               .join(', ')}
           >
-            {t('skills.shadows')} {skill.shadowed.map((s) => s.origin).join(', ')}
+            {t('skills.shadows')}{' '}
+            {skill.shadowed.map((s) => s.origin).join(', ')}
           </span>
         )}
         {editHref && (
@@ -142,8 +142,16 @@ export const SkillCard = ({ skill, onExpand, isExpanded, skillDetail }: SkillCar
           style={{ borderColor: 'var(--pc-border)' }}
         >
           {skillDetail?.frontmatter.version && (
-            <div className="flex gap-2 text-xs" style={{ color: 'var(--pc-text-muted)' }}>
-              <span className="font-semibold" style={{ color: 'var(--pc-text-secondary)' }}>v</span>
+            <div
+              className="flex gap-2 text-xs"
+              style={{ color: 'var(--pc-text-muted)' }}
+            >
+              <span
+                className="font-semibold"
+                style={{ color: 'var(--pc-text-secondary)' }}
+              >
+                v
+              </span>
               {skillDetail.frontmatter.version}
             </div>
           )}
@@ -162,7 +170,10 @@ export const SkillCard = ({ skill, onExpand, isExpanded, skillDetail }: SkillCar
               </p>
               <pre
                 className="text-xs rounded-xl p-3 overflow-x-auto max-h-64 overflow-y-auto font-mono whitespace-pre-wrap"
-                style={{ background: 'var(--pc-bg-base)', color: 'var(--pc-text-secondary)' }}
+                style={{
+                  background: 'var(--pc-bg-base)',
+                  color: 'var(--pc-text-secondary)',
+                }}
               >
                 {skillDetail.body}
               </pre>
@@ -172,4 +183,4 @@ export const SkillCard = ({ skill, onExpand, isExpanded, skillDetail }: SkillCar
       )}
     </div>
   );
-}
+};

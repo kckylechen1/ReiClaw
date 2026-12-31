@@ -14,31 +14,31 @@
 // editor). Alias validation matches the wizard's rules verbatim — kept in
 // sync with `zeroclaw_config::helpers::validate_alias_key`.
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, X } from "lucide-react";
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, X } from 'lucide-react';
 import {
   ApiError,
   getMapKeys,
   selectSectionItem,
   type SectionInfo,
-} from "../../lib/api";
-import SectionPicker from "./SectionPicker";
-import { Button } from "@/components/ui";
-import { t } from "@/lib/i18n";
+} from '../../lib/api';
+import SectionPicker from './SectionPicker';
+import { Button } from '@/components/ui';
+import { t } from '@/lib/i18n';
 
 function suggestAlias(aliases: string[]): string {
   const used = new Set(aliases);
-  if (!used.has("default")) return "default";
+  if (!used.has('default')) return 'default';
   for (let i = 2; i < 100; i += 1) {
     const candidate = `default_${i}`;
     if (!used.has(candidate)) return candidate;
   }
-  return "default_100";
+  return 'default_100';
 }
 
 function validateAlias(alias: string): string | null {
   if (/^(?!_)(?!.*__)(?!.*_$)[a-z0-9_]{1,63}$/.test(alias)) return null;
-  return t("add_entity.alias_invalid");
+  return t('add_entity.alias_invalid');
 }
 
 interface AddEntityDialogProps {
@@ -53,11 +53,11 @@ export default function AddEntityDialog({
   onClose,
   onCreated,
 }: AddEntityDialogProps) {
-  const isTyped = section.shape === "typed_family_map";
+  const isTyped = section.shape === 'typed_family_map';
   // For typed sections, step 1 is choosing a type. One-tier sections skip
   // straight to the alias step.
-  const [type, setType] = useState<string | null>(isTyped ? null : "");
-  const [alias, setAlias] = useState("");
+  const [type, setType] = useState<string | null>(isTyped ? null : '');
+  const [alias, setAlias] = useState('');
   const [existing, setExisting] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -87,10 +87,10 @@ export default function AddEntityDialog({
   // Esc closes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === 'Escape') onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
   const submit = async () => {
@@ -137,13 +137,13 @@ export default function AddEntityDialog({
       >
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-pc-text">
-            {t("add_entity.add_to_prefix")}
+            {t('add_entity.add_to_prefix')}
             {section.label}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label={t("common.close")}
+            aria-label={t('common.close')}
             className="btn-icon flex-shrink-0"
           >
             <X className="h-4 w-4" />
@@ -163,7 +163,7 @@ export default function AddEntityDialog({
             help={section.help}
             onPick={(item) => {
               setType(item.key);
-              setAlias("");
+              setAlias('');
               setError(null);
             }}
           />
@@ -180,11 +180,11 @@ export default function AddEntityDialog({
                 className="self-start flex items-center gap-1 text-xs text-pc-text-muted hover:text-pc-text"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                {t("add_entity.choose_different_type")} ({type})
+                {t('add_entity.choose_different_type')} ({type})
               </button>
             )}
             <p className="text-xs text-pc-text-secondary leading-relaxed">
-              {t("add_entity.alias_help")}
+              {t('add_entity.alias_help')}
             </p>
             <div className="flex items-center gap-2">
               <input
@@ -198,7 +198,7 @@ export default function AddEntityDialog({
                   setError(null);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void submit();
+                  if (e.key === 'Enter') void submit();
                 }}
               />
               <Button
@@ -208,7 +208,7 @@ export default function AddEntityDialog({
                 disabled={submitting}
                 className="flex-shrink-0"
               >
-                {submitting ? t("add_entity.adding") : t("add_entity.add")}
+                {submitting ? t('add_entity.adding') : t('add_entity.add')}
               </Button>
             </div>
           </div>

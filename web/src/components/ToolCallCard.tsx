@@ -1,8 +1,18 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Terminal, FileText, FilePlus, FileEdit, Search, FolderSearch,
-  Download, Wifi, Database,
-  Camera, Wrench, CheckCircle2, Loader2,
+  Terminal,
+  FileText,
+  FilePlus,
+  FileEdit,
+  Search,
+  FolderSearch,
+  Download,
+  Wifi,
+  Database,
+  Camera,
+  Wrench,
+  CheckCircle2,
+  Loader2,
 } from 'lucide-react';
 import { Card, Badge } from '@/components/ui';
 import { t } from '@/lib/i18n';
@@ -10,8 +20,8 @@ import { t } from '@/lib/i18n';
 export interface ToolCallInfo {
   name: string;
   args?: unknown;
-  output?: string;       // undefined = executing; string = completed
-  id?: string;           // gateway tool_call_id; correlates result to card
+  output?: string; // undefined = executing; string = completed
+  id?: string; // gateway tool_call_id; correlates result to card
 }
 
 interface ToolCallCardProps {
@@ -49,9 +59,8 @@ export default function ToolCallCard({ toolCall }: ToolCallCardProps) {
   const Icon = getIcon(toolCall.name);
   const resolved = toolCall.output !== undefined;
 
-  const argsStr = toolCall.args != null
-    ? JSON.stringify(toolCall.args, null, 2)
-    : null;
+  const argsStr =
+    toolCall.args != null ? JSON.stringify(toolCall.args, null, 2) : null;
 
   const output = toolCall.output ?? '';
   const isInline = output.length <= INLINE_THRESHOLD;
@@ -87,8 +96,8 @@ export default function ToolCallCard({ toolCall }: ToolCallCardProps) {
         </details>
       )}
 
-      {resolved && (
-        isInline ? (
+      {resolved &&
+        (isInline ? (
           output && (
             <div className="mt-2 overflow-auto rounded-[var(--radius-sm)] bg-pc-code p-2 font-mono text-[11px] leading-relaxed text-pc-text-secondary">
               {output}
@@ -103,8 +112,7 @@ export default function ToolCallCard({ toolCall }: ToolCallCardProps) {
               {output}
             </pre>
           </details>
-        )
-      )}
+        ))}
     </Card>
   );
 }

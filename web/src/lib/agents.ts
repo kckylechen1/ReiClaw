@@ -1,4 +1,11 @@
-import { getCost, getMapKeys, getMemory, getSessions, listProps, patchConfig } from './api';
+import {
+  getCost,
+  getMapKeys,
+  getMemory,
+  getSessions,
+  listProps,
+  patchConfig,
+} from './api';
 
 export interface AgentSummary {
   alias: string;
@@ -36,7 +43,9 @@ function entryValue(entry: { populated?: boolean; value?: unknown }): unknown {
 
 // `listProps` returns array values as a JSON-encoded string (the macro's
 // display_value), not a parsed array. Decode here so callers can `Array.isArray`.
-function entryAsStringArray(entry: { populated?: boolean; value?: unknown } | undefined): string[] {
+function entryAsStringArray(
+  entry: { populated?: boolean; value?: unknown } | undefined,
+): string[] {
   if (!entry?.populated) return [];
   const raw = entry.value;
   if (Array.isArray(raw)) return raw.map((v) => String(v));
@@ -104,7 +113,8 @@ export async function loadAgentSummaries(): Promise<AgentSummary[]> {
       };
       return {
         alias,
-        enabled: entryValue(lookup('enabled') ?? { populated: false }) === 'true',
+        enabled:
+          entryValue(lookup('enabled') ?? { populated: false }) === 'true',
         modelProvider: stringField('model_provider'),
         channels: entryAsStringArray(lookup('channels')),
         riskProfile: stringField('risk_profile'),
@@ -156,14 +166,18 @@ export async function loadAgentSummaries(): Promise<AgentSummary[]> {
  * separate from loadAgentSummaries(), which intentionally gathers dashboard
  * sessions, cost, memory, and peer-group data.
  */
-export async function loadAgentPickerSummaries(): Promise<AgentPickerSummary[]> {
+export async function loadAgentPickerSummaries(): Promise<
+  AgentPickerSummary[]
+> {
   const { keys } = await getMapKeys('agents');
   if (keys.length === 0) return [];
 
   return Promise.all(
     keys.map(async (alias): Promise<AgentPickerSummary> => {
       const { entries } = await listProps(`agents.${alias}`);
-      const enabled = entries.find((entry) => entry.path === `agents.${alias}.enabled`);
+      const enabled = entries.find(
+        (entry) => entry.path === `agents.${alias}.enabled`,
+      );
       return {
         alias,
         enabled: entryValue(enabled ?? { populated: false }) === 'true',
@@ -173,7 +187,10 @@ export async function loadAgentPickerSummaries(): Promise<AgentPickerSummary[]> 
 }
 
 /** Flip the `enabled` flag for one agent via a JSON-Patch replace. */
-export function toggleAgentEnabled(alias: string, next: boolean): Promise<unknown> {
+export function toggleAgentEnabled(
+  alias: string,
+  next: boolean,
+): Promise<unknown> {
   return patchConfig([
     {
       op: 'replace',

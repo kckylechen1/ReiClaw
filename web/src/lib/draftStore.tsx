@@ -52,9 +52,12 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
   const [drafts, setDrafts] = useState<Record<string, DraftEntry>>({});
   const [tombstones, setTombstones] = useState<Set<string>>(() => new Set());
 
-  const setDraft = useCallback((path: string, input: string, value?: unknown) => {
-    setDrafts((prev) => ({ ...prev, [path]: { input, value } }));
-  }, []);
+  const setDraft = useCallback(
+    (path: string, input: string, value?: unknown) => {
+      setDrafts((prev) => ({ ...prev, [path]: { input, value } }));
+    },
+    [],
+  );
 
   const clearDraft = useCallback((path: string) => {
     setDrafts((prev) => {

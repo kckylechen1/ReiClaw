@@ -8,7 +8,10 @@ export type WsMessageHandler = (msg: WsMessage) => void;
 export type WsOpenHandler = () => void;
 export type WsCloseHandler = (ev: CloseEvent) => void;
 export type WsErrorHandler = (ev: Event) => void;
-export type WsNegotiationErrorHandler = (code: string, unsentRequestIds: string[]) => void;
+export type WsNegotiationErrorHandler = (
+  code: string,
+  unsentRequestIds: string[],
+) => void;
 
 export interface WebSocketClientOptions {
   /** Agent alias to bind this socket to (required by the gateway). */
@@ -39,11 +42,18 @@ export function isSideQueryRequestId(id: string | undefined): id is string {
 
 const SESSION_ID_KEY_PREFIX = 'reiclaw_session_id';
 
-export function rememberSession(agentAlias: string, id: string, onlyIfUnset = false): void {
+export function rememberSession(
+  agentAlias: string,
+  id: string,
+  onlyIfUnset = false,
+): void {
   const key = `${SESSION_ID_KEY_PREFIX}.${agentAlias}`;
   try {
-    if (!onlyIfUnset || !localStorage.getItem(key)) localStorage.setItem(key, id);
-  } catch { /* Private browsing. */ }
+    if (!onlyIfUnset || !localStorage.getItem(key))
+      localStorage.setItem(key, id);
+  } catch {
+    /* Private browsing. */
+  }
 }
 
 export function forgetSession(agentAlias: string, id: string): boolean {
@@ -52,15 +62,21 @@ export function forgetSession(agentAlias: string, id: string): boolean {
     if (localStorage.getItem(key) !== id) return false;
     localStorage.removeItem(key);
     return true;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 /** The existing per-agent pointer selects a conversation only at mount. */
 export function getOrCreateSessionId(agentAlias: string): string {
   try {
-    const saved = localStorage.getItem(`${SESSION_ID_KEY_PREFIX}.${agentAlias}`);
+    const saved = localStorage.getItem(
+      `${SESSION_ID_KEY_PREFIX}.${agentAlias}`,
+    );
     if (saved) return saved;
-  } catch { /* Private browsing. */ }
+  } catch {
+    /* Private browsing. */
+  }
   const id = generateUUID();
   rememberSession(agentAlias, id);
   return id;
@@ -87,7 +103,10 @@ export class WebSocketClient {
   private turnControlRequired = false;
   private protocol: 'negotiating' | 's2' | 'legacy' | 'failed' = 'negotiating';
   /** Requests accepted for admission but not yet sent (pre-`turn_ready`). */
-  private readonly queuedSends: { requestId: string; frame: Record<string, unknown> }[] = [];
+  private readonly queuedSends: {
+    requestId: string;
+    frame: Record<string, unknown>;
+  }[] = [];
 
   private readonly agentAlias: string;
   private readonly sessionId: string;
@@ -98,7 +117,8 @@ export class WebSocketClient {
 
   constructor(options: WebSocketClientOptions) {
     this.agentAlias = options.agentAlias;
-    this.sessionId = options.sessionId ?? getOrCreateSessionId(options.agentAlias);
+    this.sessionId =
+      options.sessionId ?? getOrCreateSessionId(options.agentAlias);
     let defaultBase: string;
     if (isTauri() && apiOrigin) {
       // In Tauri, derive ws URL from the gateway origin.
@@ -146,7 +166,12 @@ export class WebSocketClient {
       this.steeringNegotiated = false;
       this.protocol = this.turnControlRequired ? 'negotiating' : 'legacy';
       if (this.protocol === 'negotiating') {
-        this.sendRaw({ type: 'turn_control', version: 1, op: 'negotiate', capabilities: ['steer'] });
+        this.sendRaw({
+          type: 'turn_control',
+          version: 1,
+          op: 'negotiate',
+          capabilities: ['steer'],
+        });
       }
       this.onOpen?.();
     };
@@ -155,19 +180,34 @@ export class WebSocketClient {
       if (this.ws !== socket) return;
       try {
         const msg = JSON.parse(ev.data) as WsMessage;
-        const negotiationRefused = msg.type === 'turn_error' && (msg.op === 'negotiate' || msg.op === undefined)
-          || msg.type === 'error' && ['BRIDGE_OPERATION_DENIED', 'AUTH_ERROR', 'UNKNOWN_MESSAGE_TYPE', 'AGENT_INIT_FAILED'].includes(msg.code ?? '');
+        const negotiationRefused =
+          (msg.type === 'turn_error' &&
+            (msg.op === 'negotiate' || msg.op === undefined)) ||
+          (msg.type === 'error' &&
+            [
+              'BRIDGE_OPERATION_DENIED',
+              'AUTH_ERROR',
+              'UNKNOWN_MESSAGE_TYPE',
+              'AGENT_INIT_FAILED',
+            ].includes(msg.code ?? ''));
         if (this.protocol === 'negotiating' && negotiationRefused) {
           this.protocol = 'failed';
-          const unsentRequestIds = this.queuedSends.splice(0).map((queued) => queued.requestId);
+          const unsentRequestIds = this.queuedSends
+            .splice(0)
+            .map((queued) => queued.requestId);
           this.onNegotiationError?.(msg.code ?? 'UNKNOWN', unsentRequestIds);
           return;
         }
         // S2 (#549): `turn_ready` completes negotiation and flushes anything
         // queued while the socket was pre-negotiation.
-        if (this.protocol === 'negotiating' && msg.type === 'turn_ready' && typeof msg.epoch === 'string') {
+        if (
+          this.protocol === 'negotiating' &&
+          msg.type === 'turn_ready' &&
+          typeof msg.epoch === 'string'
+        ) {
           this.turnEpoch = msg.epoch;
-          this.steeringNegotiated = msg.capabilities?.includes('steer') === true;
+          this.steeringNegotiated =
+            msg.capabilities?.includes('steer') === true;
           this.protocol = 's2';
           // Reconciliation needs to distinguish an unsent queued request from
           // an admission whose outcome belongs to the previous process epoch.
@@ -215,7 +255,12 @@ export class WebSocketClient {
     if (this.protocol === 'legacy') {
       this.sendRaw({ type: 'message', ...frame });
     } else {
-      const turnFrame = { type: 'turn_control', version: 1, op: 'message', ...frame };
+      const turnFrame = {
+        type: 'turn_control',
+        version: 1,
+        op: 'message',
+        ...frame,
+      };
       if (this.turnEpoch === null) {
         this.queuedSends.push({ requestId, frame: turnFrame });
       } else {
@@ -230,7 +275,12 @@ export class WebSocketClient {
    * Its dedicated `id` is echoed on admission errors as well as results;
    * S2 `op: message` requires a UUID and does not correlate its refusals. */
   sendSideQuery(question: string): string | null {
-    if (!this.connected || (this.protocol !== 'legacy' && (this.protocol !== 's2' || !this.turnEpoch))) return null;
+    if (
+      !this.connected ||
+      (this.protocol !== 'legacy' &&
+        (this.protocol !== 's2' || !this.turnEpoch))
+    )
+      return null;
     const requestId = `${SIDE_QUERY_ID_PREFIX}${generateUUID()}`;
     this.sendRaw({ type: 'btw', id: requestId, content: `/btw ${question}` });
     return requestId;
@@ -238,7 +288,9 @@ export class WebSocketClient {
 
   /** Withdraw only a message that has never reached the wire. */
   cancelQueuedMessage(requestId: string): boolean {
-    const index = this.queuedSends.findIndex((queued) => queued.requestId === requestId);
+    const index = this.queuedSends.findIndex(
+      (queued) => queued.requestId === requestId,
+    );
     if (index < 0) return false;
     this.queuedSends.splice(index, 1);
     return true;
@@ -250,19 +302,36 @@ export class WebSocketClient {
 
   /** Explicit correction for an observed turn. Never queued across handshake,
    * reconnect or epoch change; a successful send is not an applied receipt. */
-  steerTurn(parentRequestId: string, turnId: string, epoch: string, content: string, attachments?: string[]): string | null {
+  steerTurn(
+    parentRequestId: string,
+    turnId: string,
+    epoch: string,
+    content: string,
+    attachments?: string[],
+  ): string | null {
     if (!this.canSteer || this.turnEpoch !== epoch) return null;
     const requestId = generateUUID();
     this.sendRaw({
-      type: 'turn_control', version: 1, op: 'steer', epoch,
-      request_id: requestId, parent_request_id: parentRequestId, turn_id: turnId,
-      content, ...(attachments?.length ? { attachments } : {}),
+      type: 'turn_control',
+      version: 1,
+      op: 'steer',
+      epoch,
+      request_id: requestId,
+      parent_request_id: parentRequestId,
+      turn_id: turnId,
+      content,
+      ...(attachments?.length ? { attachments } : {}),
     });
     return requestId;
   }
 
   get canSteer(): boolean {
-    return this.protocol === 's2' && this.steeringNegotiated && this.turnEpoch !== null && this.connected;
+    return (
+      this.protocol === 's2' &&
+      this.steeringNegotiated &&
+      this.turnEpoch !== null &&
+      this.connected
+    );
   }
 
   /** Cancel the observed turn (S2 scoped cancellation). The control MUST
@@ -270,7 +339,11 @@ export class WebSocketClient {
    * the cancellation up under that admission's identity — a fresh id would
    * always resolve to `unknown`. Returns false when not negotiated. */
   cancelTurn(requestId: string, turnId: string): boolean {
-    if (this.turnEpoch === null || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (
+      this.turnEpoch === null ||
+      !this.ws ||
+      this.ws.readyState !== WebSocket.OPEN
+    ) {
       return false;
     }
     this.sendRaw({
@@ -286,7 +359,11 @@ export class WebSocketClient {
 
   /** Replay events after `afterSeq` for an admitted request (S2 resume). */
   resumeTurn(requestId: string, afterSeq: number): void {
-    if (this.turnEpoch === null || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (
+      this.turnEpoch === null ||
+      !this.ws ||
+      this.ws.readyState !== WebSocket.OPEN
+    ) {
       return;
     }
     this.sendRaw({
@@ -328,7 +405,11 @@ export class WebSocketClient {
   sendApprovalResponse(requestId: string, decision: ApprovalDecision): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(
-      JSON.stringify({ type: 'approval_response', request_id: requestId, decision }),
+      JSON.stringify({
+        type: 'approval_response',
+        request_id: requestId,
+        decision,
+      }),
     );
   }
 
@@ -356,7 +437,10 @@ export class WebSocketClient {
     if (this.intentionallyClosed || !this.autoReconnect) return;
 
     this.reconnectTimer = setTimeout(() => {
-      this.currentDelay = Math.min(this.currentDelay * 2, this.maxReconnectDelay);
+      this.currentDelay = Math.min(
+        this.currentDelay * 2,
+        this.maxReconnectDelay,
+      );
       this.connect();
     }, this.currentDelay);
   }

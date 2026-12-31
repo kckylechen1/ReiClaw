@@ -18,7 +18,9 @@ import {
 
 function sets(value: ToolPermissionGridValue) {
   return {
-    realAllowSet: new Set(value.allowedTools.filter((name) => name !== '__none__')),
+    realAllowSet: new Set(
+      value.allowedTools.filter((name) => name !== '__none__'),
+    ),
     excludedSet: new Set(value.excludedTools),
     autoApproveSet: new Set(value.autoApprove),
     alwaysAskSet: new Set(value.alwaysAsk),
@@ -132,10 +134,19 @@ test('approval wildcard cannot enter authorization arrays through grid actions',
 
   assert.equal(isApprovalOnlyWildcard(APPROVAL_WILDCARD), true);
   assert.equal(isApprovalOnlyWildcard('shell'), false);
-  assert.strictEqual(applyAuthState(base, APPROVAL_WILDCARD, 'deny', false), base);
-  assert.strictEqual(applyAuthState(base, APPROVAL_WILDCARD, 'allow', true), base);
+  assert.strictEqual(
+    applyAuthState(base, APPROVAL_WILDCARD, 'deny', false),
+    base,
+  );
+  assert.strictEqual(
+    applyAuthState(base, APPROVAL_WILDCARD, 'allow', true),
+    base,
+  );
   assert.equal(applyCustomPermission(base, APPROVAL_WILDCARD, 'deny'), null);
-  assert.equal(applyCustomPermission(base, ` ${APPROVAL_WILDCARD} `, 'allow'), null);
+  assert.equal(
+    applyCustomPermission(base, ` ${APPROVAL_WILDCARD} `, 'allow'),
+    null,
+  );
   assert.deepEqual(
     applyCustomPermission(base, APPROVAL_WILDCARD, 'ask')?.alwaysAsk,
     [APPROVAL_WILDCARD],
@@ -177,7 +188,10 @@ test('full/readonly surface a caveat but keep approval overrides live and cleara
 
   // A stored always_ask entry is clearable regardless of level, so an operator is
   // never trapped by an entry that is still load-bearing for delegation.
-  assert.deepEqual(applyApprovalState(withAlwaysAsk, 'shell', 'inherit').alwaysAsk, []);
+  assert.deepEqual(
+    applyApprovalState(withAlwaysAsk, 'shell', 'inherit').alwaysAsk,
+    [],
+  );
 });
 
 test('level normalization and FieldForm draft derivation', () => {
@@ -200,7 +214,10 @@ test('level normalization and FieldForm draft derivation', () => {
   assert.equal(profileLevelFromDraft(draft, 'risk_profiles.dev'), 'full');
   assert.equal(profileLevelFromDraft(draft, 'risk_profiles.ro'), 'readonly');
   // Group with no level leaf in the draft -> supervised default.
-  assert.equal(profileLevelFromDraft(draft, 'risk_profiles.missing'), 'supervised');
+  assert.equal(
+    profileLevelFromDraft(draft, 'risk_profiles.missing'),
+    'supervised',
+  );
 });
 
 test('custom names can be added to each permission state', () => {
@@ -211,16 +228,20 @@ test('custom names can be added to each permission state', () => {
     alwaysAsk: [],
   };
 
-  assert.deepEqual(applyCustomPermission(base, 'worker__dynamic', 'deny')?.excludedTools, [
-    'worker__dynamic',
-  ]);
-  assert.deepEqual(applyCustomPermission(base, 'worker__dynamic', 'allow')?.allowedTools, [
-    'worker__dynamic',
-  ]);
-  assert.deepEqual(applyCustomPermission(base, 'worker__dynamic', 'ask')?.alwaysAsk, [
-    'worker__dynamic',
-  ]);
-  assert.deepEqual(applyCustomPermission(base, 'worker__dynamic', 'auto')?.autoApprove, [
-    'worker__dynamic',
-  ]);
+  assert.deepEqual(
+    applyCustomPermission(base, 'worker__dynamic', 'deny')?.excludedTools,
+    ['worker__dynamic'],
+  );
+  assert.deepEqual(
+    applyCustomPermission(base, 'worker__dynamic', 'allow')?.allowedTools,
+    ['worker__dynamic'],
+  );
+  assert.deepEqual(
+    applyCustomPermission(base, 'worker__dynamic', 'ask')?.alwaysAsk,
+    ['worker__dynamic'],
+  );
+  assert.deepEqual(
+    applyCustomPermission(base, 'worker__dynamic', 'auto')?.autoApprove,
+    ['worker__dynamic'],
+  );
 });

@@ -4,7 +4,13 @@ const urls: string[] = [];
 const protocolOffers: (string | string[] | undefined)[] = [];
 type SentFrame = Record<string, unknown>;
 const sent: SentFrame[] = [];
-let socket: { readyState: number; onopen: (() => void) | null; onmessage: ((ev: { data: string }) => void) | null; send: (data: string) => void; close: () => void } | null = null;
+let socket: {
+  readyState: number;
+  onopen: (() => void) | null;
+  onmessage: ((ev: { data: string }) => void) | null;
+  send: (data: string) => void;
+  close: () => void;
+} | null = null;
 class Socket {
   static OPEN = 1;
   readyState = 0;
@@ -21,8 +27,14 @@ class Socket {
   close() {}
 }
 Object.assign(globalThis, {
-  window: { location: { protocol: 'https:', host: 'gateway.invalid' }, __ZEROCLAW_BASE__: '/controller' },
-  localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) },
+  window: {
+    location: { protocol: 'https:', host: 'gateway.invalid' },
+    __ZEROCLAW_BASE__: '/controller',
+  },
+  localStorage: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  },
   WebSocket: Socket,
 });
 const { WebSocketClient } = await import('./ws');
@@ -53,7 +65,10 @@ s2.onMessage = () => {
   // no-op: the assertions below inspect the transport's outbound frames.
 };
 s2.connect();
-assert.deepEqual(protocolOffers[protocolOffers.length - 1], ['reiclaw.v1', 'bearer.synthetic-owner']);
+assert.deepEqual(protocolOffers[protocolOffers.length - 1], [
+  'reiclaw.v1',
+  'bearer.synthetic-owner',
+]);
 const pairedUrl = new URL(urls[urls.length - 1]!);
 assert.equal(pairedUrl.searchParams.has('token'), false);
 assert.ok(!pairedUrl.href.includes('synthetic-owner'));
@@ -63,14 +78,25 @@ assert.equal(wire.readyState, 0);
 wire.readyState = 1;
 wire.onopen?.();
 assert.equal(sent.length, 1, 'negotiation is the first frame on open');
-assert.deepEqual(sent[0], { type: 'turn_control', version: 1, op: 'negotiate', capabilities: ['steer'] });
+assert.deepEqual(sent[0], {
+  type: 'turn_control',
+  version: 1,
+  op: 'negotiate',
+  capabilities: ['steer'],
+});
 // sendTurnMessage before turn_ready must queue, not send.
 const queuedId = s2.sendTurnMessage('queued hello');
 assert.equal(s2.epoch, null);
 assert.equal(sent.length, 1, 'only negotiate is on the wire pre-ready');
-assert.equal(s2.sendSideQuery('not negotiated yet'), null, 'side queries never bypass S2 readiness');
+assert.equal(
+  s2.sendSideQuery('not negotiated yet'),
+  null,
+  'side queries never bypass S2 readiness',
+);
 // turn_ready flushes the queue with the negotiated epoch.
-wire.onmessage?.({ data: JSON.stringify({ type: 'turn_ready', version: 1, epoch: 'epoch-1' }) });
+wire.onmessage?.({
+  data: JSON.stringify({ type: 'turn_ready', version: 1, epoch: 'epoch-1' }),
+});
 assert.equal(s2.epoch, 'epoch-1');
 assert.equal(sent.length, 2, 'queued message flushed on ready');
 const flushed = sent[1]!;
@@ -79,7 +105,11 @@ assert.equal(flushed.op, 'message');
 assert.equal(flushed.epoch, 'epoch-1');
 assert.equal(flushed.request_id, queuedId);
 assert.equal(flushed.content, 'queued hello');
-assert.equal('attachments' in flushed, false, 'no attachments key for plain text');
+assert.equal(
+  'attachments' in flushed,
+  false,
+  'no attachments key for plain text',
+);
 // Post-negotiation sends go straight out with the epoch.
 const liveId = s2.sendTurnMessage('with file', ['h1', 'h2']);
 const live = sent[2]!;
@@ -103,9 +133,18 @@ assert.deepEqual(cancel, {
 s2.resumeTurn(liveId, 7);
 assert.deepEqual(
   { ...sent[4]!, request_id: '' },
-  { type: 'turn_control', version: 1, op: 'resume', epoch: 'epoch-1', request_id: '', after_seq: 7 },
+  {
+    type: 'turn_control',
+    version: 1,
+    op: 'resume',
+    epoch: 'epoch-1',
+    request_id: '',
+    after_seq: 7,
+  },
 );
-console.log('s2 transport negotiates, queues until ready, and frames scoped controls');
+console.log(
+  's2 transport negotiates, queues until ready, and frames scoped controls',
+);
 
 // Dedicated read-only frames remain valid after S2 negotiation. Using an S2
 // message with the side-query id would fail the gateway's UUID check, and its
@@ -114,8 +153,18 @@ const sideId = s2.sendSideQuery('question while a main turn is active');
 assert.ok(sideId);
 assert.ok(sideId.startsWith('btw-'));
 assert.deepEqual(sent[sent.length - 1], {
-  type: 'btw', id: sideId, content: '/btw question while a main turn is active',
+  type: 'btw',
+  id: sideId,
+  content: '/btw question while a main turn is active',
 });
-assert.equal(s2.isMessageQueued(sideId), false, 'side queries have no admission or replay queue');
-assert.equal(s2.epoch, 'epoch-1', 'the main turn keeps its negotiated S2 contract');
+assert.equal(
+  s2.isMessageQueued(sideId),
+  false,
+  'side queries have no admission or replay queue',
+);
+assert.equal(
+  s2.epoch,
+  'epoch-1',
+  'the main turn keeps its negotiated S2 contract',
+);
 console.log('s2 attachments use the dedicated correlated side-query frame');

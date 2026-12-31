@@ -52,7 +52,8 @@ export function ConfirmDialog({
   useEffect(() => {
     if (!open) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    const buttons = panelRef.current?.querySelectorAll<HTMLButtonElement>('button');
+    const buttons =
+      panelRef.current?.querySelectorAll<HTMLButtonElement>('button');
     buttons?.[buttons.length - 1]?.focus();
     return () => previouslyFocused?.focus?.();
   }, [open]);
@@ -73,7 +74,9 @@ export function ConfirmDialog({
         panel.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      ).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (!first || !last) return;
@@ -113,7 +116,10 @@ export function ConfirmDialog({
             {title}
           </h2>
           {message != null && (
-            <div id={descId} className="text-xs leading-relaxed text-pc-text-muted">
+            <div
+              id={descId}
+              className="text-xs leading-relaxed text-pc-text-muted"
+            >
               {message}
             </div>
           )}
@@ -124,10 +130,7 @@ export function ConfirmDialog({
           <Button variant="ghost" onClick={onClose}>
             {cancelLabel}
           </Button>
-          <Button
-            variant={danger ? 'danger' : 'primary'}
-            onClick={onConfirm}
-          >
+          <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </div>

@@ -52,10 +52,12 @@ export default function ToolPicker({
   agent,
 }: ToolPickerProps) {
   const cacheKey = agent ?? '';
-  const [catalog, setCatalog] = useState<ToolCatalogEntry[] | null>(
-    () => peekToolCatalog(cacheKey),
+  const [catalog, setCatalog] = useState<ToolCatalogEntry[] | null>(() =>
+    peekToolCatalog(cacheKey),
   );
-  const [loading, setLoading] = useState(() => peekToolCatalog(cacheKey) === null);
+  const [loading, setLoading] = useState(
+    () => peekToolCatalog(cacheKey) === null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
@@ -82,7 +84,9 @@ export default function ToolPicker({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : t('tool_picker.load_failed'));
+          setError(
+            err instanceof Error ? err.message : t('tool_picker.load_failed'),
+          );
           setLoading(false);
         }
       });
@@ -149,7 +153,8 @@ export default function ToolPicker({
 
   const agentEntries = filtered;
   const agentAllSelected =
-    agentEntries.length > 0 && agentEntries.every((e) => selectedSet.has(e.name));
+    agentEntries.length > 0 &&
+    agentEntries.every((e) => selectedSet.has(e.name));
   // Selected names that aren't in the catalog (unknown / removed tools).
   // Surface them as chips so nothing is silently dropped on save.
   const unknownSelected = useMemo(
@@ -164,11 +169,17 @@ export default function ToolPicker({
   // (and Home/End) move DOM focus between rows; Enter/Space toggle is handled
   // per-row. We re-query on each keypress so the set always reflects the
   // current filter without tracking indices in state.
-  const moveFocus = (from: HTMLElement, delta: number, toEnd?: 'first' | 'last') => {
+  const moveFocus = (
+    from: HTMLElement,
+    delta: number,
+    toEnd?: 'first' | 'last',
+  ) => {
     const container = listboxRef.current;
     if (!container) return;
     const options = Array.from(
-      container.querySelectorAll<HTMLElement>('[role="option"]:not([aria-disabled="true"])'),
+      container.querySelectorAll<HTMLElement>(
+        '[role="option"]:not([aria-disabled="true"])',
+      ),
     );
     if (options.length === 0) return;
     if (toEnd === 'first') {
@@ -180,7 +191,8 @@ export default function ToolPicker({
       return;
     }
     const idx = options.indexOf(from);
-    const nextIdx = idx === -1 ? 0 : (idx + delta + options.length) % options.length;
+    const nextIdx =
+      idx === -1 ? 0 : (idx + delta + options.length) % options.length;
     options[nextIdx]!.focus();
   };
 
@@ -212,7 +224,10 @@ export default function ToolPicker({
   return (
     <div className="space-y-2">
       {/* Selected chips */}
-      <div className="flex flex-wrap gap-1.5" aria-label={t('tool_picker.selected_tools')}>
+      <div
+        className="flex flex-wrap gap-1.5"
+        aria-label={t('tool_picker.selected_tools')}
+      >
         {value.length === 0 ? (
           <span className="text-xs text-pc-text-faint py-0.5">
             {t('tool_picker.no_tools_selected')}
@@ -276,28 +291,27 @@ export default function ToolPicker({
           native button Enter/Space activation. Each button acts on its group's
           currently-displayed (filtered) entries and flips Select all/Deselect
           all to match. Hidden when the picker is disabled or the group is empty. */}
-      {!loading && error === null && !disabled &&
-        agentEntries.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-0.5">
-            {agentEntries.length > 0 && (
-              <button
-                type="button"
-                onClick={() => toggleAll(agentEntries)}
-                aria-label={`${
-                  agentAllSelected
-                    ? t('tool_picker.deselect_all_aria_prefix')
-                    : t('tool_picker.select_all_aria_prefix')
-                }${t('tool_picker.group_agent')}`}
-                className="text-[10px] font-medium text-pc-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]/40 rounded cursor-pointer"
-              >
-                {agentAllSelected
-                  ? t('tool_picker.deselect_all')
-                  : t('tool_picker.select_all')}{' '}
-                {t('tool_picker.group_agent')}
-              </button>
-            )}
-          </div>
-        )}
+      {!loading && error === null && !disabled && agentEntries.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-0.5">
+          {agentEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => toggleAll(agentEntries)}
+              aria-label={`${
+                agentAllSelected
+                  ? t('tool_picker.deselect_all_aria_prefix')
+                  : t('tool_picker.select_all_aria_prefix')
+              }${t('tool_picker.group_agent')}`}
+              className="text-[10px] font-medium text-pc-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]/40 rounded cursor-pointer"
+            >
+              {agentAllSelected
+                ? t('tool_picker.deselect_all')
+                : t('tool_picker.select_all')}{' '}
+              {t('tool_picker.group_agent')}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Catalog list */}
       {loading ? (
@@ -310,7 +324,8 @@ export default function ToolPicker({
         </div>
       ) : error ? (
         <div className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 px-3 py-2 text-xs text-status-error">
-          {t('tool_picker.load_failed_prefix')}{error}
+          {t('tool_picker.load_failed_prefix')}
+          {error}
         </div>
       ) : (
         <div
@@ -364,12 +379,12 @@ export default function ToolPicker({
           )}
 
           {agentEntries.length === 0 && unknownSelected.length === 0 && (
-              <p className="px-3 py-4 text-xs text-center text-pc-text-muted">
-                {search.trim()
-                  ? `${t('tool_picker.no_match_prefix')}"${search.trim()}"${t('tool_picker.no_match_suffix')}`
-                  : t('tool_picker.no_tools_available')}
-              </p>
-            )}
+            <p className="px-3 py-4 text-xs text-center text-pc-text-muted">
+              {search.trim()
+                ? `${t('tool_picker.no_match_prefix')}"${search.trim()}"${t('tool_picker.no_match_suffix')}`
+                : t('tool_picker.no_tools_available')}
+            </p>
+          )}
         </div>
       )}
     </div>
