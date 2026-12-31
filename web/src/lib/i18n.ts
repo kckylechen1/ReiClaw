@@ -290,6 +290,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.turn_refused': '网关拒绝了该请求（{code}）。',
     'agent.copy_message': '复制消息',
     'agent.use_as_tone_example': '用作语气示范',
+    'agent.scroll_to_bottom': '滚动到底部',
     'agent.connected_status': '已连接',
     'agent.disconnected_status': '已断开',
 
@@ -1363,6 +1364,7 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.turn_refused': 'The gateway refused the request ({code}).',
     'agent.copy_message': 'Copy message',
     'agent.use_as_tone_example': 'Use as tone example',
+    'agent.scroll_to_bottom': 'Scroll to bottom',
     'agent.connected_status': 'Connected',
     'agent.disconnected_status': 'Disconnected',
 
