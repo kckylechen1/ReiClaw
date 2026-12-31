@@ -152,7 +152,7 @@ import EntityEnabledToggle from "@/components/EntityEnabledToggle";
 import { useSSE } from "@/hooks/useSSE";
 import { usePolling } from "@/hooks/usePolling";
 import { t } from "@/lib/i18n";
-import { StatCard, PageHeader, ConfirmDialog } from "@/components/ui";
+import { StatCard, PageHeader, ConfirmDialog, ErrorState } from "@/components/ui";
 
 type TabId =
   | "overview"
@@ -865,7 +865,9 @@ function isSessionSort(v: string): v is SessionSort {
 function SessionsTab() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const agentFilter = searchParams.get("agent") ?? "";
   const channelFilter = searchParams.get("channel") ?? "";
@@ -905,13 +907,17 @@ function SessionsTab() {
   });
 
   const loadSessions = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
     getSessions()
       .then((data) => {
         setSessions(data);
+        setHasLoaded(true);
+        setLoadError(null);
         setLoading(false);
       })
-      .catch((err) => {
-        setError(err.message);
+      .catch((err: unknown) => {
+        setLoadError(err instanceof Error ? err.message : String(err));
         setLoading(false);
       });
   }, []);
@@ -1002,6 +1008,7 @@ function SessionsTab() {
     if (deleting) return;
     setPendingDelete(null);
     setDeleting(session.session_key);
+    setActionError(null);
     try {
       if (session.agent_alias && session.session_key === `gw_${session.session_id}`)
         await deleteChat(session.agent_alias, session.session_id);
@@ -1012,13 +1019,13 @@ function SessionsTab() {
       if (inspect?.session.session_key === session.session_key)
         setInspect(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setDeleting(null);
     }
   };
 
-  if (loading) {
+  if (loading && !hasLoaded) {
     return (
       <div className="flex items-center justify-center h-48">
         <div className="flex items-center gap-3">
@@ -1037,23 +1044,37 @@ function SessionsTab() {
     );
   }
 
-  if (error) {
+  if (loadError && !hasLoaded) {
     return (
-      <div
-        className="rounded-2xl border p-4"
-        style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
-        }}
-      >
-        {t("dashboard.load_sessions_error")}: {error}
-      </div>
+      <ErrorState
+        variant="panel"
+        title={t("dashboard.load_sessions_error")}
+        message={loadError}
+        onRetry={loadSessions}
+        retrying={loading}
+      />
     );
   }
 
   return (
     <div className="card p-5 animate-slide-in-up space-y-4">
+      {actionError && (
+        <ErrorState
+          variant="banner"
+          message={actionError}
+          onDismiss={() => setActionError(null)}
+        />
+      )}
+      {loadError && hasLoaded && (
+        <ErrorState
+          variant="banner"
+          title={t("dashboard.load_sessions_error")}
+          message={loadError}
+          onRetry={loadSessions}
+          retrying={loading}
+          onDismiss={() => setLoadError(null)}
+        />
+      )}
       <div className="flex items-center gap-2 flex-wrap">
         <Users className="h-5 w-5" style={{ color: "var(--pc-accent)" }} />
         <h2
@@ -1416,7 +1437,8 @@ function SessionsTab() {
 function ChannelsTab() {
   const [channels, setChannels] = useState<ChannelDetail[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const { events } = useSSE({
     filterTypes: ["channel_update", "channel_status"],
@@ -1424,13 +1446,17 @@ function ChannelsTab() {
   });
 
   const loadChannels = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
     getChannels()
       .then((data) => {
         setChannels(data);
+        setHasLoaded(true);
+        setLoadError(null);
         setLoading(false);
       })
-      .catch((err) => {
-        setError(err.message);
+      .catch((err: unknown) => {
+        setLoadError(err instanceof Error ? err.message : String(err));
         setLoading(false);
       });
   }, []);
@@ -1445,7 +1471,7 @@ function ChannelsTab() {
     loadChannels();
   }, [events.length, loadChannels]);
 
-  if (loading) {
+  if (loading && !hasLoaded) {
     return (
       <div className="flex items-center justify-center h-48">
         <div className="flex items-center gap-3">
@@ -1464,36 +1490,56 @@ function ChannelsTab() {
     );
   }
 
-  if (error) {
+  if (loadError && !hasLoaded) {
     return (
-      <div
-        className="rounded-2xl border p-4"
-        style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
-        }}
-      >
-        {t("dashboard.load_channels_error")}: {error}
-      </div>
+      <ErrorState
+        variant="panel"
+        title={t("dashboard.load_channels_error")}
+        message={loadError}
+        onRetry={loadChannels}
+        retrying={loading}
+      />
     );
   }
 
   if (channels.length === 0) {
     return (
-      <div className="card p-5 animate-slide-in-up">
-        <p
-          className="text-sm py-8 text-center"
-          style={{ color: "var(--pc-text-faint)" }}
-        >
-          {t("dashboard.no_channels_detail")}
-        </p>
+      <div className="space-y-4">
+        {loadError && (
+          <ErrorState
+            variant="banner"
+            title={t("dashboard.load_channels_error")}
+            message={loadError}
+            onRetry={loadChannels}
+            retrying={loading}
+            onDismiss={() => setLoadError(null)}
+          />
+        )}
+        <div className="card p-5 animate-slide-in-up">
+          <p
+            className="text-sm py-8 text-center"
+            style={{ color: "var(--pc-text-faint)" }}
+          >
+            {t("dashboard.no_channels_detail")}
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 stagger-children">
+    <div className="space-y-4">
+      {loadError && (
+        <ErrorState
+          variant="banner"
+          title={t("dashboard.load_channels_error")}
+          message={loadError}
+          onRetry={loadChannels}
+          retrying={loading}
+          onDismiss={() => setLoadError(null)}
+        />
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 stagger-children">
       {channels.map((channel) => (
         <div
           key={channel.name}
@@ -1633,6 +1679,7 @@ function ChannelsTab() {
           </div>
         </div>
       ))}
+      </div>
     </div>
   );
 }
@@ -1660,6 +1707,7 @@ export default function Dashboard() {
   const [cost, setCost] = useState<CostSummary | null>(null);
   const [costWindow, setCostWindow] = useState<CostWindow>("today");
   const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [showAllChannels, setShowAllChannels] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTab(searchParams.get("tab"));
@@ -1686,44 +1734,52 @@ export default function Dashboard() {
     );
   };
 
+  const fetchDashboard = useCallback(
+    async (isStale?: () => boolean) => {
+      const { from, to } = costWindowBounds(costWindow);
+      try {
+        const [s, c] = await Promise.all([getStatus(), getCost(from, to)]);
+        if (isStale?.()) return;
+        setStatus(s);
+        setCost(c);
+        setError(null);
+      } catch (err: unknown) {
+        if (!isStale?.()) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    },
+    [costWindow],
+  );
+
+  const handleRetryDashboard = useCallback(() => {
+    setRetrying(true);
+    void fetchDashboard().finally(() => setRetrying(false));
+  }, [fetchDashboard]);
+
   // Uptime ticks every second on the server; poll every 5s so the tile and
   // health badges stay live — but only while the tab is visible (paused when
   // backgrounded), and re-armed when the cost window changes.
   usePolling(
-    (isStale) => {
-      const { from, to } = costWindowBounds(costWindow);
-      Promise.all([getStatus(), getCost(from, to)])
-        .then(([s, c]) => {
-          if (isStale()) return;
-          setStatus(s);
-          setCost(c);
-        })
-        .catch((err) => {
-          if (!isStale()) setError(err.message);
-        });
-    },
+    (isStale) => fetchDashboard(isStale),
     5000,
-    [costWindow],
+    [fetchDashboard],
   );
 
-  if (error) {
-    return (
-      <div className="p-6 animate-fade-in">
-        <div
-          className="rounded-2xl border p-4"
-          style={{
-            background: "var(--color-status-error-alpha-08)",
-            borderColor: "var(--color-status-error-alpha-20)",
-            color: "var(--color-status-error)",
-          }}
-        >
-          {t("dashboard.load_error")}: {error}
-        </div>
-      </div>
-    );
-  }
-
   if (!status || !cost) {
+    if (error) {
+      return (
+        <div className="p-6 animate-fade-in">
+          <ErrorState
+            variant="panel"
+            title={t("dashboard.load_error")}
+            message={error}
+            onRetry={handleRetryDashboard}
+            retrying={retrying}
+          />
+        </div>
+      );
+    }
     return (
       <div className="flex items-center justify-center h-64">
         <div
@@ -1739,6 +1795,17 @@ export default function Dashboard() {
 
   return (
     <div className="p-6 space-y-6 animate-fade-in">
+      {error && (
+        <ErrorState
+          variant="banner"
+          title={t("dashboard.load_error")}
+          message={error}
+          onRetry={handleRetryDashboard}
+          retryLabel="Retry now"
+          retrying={retrying}
+          onDismiss={() => setError(null)}
+        />
+      )}
       <AgentsSection />
 
       {/* Global system stats — tab navigation. Scrolls horizontally when the
@@ -2136,7 +2203,9 @@ function isMemorySort(v: string): v is MemorySort {
 function MemoriesTab() {
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const agentFilter = searchParams.get("agent") ?? "";
   const categoryFilter = searchParams.get("category") ?? "";
@@ -2188,6 +2257,7 @@ function MemoriesTab() {
 
   const reload = useCallback(() => {
     setLoading(true);
+    setLoadError(null);
     getMemory(
       debouncedQuery.trim() || undefined,
       categoryFilter || undefined,
@@ -2195,10 +2265,12 @@ function MemoriesTab() {
     )
       .then((rows) => {
         setEntries(rows);
+        setHasLoaded(true);
+        setLoadError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : String(err));
+        setLoadError(err instanceof Error ? err.message : String(err));
         setLoading(false);
       });
   }, [agentFilter, categoryFilter, debouncedQuery]);
@@ -2245,6 +2317,7 @@ function MemoriesTab() {
     if (deleting) return;
     setPendingDelete(null);
     setDeleting(entry.id);
+    setActionError(null);
     try {
       // Per-agent rows resolve through the agent's own memory backend; the
       // install-wide entries (agent_alias == null) hit the gateway's default
@@ -2253,7 +2326,7 @@ function MemoriesTab() {
       await deleteMemory(entry.key, entry.agent_alias ?? undefined);
       setEntries((prev) => prev.filter((e) => e.id !== entry.id));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setDeleting(null);
     }
@@ -2286,7 +2359,7 @@ function MemoriesTab() {
     }
   };
 
-  if (loading) {
+  if (loading && !hasLoaded) {
     return (
       <div className="flex items-center justify-center h-48">
         <div className="flex items-center gap-3">
@@ -2305,23 +2378,35 @@ function MemoriesTab() {
     );
   }
 
-  if (error) {
+  if (loadError && !hasLoaded) {
     return (
-      <div
-        className="rounded-2xl border p-4"
-        style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
-        }}
-      >
-        {error}
-      </div>
+      <ErrorState
+        variant="panel"
+        message={loadError}
+        onRetry={reload}
+        retrying={loading}
+      />
     );
   }
 
   return (
     <div className="card p-5 animate-slide-in-up space-y-4">
+      {actionError && (
+        <ErrorState
+          variant="banner"
+          message={actionError}
+          onDismiss={() => setActionError(null)}
+        />
+      )}
+      {loadError && hasLoaded && (
+        <ErrorState
+          variant="banner"
+          message={loadError}
+          onRetry={reload}
+          retrying={loading}
+          onDismiss={() => setLoadError(null)}
+        />
+      )}
       <div className="flex items-center gap-2 flex-wrap">
         <Brain className="h-5 w-5" style={{ color: "var(--pc-accent)" }} />
         <h2
@@ -2816,24 +2901,37 @@ function DashboardMetrics({ agents }: { agents: AgentSummary[] }) {
 
 function AgentsSection() {
   const [agents, setAgents] = useState<AgentSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [toggling, setToggling] = useState<Set<string>>(new Set());
   // Selecting a row sets the drawer's agent (by alias); closing clears it.
   // Keying off the alias keeps the open drawer in sync with live toggles.
   const [selectedAlias, setSelectedAlias] = useState<string | null>(null);
 
-  useEffect(() => {
+  const fetchAgents = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
     loadAgentSummaries()
-      .then(setAgents)
+      .then((list) => {
+        setAgents(list);
+        setLoadError(null);
+      })
       .catch((err: unknown) =>
-        setError(
+        setLoadError(
           err instanceof Error ? err.message : t("dashboard.load_agents_error"),
         ),
-      );
+      )
+      .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    fetchAgents();
+  }, [fetchAgents]);
 
   const handleToggle = useCallback(async (agent: AgentSummary) => {
     setToggling((prev) => new Set(prev).add(agent.alias));
+    setActionError(null);
     try {
       await toggleAgentEnabled(agent.alias, !agent.enabled);
       setAgents(
@@ -2843,7 +2941,7 @@ function AgentsSection() {
           ) ?? null,
       );
     } catch (err) {
-      setError(
+      setActionError(
         err instanceof Error
           ? err.message
           : `${t("dashboard.toggle_agent_error_prefix")} ${agent.alias}`,
@@ -2923,20 +3021,34 @@ function AgentsSection() {
         )}
       </header>
 
-      {error && (
-        <div
-          className="mb-3 px-3 py-2 rounded-xl border text-xs"
-          style={{
-            background: "var(--color-status-error-alpha-08)",
-            borderColor: "var(--color-status-error-alpha-20)",
-            color: "var(--color-status-error)",
-          }}
-        >
-          {error}
-        </div>
+      {actionError && (
+        <ErrorState
+          variant="banner"
+          message={actionError}
+          onDismiss={() => setActionError(null)}
+        />
       )}
 
-      {agents === null ? (
+      {loadError && agents !== null && (
+        <ErrorState
+          variant="banner"
+          title={t("dashboard.load_agents_error")}
+          message={loadError}
+          onRetry={fetchAgents}
+          retrying={loading}
+          onDismiss={() => setLoadError(null)}
+        />
+      )}
+
+      {agents === null && loadError ? (
+        <ErrorState
+          variant="panel"
+          title={t("dashboard.load_agents_error")}
+          message={loadError}
+          onRetry={fetchAgents}
+          retrying={loading}
+        />
+      ) : agents === null ? (
         <div
           className="rounded-2xl border p-6 text-center text-sm"
           style={{

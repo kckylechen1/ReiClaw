@@ -26,3 +26,6 @@ export { Select } from './Select';
 export type { SelectProps, SelectOption } from './Select';
 
 export { HelpTip } from './HelpTip';
+
+export { ErrorState } from './ErrorState';
+export type { ErrorStateProps, ErrorStateVariant } from './ErrorState';

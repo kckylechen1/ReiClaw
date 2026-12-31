@@ -1,22 +1,26 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { Bot, Plus, AlertCircle } from 'lucide-react';
+import { Bot, Plus } from 'lucide-react';
 import AgentCard from '@/components/AgentCard';
 import AgentDrawer from '@/components/AgentDrawer';
-import { Button, PageHeader } from '@/components/ui';
+import { Button, ErrorState, PageHeader } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import { loadAgentSummaries, toggleAgentEnabled, type AgentSummary } from '@/lib/agents';
 
 interface AgentSummariesState {
   loading: boolean;
-  error: string | null;
+  hasLoaded: boolean;
+  loadError: string | null;
+  actionError: string | null;
   agents: AgentSummary[];
 }
 
 export default function AgentsList() {
   const [state, setState] = useState<AgentSummariesState>({
     loading: true,
-    error: null,
+    hasLoaded: false,
+    loadError: null,
+    actionError: null,
     agents: [],
   });
   const [toggling, setToggling] = useState<Set<string>>(new Set());
@@ -25,15 +29,23 @@ export default function AgentsList() {
   const [selectedAlias, setSelectedAlias] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
-    setState((s) => ({ ...s, loading: true, error: null }));
+    setState((s) => ({ ...s, loading: true, loadError: null }));
     loadAgentSummaries()
-      .then((agents) => setState({ loading: false, error: null, agents }))
-      .catch((err: unknown) =>
-        setState({
+      .then((agents) =>
+        setState((s) => ({
+          ...s,
           loading: false,
-          error: err instanceof Error ? err.message : t('agents_list.load_failed'),
-          agents: [],
-        }),
+          hasLoaded: true,
+          loadError: null,
+          agents,
+        })),
+      )
+      .catch((err: unknown) =>
+        setState((s) => ({
+          ...s,
+          loading: false,
+          loadError: err instanceof Error ? err.message : t('agents_list.load_failed'),
+        })),
       );
   }, []);
 
@@ -43,6 +55,7 @@ export default function AgentsList() {
 
   const toggleEnabled = useCallback(async (agent: AgentSummary) => {
     setToggling((prev) => new Set(prev).add(agent.alias));
+    setState((s) => ({ ...s, actionError: null }));
     try {
       await toggleAgentEnabled(agent.alias, !agent.enabled);
       setState((s) => ({
@@ -54,7 +67,10 @@ export default function AgentsList() {
     } catch (err) {
       setState((s) => ({
         ...s,
-        error: err instanceof Error ? err.message : `${t('agents_list.toggle_failed_prefix')}${agent.alias}`,
+        actionError:
+          err instanceof Error
+            ? err.message
+            : `${t('agents_list.toggle_failed_prefix')}${agent.alias}`,
       }));
     } finally {
       setToggling((prev) => {
@@ -86,17 +102,39 @@ export default function AgentsList() {
         }
       />
 
-      {state.error && (
-        <div className="mb-4 px-4 py-3 rounded-[var(--radius-md)] border border-status-error/20 bg-status-error/10 text-status-error flex items-start gap-2 text-sm">
-          <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-          <span>{state.error}</span>
-        </div>
+      {state.actionError && (
+        <ErrorState
+          variant="banner"
+          message={state.actionError}
+          onDismiss={() => setState((s) => ({ ...s, actionError: null }))}
+          className="mb-4"
+        />
       )}
 
-      {state.loading && state.agents.length === 0 ? (
+      {state.loadError && state.hasLoaded && (
+        <ErrorState
+          variant="banner"
+          title={t('agents_list.load_failed')}
+          message={state.loadError}
+          onRetry={refresh}
+          retrying={state.loading}
+          onDismiss={() => setState((s) => ({ ...s, loadError: null }))}
+          className="mb-4"
+        />
+      )}
+
+      {state.loading && !state.hasLoaded ? (
         <div className="rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface p-8 text-center text-sm text-pc-text-muted">
           {t('common.loading')}
         </div>
+      ) : state.loadError && !state.hasLoaded ? (
+        <ErrorState
+          variant="panel"
+          title={t('agents_list.load_failed')}
+          message={state.loadError}
+          onRetry={refresh}
+          retrying={state.loading}
+        />
       ) : state.agents.length === 0 ? (
         <EmptyState />
       ) : (

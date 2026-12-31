@@ -42,7 +42,7 @@ import SectionTabs, {
 import CostRatesEditor, {
   type CostRatesCategory,
 } from "../components/sections/CostRatesEditor";
-import { Badge, Button, Card, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, ErrorState, PageHeader } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { managedSections } from "@/lib/managedSections";
 
@@ -65,7 +65,9 @@ export default function Config() {
   const [sections, setSections] = useState<SectionInfo[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [sectionsRetryNonce, setSectionsRetryNonce] = useState(0);
   const [drifted, setDrifted] = useState<DriftEntry[]>([]);
   const fetchDrift = () => {
     void getDrift()
@@ -84,6 +86,7 @@ export default function Config() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError(null);
     getSections()
       .then((resp) => {
         if (cancelled) return;
@@ -94,13 +97,14 @@ export default function Config() {
             ? sectionParam
             : (managed[0]?.key ?? null);
         setActiveKey(initialKey);
+        setLoadError(null);
       })
       .catch((e) => {
         if (cancelled) return;
         if (e instanceof ApiError) {
-          setError(`[${e.envelope.code}] ${e.envelope.message}`);
+          setLoadError(`[${e.envelope.code}] ${e.envelope.message}`);
         } else {
-          setError(
+          setLoadError(
             `${t("config.load_sections_error")}${e instanceof Error ? e.message : String(e)}`,
           );
         }
@@ -110,7 +114,7 @@ export default function Config() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [sectionsRetryNonce]);
 
   useEffect(() => {
     if (!sectionParam || sections.length === 0) return;
@@ -156,6 +160,7 @@ export default function Config() {
     typeKey: string,
     alias: string,
   ) => {
+    setActionError(null);
     try {
       await selectSectionItem(sectionKey, typeKey, alias);
       navigate(
@@ -163,9 +168,9 @@ export default function Config() {
       );
     } catch (e) {
       if (e instanceof ApiError) {
-        setError(`[${e.envelope.code}] ${e.envelope.message}`);
+        setActionError(`[${e.envelope.code}] ${e.envelope.message}`);
       } else {
-        setError(e instanceof Error ? e.message : String(e));
+        setActionError(e instanceof Error ? e.message : String(e));
       }
     }
   };
@@ -184,12 +189,15 @@ export default function Config() {
     );
   }
 
-  if (error) {
+  if (loadError) {
     return (
       <div className="p-6">
-        <div className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-4 text-sm text-status-error">
-          {error}
-        </div>
+        <ErrorState
+          variant="panel"
+          message={loadError}
+          onRetry={() => setSectionsRetryNonce((n) => n + 1)}
+          retrying={loading}
+        />
       </div>
     );
   }
@@ -433,7 +441,7 @@ export default function Config() {
                   state: { fieldsPrefix: resp.fields_prefix },
                 });
               } catch (e) {
-                setError(e instanceof Error ? e.message : String(e));
+                setActionError(e instanceof Error ? e.message : String(e));
               }
             })();
           }
@@ -516,6 +524,14 @@ export default function Config() {
       <main
         className={`flex-1 overflow-y-auto p-6 ${hasSelection ? "" : "hidden md:block"}`}
       >
+        {actionError && (
+          <ErrorState
+            variant="banner"
+            message={actionError}
+            onDismiss={() => setActionError(null)}
+            className="mb-4"
+          />
+        )}
         {!hasSelection || unmanaged ? (
           // Empty state — no entity selected. Calm placeholder in the detail
           // pane; the navigator on the left is the call to action.
@@ -1128,6 +1144,7 @@ function ConfiguredOnlyPicker({
   const [items, setItems] = useState<PickerItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -1140,6 +1157,7 @@ function ConfiguredOnlyPicker({
           setItems(
             resp.items.filter((i) => badgeIsGood(i.badge)),
           );
+          setError(null);
         })
         .catch((e) => {
           if (cancelled) return;
@@ -1156,7 +1174,7 @@ function ConfiguredOnlyPicker({
     return () => {
       cancelled = true;
     };
-  }, [section.key]);
+  }, [section.key, retryNonce]);
 
   if (loading) {
     return (
@@ -1174,9 +1192,12 @@ function ConfiguredOnlyPicker({
 
   if (error) {
     return (
-      <div className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-3 text-sm text-status-error">
-        {error}
-      </div>
+      <ErrorState
+        variant="panel"
+        message={error}
+        onRetry={() => setRetryNonce((n) => n + 1)}
+        retrying={loading}
+      />
     );
   }
 

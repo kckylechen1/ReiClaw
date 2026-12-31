@@ -13,7 +13,7 @@ import {
 import { agentBoundChannels, type AgentBoundChannel } from '@/lib/agentChannels';
 import { loadAgentPickerSummaries } from '@/lib/agents';
 import { t } from '@/lib/i18n';
-import { Badge, Button, Card, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, ErrorState, PageHeader } from '@/components/ui';
 import CronReminder from '@/components/CronReminder';
 import { reminderScope } from '@/lib/cronReminder';
 import ToolPicker from '@/components/ToolPicker';
@@ -183,7 +183,8 @@ function RunHistoryPanel({ jobId, refreshKey = 0 }: { jobId: string; refreshKey?
 export default function Cron() {
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [expandedJob, setExpandedJob] = useState<string | null>(null);
   const [reminderJob, setReminderJob] = useState<string | null>(null);
@@ -293,7 +294,16 @@ export default function Cron() {
 
   const fetchJobs = () => {
     setLoading(true);
-    getCronJobs().then(setJobs).catch((err) => setError(err.message)).finally(() => setLoading(false));
+    setLoadError(null);
+    getCronJobs()
+      .then((data) => {
+        setJobs(data);
+        setLoadError(null);
+      })
+      .catch((err: unknown) =>
+        setLoadError(err instanceof Error ? err.message : t('cron.load_error')),
+      )
+      .finally(() => setLoading(false));
   };
 
   const fetchSettings = () => {
@@ -464,11 +474,12 @@ export default function Cron() {
   };
 
   const handleDelete = async (id: string) => {
+    setActionError(null);
     try {
       await deleteCronJob(id);
       setJobs((prev) => prev.filter((j) => j.id !== id));
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : t('cron.delete_error'));
+      setActionError(err instanceof Error ? err.message : t('cron.delete_error'));
     } finally {
       setConfirmDelete(null);
     }
@@ -545,17 +556,21 @@ export default function Cron() {
     }
   };
 
-  if (error) {
+  if (loadError && jobs.length === 0) {
     return (
       <div className="p-6">
-        <div className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-4 text-sm text-status-error">
-          {t('cron.load_error')}: {error}
-        </div>
+        <ErrorState
+          variant="panel"
+          title={t('cron.load_error')}
+          message={loadError}
+          onRetry={fetchJobs}
+          retrying={loading}
+        />
       </div>
     );
   }
 
-  if (loading) {
+  if (loading && jobs.length === 0) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="h-8 w-8 border-2 rounded-full animate-spin border-pc-border" style={{ borderTopColor: 'var(--pc-accent)' }} />
@@ -989,25 +1004,48 @@ export default function Cron() {
         </div>
       )}
 
+      {/* Inline load-error banner when a refresh fails with existing jobs visible */}
+      {loadError && jobs.length > 0 && (
+        <ErrorState
+          variant="banner"
+          title={t('cron.load_error')}
+          message={loadError}
+          onRetry={fetchJobs}
+          retrying={loading}
+          onDismiss={() => setLoadError(null)}
+          dismissLabel={t('cron.dismiss')}
+        />
+      )}
+
+      {/* Inline action-error banner — keeps the cron table mounted on failed deletes */}
+      {actionError && (
+        <ErrorState
+          variant="banner"
+          message={actionError}
+          onDismiss={() => setActionError(null)}
+          dismissLabel={t('cron.dismiss')}
+        />
+      )}
+
       {/* Inline trigger-error banner — keeps the cron table mounted on failed manual runs */}
       {triggerError && (
-        <div role="alert" className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-3 text-sm text-status-error flex items-start justify-between gap-3">
-          <span className="whitespace-pre-wrap break-words">{triggerError}</span>
-          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setTriggerError(null)} aria-label={t('cron.dismiss')}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
+        <ErrorState
+          variant="banner"
+          message={triggerError}
+          onDismiss={() => setTriggerError(null)}
+          dismissLabel={t('cron.dismiss')}
+        />
       )}
 
       {/* Inline pause/resume-error banner — keeps the cron table mounted on a failed
           toggle or when the daemon silently ignores the `enabled` change */}
       {toggleError && (
-        <div role="alert" className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-3 text-sm text-status-error flex items-start justify-between gap-3">
-          <span className="whitespace-pre-wrap break-words">{toggleError}</span>
-          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setToggleError(null)} aria-label={t('cron.dismiss')}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
+        <ErrorState
+          variant="banner"
+          message={toggleError}
+          onDismiss={() => setToggleError(null)}
+          dismissLabel={t('cron.dismiss')}
+        />
       )}
 
       {/* Jobs Table */}

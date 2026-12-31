@@ -1,4 +1,5 @@
 import { SkillCard } from '@/components/SkillCard';
+import { ErrorState } from '@/components/ui';
 import { getAgentOptions, listAgentSkills, readSkill } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import type { AgentSkillEntry, DroppedSkillEntry, SkillDocument } from '@/lib/api';
@@ -17,13 +18,18 @@ export default function Skills() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const [agentsRetryNonce, setAgentsRetryNonce] = useState(0);
+  const [skillsRetryNonce, setSkillsRetryNonce] = useState(0);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [detailMap, setDetailMap] = useState<Record<string, SkillDocument>>({});
 
-  // Load the agent list once; default to the first agent.
+  // Load the agent list once (and on retry if it failed); default to the first agent.
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
     getAgentOptions()
       .then(({ agents: as }) => {
         if (cancelled) return;
@@ -33,13 +39,13 @@ export default function Skills() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setLoadError(err instanceof Error ? err.message : String(err));
         setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [agentsRetryNonce]);
 
   const loadSkills = useCallback((alias: string) => {
     return listAgentSkills(alias).then(({ skills: ss, dropped: dd }) => {
@@ -48,22 +54,42 @@ export default function Skills() {
     });
   }, []);
 
-  // Re-fetch whenever the selected agent changes.
+  // Re-fetch whenever the selected agent changes or retry is triggered.
   useEffect(() => {
     if (!selectedAlias) return;
+    let cancelled = false;
     setLoading(true);
-    setError(null);
+    setLoadError(null);
+    setReloadError(null);
     setExpandedKey(null);
     loadSkills(selectedAlias)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setLoading(false));
-  }, [selectedAlias, loadSkills]);
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAlias, loadSkills, skillsRetryNonce]);
+
+  const handleRetry = () => {
+    if (!selectedAlias) {
+      setAgentsRetryNonce((n) => n + 1);
+      return;
+    }
+    setSkillsRetryNonce((n) => n + 1);
+  };
 
   const handleReload = () => {
     if (!selectedAlias) return;
     setReloading(true);
+    setReloadError(null);
     loadSkills(selectedAlias)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .catch((err: unknown) => setReloadError(err instanceof Error ? err.message : String(err)))
       .finally(() => setReloading(false));
   };
 
@@ -98,19 +124,16 @@ export default function Skills() {
     );
   });
 
-  if (error) {
+  if (loadError) {
     return (
       <div className="p-6 animate-fade-in">
-        <div
-          className="rounded-2xl border p-4"
-          style={{
-            background: 'rgba(239, 68, 68, 0.08)',
-            borderColor: 'rgba(239, 68, 68, 0.2)',
-            color: '#f87171',
-          }}
-        >
-          {t('skills.load_error')}: {error}
-        </div>
+        <ErrorState
+          variant="panel"
+          title={t('skills.load_error')}
+          message={loadError}
+          onRetry={handleRetry}
+          retrying={loading}
+        />
       </div>
     );
   }
@@ -128,6 +151,16 @@ export default function Skills() {
 
   return (
     <div className="p-6 space-y-6 animate-fade-in">
+      {reloadError && (
+        <ErrorState
+          variant="banner"
+          title={t('skills.load_error')}
+          message={reloadError}
+          onRetry={handleReload}
+          retrying={reloading}
+          onDismiss={() => setReloadError(null)}
+        />
+      )}
       {/* Header row */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3 flex-1 flex-wrap">
