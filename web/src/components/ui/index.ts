@@ -7,8 +7,14 @@ export type { CardProps } from './Card';
 export { StatCard } from './StatCard';
 export type { StatCardProps, StatTone } from './StatCard';
 
-export { Button } from './Button';
-export type { ButtonProps, ButtonVariant, ButtonSize } from './Button';
+export { Button, IconButton, ButtonLink } from './Button';
+export type {
+  ButtonProps,
+  ButtonVariant,
+  ButtonSize,
+  IconButtonProps,
+  ButtonLinkProps,
+} from './Button';
 
 export { Badge } from './Badge';
 export type { BadgeProps, BadgeTone } from './Badge';

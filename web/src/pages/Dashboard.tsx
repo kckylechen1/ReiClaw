@@ -152,7 +152,7 @@ import EntityEnabledToggle from "@/components/EntityEnabledToggle";
 import { useSSE } from "@/hooks/useSSE";
 import { usePolling } from "@/hooks/usePolling";
 import { t } from "@/lib/i18n";
-import { StatCard, PageHeader, ConfirmDialog } from "@/components/ui";
+import { StatCard, PageHeader, ConfirmDialog, IconButton } from "@/components/ui";
 
 type TabId =
   | "overview"
@@ -1218,25 +1218,20 @@ function SessionsTab() {
                 </div>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0">
-                <button
-                  type="button"
+                <IconButton
+                  label={t("dashboard.view_messages")}
                   onClick={() => openInspect(session)}
-                  className="p-1.5 rounded-lg hover:bg-[var(--pc-hover)]"
-                  title={t("dashboard.view_messages")}
-                  style={{ color: "var(--pc-text-muted)" }}
                 >
-                  <Eye className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  label={t("dashboard.delete_session")}
+                  variant="danger"
                   onClick={() => setPendingDelete(session)}
                   disabled={deleting === session.session_key}
-                  className="p-1.5 rounded-lg hover:bg-[var(--pc-hover)] disabled:opacity-50"
-                  title={t("dashboard.delete_session")}
-                  style={{ color: "var(--color-status-error)" }}
                 >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </IconButton>
               </div>
             </div>
           ))}
@@ -1313,15 +1308,12 @@ function SessionsTab() {
                       : t("dashboard.oldest_first_short")}
                   </button>
                 )}
-                <button
-                  type="button"
+                <IconButton
+                  label={t("common.close")}
                   onClick={() => setInspect(null)}
-                  className="p-1 rounded-lg hover:bg-[var(--pc-hover)]"
-                  style={{ color: "var(--pc-text-muted)" }}
-                  title={t("common.close")}
                 >
-                  <X className="h-4 w-4" />
-                </button>
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </IconButton>
               </div>
             </div>
             <div className="flex-1 overflow-y-auto space-y-3 pr-1">
@@ -2499,16 +2491,15 @@ function MemoriesTab() {
                   {formatLocalDateTime(entry.timestamp)}
                 </p>
               </div>
-              <button
-                type="button"
+              <IconButton
+                label={t("dashboard.mem.delete")}
+                variant="danger"
                 onClick={() => setPendingDelete(entry)}
                 disabled={deleting === entry.id}
-                className="p-1.5 rounded-lg hover:bg-[var(--pc-hover)] disabled:opacity-50 flex-shrink-0"
-                title={t("dashboard.mem.delete")}
-                style={{ color: "var(--color-status-error)" }}
+                className="flex-shrink-0"
               >
-                <Trash2 className="h-4 w-4" />
-              </button>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </IconButton>
             </div>
           ))}
         </div>
@@ -2531,14 +2522,12 @@ function MemoriesTab() {
               >
                 {t("dashboard.add_memory")}
               </h3>
-              <button
-                type="button"
+              <IconButton
+                label={t("common.close")}
                 onClick={() => setShowAddForm(false)}
-                className="p-1 rounded-lg hover:bg-[var(--pc-hover)]"
-                style={{ color: "var(--pc-text-muted)" }}
               >
-                <X className="h-4 w-4" />
-              </button>
+                <X className="h-4 w-4" aria-hidden="true" />
+              </IconButton>
             </div>
             {formError && (
               <div

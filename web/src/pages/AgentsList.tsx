@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
 import { Bot, Plus, AlertCircle } from 'lucide-react';
 import AgentCard from '@/components/AgentCard';
 import AgentDrawer from '@/components/AgentDrawer';
-import { Button, PageHeader } from '@/components/ui';
+import { ButtonLink, PageHeader } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import { loadAgentSummaries, toggleAgentEnabled, type AgentSummary } from '@/lib/agents';
 
@@ -77,12 +76,10 @@ export default function AgentsList() {
         title={t('nav.agents')}
         description={t('agents_list.description')}
         actions={
-          <Link to="/config/agents">
-            <Button variant="primary" size="md">
-              <Plus className="h-4 w-4" />
-              {t('agents_list.new_agent')}
-            </Button>
-          </Link>
+          <ButtonLink to="/config/agents" variant="primary" size="md">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {t('agents_list.new_agent')}
+          </ButtonLink>
         }
       />
 
@@ -134,12 +131,10 @@ function EmptyState() {
       <p className="text-sm mb-4 text-pc-text-muted">
         {t('agents_list.empty_hint')}
       </p>
-      <Link to="/config/agents" className="inline-block">
-        <Button variant="primary" size="md">
-          <Plus className="h-4 w-4" />
-          {t('agents_list.open_config')}
-        </Button>
-      </Link>
+      <ButtonLink to="/config/agents" variant="primary" size="md">
+        <Plus className="h-4 w-4" aria-hidden="true" />
+        {t('agents_list.open_config')}
+      </ButtonLink>
     </div>
   );
 }

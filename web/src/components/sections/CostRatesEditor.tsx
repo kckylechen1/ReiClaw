@@ -430,12 +430,17 @@ function ResourceRow({
     return () => clearTimeout(t);
   }, [armed]);
 
+  const deleteLabel = armed
+    ? `${t('cost_rates.click_again_to_delete')} ${composite(category, providerType, resource)}`
+    : `${t('common.delete')} ${composite(category, providerType, resource)}`;
+
   return (
     <div className="flex flex-col">
       <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
         <button
           type="button"
           onClick={onToggle}
+          aria-expanded={isOpen}
           className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left"
         >
           <div className="min-w-0">
@@ -458,6 +463,7 @@ function ResourceRow({
               color: 'var(--pc-text-muted)',
               transform: isOpen ? 'rotate(90deg)' : 'none',
             }}
+            aria-hidden="true"
           />
         </button>
         <button
@@ -471,11 +477,8 @@ function ResourceRow({
             onRemove();
             setArmed(false);
           }}
-          title={
-            armed
-              ? `${t('cost_rates.click_again_to_delete')} ${composite(category, providerType, resource)}`
-              : `${t('common.delete')} ${composite(category, providerType, resource)}`
-          }
+          aria-label={deleteLabel}
+          title={deleteLabel}
           className="btn-icon flex-shrink-0"
           style={
             armed
@@ -489,7 +492,7 @@ function ResourceRow({
           {armed ? (
             <span className="text-xs px-1">{t('common.confirm')}</span>
           ) : (
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
           )}
         </button>
       </div>

@@ -502,13 +502,14 @@ export default function Logs() {
         </label>
         <button
           type="button"
+          aria-expanded={filtersOpen}
           onClick={() => setFiltersOpen((value) => !value)}
           className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-[var(--radius-md)] border border-pc-border bg-pc-surface text-pc-text-muted transition-colors hover:bg-pc-elevated/60 hover:text-pc-text"
         >
           {filtersOpen ? (
-            <ChevronUp className="h-3 w-3" />
+            <ChevronUp className="h-3 w-3" aria-hidden="true" />
           ) : (
-            <ChevronDown className="h-3 w-3" />
+            <ChevronDown className="h-3 w-3" aria-hidden="true" />
           )}
           zeroclaw.* {activeFieldKeys.length > 0 && `(${activeFieldKeys.length})`}
         </button>

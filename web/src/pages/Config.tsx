@@ -42,7 +42,7 @@ import SectionTabs, {
 import CostRatesEditor, {
   type CostRatesCategory,
 } from "../components/sections/CostRatesEditor";
-import { Badge, Button, Card, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, IconButton, PageHeader } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { managedSections } from "@/lib/managedSections";
 
@@ -917,12 +917,22 @@ function AliasRow({
           disabled={busy}
           className="input-electric flex-1 px-3 py-1.5 text-sm"
         />
-        <button type="button" onClick={commitRename} disabled={busy} title={t("common.save")} className="btn-icon flex-shrink-0">
-          <Check className="h-4 w-4" />
-        </button>
-        <button type="button" onClick={() => setMode("idle")} disabled={busy} title={t("common.cancel")} className="btn-icon flex-shrink-0">
-          <X className="h-4 w-4" />
-        </button>
+        <IconButton
+          label={t("common.save")}
+          onClick={commitRename}
+          disabled={busy}
+          className="flex-shrink-0"
+        >
+          <Check className="h-4 w-4" aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          label={t("common.cancel")}
+          onClick={() => setMode("idle")}
+          disabled={busy}
+          className="flex-shrink-0"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </IconButton>
       </div>
     );
   }
@@ -933,9 +943,13 @@ function AliasRow({
       <div className="w-full flex flex-col gap-2 px-4 py-3 bg-pc-elevated/40">
         <div className="flex items-center justify-between gap-3">
           <span className="font-medium text-pc-text text-sm">{alias}</span>
-          <button type="button" onClick={() => setMode("idle")} title={t("common.cancel")} className="btn-icon flex-shrink-0">
-            <X className="h-4 w-4" />
-          </button>
+          <IconButton
+            label={t("common.cancel")}
+            onClick={() => setMode("idle")}
+            className="flex-shrink-0"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </IconButton>
         </div>
         {plan == null ? (
           <span className="text-xs text-pc-text-muted">{t("config.delete_checking")}</span>
@@ -1012,12 +1026,20 @@ function AliasRow({
         </div>
         <ChevronRight className="h-4 w-4 flex-shrink-0 text-pc-text-muted" />
       </button>
-      <button type="button" onClick={startRename} title={t("config.rename_alias_title")} className="btn-icon flex-shrink-0">
-        <Pencil className="h-4 w-4" />
-      </button>
-      <button type="button" onClick={startDelete} title={t("config.delete_alias_title")} className="btn-icon flex-shrink-0">
-        <Trash2 className="h-4 w-4" />
-      </button>
+      <IconButton
+        label={t("config.rename_alias_title")}
+        onClick={startRename}
+        className="flex-shrink-0"
+      >
+        <Pencil className="h-4 w-4" aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        label={t("config.delete_alias_title")}
+        onClick={startDelete}
+        className="flex-shrink-0"
+      >
+        <Trash2 className="h-4 w-4" aria-hidden="true" />
+      </IconButton>
     </div>
   );
 }

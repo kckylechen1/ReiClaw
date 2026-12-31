@@ -20,7 +20,7 @@ import ToolPermissionGrid, {
   type ToolPermissionGridValue,
 } from "@/components/ToolPermissionGrid";
 import { profileLevelFromDraft } from "@/components/ToolPermissionGrid.logic";
-import { Badge, Button, ComboBox, Select } from "@/components/ui";
+import { Badge, Button, ComboBox, IconButton, Select } from "@/components/ui";
 import { entityConfigPath, type EntityKind } from "@/lib/entityLinks";
 import { t } from "@/lib/i18n";
 import { managedFields, type ManagedField } from "@/lib/managedSections";
@@ -811,14 +811,13 @@ function FieldRow({
           {drift && <DriftDiff drift={drift} />}
         </div>
         {onDelete && (
-          <button
-            type="button"
+          <IconButton
+            label={t("fieldform.reset_to_default")}
             onClick={onDelete}
-            title={t("fieldform.reset_to_default")}
-            className="btn-icon flex-shrink-0"
+            className="flex-shrink-0"
           >
-            <Trash2 className="h-4 w-4" />
-          </button>
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </IconButton>
         )}
       </div>
 
@@ -920,10 +919,11 @@ function FieldInput({
         {link && (
           <Link
             to={link}
+            aria-label={`${t("fieldform.edit_in_source_prefix")}${value}${t("fieldform.edit_in_source_suffix")}`}
             title={`${t("fieldform.edit_in_source_prefix")}${value}${t("fieldform.edit_in_source_suffix")}`}
             className="btn-icon flex-shrink-0"
           >
-            <ExternalLink className="h-4 w-4" />
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
           </Link>
         )}
       </div>
@@ -1103,14 +1103,13 @@ function ArrayFieldEditor({
                       placeholder={t("fieldform.empty")}
                     />
                   )}
-                  <button
-                    type="button"
+                  <IconButton
+                    label={t("fieldform.remove_entry")}
                     onClick={() => removeRow(i)}
-                    title={t("fieldform.remove_entry")}
-                    className="btn-icon flex-shrink-0"
+                    className="flex-shrink-0"
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </IconButton>
                 </li>
               ))}
             </ul>

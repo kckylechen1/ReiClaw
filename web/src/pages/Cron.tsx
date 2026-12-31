@@ -579,7 +579,7 @@ export default function Cron() {
       {settings && (
         <Card className="px-4 py-3 flex items-center justify-between">
           <div>
-            <span className="text-sm font-medium text-pc-text">
+            <span id="cron-catch-up-label" className="text-sm font-medium text-pc-text">
               {t('cron.catch_up_title')}
             </span>
             <p className="text-xs mt-0.5 text-pc-text-muted">
@@ -590,6 +590,7 @@ export default function Cron() {
             type="button"
             onClick={toggleCatchUp}
             disabled={togglingCatchUp}
+            aria-labelledby="cron-catch-up-label"
             aria-pressed={settings.catch_up_on_startup}
             className="relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base disabled:opacity-40 cursor-pointer"
             style={settings.catch_up_on_startup
@@ -598,6 +599,7 @@ export default function Cron() {
             }
           >
             <span
+              aria-hidden="true"
               className={`inline-block h-4 w-4 rounded-full bg-white transition-transform duration-200 ${settings.catch_up_on_startup
                   ? 'translate-x-6'
                   : 'translate-x-1'

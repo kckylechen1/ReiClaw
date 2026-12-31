@@ -19,6 +19,7 @@ import { useState } from 'react';
 import { Loader2, RotateCw, X } from 'lucide-react';
 import { ApiError, reloadDaemon } from '../../lib/api';
 import { useReloadAvailable } from '../../lib/reloadAvailability';
+import { IconButton } from '@/components/ui';
 import { t } from '@/lib/i18n';
 
 interface ReloadDaemonButtonProps {
@@ -149,13 +150,13 @@ export default function ReloadDaemonButton({ onReloaded, timeoutMs = 30_000 }: R
                 <RotateCw className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
                 {t('reload_btn.modal_title')}
               </h3>
-              <button
-                type="button"
+              <IconButton
+                label={t('common.close')}
                 onClick={() => setState({ kind: 'idle' })}
-                className="btn-icon"
+                size="md"
               >
-                <X className="h-5 w-5" />
-              </button>
+                <X className="h-5 w-5" aria-hidden="true" />
+              </IconButton>
             </div>
 
             <div className="space-y-3 text-sm" style={{ color: 'var(--pc-text-secondary)' }}>
