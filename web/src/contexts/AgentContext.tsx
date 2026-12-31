@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import type { ApprovalDecision, PendingApproval, SessionMessageRow, WsMessage } from '@/types/api';
 import { WebSocketClient, getOrCreateSessionId, rememberSession, isSideQueryRequestId } from '@/lib/ws';
-import { DraftContext } from '@/hooks/useDraft';
+import { DraftContext, type DraftAttachment } from '@/hooks/useDraft';
 import { CHAT_DELETED, clearLocalChat, draftKey, deleteChat } from '@/lib/chatSessions';
 import { generateUUID } from '@/lib/uuid';
 import { t } from '@/lib/i18n';
@@ -22,6 +22,11 @@ import {
   storageKey,
   uiMessagesToPersisted,
 } from '@/lib/chatHistoryStorage';
+
+export interface RetryPayload {
+  content: string;
+  attachments: DraftAttachment[];
+}
 
 export interface ChatMessage {
   id: string;
@@ -49,6 +54,8 @@ export interface ChatMessage {
   sideQuery?: boolean;
   /** User-visible lifecycle notice, rendered distinctly from agent output. */
   notice?: boolean;
+  /** In-memory retry payload for failed turns; never persisted to localStorage. */
+  retryPayload?: RetryPayload;
 }
 
 function withConfirmedPrompt(messages: ChatMessage[], prompt: PersistedChatBubble): ChatMessage[] {
@@ -77,12 +84,14 @@ interface ActiveTurn {
    * for a resume; the second declares the hole unrecoverable and flushes. */
   holeTimer: ReturnType<typeof setTimeout> | null;
   holeTimerStage: 0 | 1;
+  /** Original prompt and attachments submitted for this turn, used for retry/restore on error. */
+  payload?: RetryPayload;
 }
 
-function trackTurn(requestId: string, turnId: string | null = null): ActiveTurn {
+function trackTurn(requestId: string, turnId: string | null = null, payload?: RetryPayload): ActiveTurn {
   return {
     requestId, turnId, recovered: turnId !== null, sequencer: new TurnSequencer<WsMessage>(),
-    terminalSeen: false, cancelRequested: false, holeTimer: null, holeTimerStage: 0,
+    terminalSeen: false, cancelRequested: false, holeTimer: null, holeTimerStage: 0, payload,
   };
 }
 
@@ -100,7 +109,7 @@ interface AgentContextValue {
   conversationBusy: boolean;
   messages: ChatMessage[];
   latestReplyId: string | null;
-  sendMessage: (content: string, attachments?: string[]) => void;
+  sendMessage: (content: string, attachments?: string[], attachmentMeta?: DraftAttachment[]) => boolean;
   sendSideQuery: (question: string, attachments?: string[]) => boolean;
   steerMessage: (content: string, attachments?: string[]) => boolean;
   canSteer: boolean;
@@ -183,16 +192,18 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // Only IDs from this mounted agent. The gateway may have no saved row
   // for a local-only chat or an unsent draft. Never enumerate browser storage.
   const [previousIds, setPreviousIds] = useState<string[]>([]);
-  const { getDraft, clearDraft } = useContext(DraftContext);
+  const { getDraft, getDraftAttachments, clearDraft } = useContext(DraftContext);
   const requireTurnControl = useRef(false);
   const { id, fresh, deleting, failure } = selection;
 
   const select = (next: string | undefined, hasMessages: boolean) => {
     const target = next ?? generateUUID();
-    const draft = getDraft(draftKey(agentAlias, id)).trim();
+    const key = draftKey(agentAlias, id);
+    const draft = getDraft(key).trim();
+    const hasDraftAttachments = getDraftAttachments(key).length > 0;
     setPreviousIds(ids => {
       const others = ids.filter(old => old !== id && old !== target);
-      return hasMessages || (draft && draft !== '/new') ? [id, ...others] : others;
+      return hasMessages || (draft && draft !== '/new') || hasDraftAttachments ? [id, ...others] : others;
     });
     rememberSession(agentAlias, target);
     setSelection({ id: target, fresh: !next });
@@ -342,6 +353,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
   // the previous socket (reconnect reconciliation), and model-switch waiters
   // parked until the cancelled turn's terminal marker arrives.
   const activeTurnRef = useRef<ActiveTurn | null>(null);
+  const lastSubmittedTurnRef = useRef<RetryPayload | null>(null);
   const legacyPending = useRef(false);
   const lastEpochRef = useRef<string | null>(null);
   const mayRecoverOnOpenRef = useRef(!fresh);
@@ -448,7 +460,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
 
   // S2 lifecycle helpers (#549). Notices are ephemeral transcript bubbles;
   // finalize clears correlation, the stop badge and the typing spinner.
-  const addNotice = useCallback((content: string) => {
+  const addNotice = useCallback((content: string, retryPayload?: RetryPayload) => {
     setMessages((prev) => [
       ...prev,
       {
@@ -458,6 +470,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
         timestamp: new Date(),
         ephemeral: true,
         notice: true,
+        ...(retryPayload ? { retryPayload } : {}),
       },
     ]);
   }, []);
@@ -535,6 +548,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
     const finished = activeTurnRef.current?.turnId;
     if (finished) setPendingApproval(current => current?.recoveredTurn === finished ? null : current);
     activeTurnRef.current = null;
+    lastSubmittedTurnRef.current = null;
     if (!openingHistory.current.confirmedPrompt) setHistoryTurn(null);
     setSteeringAvailable(false);
     settleSteering(t('agent.steer_unknown'));
@@ -835,7 +849,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
             finalizeActiveTurn();
             break;
           case 'busy':
-            addNotice(t('agent.turn_busy'));
+            addNotice(t('agent.turn_busy'), active.payload);
             finalizeActiveTurn();
             break;
           default:
@@ -936,7 +950,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
           && !active.terminalSeen
           && (msg.op === 'message' || (msg.op === undefined && admissionPending))
         ) {
-          addNotice(refused);
+          addNotice(refused, active.payload);
           finalizeActiveTurn();
         } else if (msg.op !== 'message' && msg.op !== undefined && msg.code !== 'EPOCH_MISMATCH') {
           // A cancel/resume control failed; EPOCH_MISMATCH self-heals on
@@ -980,6 +994,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
       case 'message':
       case 'done': {
         legacyPending.current = false;
+        lastSubmittedTurnRef.current = null;
         const raw_content = msg.full_response ?? msg.content ?? pendingContentRef.current;
         // Skip whitespace-only content (e.g. models that emit "\n\n"
         // alongside tool_calls) to avoid accumulating blank lines in the
@@ -1171,6 +1186,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
 
       case 'aborted': {
         legacyPending.current = false;
+        lastSubmittedTurnRef.current = null;
         // Gateway sends this after a cancelled turn; the parked approval (if
         // any) is no longer valid because its request_id belongs to the old
         // turn. Clear so the banner does not linger across the abort.
@@ -1184,10 +1200,12 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
         break;
       }
 
-      case 'error':
+      case 'error': {
         legacyPending.current = false;
         const friendlyMessage = friendlyAgentError(msg.message);
         const errorId = generateUUID();
+        const retryPayload = activeTurnRef.current?.payload ?? lastSubmittedTurnRef.current ?? undefined;
+        lastSubmittedTurnRef.current = null;
         setLatestReplyId(errorId);
         localMessageMutationVersionRef.current += 1;
         setMessages((prev) => [
@@ -1197,6 +1215,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
             role: 'agent',
             content: `${t('agent.error_prefix')} ${friendlyMessage}`,
             timestamp: new Date(),
+            ...(retryPayload ? { retryPayload } : {}),
           },
         ]);
         if (msg.code === 'AGENT_INIT_FAILED' || msg.code === 'AUTH_ERROR' || msg.code === 'PROVIDER_ERROR') {
@@ -1211,6 +1230,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
         setStreamingThinking('');
         setPendingApproval(null);
         break;
+      }
     }
   }, [addNotice, finalizeActiveTurn, releaseTerminalWaiter, settleSteering, settleSideQuery]);
 
@@ -1397,23 +1417,31 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
     };
   }, [modelInfoVersion, agentAlias]);
 
-  const sendMessage = useCallback((content: string, attachments?: string[]) => {
+  const sendMessage = useCallback((
+    content: string,
+    attachments?: string[],
+    attachmentMeta?: DraftAttachment[],
+  ): boolean => {
     const question = sideQueryQuestion(content);
     if (question !== null) {
-      sendSideQuery(question, attachments);
-      return;
+      return sendSideQuery(question, attachments);
     }
-    if (!wsRef.current?.connected) return;
+    if (!wsRef.current?.connected) return false;
     // A new main message must never replace an active turn's event/cancel correlation.
-    if (activeTurnRef.current) return;
+    if (activeTurnRef.current) return false;
     try {
       // S2 (#549): admission carries a client-minted request_id; every later
       // turn frame for this bubble correlates against it.
       const requestId = wsRef.current.sendTurnMessage(content, attachments);
+      const resolvedAttachments: DraftAttachment[] = attachmentMeta
+        ? attachmentMeta.map((a) => ({ id: a.id, name: a.name }))
+        : (attachments ?? []).map((id) => ({ id, name: id }));
+      const payload: RetryPayload = { content, attachments: resolvedAttachments };
       openingHistory.current.settling = undefined;
       openingHistory.current.confirmedPrompt = undefined;
       legacyPending.current = wsRef.current.isLegacy;
-      activeTurnRef.current = wsRef.current.isLegacy ? null : trackTurn(requestId);
+      lastSubmittedTurnRef.current = payload;
+      activeTurnRef.current = wsRef.current.isLegacy ? null : trackTurn(requestId, null, payload);
       setHistoryTurn(wsRef.current.isLegacy ? null : { requestId, epoch: wsRef.current.epoch, turnId: null });
       setStopRequested(false);
       setTyping(true);
@@ -1431,8 +1459,10 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
           local: true,
         },
       ]);
+      return true;
     } catch {
       setError(t('agent.send_error'));
+      return false;
     }
   }, [sendSideQuery]);
 

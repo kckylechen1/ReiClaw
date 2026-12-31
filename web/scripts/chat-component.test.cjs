@@ -1737,6 +1737,192 @@ test('a lost legacy reply stops blocking conversation management without replay'
   });
 });
 
+test('failed send while disconnected, active turn, or transport throw keeps draft, attachment chip, and notice', async () => {
+  await withAgent(true, async ctx => {
+    await update(() => ctx.wire.receive(ready()));
+    const fileInput = ctx.container.querySelector('input[type="file"]');
+    await chooseFile(fileInput, 'log body', 'deployment-log.txt', 'text/plain');
+    const input = await typeChat(ctx, 'Check staging retry window');
+    const composer = ctx.container.querySelector('.chat-composer');
+    assert.match(composer.querySelector('.chat-attachments').textContent, /note\.txt/);
+
+    // Disconnected send via Enter keeps draft + attachment and shows notice
+    await update(() => ctx.wire.close(1006));
+    assert.equal(ctx.value.sendMessage('Direct offline call'), false);
+    await update(() => input.dispatchEvent(new dom.window.KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true, cancelable: true,
+    })));
+    assert.equal(input.value, 'Check staging retry window');
+    assert.match(composer.querySelector('.chat-attachments').textContent, /note\.txt/);
+    assert.match(composer.querySelector('.chat-send-notice').textContent, /draft and attachment were kept/i);
+    assert.equal(sentMessages().length, 0);
+
+    // Reconnect and send a turn; while active without steering, Enter keeps draft and shows notice
+    await update(() => tick(1000));
+    const reconnected = sockets.at(-1);
+    await update(() => { reconnected.open(); reconnected.receive(ready('epoch-2')); });
+    assert.equal(await update(() => {
+      assert.equal(ctx.value.sendMessage('First turn'), true);
+    }), undefined);
+    assert.equal(ctx.value.sendMessage('Concurrent turn'), false);
+    await update(() => input.dispatchEvent(new dom.window.KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true, cancelable: true,
+    })));
+    assert.equal(input.value, 'Check staging retry window');
+    assert.match(composer.querySelector('.chat-attachments').textContent, /note\.txt/);
+    assert.match(composer.querySelector('.chat-send-notice').textContent, /draft and attachment were kept/i);
+
+    // Finish active turn, then simulate a transport throw on send
+    const firstReq = sentMessages().at(-1).request_id;
+    await update(() => reconnected.receive({ type: 'turn_ack', request_id: firstReq, turn_id: turnId, status: 'accepted' }));
+    await update(() => reconnected.receive(event(firstReq, 1, { type: 'done', full_response: 'Done' })));
+    await update(() => reconnected.receive(event(firstReq, 2, { type: 'turn_terminal', outcome: 'done' })));
+    const origSend = reconnected.send.bind(reconnected);
+    reconnected.send = () => { throw new Error('socket write failed'); };
+    await update(() => composer.querySelector('button[aria-label="Send"]').click());
+    assert.equal(input.value, 'Check staging retry window');
+    assert.match(composer.querySelector('.chat-attachments').textContent, /note\.txt/);
+    assert.match(composer.querySelector('.chat-send-notice').textContent, /draft and attachment were kept/i);
+
+    // Restore send and verify successful send clears draft, attachment, and notice
+    reconnected.send = origSend;
+    await update(() => composer.querySelector('button[aria-label="Send"]').click());
+    assert.equal(input.value, '');
+    assert.equal(composer.querySelector('.chat-attachments'), null);
+    assert.equal(composer.querySelector('.chat-send-notice'), null);
+    assert.deepEqual(sentMessages().at(-1).attachments, ['synthetic-file']);
+  }, true);
+});
+
+test('useDraft preserves both draft text and uploaded attachment metadata across conversation switches', async () => {
+  await withAgent(true, async ctx => {
+    await update(() => ctx.wire.receive(ready()));
+    const firstSession = ctx.value.sessionId;
+    const fileInput = ctx.container.querySelector('input[type="file"]');
+    await chooseFile(fileInput, 'draft body', 'report.txt', 'text/plain');
+    await typeChat(ctx, 'Unsent draft with file');
+    assert.match(ctx.container.querySelector('.chat-attachments').textContent, /note\.txt/);
+
+    // Switch to a fresh conversation
+    await update(() => ctx.value.selectConversation());
+    const secondSocket = sockets.at(-1);
+    await update(() => { secondSocket.open(); secondSocket.receive(ready()); });
+    assert.equal(ctx.container.querySelector('textarea').value, '');
+    assert.equal(ctx.container.querySelector('.chat-attachments'), null);
+
+    // Switch back to the first conversation and verify both text and attachment chip are restored
+    await update(() => ctx.value.selectConversation(firstSession));
+    const thirdSocket = sockets.at(-1);
+    await update(() => { thirdSocket.open(); thirdSocket.receive(ready()); });
+    assert.equal(ctx.container.querySelector('textarea').value, 'Unsent draft with file');
+    assert.match(ctx.container.querySelector('.chat-attachments').textContent, /note\.txt/);
+  }, true);
+});
+
+test('turn_error and error frames render failed turn cards with Retry and Restore to composer', async () => {
+  await withAgent(true, async ctx => {
+    await update(() => ctx.wire.receive(ready()));
+    const fileInput = ctx.container.querySelector('input[type="file"]');
+    await chooseFile(fileInput, 'log data', 'deployment-log.txt', 'text/plain');
+    await typeChat(ctx, 'Summarize deployment failures');
+    await update(() => ctx.container.querySelector('button[aria-label="Send"]').click());
+    const firstReq = sentMessages().at(-1).request_id;
+    assert.deepEqual(sentMessages().at(-1).attachments, ['synthetic-file']);
+
+    // Gateway rejects admission with turn_error
+    await update(() => ctx.wire.receive({
+      type: 'turn_error', op: 'message', request_id: firstReq, code: 'RATE_LIMITED',
+    }));
+    const failedCard = () => ctx.container.querySelector('.chat-failed-turn');
+    assert.ok(failedCard(), 'failed card is rendered on turn_error');
+    assert.ok(!JSON.stringify(persistedMessages()).includes('synthetic-file'), 'upload handles are never persisted');
+
+    // Retry must be disabled while disconnected
+    await update(() => ctx.wire.close(1006));
+    const retryBtn = () => failedCard().querySelector('button[aria-label="Retry"]');
+    assert.equal(retryBtn().disabled, true);
+
+    // Reconnect and click Retry: resends exact prompt + attachment IDs and removes stale error card
+    await update(() => tick(1000));
+    const reconnected = sockets.at(-1);
+    await update(() => { reconnected.open(); reconnected.receive(ready('epoch-2')); });
+    assert.equal(retryBtn().disabled, false);
+    await update(() => retryBtn().click());
+    assert.equal(failedCard(), null, 'stale error card is removed on retry admission');
+    const retriedFrame = sentMessages().at(-1);
+    assert.equal(retriedFrame.content, 'Summarize deployment failures');
+    assert.deepEqual(retriedFrame.attachments, ['synthetic-file']);
+
+    // Now fail with an error frame during the turn
+    await update(() => reconnected.receive({ type: 'turn_ack', request_id: retriedFrame.request_id, turn_id: turnId, status: 'accepted' }));
+    await update(() => reconnected.receive(event(retriedFrame.request_id, 1, { type: 'error', message: 'Provider request timed out' })));
+    // Retry must remain disabled while turn is still streaming (before terminal)
+    assert.ok(failedCard());
+    await update(() => reconnected.receive(event(retriedFrame.request_id, 2, { type: 'turn_terminal', outcome: 'error' })));
+    assert.equal(retryBtn().disabled, false);
+
+    // Click Restore to composer: populates textarea and attachment chip
+    await update(() => failedCard().querySelector('button[aria-label="Restore to composer"]').click());
+    const textarea = ctx.container.querySelector('textarea');
+    assert.equal(textarea.value, 'Summarize deployment failures');
+    assert.match(ctx.container.querySelector('.chat-attachments').textContent, /note\.txt/);
+    assert.equal(document.activeElement, textarea);
+  }, true);
+});
+
+test('Edit on a user bubble loads clean text into the composer and asks before overwriting an existing draft', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (raw, options) => {
+    const url = new URL(raw, window.location.origin);
+    if (!url.pathname.endsWith('/messages')) return originalFetch(raw, options);
+    return new Response(JSON.stringify({
+      session_persistence: true,
+      messages: [
+        { role: 'user', content: '[2026-12-13 11:00:00 UTC] Original prompt' },
+        { role: 'assistant', content: 'First reply' },
+      ],
+    }));
+  };
+  try {
+    await withAgent(true, async ctx => {
+      await update(() => ctx.wire.receive(ready()));
+      const initialCount = ctx.value.messages.length;
+      const editButtons = () => [...ctx.container.querySelectorAll('button[aria-label="Edit message"]')];
+      assert.equal(editButtons().length, 1, 'only user bubbles render Edit');
+
+      // Empty composer: clicking Edit immediately loads clean text and focuses textarea
+      await update(() => editButtons()[0].click());
+      const textarea = ctx.container.querySelector('textarea');
+      assert.equal(textarea.value, 'Original prompt');
+      assert.equal(document.activeElement, textarea);
+      assert.equal(ctx.value.messages.length, initialCount, 'editing does not mutate history');
+
+      // Non-empty composer: clicking Edit opens ConfirmDialog before overwriting
+      await typeChat(ctx, 'Unsent work in progress');
+      await update(() => editButtons()[0].click());
+      const dialog = () => ctx.container.querySelector('[role="dialog"]');
+      assert.ok(dialog(), 'confirmation dialog opens when composer has unsent text');
+      assert.match(dialog().textContent, /Replace current draft/);
+
+      // Cancel preserves existing draft
+      const cancelBtn = [...dialog().querySelectorAll('button')].find(b => b.textContent === 'Cancel');
+      await update(() => cancelBtn.click());
+      assert.equal(dialog(), null);
+      assert.equal(textarea.value, 'Unsent work in progress');
+
+      // Confirm replaces draft and focuses textarea
+      await update(() => editButtons()[0].click());
+      const confirmBtn = [...dialog().querySelectorAll('button')].find(b => b.textContent === 'Replace draft');
+      await update(() => confirmBtn.click());
+      assert.equal(dialog(), null);
+      assert.equal(textarea.value, 'Original prompt');
+      assert.equal(document.activeElement, textarea);
+    }, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 after(() => {
   globalThis.setTimeout = realSetTimeout;
   globalThis.clearTimeout = realClearTimeout;
