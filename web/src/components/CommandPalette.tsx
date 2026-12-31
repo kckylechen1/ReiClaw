@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
+import { ModalDialog } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import { loadConfigSearchItems, type ConfigSearchItem } from '@/lib/configSearch';
 
@@ -109,10 +110,6 @@ function matchScore(item: PaletteItem, q: string): number | null {
   return null;
 }
 
-// Focusable selector for the simple focus trap.
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
@@ -123,9 +120,10 @@ interface CommandPaletteProps {
  *
  * Keyboard-first navigation launcher. Opens via ⌘K / Ctrl+K (a global keydown
  * listener installed by the parent — see useCommandPalette) or the Header
- * trigger; closes on Esc or backdrop click. Modal dialog with a focus trap:
- * focuses the search input on open and restores focus to the previously active
- * element on close. Arrow keys move the selection; Enter navigates and closes.
+ * trigger; closes on Esc or backdrop click. Backed by the native `<dialog>`
+ * `ModalDialog` primitive: focuses the search input on open and restores focus
+ * to the previously active element on close. Arrow keys move the selection;
+ * Enter navigates and closes.
  */
 export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const navigate = useNavigate();
@@ -137,8 +135,6 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [configItems, setConfigItems] = useState<ConfigSearchItem[]>([]);
   const [loadingConfig, setLoadingConfig] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   // Load config search items on open. Nav destinations render immediately;
@@ -224,21 +220,11 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     setSelected((s) => (results.length === 0 ? 0 : Math.min(s, results.length - 1)));
   }, [results.length]);
 
-  // On open: remember the focused element, focus the input. On close: restore.
+  // Reset query and selection whenever the palette opens.
   useEffect(() => {
-    if (open) {
-      restoreFocusRef.current = document.activeElement as HTMLElement | null;
-      setQuery('');
-      setSelected(0);
-      // Defer to ensure the input is mounted before focusing.
-      const id = window.setTimeout(() => inputRef.current?.focus(), 0);
-      return () => window.clearTimeout(id);
-    }
-    const toRestore = restoreFocusRef.current;
-    if (toRestore && typeof toRestore.focus === 'function') {
-      toRestore.focus();
-    }
-    return undefined;
+    if (!open) return;
+    setQuery('');
+    setSelected(0);
   }, [open]);
 
   const commit = useCallback(
@@ -256,12 +242,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     el?.scrollIntoView({ block: 'nearest' });
   }, [selected, open, results.length]);
 
-  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-      return;
-    }
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDialogElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelected((s) => (results.length ? (s + 1) % results.length : 0));
@@ -276,56 +257,20 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       e.preventDefault();
       const target = results[selected];
       if (target) commit(target.to);
-      return;
-    }
-    // Minimal focus trap: keep Tab cycling within the dialog.
-    if (e.key === 'Tab') {
-      const root = dialogRef.current;
-      if (!root) return;
-      const focusable = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (n) => n.offsetParent !== null || n === document.activeElement,
-      );
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) {
-        e.preventDefault();
-        return;
-      }
-      const active = document.activeElement as HTMLElement | null;
-      if (e.shiftKey && active === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
     }
   };
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-start justify-center px-4 pt-[12vh] animate-fade-in"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      aria-label={t('nav.cmdk.title')}
+      initialFocusRef={inputRef}
+      align="top"
       onKeyDown={onKeyDown}
+      className="max-w-xl mt-[12vh] backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+      panelClassName="w-full overflow-hidden rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface shadow-[var(--pc-shadow-md)] animate-fade-in"
     >
-      {/* Backdrop */}
-      <button
-        type="button"
-        aria-label={t('nav.cmdk.close')}
-        onClick={onClose}
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm cursor-default"
-        tabIndex={-1}
-      />
-
-      {/* Dialog */}
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('nav.cmdk.title')}
-        className="relative w-full max-w-xl overflow-hidden rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface shadow-[var(--pc-shadow-md)]"
-      >
         {/* Search input */}
         <div className="flex items-center gap-2.5 border-b border-pc-border px-3.5">
           <Search className="h-4 w-4 shrink-0 text-pc-text-muted" aria-hidden="true" />
@@ -427,8 +372,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
             {t('nav.cmdk.hint.dismiss')}
           </span>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
 

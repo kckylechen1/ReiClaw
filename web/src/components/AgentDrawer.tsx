@@ -1,10 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import type { ReactNode, ComponentType } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  useFocusTrap,
-  FOCUSABLE_SELECTOR_FORM,
-} from '@/hooks/useFocusTrap';
 import {
   Bot,
   Brain,
@@ -24,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { LucideProps } from 'lucide-react';
 import type { AgentSummary } from '@/lib/agents';
-import { Badge } from '@/components/ui';
+import { Badge, DrawerDialog } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import { formatRelative, formatUsd } from '@/lib/format';
 import EntityLink from './EntityLink';
@@ -83,28 +79,7 @@ export default function AgentDrawer({
   onToggle,
   toggling,
 }: AgentDrawerProps) {
-  const panelRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
-
-  const open = agent !== null;
-
-  // Esc closes; Tab is trapped inside the drawer panel; focus is restored to the
-  // opener (the row that opened the drawer) on close. Matches the prior
-  // hand-rolled effect (wide selector that includes select/textarea, no
-  // visibility filter, Esc does not preventDefault). Declared before the
-  // focus-on-open effect so the trap captures the opener as the restore target
-  // before focus moves into the panel.
-  useFocusTrap(panelRef, {
-    onClose,
-    enabled: open,
-    focusableSelector: FOCUSABLE_SELECTOR_FORM,
-  });
-
-  // Focus the close button on open. (Store/restore + Esc/Tab handled above.)
-  useEffect(() => {
-    if (!open) return;
-    closeBtnRef.current?.focus();
-  }, [open]);
 
   if (!agent) return null;
 
@@ -115,22 +90,15 @@ export default function AgentDrawer({
   const peerCount = agent.peerGroups.length;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <DrawerDialog
+      open
+      onClose={onClose}
+      side="right"
       aria-label={`${t('agent.detail_aria_prefix')} ${agent.alias} ${t('agent.detail_aria_suffix')}`}
-      className="fixed inset-0 z-50 flex justify-end"
-      onClick={onClose}
+      initialFocusRef={closeBtnRef}
+      className="w-full sm:max-w-md"
+      panelClassName="flex flex-col bg-pc-base border-l border-pc-border shadow-[var(--pc-shadow-md)] overflow-hidden"
     >
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-pc-base/70 backdrop-blur-sm" />
-
-      {/* Panel: full-screen on mobile, right-side drawer on >= sm. */}
-      <div
-        ref={panelRef}
-        className="relative h-full w-full sm:max-w-md flex flex-col bg-pc-base border-l border-pc-border shadow-[var(--pc-shadow-md)] animate-slide-in-right overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header: identity + close */}
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-pc-border">
           <div className="flex items-center gap-3 min-w-0">
@@ -410,7 +378,6 @@ export default function AgentDrawer({
             {t('agent.edit')}
           </Link>
         </div>
-      </div>
-    </div>
+    </DrawerDialog>
   );
 }

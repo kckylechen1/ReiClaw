@@ -1386,7 +1386,7 @@ test('phone A → new → A scopes drafts, ignores late history and socket event
       localStorage.setItem(browserHistory(other), '{"messages":[]}');
       await typeChat(ctx, 'A draft');
       await clickChat(ctx, 'Conversations');
-      assert.doesNotMatch(ctx.container.querySelector('[role="dialog"]').textContent, /Other device|Other agent|Channel|Wrong key/);
+      assert.doesNotMatch(ctx.container.querySelector('dialog').textContent, /Other device|Other agent|Channel|Wrong key/);
       assert.equal(ctx.container.textContent.includes(original.slice(0, 8)), false);
       assert.equal(ctx.container.textContent.includes('Clear all'), false);
       assert.ok(chatButton(ctx, 'Conversations').closest('.chat-model-header'));
@@ -1665,7 +1665,7 @@ for (const action of ['picker', 'command']) {
           window.dispatchEvent(new window.StorageEvent('storage', { key: browserHistory(first), newValue: null }));
         });
         await clickChat(ctx, 'Conversations');
-        assert.doesNotMatch(ctx.container.querySelector('[role="dialog"]').textContent, /Local conversation/);
+        assert.doesNotMatch(ctx.container.querySelector('dialog').textContent, /Local conversation/);
       }, 'phone');
     } finally { globalThis.fetch = fetch; }
   });

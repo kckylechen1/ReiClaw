@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useId, useMemo } from "react";
 import { deleteChat } from "@/lib/chatSessions";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -152,7 +152,7 @@ import EntityEnabledToggle from "@/components/EntityEnabledToggle";
 import { useSSE } from "@/hooks/useSSE";
 import { usePolling } from "@/hooks/usePolling";
 import { t } from "@/lib/i18n";
-import { StatCard, PageHeader, ConfirmDialog } from "@/components/ui";
+import { StatCard, PageHeader, ConfirmDialog, ModalDialog } from "@/components/ui";
 
 type TabId =
   | "overview"
@@ -863,6 +863,7 @@ function isSessionSort(v: string): v is SessionSort {
 }
 
 function SessionsTab() {
+  const inspectTitleId = useId();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1243,16 +1244,15 @@ function SessionsTab() {
         </div>
       )}
 
-      {inspect && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.5)" }}
-          onClick={() => setInspect(null)}
-        >
-          <div
-            className="card p-5 w-full max-w-3xl max-h-[80vh] overflow-hidden flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <ModalDialog
+        open={inspect !== null}
+        onClose={() => setInspect(null)}
+        aria-labelledby={inspectTitleId}
+        className="max-w-3xl backdrop:bg-black/50"
+        panelClassName="card p-5 w-full max-h-[80vh] overflow-hidden flex flex-col"
+      >
+        {inspect && (
+          <>
             <div className="flex items-start justify-between mb-4 gap-3">
               <div className="min-w-0">
                 <p
@@ -1261,12 +1261,13 @@ function SessionsTab() {
                 >
                   {t("dashboard.session_label")}
                 </p>
-                <p
+                <h2
+                  id={inspectTitleId}
                   className="text-sm font-mono break-all"
                   style={{ color: "var(--pc-text-primary)" }}
                 >
                   {inspect.session.session_id}
-                </p>
+                </h2>
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   {inspect.session.agent_alias && (
                     <EntityLink
@@ -1318,6 +1319,7 @@ function SessionsTab() {
                   onClick={() => setInspect(null)}
                   className="p-1 rounded-lg hover:bg-[var(--pc-hover)]"
                   style={{ color: "var(--pc-text-muted)" }}
+                  aria-label={t("common.close")}
                   title={t("common.close")}
                 >
                   <X className="h-4 w-4" />
@@ -1384,9 +1386,9 @@ function SessionsTab() {
                 ))
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
 
       <ConfirmDialog
         open={pendingDelete !== null}
@@ -2134,6 +2136,7 @@ function isMemorySort(v: string): v is MemorySort {
 }
 
 function MemoriesTab() {
+  const addMemoryTitleId = useId();
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2514,139 +2517,137 @@ function MemoriesTab() {
         </div>
       )}
 
-      {showAddForm && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.5)" }}
-          onClick={() => setShowAddForm(false)}
-        >
-          <div
-            className="card p-6 w-full max-w-md"
-            onClick={(e) => e.stopPropagation()}
+      <ModalDialog
+        open={showAddForm}
+        onClose={() => setShowAddForm(false)}
+        aria-labelledby={addMemoryTitleId}
+        className="max-w-md backdrop:bg-black/50"
+        panelClassName="card p-6 w-full"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3
+            id={addMemoryTitleId}
+            className="text-lg font-semibold"
+            style={{ color: "var(--pc-text-primary)" }}
           >
-            <div className="flex items-center justify-between mb-4">
-              <h3
-                className="text-lg font-semibold"
-                style={{ color: "var(--pc-text-primary)" }}
-              >
-                {t("dashboard.add_memory")}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAddForm(false)}
-                className="p-1 rounded-lg hover:bg-[var(--pc-hover)]"
-                style={{ color: "var(--pc-text-muted)" }}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {formError && (
-              <div
-                className="mb-4 rounded-xl border p-3 text-sm"
-                style={{
-                  background: "var(--color-status-error-alpha-08)",
-                  borderColor: "var(--color-status-error-alpha-20)",
-                  color: "var(--color-status-error)",
-                }}
-              >
-                {formError}
-              </div>
-            )}
-            <div className="space-y-4">
-              <div>
-                <label
-                  className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
-                >
-                  {t("dashboard.mem.field_key")}{" "}
-                  <span style={{ color: "var(--color-status-error)" }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  value={formKey}
-                  onChange={(e) => setFormKey(e.target.value)}
-                  placeholder={t("dashboard.mem.key_placeholder")}
-                  className="input-electric w-full px-3 py-2.5 text-sm"
-                />
-              </div>
-              <div>
-                <label
-                  className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
-                >
-                  {t("dashboard.mem.field_content")}{" "}
-                  <span style={{ color: "var(--color-status-error)" }}>*</span>
-                </label>
-                <textarea
-                  value={formContent}
-                  onChange={(e) => setFormContent(e.target.value)}
-                  placeholder={t("dashboard.mem.content_placeholder")}
-                  rows={4}
-                  className="input-electric w-full px-3 py-2.5 text-sm resize-none"
-                />
-              </div>
-              <div>
-                <label
-                  className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
-                >
-                  {t("dashboard.mem.field_category")}
-                </label>
-                <input
-                  type="text"
-                  value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value)}
-                  placeholder={t("dashboard.mem.category_placeholder")}
-                  className="input-electric w-full px-3 py-2.5 text-sm"
-                />
-              </div>
-              <div>
-                <label
-                  className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
-                  style={{ color: "var(--pc-text-secondary)" }}
-                >
-                  {t("dashboard.mem.field_agent")}
-                </label>
-                <select
-                  value={formAgent}
-                  onChange={(e) => setFormAgent(e.target.value)}
-                  className="input-electric w-full px-3 py-2.5 text-sm appearance-none cursor-pointer"
-                >
-                  <option value="">{t("dashboard.mem.install_wide")}</option>
-                  {knownAgents.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
-                <p
-                  className="text-[11px] mt-1"
-                  style={{ color: "var(--pc-text-faint)" }}
-                >
-                  {t("dashboard.mem.agent_hint")}
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-3 mt-6">
-              <button
-                type="button"
-                onClick={() => setShowAddForm(false)}
-                className="btn-secondary px-4 py-2 text-sm font-medium"
-              >
-                {t("dashboard.mem.cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={handleAdd}
-                disabled={submitting}
-                className="btn-electric px-4 py-2 text-sm font-medium disabled:opacity-50"
-              >
-                {submitting ? t("dashboard.mem.saving") : t("dashboard.mem.save")}
-              </button>
-            </div>
+            {t("dashboard.add_memory")}
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowAddForm(false)}
+            aria-label={t("common.close")}
+            className="p-1 rounded-lg hover:bg-[var(--pc-hover)]"
+            style={{ color: "var(--pc-text-muted)" }}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {formError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border p-3 text-sm"
+            style={{
+              background: "var(--color-status-error-alpha-08)",
+              borderColor: "var(--color-status-error-alpha-20)",
+              color: "var(--color-status-error)",
+            }}
+          >
+            {formError}
+          </div>
+        )}
+        <div className="space-y-4">
+          <div>
+            <label
+              className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
+              style={{ color: "var(--pc-text-secondary)" }}
+            >
+              {t("dashboard.mem.field_key")}{" "}
+              <span style={{ color: "var(--color-status-error)" }}>*</span>
+            </label>
+            <input
+              type="text"
+              value={formKey}
+              onChange={(e) => setFormKey(e.target.value)}
+              placeholder={t("dashboard.mem.key_placeholder")}
+              className="input-electric w-full px-3 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label
+              className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
+              style={{ color: "var(--pc-text-secondary)" }}
+            >
+              {t("dashboard.mem.field_content")}{" "}
+              <span style={{ color: "var(--color-status-error)" }}>*</span>
+            </label>
+            <textarea
+              value={formContent}
+              onChange={(e) => setFormContent(e.target.value)}
+              placeholder={t("dashboard.mem.content_placeholder")}
+              rows={4}
+              className="input-electric w-full px-3 py-2.5 text-sm resize-none"
+            />
+          </div>
+          <div>
+            <label
+              className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
+              style={{ color: "var(--pc-text-secondary)" }}
+            >
+              {t("dashboard.mem.field_category")}
+            </label>
+            <input
+              type="text"
+              value={formCategory}
+              onChange={(e) => setFormCategory(e.target.value)}
+              placeholder={t("dashboard.mem.category_placeholder")}
+              className="input-electric w-full px-3 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label
+              className="block text-xs font-semibold mb-1.5 uppercase tracking-wider"
+              style={{ color: "var(--pc-text-secondary)" }}
+            >
+              {t("dashboard.mem.field_agent")}
+            </label>
+            <select
+              value={formAgent}
+              onChange={(e) => setFormAgent(e.target.value)}
+              className="input-electric w-full px-3 py-2.5 text-sm appearance-none cursor-pointer"
+            >
+              <option value="">{t("dashboard.mem.install_wide")}</option>
+              {knownAgents.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+            <p
+              className="text-[11px] mt-1"
+              style={{ color: "var(--pc-text-faint)" }}
+            >
+              {t("dashboard.mem.agent_hint")}
+            </p>
           </div>
         </div>
-      )}
+        <div className="flex justify-end gap-3 mt-6">
+          <button
+            type="button"
+            onClick={() => setShowAddForm(false)}
+            className="btn-secondary px-4 py-2 text-sm font-medium"
+          >
+            {t("dashboard.mem.cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={handleAdd}
+            disabled={submitting}
+            className="btn-electric px-4 py-2 text-sm font-medium disabled:opacity-50"
+          >
+            {submitting ? t("dashboard.mem.saving") : t("dashboard.mem.save")}
+          </button>
+        </div>
+      </ModalDialog>
 
       <ConfirmDialog
         open={pendingDelete !== null}

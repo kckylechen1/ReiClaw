@@ -14,7 +14,7 @@
 // editor). Alias validation matches the wizard's rules verbatim — kept in
 // sync with `zeroclaw_config::helpers::validate_alias_key`.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import {
   ApiError,
@@ -23,7 +23,7 @@ import {
   type SectionInfo,
 } from "../../lib/api";
 import SectionPicker from "./SectionPicker";
-import { Button } from "@/components/ui";
+import { Button, ModalDialog } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
 function suggestAlias(aliases: string[]): string {
@@ -62,6 +62,9 @@ export default function AddEntityDialog({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const aliasInputId = useId();
+  const aliasHelpId = useId();
 
   const onAliasStep = type !== null;
 
@@ -83,15 +86,6 @@ export default function AddEntityDialog({
       cancelled = true;
     };
   }, [onAliasStep, isTyped, section.key, type]);
-
-  // Esc closes.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const submit = async () => {
     const trimmed = alias.trim() || suggestAlias(existing);
@@ -127,93 +121,103 @@ export default function AddEntityDialog({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+    <ModalDialog
+      open
+      onClose={onClose}
+      aria-labelledby={titleId}
+      initialFocusRef={onAliasStep ? inputRef : undefined}
+      className="max-w-lg backdrop:bg-black/50"
+      panelClassName="w-full rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface p-5 shadow-xl flex flex-col gap-4 max-h-[85vh] overflow-y-auto"
     >
-      <div
-        className="w-full max-w-lg rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface p-5 shadow-xl flex flex-col gap-4 max-h-[85vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-pc-text">
-            {t("add_entity.add_to_prefix")}
-            {section.label}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("common.close")}
-            className="btn-icon flex-shrink-0"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {error && (
-          <div className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-3 text-sm text-status-error">
-            {error}
-          </div>
-        )}
-
-        {!onAliasStep ? (
-          // Step 1 (typed sections): choose the type via the shared picker.
-          <SectionPicker
-            sectionKey={section.key}
-            help={section.help}
-            onPick={(item) => {
-              setType(item.key);
-              setAlias("");
-              setError(null);
-            }}
-          />
-        ) : (
-          // Step 2 (or only step for one-tier): name the alias.
-          <div className="flex flex-col gap-3">
-            {isTyped && (
-              <button
-                type="button"
-                onClick={() => {
-                  setType(null);
-                  setError(null);
-                }}
-                className="self-start flex items-center gap-1 text-xs text-pc-text-muted hover:text-pc-text"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                {t("add_entity.choose_different_type")} ({type})
-              </button>
-            )}
-            <p className="text-xs text-pc-text-secondary leading-relaxed">
-              {t("add_entity.alias_help")}
-            </p>
-            <div className="flex items-center gap-2">
-              <input
-                ref={inputRef}
-                type="text"
-                className="input-electric flex-1 px-3 py-2 text-sm"
-                placeholder={suggestAlias(existing)}
-                value={alias}
-                onChange={(e) => {
-                  setAlias(e.target.value);
-                  setError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void submit();
-                }}
-              />
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => void submit()}
-                disabled={submitting}
-                className="flex-shrink-0"
-              >
-                {submitting ? t("add_entity.adding") : t("add_entity.add")}
-              </Button>
-            </div>
-          </div>
-        )}
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={titleId} className="text-base font-semibold text-pc-text">
+          {t("add_entity.add_to_prefix")}
+          {section.label}
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t("common.close")}
+          className="btn-icon flex-shrink-0"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
-    </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-3 text-sm text-status-error"
+        >
+          {error}
+        </div>
+      )}
+
+      {!onAliasStep ? (
+        // Step 1 (typed sections): choose the type via the shared picker.
+        <SectionPicker
+          sectionKey={section.key}
+          help={section.help}
+          onPick={(item) => {
+            setType(item.key);
+            setAlias("");
+            setError(null);
+          }}
+        />
+      ) : (
+        // Step 2 (or only step for one-tier): name the alias.
+        <div className="flex flex-col gap-3">
+          {isTyped && (
+            <button
+              type="button"
+              onClick={() => {
+                setType(null);
+                setError(null);
+              }}
+              className="self-start flex items-center gap-1 text-xs text-pc-text-muted hover:text-pc-text"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t("add_entity.choose_different_type")} ({type})
+            </button>
+          )}
+          <label
+            htmlFor={aliasInputId}
+            className="text-xs font-medium text-pc-text-secondary"
+          >
+            Alias
+          </label>
+          <p id={aliasHelpId} className="text-xs text-pc-text-secondary leading-relaxed">
+            {t("add_entity.alias_help")}
+          </p>
+          <div className="flex items-center gap-2">
+            <input
+              ref={inputRef}
+              id={aliasInputId}
+              aria-describedby={aliasHelpId}
+              type="text"
+              className="input-electric flex-1 px-3 py-2 text-sm"
+              placeholder={suggestAlias(existing)}
+              value={alias}
+              onChange={(e) => {
+                setAlias(e.target.value);
+                setError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submit();
+              }}
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void submit()}
+              disabled={submitting}
+              className="flex-shrink-0"
+            >
+              {submitting ? t("add_entity.adding") : t("add_entity.add")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </ModalDialog>
   );
 }

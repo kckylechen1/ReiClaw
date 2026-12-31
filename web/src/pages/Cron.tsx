@@ -13,7 +13,7 @@ import {
 import { agentBoundChannels, type AgentBoundChannel } from '@/lib/agentChannels';
 import { loadAgentPickerSummaries } from '@/lib/agents';
 import { t } from '@/lib/i18n';
-import { Badge, Button, Card, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, ModalDialog, PageHeader } from '@/components/ui';
 import CronReminder from '@/components/CronReminder';
 import { reminderScope } from '@/lib/cronReminder';
 import ToolPicker from '@/components/ToolPicker';
@@ -34,7 +34,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 
 function formatDate(iso: string | null): string {
   if (!iso) return '-';
@@ -181,6 +181,7 @@ function RunHistoryPanel({ jobId, refreshKey = 0 }: { jobId: string; refreshKey?
 }
 
 export default function Cron() {
+  const modalTitleId = useId();
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -608,22 +609,26 @@ export default function Cron() {
       )}
 
       {/* Unified Add / Edit Modal */}
-      {modalJob !== null && (
-        <div className="fixed inset-0 flex items-center justify-center z-50 p-4" style={{ background: 'var(--pc-overlay, rgba(0,0,0,0.5))' }}>
-          <div className="bg-pc-surface border border-pc-border rounded-[var(--radius-lg)] shadow-[var(--pc-shadow-md)] p-6 w-full max-w-md mt-15 max-h-9/10 overflow-auto">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-pc-text">
-                {isEditing ? t('cron.edit_modal_title') : t('cron.add_modal_title')}
-              </h3>
-              <Button variant="ghost" size="sm" onClick={closeModal} aria-label={t('cron.cancel')}>
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-            {formError && (
-              <div className="mb-4 rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-3 text-sm text-status-error">
-                {formError}
-              </div>
-            )}
+      <ModalDialog
+        open={modalJob !== null}
+        onClose={closeModal}
+        aria-labelledby={modalTitleId}
+        className="max-w-md backdrop:bg-black/50"
+        panelClassName="bg-pc-surface border border-pc-border rounded-[var(--radius-lg)] shadow-[var(--pc-shadow-md)] p-6 w-full max-h-[85dvh] overflow-y-auto"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3 id={modalTitleId} className="text-base font-semibold text-pc-text">
+            {isEditing ? t('cron.edit_modal_title') : t('cron.add_modal_title')}
+          </h3>
+          <Button variant="ghost" size="sm" onClick={closeModal} aria-label={t('cron.cancel')}>
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+        {formError && (
+          <div role="alert" className="mb-4 rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-3 text-sm text-status-error">
+            {formError}
+          </div>
+        )}
             <div className="space-y-4">
               {/* Job Type Selector */}
               <div>
@@ -985,9 +990,7 @@ export default function Cron() {
                   : t(isEditing ? 'cron.save' : 'cron.add_job')}
               </Button>
             </div>
-          </div>
-        </div>
-      )}
+      </ModalDialog>
 
       {/* Inline trigger-error banner — keeps the cron table mounted on failed manual runs */}
       {triggerError && (

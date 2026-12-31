@@ -16,7 +16,8 @@
 // stays, and connections will briefly drop.
 
 import { useState } from 'react';
-import { Loader2, RotateCw, X } from 'lucide-react';
+import { Loader2, RotateCw } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui';
 import { ApiError, reloadDaemon } from '../../lib/api';
 import { useReloadAvailable } from '../../lib/reloadAvailability';
 import { t } from '@/lib/i18n';
@@ -138,63 +139,28 @@ export default function ReloadDaemonButton({ onReloaded, timeoutMs = 30_000 }: R
         </div>
       )}
 
-      {state.kind === 'confirming' && (
-        <div className="fixed inset-0 modal-backdrop flex items-center justify-center z-50">
-          <div className="surface-panel p-6 w-full max-w-md mx-4 animate-fade-in-scale">
-            <div className="flex items-center justify-between mb-4">
-              <h3
-                className="text-lg font-semibold flex items-center gap-2"
-                style={{ color: 'var(--pc-text-primary)' }}
-              >
-                <RotateCw className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
-                {t('reload_btn.modal_title')}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setState({ kind: 'idle' })}
-                className="btn-icon"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-sm" style={{ color: 'var(--pc-text-secondary)' }}>
-              <p>
-                {t('reload_btn.body_intro')}
-              </p>
-              <ul className="list-disc pl-5 space-y-1">
-                <li>{t('reload_btn.effect_gateway')}</li>
-                <li>{t('reload_btn.effect_channels')}</li>
-                <li>{t('reload_btn.effect_mcp')}</li>
-                <li>{t('reload_btn.effect_providers')}</li>
-              </ul>
-              <p style={{ color: 'var(--pc-text-muted)' }}>
-                {t('reload_btn.body_when')}
-              </p>
-              <p>
-                {t('reload_btn.body_inflight')}
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-3 mt-6">
-              <button
-                type="button"
-                onClick={() => setState({ kind: 'idle' })}
-                className="btn-secondary px-4 py-2 text-sm font-medium"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void triggerReload()}
-                className="btn-electric px-4 py-2 text-sm font-medium"
-              >
-                {t('reload_btn.reload')}
-              </button>
-            </div>
+      <ConfirmDialog
+        open={state.kind === 'confirming'}
+        title={t('reload_btn.modal_title')}
+        className="max-w-md"
+        message={
+          <div className="space-y-2.5 text-sm text-pc-text-secondary">
+            <p>{t('reload_btn.body_intro')}</p>
+            <ul className="list-disc pl-5 space-y-1">
+              <li>{t('reload_btn.effect_gateway')}</li>
+              <li>{t('reload_btn.effect_channels')}</li>
+              <li>{t('reload_btn.effect_mcp')}</li>
+              <li>{t('reload_btn.effect_providers')}</li>
+            </ul>
+            <p className="text-pc-text-muted">{t('reload_btn.body_when')}</p>
+            <p>{t('reload_btn.body_inflight')}</p>
           </div>
-        </div>
-      )}
+        }
+        confirmLabel={t('reload_btn.reload')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => void triggerReload()}
+        onClose={() => setState({ kind: 'idle' })}
+      />
     </>
   );
 }

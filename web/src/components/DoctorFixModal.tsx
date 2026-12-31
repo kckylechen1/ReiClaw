@@ -1,12 +1,8 @@
-import { useEffect, useId, useRef } from 'react';
+import { useId, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, X } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, ModalDialog } from '@/components/ui';
 import FieldForm from '@/components/sections/FieldForm';
-import {
-  useFocusTrap,
-  FOCUSABLE_SELECTOR_FORM,
-} from '@/hooks/useFocusTrap';
 import { t } from '@/lib/i18n';
 
 export interface DoctorFixModalProps {
@@ -33,10 +29,6 @@ export interface DoctorFixModalProps {
  * (including the model field) are rendered by the shared `FieldForm`, which
  * also handles Save. A "Open full page →" link is offered for operators who
  * want the complete config surface.
- *
- * Focus-trapped: the close button receives focus on open; Esc and a backdrop
- * click close it; Tab is trapped within the panel; focus is restored to the
- * trigger on close. Mirrors the conventions in `ui/ConfirmDialog`.
  */
 export default function DoctorFixModal({
   open,
@@ -45,88 +37,61 @@ export default function DoctorFixModal({
   href,
   onClose,
 }: DoctorFixModalProps) {
-  const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
-  // Esc closes; Tab is trapped inside the dialog panel; focus is restored to the
-  // trigger on close. Matches the prior hand-rolled effect (wide selector that
-  // includes select/textarea, visible-only tab stops, Esc preventDefaults).
-  // Declared before the focus-on-open effect so the trap captures the trigger as
-  // the restore target before focus moves into the panel.
-  useFocusTrap(panelRef, {
-    onClose,
-    enabled: open,
-    focusableSelector: FOCUSABLE_SELECTOR_FORM,
-    filterVisible: true,
-    preventDefaultOnEscape: true,
-  });
-
-  // Focus the close button on open. (Store/restore + Esc/Tab handled above.)
-  useEffect(() => {
-    if (!open) return;
-    closeRef.current?.focus();
-  }, [open]);
-
-  if (!open) return null;
-
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto py-10"
-      onClick={onClose}
+      initialFocusRef={closeRef}
+      align="top"
+      className="max-w-2xl"
+      panelClassName="w-full rounded-[var(--radius-lg)] border border-pc-border bg-pc-base shadow-[var(--pc-shadow-md)] animate-fade-in"
     >
-      <div className="absolute inset-0 bg-pc-base/70 backdrop-blur-sm" />
-      <div
-        ref={panelRef}
-        className="relative w-full max-w-2xl mx-4 rounded-[var(--radius-lg)] border border-pc-border bg-pc-base shadow-[var(--pc-shadow-md)] animate-fade-in"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-pc-border">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-pc-text-muted">
-              {t('doctor_fix.title')}
-            </p>
-            <h2
-              id={titleId}
-              className="text-sm font-semibold text-pc-text font-mono break-all"
-            >
-              {entity}
-            </h2>
-          </div>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-pc-border bg-transparent text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base"
+      {/* Header */}
+      <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-pc-border">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-pc-text-muted">
+            {t('doctor_fix.title')}
+          </p>
+          <h2
+            id={titleId}
+            className="text-sm font-semibold text-pc-text font-mono break-all"
           >
-            <X className="h-4 w-4" />
-          </button>
+            {entity}
+          </h2>
         </div>
-
-        {/* Body — the entity's editable fields. FieldForm owns its own Save. */}
-        <div className="px-6 py-4 max-h-[60vh] overflow-y-auto">
-          <FieldForm prefix={prefix} drift={[]} onSaved={() => undefined} inlineSaveBar />
-        </div>
-
-        {/* Footer — escape hatch to the full config page + close. */}
-        <div className="flex items-center justify-between gap-2 px-6 py-4 border-t border-pc-border">
-          <Link
-            to={href}
-            className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-pc-border bg-transparent px-3.5 text-sm font-medium text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base"
-          >
-            {t('doctor_fix.open_full_page')}
-            <ExternalLink className="h-3.5 w-3.5" />
-          </Link>
-          <Button variant="ghost" onClick={onClose}>
-            {t('doctor_fix.done')}
-          </Button>
-        </div>
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          aria-label={t('common.close')}
+          className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-pc-border bg-transparent text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
-    </div>
+
+      {/* Body — the entity's editable fields. FieldForm owns its own Save. */}
+      <div className="px-6 py-4 max-h-[60vh] overflow-y-auto">
+        <FieldForm prefix={prefix} drift={[]} onSaved={() => undefined} inlineSaveBar />
+      </div>
+
+      {/* Footer — escape hatch to the full config page + close. */}
+      <div className="flex items-center justify-between gap-2 px-6 py-4 border-t border-pc-border">
+        <Link
+          to={href}
+          className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-pc-border bg-transparent px-3.5 text-sm font-medium text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base"
+        >
+          {t('doctor_fix.open_full_page')}
+          <ExternalLink className="h-3.5 w-3.5" />
+        </Link>
+        <Button variant="ghost" onClick={onClose}>
+          {t('doctor_fix.done')}
+        </Button>
+      </div>
+    </ModalDialog>
   );
 }
