@@ -166,6 +166,45 @@ fn cli_definition_has_no_flag_conflicts() {
 
 #[test]
 #[cfg(feature = "agent-runtime")]
+fn cli_quickstart_parses_yes_long_and_short_flags() {
+    let long = Cli::try_parse_from([
+        "rei",
+        "quickstart",
+        "--model-provider",
+        "openai",
+        "--model",
+        "gpt-5",
+        "--api-key",
+        "sk-test",
+        "--yes",
+    ])
+    .expect("quickstart --yes should parse");
+    match long.command {
+        Commands::Quickstart {
+            model_provider,
+            model,
+            api_key,
+            agent,
+            yes,
+        } => {
+            assert_eq!(model_provider.as_deref(), Some("openai"));
+            assert_eq!(model.as_deref(), Some("gpt-5"));
+            assert_eq!(api_key.as_deref(), Some("sk-test"));
+            assert!(agent.is_none());
+            assert!(yes);
+        }
+        other => panic!("expected Quickstart command, got {other:?}"),
+    }
+
+    let short = Cli::try_parse_from(["rei", "quickstart", "-y"]).expect("quickstart -y parses");
+    match short.command {
+        Commands::Quickstart { yes, .. } => assert!(yes),
+        other => panic!("expected Quickstart command, got {other:?}"),
+    }
+}
+
+#[test]
+#[cfg(feature = "agent-runtime")]
 fn ensure_map_key_materializes_typed_provider_entries() {
     use crate::config::schema::Config;
     for (path, value) in [

@@ -312,6 +312,10 @@ enum Commands {
         /// Alias for the new agent. Defaults to a sanitized provider name.
         #[arg(long)]
         agent: Option<String>,
+
+        /// Run non-interactively using flags and canonical defaults.
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 
     /// Start the AI agent loop
@@ -1315,12 +1319,14 @@ async fn async_main(command: clap::Command) -> Result<()> {
             model,
             api_key,
             agent,
+            yes,
         } => {
             Box::pin(commands::quickstart::run_quickstart_cli(
                 model_provider,
                 model,
                 api_key,
                 agent,
+                yes,
             ))
             .await?;
             Ok(())

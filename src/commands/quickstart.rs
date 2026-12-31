@@ -16,144 +16,412 @@ pub(crate) fn quickstart_runtime_profile_for_provider(
         .to_string()
 }
 
-/// `rei quickstart` CLI entry — checklist UX, not a wizard.
+/// `rei quickstart` CLI entry — default-first checklist UX + `--yes` headless mode.
 ///
 /// Mirrors the TUI Quickstart pane's structure: a single screen
 /// listing all six selectors with `[ ]` / `[✓]` status and a one-line
 /// summary, the user picks which selector to fill (any order), each
 /// selector opens its own picker / field-form / channel-list sub-flow,
-/// and `c` creates the agent once every selector is `[✓]`. There are
-/// no pre-checked defaults anywhere — every selector starts `[ ]` and
-/// is only satisfied by an explicit user choice (either a "Use
-/// existing" pick of an already-configured alias, or a fully-filled
-/// "Create new" entry).
+/// and `Create agent` validates and creates the agent once all required
+/// selectors are `[✓]`. Canonical defaults (`balanced` risk profile,
+/// `MemoryCore` or `Markdown` memory, and optional channels/peer groups)
+/// are pre-populated on startup so interactive users only need to set
+/// Model provider and confirm or edit Agent identity, while still being
+/// able to customize any selector before creating the agent.
 ///
 /// All option lists, field shapes, presets, and the apply path come
 /// directly from `reiclaw_runtime::quickstart` — the same module the
 /// gateway and TUI surfaces consume. No RPC, no daemon: the CLI is
 /// compiled in-process with `zeroclaw-runtime` and calls
-/// `snapshot_state` / `field_shape` / `apply_with_surface` as plain
-/// functions.
+/// `snapshot_state` / `field_shape` / `validate_only_with_surface` /
+/// `apply_with_surface` as plain functions.
 ///
 /// Flag pre-fills (`--model-provider`, `--model`, `--api-key`,
 /// `--agent`) silently seed the relevant selector's value and mark it
-/// `[✓]` if the seed is enough to satisfy the selector; the user can
-/// still open that selector and overwrite it.
+/// `[✓]` if the seed is enough to satisfy the selector; `--yes` skips
+/// the interactive checklist and runs headlessly with canonical defaults.
+#[cfg(feature = "agent-runtime")]
+pub(crate) fn default_risk_preset() -> &'static str {
+    reiclaw_runtime::quickstart::presets::RISK_PRESETS
+        .iter()
+        .find(|p| p.preset_name == "balanced")
+        .map(|p| p.preset_name)
+        .unwrap_or("balanced")
+}
+
+#[cfg(feature = "agent-runtime")]
+pub(crate) fn default_memory_choice() -> reiclaw_config::presets::MemoryChoice {
+    if reiclaw_memory::MEMORYCORE_COMPILED {
+        reiclaw_config::presets::MemoryChoice::MemoryCore
+    } else {
+        reiclaw_config::presets::MemoryChoice::Markdown
+    }
+}
+
+/// Sanitize a provider name (e.g. `"openai"`, `"OpenAI"`, `"openai-codex"`)
+/// into a valid agent alias accepted by `validate_alias_key`.
+#[cfg(feature = "agent-runtime")]
+pub(crate) fn sanitize_agent_alias(provider: &str) -> String {
+    let mut sanitized = String::with_capacity(provider.len().min(63));
+    let mut prev_underscore = false;
+    for ch in provider.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if matches!(lower, 'a'..='z' | '0'..='9') {
+            sanitized.push(lower);
+            prev_underscore = false;
+        } else if !sanitized.is_empty() && !prev_underscore {
+            sanitized.push('_');
+            prev_underscore = true;
+        }
+    }
+    let trimmed = sanitized.trim_matches('_');
+    let mut bounded = if trimmed.len() > 63 {
+        trimmed[..63].trim_end_matches('_')
+    } else {
+        trimmed
+    };
+    if bounded.is_empty() || reiclaw_config::helpers::validate_alias_key(bounded).is_err() {
+        bounded = "agent";
+    }
+    bounded.to_string()
+}
+
+#[cfg(feature = "agent-runtime")]
+fn memory_choice_display_name(kind: reiclaw_config::presets::MemoryChoice) -> &'static str {
+    use reiclaw_config::presets::MemoryChoice;
+    match kind {
+        MemoryChoice::MemoryCore => "MemoryCore",
+        MemoryChoice::Markdown => "Markdown",
+        MemoryChoice::None => "None",
+        MemoryChoice::Sqlite => "SQLite",
+        MemoryChoice::Lucid => "Lucid",
+        MemoryChoice::Postgres => "Postgres",
+        MemoryChoice::Qdrant => "Qdrant",
+    }
+}
+
+#[cfg(feature = "agent-runtime")]
+fn memory_choice_description(kind: reiclaw_config::presets::MemoryChoice) -> &'static str {
+    use reiclaw_config::presets::MemoryChoice;
+    match kind {
+        MemoryChoice::MemoryCore => "Embedded local semantic memory store",
+        MemoryChoice::Markdown => "Plain-text markdown files in the agent workspace",
+        MemoryChoice::None => "Disable persistent memory (stateless sessions)",
+        MemoryChoice::Sqlite
+        | MemoryChoice::Lucid
+        | MemoryChoice::Postgres
+        | MemoryChoice::Qdrant => "Legacy memory backend",
+    }
+}
+
+#[cfg(feature = "agent-runtime")]
+fn memory_choice_label(kind: reiclaw_config::presets::MemoryChoice, is_default: bool) -> String {
+    let name = memory_choice_display_name(kind);
+    let desc = memory_choice_description(kind);
+    if is_default {
+        format!("{name} (recommended)  —  {desc}")
+    } else {
+        format!("{name}  —  {desc}")
+    }
+}
+
+#[cfg(feature = "agent-runtime")]
+struct Form {
+    provider: Option<ProviderChoice>,
+    risk: Option<PresetChoice>,
+    memory: Option<reiclaw_config::presets::MemoryChoice>,
+    channels: Vec<ChannelChoice>,
+    peer_groups: Vec<reiclaw_config::presets::QuickstartPeerGroup>,
+    agent: Option<AgentChoice>,
+    dirty: bool,
+}
+
+#[cfg(feature = "agent-runtime")]
+enum ProviderChoice {
+    Fresh {
+        kind: String,
+        display_name: String,
+        alias: String,
+        model: String,
+        /// Round-trip of every non-`model` descriptor value the
+        /// daemon's `field_shape()` emitted, keyed by descriptor
+        /// key. The CLI doesn't know what these mean — the daemon
+        /// authored them and consumes them on the way back.
+        fields: std::collections::HashMap<String, String>,
+    },
+    Existing {
+        alias_ref: String,
+    },
+}
+
+#[cfg(feature = "agent-runtime")]
+enum PresetChoice {
+    Fresh(&'static str),
+    Existing(String),
+}
+
+#[cfg(feature = "agent-runtime")]
+enum ChannelChoice {
+    Fresh {
+        kind: String,
+        alias: String,
+        extras: std::collections::BTreeMap<String, String>,
+    },
+    Existing {
+        alias_ref: String,
+    },
+}
+
+#[cfg(feature = "agent-runtime")]
+struct AgentChoice {
+    name: String,
+    system_prompt: String,
+    personality_files: Vec<reiclaw_config::presets::QuickstartPersonalityFile>,
+}
+
+#[cfg(feature = "agent-runtime")]
+impl Form {
+    fn with_defaults() -> Self {
+        Self {
+            provider: None,
+            risk: Some(PresetChoice::Fresh(default_risk_preset())),
+            memory: Some(default_memory_choice()),
+            channels: Vec::new(),
+            peer_groups: Vec::new(),
+            agent: None,
+            dirty: false,
+        }
+    }
+
+    fn provider_done(&self) -> bool {
+        self.provider.is_some()
+    }
+
+    fn risk_done(&self) -> bool {
+        self.risk.is_some()
+    }
+
+    fn memory_done(&self) -> bool {
+        self.memory.is_some()
+    }
+
+    fn agent_done(&self) -> bool {
+        self.agent
+            .as_ref()
+            .is_some_and(|a| !a.name.trim().is_empty())
+    }
+
+    fn all_done(&self) -> bool {
+        self.provider_done() && self.risk_done() && self.memory_done() && self.agent_done()
+    }
+
+    fn build_submission(
+        &self,
+        providers: &[reiclaw_runtime::quickstart::QuickstartTypeOption],
+        default_runtime_profile: &str,
+    ) -> anyhow::Result<reiclaw_config::presets::BuilderSubmission> {
+        use reiclaw_config::presets::{
+            AgentIdentity, BuilderSubmission, ChannelQuickStart, ModelProviderChoice,
+            SelectorChoice,
+        };
+
+        let provider = self
+            .provider
+            .as_ref()
+            .ok_or_else(|| anyhow::Error::msg("Model provider is not configured"))?;
+        let provider_type = match provider {
+            ProviderChoice::Fresh { kind, .. } => kind.as_str(),
+            ProviderChoice::Existing { alias_ref } => alias_ref
+                .split_once('.')
+                .map(|(provider_type, _)| provider_type)
+                .unwrap_or(alias_ref),
+        };
+        let runtime_profile = SelectorChoice::Fresh(quickstart_runtime_profile_for_provider(
+            provider_type,
+            providers,
+            default_runtime_profile,
+        ));
+        let model_provider = match provider {
+            ProviderChoice::Fresh {
+                kind,
+                alias,
+                model,
+                fields,
+                ..
+            } => SelectorChoice::Fresh(ModelProviderChoice {
+                provider_type: kind.clone(),
+                alias: alias.clone(),
+                model: model.clone(),
+                fields: fields.clone(),
+            }),
+            ProviderChoice::Existing { alias_ref } => SelectorChoice::Existing(alias_ref.clone()),
+        };
+        let risk_profile = match self
+            .risk
+            .as_ref()
+            .ok_or_else(|| anyhow::Error::msg("Risk profile is not configured"))?
+        {
+            PresetChoice::Fresh(n) => SelectorChoice::Fresh((*n).to_string()),
+            PresetChoice::Existing(a) => SelectorChoice::Existing(a.clone()),
+        };
+        let memory = SelectorChoice::Fresh(
+            self.memory
+                .ok_or_else(|| anyhow::Error::msg("Memory backend is not configured"))?,
+        );
+        let channels = self
+            .channels
+            .iter()
+            .map(|c| match c {
+                ChannelChoice::Fresh {
+                    kind,
+                    alias,
+                    extras,
+                } => SelectorChoice::Fresh(ChannelQuickStart {
+                    channel_type: kind.clone(),
+                    alias: alias.clone(),
+                    fields: extras.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                }),
+                ChannelChoice::Existing { alias_ref } => {
+                    SelectorChoice::Existing(alias_ref.clone())
+                }
+            })
+            .collect();
+        let agent_choice = self
+            .agent
+            .as_ref()
+            .ok_or_else(|| anyhow::Error::msg("Agent identity is not configured"))?;
+        Ok(BuilderSubmission {
+            model_provider,
+            risk_profile,
+            runtime_profile,
+            memory,
+            channels,
+            peer_groups: self.peer_groups.clone(),
+            agent: AgentIdentity {
+                name: agent_choice.name.clone(),
+                system_prompt: agent_choice.system_prompt.clone(),
+                personality_file: None,
+                personality_files: agent_choice.personality_files.clone(),
+            },
+        })
+    }
+}
+
+#[cfg(feature = "agent-runtime")]
+const CHECKLIST_IDX_PROVIDER: usize = 0;
+#[cfg(feature = "agent-runtime")]
+const CHECKLIST_IDX_RISK: usize = 1;
+#[cfg(feature = "agent-runtime")]
+const CHECKLIST_IDX_MEMORY: usize = 2;
+#[cfg(feature = "agent-runtime")]
+const CHECKLIST_IDX_CHANNELS: usize = 3;
+#[cfg(feature = "agent-runtime")]
+const CHECKLIST_IDX_PEER_GROUPS: usize = 4;
+#[cfg(feature = "agent-runtime")]
+const CHECKLIST_IDX_AGENT: usize = 5;
+#[cfg(feature = "agent-runtime")]
+const CHECKLIST_IDX_CREATE: usize = 6;
+
+#[cfg(feature = "agent-runtime")]
+fn default_checklist_index(form: &Form) -> usize {
+    if !form.provider_done() {
+        CHECKLIST_IDX_PROVIDER
+    } else if !form.risk_done() {
+        CHECKLIST_IDX_RISK
+    } else if !form.memory_done() {
+        CHECKLIST_IDX_MEMORY
+    } else if !form.agent_done() {
+        CHECKLIST_IDX_AGENT
+    } else {
+        CHECKLIST_IDX_CREATE
+    }
+}
+
+#[cfg(feature = "agent-runtime")]
+fn step_to_checklist_index(step: reiclaw_runtime::quickstart::QuickstartStep) -> usize {
+    use reiclaw_runtime::quickstart::QuickstartStep;
+    match step {
+        QuickstartStep::ModelProvider | QuickstartStep::RuntimeProfile => CHECKLIST_IDX_PROVIDER,
+        QuickstartStep::RiskProfile => CHECKLIST_IDX_RISK,
+        QuickstartStep::Memory => CHECKLIST_IDX_MEMORY,
+        QuickstartStep::Channels => CHECKLIST_IDX_CHANNELS,
+        QuickstartStep::PeerGroups => CHECKLIST_IDX_PEER_GROUPS,
+        QuickstartStep::Agent => CHECKLIST_IDX_AGENT,
+    }
+}
+
+#[cfg(feature = "agent-runtime")]
+fn headless_missing_flags(
+    model_provider: Option<&str>,
+    model: Option<&str>,
+    api_key: Option<&str>,
+    resolved_provider: Option<&reiclaw_runtime::quickstart::QuickstartTypeOption>,
+) -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    if model_provider.is_none() {
+        missing.push("--model-provider");
+    }
+    if model.is_none() {
+        missing.push("--model");
+    }
+    if resolved_provider.is_none_or(|p| !p.local) && api_key.is_none() {
+        missing.push("--api-key");
+    }
+    missing
+}
+
+#[cfg(feature = "agent-runtime")]
+fn format_next_steps(alias: &str) -> String {
+    format!(
+        "Next steps:\n  rei agent -a {alias}  # chat with this agent in your terminal\n  rei daemon            # start the gateway, channels, and web console"
+    )
+}
+
+#[cfg(feature = "agent-runtime")]
+fn print_quickstart_complete(alias: &str) {
+    println!();
+    println!("Quickstart complete. Created agent `{alias}`.");
+    println!();
+    println!("{}", format_next_steps(alias));
+}
+
 #[cfg(feature = "agent-runtime")]
 pub async fn run_quickstart_cli(
     model_provider: Option<String>,
     model: Option<String>,
     api_key: Option<String>,
     agent: Option<String>,
+    yes: bool,
 ) -> anyhow::Result<()> {
     use dialoguer::{Confirm, Editor, FuzzySelect, Input};
-    use reiclaw_config::presets::{
-        AgentIdentity, BuilderSubmission, ChannelQuickStart, MemoryChoice, ModelProviderChoice,
-        SelectorChoice,
-    };
+    use reiclaw_config::presets::MemoryChoice;
     use reiclaw_runtime::quickstart::presets::RISK_PRESETS;
     use reiclaw_runtime::quickstart::{
         FieldSection, QuickstartTypeOption, Surface, apply_with_surface, field_shape,
-        snapshot_state,
+        snapshot_state, validate_only_with_surface,
     };
 
-    if !std::io::IsTerminal::is_terminal(&std::io::stdin())
-        || !std::io::IsTerminal::is_terminal(&std::io::stderr())
+    if !yes
+        && (!std::io::IsTerminal::is_terminal(&std::io::stdin())
+            || !std::io::IsTerminal::is_terminal(&std::io::stderr()))
     {
         anyhow::bail!(
-            "Quickstart is interactive and needs a terminal on stdin and stderr. Run it from an interactive shell, or use `rei config set <path> <value>` for headless configuration."
+            "Quickstart is interactive and needs a terminal on stdin and stderr. Run it from an interactive shell, pass `--yes` with required provider flags for headless setup, or use `rei config set <path> <value>`."
         );
     }
 
-    #[derive(Default)]
-    struct Form {
-        provider: Option<ProviderChoice>,
-        risk: Option<PresetChoice>,
-        memory: Option<MemoryChoice>,
-        channels: Vec<ChannelChoice>,
-        // Tracks whether the user explicitly visited Channels and
-        // confirmed "no channels". An empty `channels` Vec with
-        // `channels_visited == false` is *not* satisfied — the
-        // selector still shows `[ ]`.
-        channels_visited: bool,
-        peer_groups: Vec<reiclaw_config::presets::QuickstartPeerGroup>,
-        // Mirrors `channels_visited`: peer groups are optional, so an
-        // empty `peer_groups` Vec only counts as satisfied once the
-        // user has actually opened the selector and left it. Until
-        // then the row stays `[ ]` rather than a pre-checked default.
-        peer_groups_visited: bool,
-        agent: Option<AgentChoice>,
-    }
-    enum ProviderChoice {
-        Fresh {
-            kind: String,
-            display_name: String,
-            alias: String,
-            model: String,
-            /// Round-trip of every non-`model` descriptor value the
-            /// daemon's `field_shape()` emitted, keyed by descriptor
-            /// key. The CLI doesn't know what these mean — the daemon
-            /// authored them and consumes them on the way back.
-            fields: std::collections::HashMap<String, String>,
-        },
-        Existing {
-            alias_ref: String,
-        },
-    }
-    enum PresetChoice {
-        Fresh(&'static str),
-        Existing(String),
-    }
-    enum ChannelChoice {
-        Fresh {
-            kind: String,
-            alias: String,
-            extras: std::collections::BTreeMap<String, String>,
-        },
-        Existing {
-            alias_ref: String,
-        },
-    }
-    struct AgentChoice {
-        name: String,
-        system_prompt: String,
-        personality_files: Vec<reiclaw_config::presets::QuickstartPersonalityFile>,
-    }
-
-    impl Form {
-        fn provider_done(&self) -> bool {
-            self.provider.is_some()
-        }
-        fn risk_done(&self) -> bool {
-            self.risk.is_some()
-        }
-        fn memory_done(&self) -> bool {
-            self.memory.is_some()
-        }
-        fn channels_done(&self) -> bool {
-            self.channels_visited
-        }
-        fn peer_groups_done(&self) -> bool {
-            self.peer_groups_visited
-        }
-        fn agent_done(&self) -> bool {
-            self.agent
-                .as_ref()
-                .is_some_and(|a| !a.name.trim().is_empty())
-        }
-        fn all_done(&self) -> bool {
-            self.provider_done()
-                && self.risk_done()
-                && self.memory_done()
-                && self.channels_done()
-                && self.agent_done()
-        }
-    }
+    let provider_arg = model_provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let model_arg = model.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let api_key_arg = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let agent_arg = agent.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     // ── Load config + canonical registries ──────────────────────
     let _dirs = crate::config::schema::resolve_runtime_dirs().await?;
-    if let Some(provider) = model_provider.as_deref() {
-        reiclaw_config::providers::require_openai_model_provider(provider.trim())?;
+    if let Some(provider) = provider_arg {
+        reiclaw_config::providers::require_openai_model_provider(provider)?;
     }
     let mut cfg = Box::pin(Config::load_or_init()).await?;
     let state = snapshot_state(&cfg);
@@ -166,20 +434,22 @@ pub async fn run_quickstart_cli(
         );
     }
 
-    let mut form = Form::default();
+    let mut form = Form::with_defaults();
 
-    if let (Some(mp), Some(m)) = (model_provider.as_deref(), model.as_deref())
-        && let Some(canonical_provider) =
-            reiclaw_runtime::quickstart::resolve_model_provider_type(mp)
-        && let Some(found) = providers
-            .iter()
-            .find(|p| p.kind.eq_ignore_ascii_case(canonical_provider))
-    {
-        let needs_key = !found.local && api_key.is_none();
+    let resolved_provider = provider_arg
+        .and_then(reiclaw_runtime::quickstart::resolve_model_provider_type)
+        .and_then(|canonical_provider| {
+            providers
+                .iter()
+                .find(|p| p.kind.eq_ignore_ascii_case(canonical_provider))
+        });
+
+    if let (Some(found), Some(m)) = (resolved_provider, model_arg) {
+        let needs_key = !found.local && api_key_arg.is_none();
         if !needs_key {
             let mut fields: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
-            if let Some(key) = api_key.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(key) = api_key_arg {
                 // Submission field keys are snake_case (`api_key`) — the apply
                 // path round-trips them verbatim into `set_prop_persistent`,
                 // which rejects kebab-case with "Unknown property".
@@ -192,17 +462,76 @@ pub async fn run_quickstart_cli(
                 model: m.to_string(),
                 fields,
             });
+            form.dirty = true;
         }
     }
-    if let Some(a) = agent.as_deref() {
-        let trimmed = a.trim();
-        if !trimmed.is_empty() {
-            form.agent = Some(AgentChoice {
-                name: trimmed.to_string(),
-                system_prompt: String::new(),
-                personality_files: Vec::new(),
-            });
+    if let Some(trimmed) = agent_arg {
+        form.agent = Some(AgentChoice {
+            name: trimmed.to_string(),
+            system_prompt: String::new(),
+            personality_files: Vec::new(),
+        });
+        form.dirty = true;
+    } else if let Some(found) = resolved_provider {
+        form.agent = Some(AgentChoice {
+            name: sanitize_agent_alias(&found.kind),
+            system_prompt: String::new(),
+            personality_files: Vec::new(),
+        });
+        form.dirty = true;
+    }
+
+    if yes {
+        let missing =
+            headless_missing_flags(provider_arg, model_arg, api_key_arg, resolved_provider);
+        if !missing.is_empty() {
+            anyhow::bail!(
+                "Headless quickstart (`--yes`) is missing required flag(s): {}",
+                missing.join(", ")
+            );
         }
+        if !form.provider_done() {
+            anyhow::bail!(
+                "Headless quickstart (`--yes`) could not configure the model provider from the supplied flags."
+            );
+        }
+        let submission = form.build_submission(providers, &state.default_runtime_profile)?;
+        if let Err(errs) = validate_only_with_surface(&submission, &cfg, Surface::Cli) {
+            eprintln!();
+            eprintln!("Your agent was not created — and nothing on disk was changed.");
+            eprintln!("Fix the following validation error(s):");
+            eprintln!();
+            for e in &errs {
+                eprintln!("  • {}: {}", e.step.label(), e.message);
+            }
+            eprintln!();
+            anyhow::bail!(
+                "quickstart could not finish: {count} problem(s) to fix",
+                count = errs.len()
+            );
+        }
+        return match Box::pin(apply_with_surface(submission, &mut cfg, Surface::Cli)).await {
+            Ok(applied) => {
+                print_quickstart_complete(&applied.alias);
+                Ok(())
+            }
+            Err(errs) => {
+                eprintln!();
+                eprintln!("Your agent was not created — and nothing on disk was changed.");
+                eprintln!(
+                    "Your existing config is untouched. Fix the following and run quickstart again:"
+                );
+                eprintln!();
+                for e in &errs {
+                    eprintln!("  • {}: {}", e.step.label(), e.message);
+                }
+                eprintln!();
+                anyhow::bail!(
+                    "quickstart could not finish: {count} problem(s) to fix",
+                    count = errs.len()
+                )
+            }
+        };
     }
 
     // ── Main checklist loop ─────────────────────────────────────
@@ -222,7 +551,9 @@ pub async fn run_quickstart_cli(
     println!("Quickstart — create one working agent end-to-end.");
     println!();
 
-    loop {
+    let mut focus_override: Option<usize> = None;
+
+    let submission = loop {
         // Render selector list with current status / summary.
         let glyph = |ok: bool| if ok { "[✓]" } else { "[ ]" };
         let provider_summary = match &form.provider {
@@ -246,16 +577,11 @@ pub async fn run_quickstart_cli(
                 }
             }
         };
-        let memory_summary = match &form.memory {
+        let memory_summary = match form.memory {
             None => "not yet chosen".to_string(),
-            Some(kind) => serde_json::to_value(kind)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_else(|| format!("{kind:?}").to_lowercase()),
+            Some(kind) => memory_choice_display_name(kind).to_string(),
         };
-        let channels_summary = if !form.channels_visited {
-            "not yet visited".to_string()
-        } else if form.channels.is_empty() {
+        let channels_summary = if form.channels.is_empty() {
             "none (chat via `rei agent` only)".to_string()
         } else {
             form.channels
@@ -300,14 +626,8 @@ pub async fn run_quickstart_cli(
                 "{glyph} Memory             — {memory_summary}",
                 glyph = glyph(form.memory_done())
             ),
-            format!(
-                "{glyph} Channels (0..N)    — {channels_summary}",
-                glyph = glyph(form.channels_done())
-            ),
-            format!(
-                "{glyph} Peer groups        — {peer_groups_summary}",
-                glyph = glyph(form.peer_groups_done())
-            ),
+            format!("[✓] Channels (optional) — {channels_summary}"),
+            format!("[✓] Peer groups (optional) — {peer_groups_summary}"),
             format!(
                 "{glyph} Agent identity     — {agent_summary}",
                 glyph = glyph(form.agent_done())
@@ -317,7 +637,7 @@ pub async fn run_quickstart_cli(
         labels.push(if create_enabled {
             "── Create agent".to_string()
         } else {
-            "── Create agent (locked — fill every selector first)".to_string()
+            "── Create agent (locked — complete required selectors first)".to_string()
         });
 
         let actions = [
@@ -330,28 +650,55 @@ pub async fn run_quickstart_cli(
             Action::Create,
         ];
 
+        let default_idx = focus_override
+            .take()
+            .unwrap_or_else(|| default_checklist_index(&form));
+
         let pick = FuzzySelect::new()
             .with_prompt("Open a selector (Enter), or pick Create. Esc to quit.".to_string())
             .items(&labels)
-            .default(0)
+            .default(default_idx)
             .max_length(labels.len())
             .interact_opt()?;
         let action = match pick {
             Some(i) => actions[i],
-            None => Action::Quit, // Esc on the main checklist quits.
+            None => Action::Quit, // Esc on the main checklist quits (with confirm if dirty).
         };
 
         match action {
             Action::Quit => {
+                if form.dirty {
+                    let discard = Confirm::new()
+                        .with_prompt("Discard unsaved quickstart changes and exit?".to_string())
+                        .default(false)
+                        .interact_opt()?;
+                    if discard != Some(true) {
+                        continue;
+                    }
+                }
                 println!("Quickstart cancelled. No config written.");
                 return Ok(());
             }
             Action::Create => {
                 if !create_enabled {
-                    println!("  Not all selectors are filled yet.");
+                    println!("  Complete all required selectors first.");
                     continue;
                 }
-                break;
+                let submission =
+                    form.build_submission(providers, &state.default_runtime_profile)?;
+                if let Err(errs) = validate_only_with_surface(&submission, &cfg, Surface::Cli) {
+                    eprintln!();
+                    eprintln!("Please fix the following before creating the agent:");
+                    for e in &errs {
+                        eprintln!("  • {}: {}", e.step.label(), e.message);
+                    }
+                    eprintln!();
+                    if let Some(first) = errs.first() {
+                        focus_override = Some(step_to_checklist_index(first.step));
+                    }
+                    continue;
+                }
+                break submission;
             }
             Action::Provider => {
                 // Step 1: pick Existing or Fresh, when there are
@@ -386,9 +733,22 @@ pub async fn run_quickstart_cli(
                     else {
                         continue;
                     };
-                    form.provider = Some(ProviderChoice::Existing {
-                        alias_ref: labels[i].clone(),
-                    });
+                    let alias_ref = labels[i].clone();
+                    let provider_kind = alias_ref
+                        .split_once('.')
+                        .map(|(p, _)| p)
+                        .unwrap_or(&alias_ref)
+                        .to_string();
+                    form.provider = Some(ProviderChoice::Existing { alias_ref });
+                    form.dirty = true;
+                    if form.agent.is_none() {
+                        form.agent = Some(AgentChoice {
+                            name: sanitize_agent_alias(&provider_kind),
+                            system_prompt: String::new(),
+                            personality_files: Vec::new(),
+                        });
+                        focus_override = Some(CHECKLIST_IDX_AGENT);
+                    }
                     continue;
                 }
                 // Fresh: type → alias → field form.
@@ -503,6 +863,15 @@ pub async fn run_quickstart_cli(
                     model,
                     fields: field_buf,
                 });
+                form.dirty = true;
+                if form.agent.is_none() {
+                    form.agent = Some(AgentChoice {
+                        name: sanitize_agent_alias(&chosen.kind),
+                        system_prompt: String::new(),
+                        personality_files: Vec::new(),
+                    });
+                    focus_override = Some(CHECKLIST_IDX_AGENT);
+                }
             }
             Action::Risk => {
                 let chosen = pick_preset(
@@ -518,6 +887,7 @@ pub async fn run_quickstart_cli(
                         Ok(name) => PresetChoice::Fresh(name),
                         Err(alias) => PresetChoice::Existing(alias),
                     });
+                    form.dirty = true;
                 }
             }
             Action::Memory => {
@@ -539,25 +909,26 @@ pub async fn run_quickstart_cli(
                     | MemoryChoice::Postgres
                     | MemoryChoice::Qdrant => (),
                 };
+                let default_mem = default_memory_choice();
                 let labels: Vec<String> = kinds
                     .iter()
-                    .map(|k| {
-                        serde_json::to_value(k)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_string))
-                            .unwrap_or_else(|| format!("{k:?}").to_lowercase())
-                    })
+                    .map(|k| memory_choice_label(*k, *k == default_mem))
                     .collect();
+                let current_idx = form
+                    .memory
+                    .and_then(|current| kinds.iter().position(|k| *k == current))
+                    .unwrap_or(0);
                 let Some(i) = FuzzySelect::new()
                     .with_prompt("Memory backend".to_string())
                     .items(&labels)
-                    .default(0)
+                    .default(current_idx)
                     .max_length(labels.len().max(1))
                     .interact_opt()?
                 else {
                     continue;
                 };
                 form.memory = Some(kinds[i]);
+                form.dirty = true;
             }
             Action::Channels => {
                 // Channels sub-flow: list current drafts + Add / Done.
@@ -575,7 +946,7 @@ pub async fn run_quickstart_cli(
                         })
                         .collect();
                     items.push("+ Add a channel".to_string());
-                    items.push("Done (channels selector counts as visited)".to_string());
+                    items.push("Done".to_string());
                     let Some(i) = FuzzySelect::new()
                         .with_prompt("Channels (optional, 0..N)".to_string())
                         .items(&items)
@@ -587,6 +958,7 @@ pub async fn run_quickstart_cli(
                     };
                     if i < form.channels.len() {
                         form.channels.remove(i);
+                        form.dirty = true;
                         continue;
                     }
                     if i == form.channels.len() {
@@ -630,6 +1002,7 @@ pub async fn run_quickstart_cli(
                             form.channels.push(ChannelChoice::Existing {
                                 alias_ref: labels[ei].clone(),
                             });
+                            form.dirty = true;
                             continue;
                         }
                         if channel_types.is_empty() {
@@ -679,10 +1052,10 @@ pub async fn run_quickstart_cli(
                             alias,
                             extras,
                         });
+                        form.dirty = true;
                         continue;
                     }
                     // Done.
-                    form.channels_visited = true;
                     break;
                 }
             }
@@ -741,6 +1114,7 @@ pub async fn run_quickstart_cli(
                     };
                     if pick < drafts {
                         form.peer_groups.remove(pick);
+                        form.dirty = true;
                         continue;
                     }
                     if pick == drafts && !available.is_empty() {
@@ -781,6 +1155,7 @@ pub async fn run_quickstart_cli(
                                 external_peers,
                                 ignore: Vec::new(),
                             });
+                        form.dirty = true;
                         // The channel just got claimed; refresh the available list.
                         available = staged_refs
                             .iter()
@@ -792,7 +1167,6 @@ pub async fn run_quickstart_cli(
                         continue;
                     }
                     // Done.
-                    form.peer_groups_visited = true;
                     break;
                 }
             }
@@ -985,90 +1359,15 @@ pub async fn run_quickstart_cli(
                     system_prompt,
                     personality_files,
                 });
+                form.dirty = true;
             }
         }
-    }
-
-    // ── Assemble submission ─────────────────────────────────────
-    let provider = form.provider.expect("provider satisfied");
-    let provider_type = match &provider {
-        ProviderChoice::Fresh { kind, .. } => kind.as_str(),
-        ProviderChoice::Existing { alias_ref } => alias_ref
-            .split_once('.')
-            .map(|(provider_type, _)| provider_type)
-            .unwrap_or(alias_ref),
-    };
-    let runtime_profile = SelectorChoice::Fresh(quickstart_runtime_profile_for_provider(
-        provider_type,
-        providers,
-        &state.default_runtime_profile,
-    ));
-    let model_provider = match provider {
-        ProviderChoice::Fresh {
-            kind,
-            alias,
-            model,
-            fields,
-            ..
-        } => SelectorChoice::Fresh(ModelProviderChoice {
-            provider_type: kind,
-            alias,
-            model,
-            fields,
-        }),
-        ProviderChoice::Existing { alias_ref } => SelectorChoice::Existing(alias_ref),
-    };
-    let risk_profile = match form.risk.expect("risk satisfied") {
-        PresetChoice::Fresh(n) => SelectorChoice::Fresh(n.to_string()),
-        PresetChoice::Existing(a) => SelectorChoice::Existing(a),
-    };
-    let memory = SelectorChoice::Fresh(form.memory.expect("memory satisfied"));
-    let channels = form
-        .channels
-        .into_iter()
-        .map(|c| match c {
-            ChannelChoice::Fresh {
-                kind,
-                alias,
-                extras,
-                ..
-            } => SelectorChoice::Fresh(ChannelQuickStart {
-                channel_type: kind,
-                alias,
-                fields: extras.into_iter().collect(),
-            }),
-            ChannelChoice::Existing { alias_ref } => SelectorChoice::Existing(alias_ref),
-        })
-        .collect();
-    let agent_choice = form.agent.expect("agent satisfied");
-    let submission = BuilderSubmission {
-        model_provider,
-        risk_profile,
-        runtime_profile,
-        memory,
-        channels,
-        peer_groups: form.peer_groups,
-        agent: AgentIdentity {
-            name: agent_choice.name.clone(),
-            system_prompt: agent_choice.system_prompt,
-            personality_file: None,
-            personality_files: agent_choice.personality_files,
-        },
     };
 
+    // ── Apply validated submission ──────────────────────────────
     match Box::pin(apply_with_surface(submission, &mut cfg, Surface::Cli)).await {
         Ok(applied) => {
-            println!();
-            println!(
-                "Quickstart complete. Created agent `{alias}`.",
-                alias = applied.alias
-            );
-            println!();
-            println!("Next steps:");
-            println!(
-                "  rei agent -a {alias}  # chat with this agent in your terminal",
-                alias = applied.alias
-            );
+            print_quickstart_complete(&applied.alias);
             Ok(())
         }
         Err(errs) => {
@@ -1224,4 +1523,218 @@ fn pick_preset(
         return Ok(None);
     };
     Ok(Some(Ok(presets[i].0)))
+}
+
+#[cfg(all(test, feature = "agent-runtime"))]
+mod tests {
+    use super::*;
+    use reiclaw_config::presets::MemoryChoice;
+    use reiclaw_runtime::quickstart::{
+        QuickstartStep, QuickstartTypeOption, Surface, validate_only_with_surface,
+    };
+
+    fn openai_provider() -> QuickstartTypeOption {
+        QuickstartTypeOption {
+            kind: "openai".into(),
+            display_name: "OpenAI".into(),
+            local: false,
+            default_runtime_profile: Some("unbounded".into()),
+        }
+    }
+
+    fn local_provider() -> QuickstartTypeOption {
+        QuickstartTypeOption {
+            kind: "ollama".into(),
+            display_name: "Ollama".into(),
+            local: true,
+            default_runtime_profile: Some("local_small".into()),
+        }
+    }
+
+    #[test]
+    fn form_with_defaults_seeds_canonical_risk_and_memory_without_blocking_on_channels() {
+        let mut form = Form::with_defaults();
+        assert!(matches!(form.risk, Some(PresetChoice::Fresh("balanced"))));
+        let expected_memory = if reiclaw_memory::MEMORYCORE_COMPILED {
+            MemoryChoice::MemoryCore
+        } else {
+            MemoryChoice::Markdown
+        };
+        assert_eq!(form.memory, Some(expected_memory));
+        assert_eq!(form.channels.len(), 0);
+        assert_eq!(form.peer_groups.len(), 0);
+        assert!(!form.dirty);
+        assert!(!form.all_done());
+        assert_eq!(default_checklist_index(&form), CHECKLIST_IDX_PROVIDER);
+
+        form.provider = Some(ProviderChoice::Fresh {
+            kind: "openai".into(),
+            display_name: "OpenAI".into(),
+            alias: "default".into(),
+            model: "gpt-5".into(),
+            fields: std::collections::HashMap::from([(
+                "api_key".to_string(),
+                "sk-test-123".to_string(),
+            )]),
+        });
+        assert!(!form.all_done());
+        assert_eq!(default_checklist_index(&form), CHECKLIST_IDX_AGENT);
+
+        form.agent = Some(AgentChoice {
+            name: "openai".into(),
+            system_prompt: String::new(),
+            personality_files: Vec::new(),
+        });
+        // Channels and peer groups are optional and never block Create agent.
+        assert!(form.all_done());
+        assert_eq!(default_checklist_index(&form), CHECKLIST_IDX_CREATE);
+    }
+
+    #[test]
+    fn sanitize_agent_alias_always_produces_valid_alias_keys() {
+        let cases = [
+            ("openai", "openai"),
+            ("OpenAI", "openai"),
+            ("openai-codex", "openai_codex"),
+            ("LM Studio", "lm_studio"),
+            ("--my__provider--", "my_provider"),
+            ("___", "agent"),
+            ("", "agent"),
+        ];
+        for (raw, expected) in cases {
+            let alias = sanitize_agent_alias(raw);
+            assert_eq!(alias, expected, "raw input: {raw:?}");
+            assert!(
+                reiclaw_config::helpers::validate_alias_key(&alias).is_ok(),
+                "sanitized alias {alias:?} must pass validate_alias_key"
+            );
+        }
+
+        let long_raw = format!("{}_suffix", "a".repeat(62));
+        let long_alias = sanitize_agent_alias(&long_raw);
+        assert!(long_alias.len() <= 63);
+        assert!(reiclaw_config::helpers::validate_alias_key(&long_alias).is_ok());
+    }
+
+    #[test]
+    fn memory_choice_labels_are_descriptive_and_mark_recommended_default() {
+        let default_mem = default_memory_choice();
+        let default_label = memory_choice_label(default_mem, true);
+        assert!(default_label.contains("(recommended)"));
+        assert!(default_label.contains("—"));
+
+        let none_label = memory_choice_label(MemoryChoice::None, false);
+        assert!(!none_label.contains("(recommended)"));
+        assert!(none_label.contains("None"));
+        assert!(none_label.contains("stateless"));
+    }
+
+    #[test]
+    fn step_to_checklist_index_maps_all_quickstart_steps() {
+        assert_eq!(
+            step_to_checklist_index(QuickstartStep::ModelProvider),
+            CHECKLIST_IDX_PROVIDER
+        );
+        assert_eq!(
+            step_to_checklist_index(QuickstartStep::RuntimeProfile),
+            CHECKLIST_IDX_PROVIDER
+        );
+        assert_eq!(
+            step_to_checklist_index(QuickstartStep::RiskProfile),
+            CHECKLIST_IDX_RISK
+        );
+        assert_eq!(
+            step_to_checklist_index(QuickstartStep::Memory),
+            CHECKLIST_IDX_MEMORY
+        );
+        assert_eq!(
+            step_to_checklist_index(QuickstartStep::Channels),
+            CHECKLIST_IDX_CHANNELS
+        );
+        assert_eq!(
+            step_to_checklist_index(QuickstartStep::PeerGroups),
+            CHECKLIST_IDX_PEER_GROUPS
+        );
+        assert_eq!(
+            step_to_checklist_index(QuickstartStep::Agent),
+            CHECKLIST_IDX_AGENT
+        );
+    }
+
+    #[test]
+    fn headless_missing_flags_reports_required_flags_accurately() {
+        let remote = openai_provider();
+        let local = local_provider();
+
+        assert_eq!(
+            headless_missing_flags(None, None, None, None),
+            vec!["--model-provider", "--model", "--api-key"]
+        );
+        assert_eq!(
+            headless_missing_flags(Some("openai"), Some("gpt-5"), None, Some(&remote)),
+            vec!["--api-key"]
+        );
+        assert_eq!(
+            headless_missing_flags(Some("openai"), Some("gpt-5"), Some("sk-123"), Some(&remote)),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            headless_missing_flags(Some("ollama"), Some("llama3"), None, Some(&local)),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn build_submission_borrows_form_and_validation_error_preserves_inputs() {
+        let providers = vec![openai_provider()];
+        let mut form = Form::with_defaults();
+        form.provider = Some(ProviderChoice::Fresh {
+            kind: "openai".into(),
+            display_name: "OpenAI".into(),
+            alias: "default".into(),
+            model: "gpt-5".into(),
+            fields: std::collections::HashMap::from([(
+                "api_key".to_string(),
+                "sk-test-123".to_string(),
+            )]),
+        });
+        // Invalid agent alias (uppercase + hyphen) should trigger Agent validation error.
+        form.agent = Some(AgentChoice {
+            name: "Bad-Alias".into(),
+            system_prompt: "Keep my prompt".into(),
+            personality_files: Vec::new(),
+        });
+
+        let submission = form
+            .build_submission(&providers, "unbounded")
+            .expect("submission builds from borrowed form");
+        let cfg = Config::default();
+        let errs = validate_only_with_surface(&submission, &cfg, Surface::Cli)
+            .expect_err("invalid alias must fail validation");
+        assert_ne!(errs.len(), 0);
+        assert_eq!(step_to_checklist_index(errs[0].step), CHECKLIST_IDX_AGENT);
+
+        // Form inputs are completely intact for in-place editing.
+        assert_eq!(
+            form.agent.as_ref().map(|a| a.system_prompt.as_str()),
+            Some("Keep my prompt")
+        );
+
+        // Fixing the alias allows validation to succeed.
+        if let Some(agent) = form.agent.as_mut() {
+            agent.name = "openai".into();
+        }
+        let fixed = form
+            .build_submission(&providers, "unbounded")
+            .expect("fixed submission builds");
+        validate_only_with_surface(&fixed, &cfg, Surface::Cli)
+            .expect("fixed submission must pass validation");
+    }
+
+    #[test]
+    fn format_next_steps_includes_agent_and_daemon_commands() {
+        let text = format_next_steps("openai");
+        assert!(text.contains("rei agent -a openai"));
+        assert!(text.contains("rei daemon"));
+    }
 }
