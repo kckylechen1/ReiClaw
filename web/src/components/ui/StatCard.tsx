@@ -19,16 +19,16 @@ export interface StatCardProps {
 
 const valueTone: Record<StatTone, string> = {
   neutral: 'text-pc-text',
-  ok: 'text-status-success',
-  warn: 'text-status-warning',
-  error: 'text-status-error',
+  ok: 'text-pc-status-success-fg',
+  warn: 'text-pc-status-warning-fg',
+  error: 'text-pc-status-error-fg',
 };
 
 const iconTone: Record<StatTone, string> = {
   neutral: 'text-pc-accent',
-  ok: 'text-status-success',
-  warn: 'text-status-warning',
-  error: 'text-status-error',
+  ok: 'text-pc-status-success-fg',
+  warn: 'text-pc-status-warning-fg',
+  error: 'text-pc-status-error-fg',
 };
 
 /**
@@ -47,7 +47,7 @@ export function StatCard({
     <Card className={className}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[11px] font-medium uppercase tracking-wide text-pc-text-faint">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-pc-text-muted">
             {label}
           </div>
           <div className={`mt-1.5 text-2xl font-semibold leading-tight ${valueTone[tone]}`}>

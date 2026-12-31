@@ -121,7 +121,7 @@ export function Select({
         onKeyDown={onKeyDown}
         className="input-electric flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-sm"
       >
-        <span className={selected ? "truncate" : "truncate text-pc-text-faint"}>
+        <span className={selected ? "truncate" : "truncate text-pc-text-muted"}>
           {selected ? selected.label : (placeholder ?? "")}
         </span>
         <ChevronsUpDown className="h-4 w-4 shrink-0 text-pc-text-muted" />
