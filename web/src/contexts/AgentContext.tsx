@@ -1184,7 +1184,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
         break;
       }
 
-      case 'error':
+      case 'error': {
         legacyPending.current = false;
         const friendlyMessage = friendlyAgentError(msg.message);
         const errorId = generateUUID();
@@ -1211,6 +1211,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
         setStreamingThinking('');
         setPendingApproval(null);
         break;
+      }
     }
   }, [addNotice, finalizeActiveTurn, releaseTerminalWaiter, settleSteering, settleSideQuery]);
 
@@ -1331,6 +1332,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
   }, [attachSocketCallbacks, agentAlias, sessionId, requireTurnControl, clearSideQueries]);
 
   // Fetch current model and available models from config.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: modelInfoVersion intentionally triggers a manual refresh
   useEffect(() => {
     let cancelled = false;
 
@@ -1344,7 +1346,7 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
         const status = await getStatus(agentAlias);
         if (cancelled) return;
 
-        let activeModel = status.model;
+        const activeModel = status.model;
 
         // Per-agent model (multi-agent / schema V3). The old global `model` /
         // `default_model` keys were removed in V3, so the source of truth is THIS

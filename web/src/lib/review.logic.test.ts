@@ -18,7 +18,7 @@ let calls = 0;
 globalThis.fetch = async (input, options) => {
     calls++;
     assert.equal(input, '/controller/api/review/inbox');
-    assert.equal((options?.headers as Record<string, string>).Authorization, 'Bearer synthetic-owner');
+    assert.equal((options?.headers as Record<string, string> | undefined)?.Authorization, 'Bearer synthetic-owner');
     assert.equal(options?.cache, 'no-store');
     return new Response(JSON.stringify({ code: 'store_unavailable', error: 'synthetic' }), { status: 503 });
 };
@@ -145,7 +145,7 @@ assert.throws(() => exemplarsRequest('nova', 0, [exemplar, exemplar, exemplar, e
 globalThis.fetch = async (input, options) => {
     assert.equal(input, '/controller/api/soul/tone/exemplars');
     assert.equal(options?.method, 'PUT');
-    assert.equal((options?.headers as Record<string, string>)['Content-Type'], 'application/json');
+    assert.equal((options?.headers as Record<string, string> | undefined)?.['Content-Type'], 'application/json');
     return new Response(JSON.stringify({ code: 'revision_conflict', current_revision: 4, error: 'untrusted prose' }), { status: 409 });
 };
 {
@@ -203,7 +203,7 @@ const controller = new AbortController();
 globalThis.fetch = async (input, options) => {
     assert.equal(input, '/controller/api/user-model/candidates?limit=50');
     assert.equal(options?.signal, controller.signal);
-    assert.equal((options?.headers as Record<string, string>).Authorization, 'Bearer synthetic-owner');
+    assert.equal((options?.headers as Record<string, string> | undefined)?.Authorization, 'Bearer synthetic-owner');
     assert.equal(options?.cache, 'no-store');
     return new Response(JSON.stringify(pageA));
 };

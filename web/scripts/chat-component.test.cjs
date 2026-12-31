@@ -78,6 +78,14 @@ function chooseFile(input, body, name, type) {
     input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   });
 }
+function Probe({ onValue }) {
+  const value = useAgent();
+  onValue(value);
+  return React.createElement('pre', null, JSON.stringify({
+    messages: value.messages, typing: value.typing, error: value.error,
+    streamingContent: value.streamingContent, stopRequested: value.stopRequested,
+  }));
+}
 async function withAgent(token, run, renderChat = false, reload = false) {
   if (!reload) localStorage.clear();
   if (token) localStorage.setItem('reiclaw_token', 'synthetic-owner');
@@ -87,17 +95,10 @@ async function withAgent(token, run, renderChat = false, reload = false) {
   document.body.append(container);
   const root = createRoot(container);
   let value;
-  function Probe() {
-    value = useAgent();
-    return React.createElement('pre', null, JSON.stringify({
-      messages: value.messages, typing: value.typing, error: value.error,
-      streamingContent: value.streamingContent, stopRequested: value.stopRequested,
-    }));
-  }
   try {
     await update(() => root.render(React.createElement(Drafts, null, React.createElement(AgentProvider, { agentAlias: 'test-agent' },
       React.createElement(MemoryRouter, null,
-        React.createElement(Probe),
+        React.createElement(Probe, { onValue: (v) => { value = v; } }),
         renderChat && React.createElement(AgentChatInner, { agentAlias: 'test-agent', phone: renderChat === 'phone' }))))));
     await update(() => sockets[0].open());
     await run({ get value() { return value; }, wire: sockets[0], container });
@@ -308,7 +309,9 @@ async function exercisePhoneWorkspace(slowHistory) {
     assert.doesNotMatch(activity.textContent, /Finished in another tab/);
     if (slowHistory) {
       assert.equal(delayed.length, 3);
-      await update(() => delayed.forEach(resolve => resolve()));
+      await update(() => {
+        for (const resolve of delayed) resolve();
+      });
       assert.match(pane('third-agent').textContent, /Older saved message/);
       assert.match(container.querySelector('div[role="status"] button').textContent, /New activity · other-agent/);
     }

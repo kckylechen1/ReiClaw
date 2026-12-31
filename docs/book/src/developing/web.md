@@ -160,12 +160,15 @@ cargo web install       # npm install in web/
 ## CI and release builds
 
 `scripts/dev/pre-push.sh --web` and CI's Policy and Web job run the same web
-checks. They install dependencies with `npm ci`, run the permissions, review,
-chat (including PWA), and monitor regressions, then typecheck and build both
-the gateway dashboard and the standalone client. Rust lint/build/test jobs use a
-`web/dist/.gitkeep` placeholder so the gateway crate compiles without the
-bundle. Producing a release artifact that includes the dashboard is a
-separate step:
+checks. They install dependencies with `npm ci`, run Biome lint and format
+checks with `npm run check`, run the permissions, review, chat (including PWA),
+and monitor regressions, then typecheck and build both the gateway dashboard
+and the standalone client. Locally in `web/`, run `npm run format` to auto-fix
+formatting, `npm run format:check` to verify formatting only, `npm run lint`
+for strict lint and React Hook checks, or `npm run check` for the full CI
+check. Rust lint/build/test jobs use a `web/dist/.gitkeep` placeholder so the
+gateway crate compiles without the bundle. Producing a release artifact that
+includes the dashboard is a separate step:
 
 <div class="os-tabs-src">
 

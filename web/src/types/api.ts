@@ -59,8 +59,8 @@ export type OptionDomain =
 export interface ToolSpec {
   name: string;
   description: string;
-  parameters: any;
-  output?: any;
+  parameters: unknown;
+  output?: unknown;
   param_domains?: Record<string, OptionDomain>;
 }
 
@@ -211,7 +211,7 @@ export interface ChannelDetail {
 export interface SSEEvent {
   type: string;
   timestamp?: string;
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 export interface WsMessage {
@@ -250,7 +250,7 @@ export interface WsMessage {
   content?: string;
   full_response?: string;
   name?: string;
-  args?: any;
+  args?: unknown;
   output?: string;
   id?: string;
   message?: string;

@@ -16,7 +16,7 @@
 // `<type>.<resource>` in headings, error text, and the PATCH path used by
 // FieldForm — never the bare resource.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { t } from '@/lib/i18n';
 import {
@@ -89,15 +89,15 @@ async function applyCatalogPricingToResource(
   const ops: { op: 'replace'; path: string; value: number }[] = [];
   if (pricing.prompt !== undefined) {
     const v = parseFloat(pricing.prompt);
-    if (!isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.input_per_mtok`, value: v * 1_000_000 });
+    if (!Number.isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.input_per_mtok`, value: v * 1_000_000 });
   }
   if (pricing.completion !== undefined) {
     const v = parseFloat(pricing.completion);
-    if (!isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.output_per_mtok`, value: v * 1_000_000 });
+    if (!Number.isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.output_per_mtok`, value: v * 1_000_000 });
   }
   if (pricing.input_cache_read !== undefined) {
     const v = parseFloat(pricing.input_cache_read);
-    if (!isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.cached_input_per_mtok`, value: v * 1_000_000 });
+    if (!Number.isNaN(v)) ops.push({ op: 'replace', path: `${fullPath}.cached_input_per_mtok`, value: v * 1_000_000 });
   }
   if (ops.length > 0) {
     await patchConfig(ops);
@@ -233,7 +233,7 @@ function ResourceListEditor({
   const [reloadKey, setReloadKey] = useState(0);
   const [catalogPricing, setCatalogPricing] = useState<Record<string, ModelPricing> | null>(null);
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
     setLoading(true);
     try {
       const [keys, sugs] = await Promise.all([
@@ -247,7 +247,7 @@ function ResourceListEditor({
     } finally {
       setLoading(false);
     }
-  };
+  }, [basePath, category, providerType]);
 
   useEffect(() => {
     void reload();
@@ -255,8 +255,7 @@ function ResourceListEditor({
     getCatalogModels(providerType)
       .then((r) => { if (r.pricing) setCatalogPricing(r.pricing); })
       .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [basePath]);
+  }, [reload, providerType]);
 
   /** Apply catalog pricing to a newly-created resource, if available. */
   const applyPricing = async (resource: string) => {

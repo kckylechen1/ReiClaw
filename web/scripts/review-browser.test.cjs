@@ -386,7 +386,7 @@ const server = http.createServer((req, res) => { const file = path.join(dist, re
     const pinEditor = page.getByRole('form', { name: 'Edit exemplars', exact: true });
     await pinEditor.waitFor();
     assert.equal(page.url(), `${origin}/review?agent=nova`, 'the draft is not in the URL');
-    assert.equal(await page.evaluate(() => (history.state && history.state.usr) ?? null), null, 'the navigation state is dropped once the editor opens');
+    assert.equal(await page.evaluate(() => (history.state?.usr) ?? null), null, 'the navigation state is dropped once the editor opens');
     assert.deepEqual(await page.evaluate(needle => Object.keys(localStorage).filter(key => !key.startsWith('reiclaw_chat_history_v1:') && (localStorage.getItem(key) ?? '').includes(needle)), '先歇一会儿'), [], 'the draft is not in storage');
     await pinEditor.getByText('Prefilled from the chat.', { exact: false }).waitFor();
     const pinnedRow = pinEditor.getByRole('group', { name: 'Exemplar 2', exact: true });

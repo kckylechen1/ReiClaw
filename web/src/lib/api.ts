@@ -914,6 +914,7 @@ export function descriptionForPath(
     const props = (cur as { properties?: Record<string, unknown> }).properties;
     const additional = (cur as { additionalProperties?: unknown })
       .additionalProperties;
+    // biome-ignore lint/suspicious/noPrototypeBuiltins: tsconfig.app.json targets ES2020 where Object.hasOwn is unavailable
     if (props && Object.prototype.hasOwnProperty.call(props, snake)) {
       last = props[snake];
     } else if (additional && typeof additional === "object") {

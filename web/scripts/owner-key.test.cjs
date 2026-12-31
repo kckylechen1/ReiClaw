@@ -36,7 +36,7 @@ beforeEach(() => {
   auth.clearToken();
   auth.setToken('login');
   // The gateway knows two credentials: `login` and `owner`.
-  globalThis.fetch = async (url, options) => {
+  globalThis.fetch = async (_url, options) => {
     const token = new Headers(options.headers).get('Authorization').replace('Bearer ', '');
     calls.push({ token, body: options.body });
     if (token === 'owner') return Response.json({ saved: true });

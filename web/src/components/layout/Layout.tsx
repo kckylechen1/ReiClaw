@@ -77,6 +77,7 @@ export default function Layout() {
   }, [phone]);
 
   // Close the mobile drawer on route change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close drawer when pathname or phone breakpoint changes
   useEffect(() => {
     setSidebarOpen(false);
   }, [pathname, phone]);

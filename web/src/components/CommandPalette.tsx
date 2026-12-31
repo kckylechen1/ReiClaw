@@ -215,6 +215,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const results = flatItems;
 
   // Keep the selection in range whenever the result set changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset selection index whenever query changes
   useEffect(() => {
     setSelected(0);
   }, [query]);
@@ -250,6 +251,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   );
 
   // Keep the highlighted row scrolled into view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll when result count changes so highlighted row stays visible
   useEffect(() => {
     if (!open) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-cmdk-index="${selected}"]`);

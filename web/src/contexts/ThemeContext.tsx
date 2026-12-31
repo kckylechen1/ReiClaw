@@ -290,9 +290,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     persist(next);
   }, [theme, accent, colorTheme, applyAll, persist, uiFont, monoFont, uiFontSize]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: apply initial stored theme once on mount; setters invoke applyAll directly
   useEffect(() => {
     applyAll({ theme, accent, colorTheme, uiFont, monoFont, uiFontSize, monoFontSize });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (theme !== 'system') return;

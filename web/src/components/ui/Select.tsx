@@ -49,11 +49,11 @@ export function Select({
   const selected = options.find((o) => o.value === value);
 
   // On open, highlight the currently-selected option (or the first).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only reset highlighted index when opening the listbox
   useEffect(() => {
     if (!open) return;
     const idx = options.findIndex((o) => o.value === value);
-    setActive(idx >= 0 ? idx : 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setActive(Math.max(idx, 0));
   }, [open]);
 
   // Close on outside click.

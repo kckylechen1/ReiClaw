@@ -166,6 +166,7 @@ export default function SectionNavigator({
   // still letting a refreshKey bump (after add/delete/reload) refetch every
   // expanded section to pick up new/removed aliases.
   const loadedAtRefresh = useRef<Record<string, number>>({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by expandedKeysSig to avoid re-fetching on entitiesBySection state updates
   useEffect(() => {
     let cancelled = false;
     for (const key of expanded) {
@@ -203,7 +204,6 @@ export default function SectionNavigator({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expandedKeysSig, refreshKey, sections]);
 
   const toggle = (key: string) => {
@@ -257,6 +257,7 @@ export default function SectionNavigator({
 
   // Proactively load entities for sections that match the query OR whose
   // (loaded) entities might match, so search reaches into aliases too.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: proactively expand sections on search query changes without looping on entitiesBySection
   useEffect(() => {
     if (!searching) return;
     for (const s of sections) {
@@ -270,7 +271,6 @@ export default function SectionNavigator({
         return next;
       });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searching, trimmed]);
 
   // Flatten loaded entities for fuzzy search.

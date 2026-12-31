@@ -99,6 +99,7 @@ function RunHistoryPanel({ jobId, refreshKey = 0 }: { jobId: string; refreshKey?
       .finally(() => setLoading(false));
   }, [jobId]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey intentionally triggers run history reload
   useEffect(() => { fetchRuns(); }, [fetchRuns, refreshKey]);
 
   if (loading) {
@@ -291,16 +292,16 @@ export default function Cron() {
     setFormError(null);
   };
 
-  const fetchJobs = () => {
+  const fetchJobs = useCallback(() => {
     setLoading(true);
     getCronJobs().then(setJobs).catch((err) => setError(err.message)).finally(() => setLoading(false));
-  };
+  }, []);
 
-  const fetchSettings = () => {
+  const fetchSettings = useCallback(() => {
     getCronSettings().then(setSettings).catch((err) => {
       console.warn('[ReiClaw] Failed to load cron settings:', describeCronSettingsError(err));
     });
-  };
+  }, []);
 
   const toggleCatchUp = async () => {
     if (!settings) return;
@@ -331,7 +332,7 @@ export default function Cron() {
       .catch(() => {
         /* swallow: form will show an empty agent list */
       });
-  }, []);
+  }, [fetchJobs, fetchSettings]);
 
   // When the picked agent changes, refresh the bound-channels list so the
   // delivery-channel picker stays scoped to channels that agent owns.

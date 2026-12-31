@@ -131,6 +131,7 @@ function DailyDigestCard({ item, busy, onSave, onResolveAction }: {
     const [settledText, setSettledText] = useState(digest.settled_decisions.join('\n'));
     const [whyText, setWhyText] = useState(digest.why_and_tradeoffs.join('\n'));
     const [insightsText, setInsightsText] = useState(digest.latent_insights.join('\n'));
+    // biome-ignore lint/correctness/useExhaustiveDependencies: digest.day_key resets form state when switching days
     useEffect(() => {
         setNarrative(digest.narrative);
         setSettledText(digest.settled_decisions.join('\n'));
@@ -391,6 +392,7 @@ export default function Review() {
         }
         setError(t(err instanceof ReviewError && err.code === 'pagination_unavailable' ? 'review.upgrade_history' : err instanceof ReviewError && err.status === 400 && err.code === 'invalid' ? validationMessage(err) : err instanceof ReviewError && err.status === 429 && err.code === 'tone_dial_cooldown' ? 'review.dial_cooldown' : err instanceof ReviewError ? `review.error_${[401, 403, 409, 429, 503].includes(err.status) ? err.status : 'other'}` : 'review.error_other'));
     };
+    // biome-ignore lint/correctness/useExhaustiveDependencies: version intentionally re-triggers pairing health check on manual refresh
     useEffect(() => {
         if (!needsPair) return;
         const controller = new AbortController();
@@ -400,6 +402,7 @@ export default function Review() {
             .catch(() => { if (!controller.signal.aborted) setError(t('review.error_other')); });
         return () => controller.abort();
     }, [needsPair, version]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: version triggers reload; report and resetCandidateHistory are render-scoped helpers
     useEffect(() => {
         const request = ++generation.current;
         const controller = new AbortController();
@@ -460,6 +463,7 @@ export default function Review() {
     // route never blocks the inbox or the profile. The Soul is read first: its
     // revisions are what keep and roll back check, so a write landing between
     // the two reads makes the action stale (409) rather than wrong.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: version triggers reload; report is a render-scoped error helper
     useEffect(() => {
         if (accessError || !token || !agent || (tab !== 'inbox' && tab !== 'profile')) return;
         const controller = new AbortController();
@@ -512,6 +516,7 @@ export default function Review() {
         }
     };
     // An editor belongs to one agent; switching agents drops its draft.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: agent change intentionally clears the draft editor
     useEffect(() => { setEditing(null); }, [agent]);
     // Open the editor on the pinned reply once this agent's Soul is read, so the
     // draft is based on the exemplars head the owner is looking at.

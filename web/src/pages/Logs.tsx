@@ -240,8 +240,7 @@ export default function Logs() {
 
   useEffect(() => {
     void initialLoad();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialLoad]);
 
   // One incremental fetch — fetch newer-than-newest, append. Exposed via
   // a ref so the Pause/Resume button can fire it inline on Resume to
@@ -329,6 +328,7 @@ export default function Logs() {
   // Filter changes invalidate the ring — re-base from the new constraints.
   const filterKey = useMemo(() => JSON.stringify(filter), [filter]);
   const skipFirstFilterRefetch = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filterKey intentionally triggers debounced reload when filter changes
   useEffect(() => {
     if (skipFirstFilterRefetch.current) {
       skipFirstFilterRefetch.current = false;

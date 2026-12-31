@@ -224,7 +224,7 @@ export function AgentChatInner({
         // their own after the TTL).
         setAttachments((prev) => [...prev, { id: info.id, name: info.file_name }]);
       }
-    } catch (e) {
+    } catch {
       setAttachmentError(t('agent.attach_failed'));
     } finally {
       upload.current = null;
@@ -271,6 +271,7 @@ export function AgentChatInner({
   }, [typing, connected, waitingForApproval, stopRequested, latestReplyId, onStatus]);
 
   // Scroll the pane, and let readers stay on earlier messages while streaming.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: message and streaming state changes intentionally trigger auto-scroll
   useEffect(() => {
     const transcript = transcriptRef.current;
     if (visible && transcript && followLatest.current) transcript.scrollTop = transcript.scrollHeight;
@@ -525,27 +526,6 @@ export function AgentChatInner({
       return next;
     });
   }, []);
-
-  /**
-   * Fallback copy using a temporary textarea for HTTP contexts
-   * where navigator.clipboard is unavailable.
-   */
-  function fallbackCopy(text: string): boolean {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      document.execCommand('copy');
-      return true;
-    } catch {
-      return false;
-    } finally {
-      document.body.removeChild(textarea);
-    }
-  }
 
   const handleModelSwitch = async (model: string) => {
     setShowModelDropdown(false);
@@ -1087,3 +1067,24 @@ const MessageItem = memo(function MessageItem({
     </div>
   );
 });
+
+/**
+ * Fallback copy using a temporary textarea for HTTP contexts
+ * where navigator.clipboard is unavailable.
+ */
+function fallbackCopy(text: string): boolean {
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    document.execCommand('copy');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}

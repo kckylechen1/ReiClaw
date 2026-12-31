@@ -75,6 +75,7 @@ export default function SectionPicker({
 
   // Refocus the filter input on section change so keyboard-only users can
   // start typing immediately (matches the TUI's auto-focus behavior).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sectionKey intentionally triggers input refocus
   useEffect(() => {
     filterRef.current?.focus();
   }, [sectionKey]);

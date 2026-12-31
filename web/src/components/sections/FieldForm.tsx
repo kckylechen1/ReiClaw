@@ -486,9 +486,9 @@ export default function FieldForm({
     }
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload intentionally runs only when the section prefix changes, not on draft edits
   useEffect(() => {
     void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefix]);
 
   const handleSave = async () => {

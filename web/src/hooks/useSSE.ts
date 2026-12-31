@@ -51,13 +51,16 @@ export function useSSE(options: UseSSEOptions = {}): UseSSEResult {
   const maxRef = useRef(maxEvents);
   maxRef.current = maxEvents;
 
+  const sseOptionsRef = useRef(sseOptions);
+  sseOptionsRef.current = sseOptions;
+
   // Stable reference to the client across renders
   const getClient = useCallback((): SSEClient => {
     if (!clientRef.current) {
-      clientRef.current = new SSEClient(sseOptions);
+      clientRef.current = new SSEClient(sseOptionsRef.current);
     }
     return clientRef.current;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // Setup handlers and optionally connect on mount
   useEffect(() => {

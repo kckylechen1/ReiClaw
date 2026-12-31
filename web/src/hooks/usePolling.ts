@@ -45,6 +45,5 @@ export function usePolling(
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intervalMs, enabled, ...deps]);
 }

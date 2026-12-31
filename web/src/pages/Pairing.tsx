@@ -51,7 +51,7 @@ export default function Pairing() {
       } else {
         setError(t('pairing.load_error'));
       }
-    } catch (err) {
+    } catch {
       setError(t('pairing.load_error'));
     } finally {
       setLoading(false);

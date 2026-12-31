@@ -25,7 +25,7 @@ Options:
   --affected     Select legs like CI from base to HEAD (dirty or uncertain diff runs all)
   --leg <name>   Run scripts/dev/leg.sh <name> (repeatable; list via scripts/dev/leg.sh --list)
   --protected    Also run scripts/dev/cargo-local.sh lint-ci (required for Protected-surface slices)
-  --web          Run CI's web regressions and both builds for web/ or Gateway route changes
+  --web          Run CI's web lint/format checks, regressions, and both builds for web/ or Gateway route changes
   --docs-only    Run only docs quality and links gates (skip Cargo and source-tree gates)
 EOF
 }
@@ -115,6 +115,7 @@ if [[ "$DOCS_ONLY" -eq 0 ]]; then
     (
       cd web
       run npm ci
+      run npm run check
       run npm run test:permissions
       run npm run test:review
       run npm run test:chat

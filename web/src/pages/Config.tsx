@@ -72,6 +72,7 @@ export default function Config() {
       .then((r) => setDrifted(r.drifted ?? []))
       .catch(() => undefined);
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally re-check config drift when switching active section
   useEffect(fetchDrift, [activeKey]);
 
   const [reloadKey, setReloadKey] = useState(0);
@@ -81,6 +82,7 @@ export default function Config() {
   // after an add / reload (so a new alias appears without a hard refresh).
   const [navRefresh, setNavRefresh] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: load section list once on mount using initial URL sectionParam
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -109,9 +111,9 @@ export default function Config() {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sync activeKey from URL sectionParam without overwriting manual clicks
   useEffect(() => {
     if (!sectionParam || sections.length === 0) return;
     if (
@@ -120,12 +122,12 @@ export default function Config() {
     ) {
       setActiveKey(sectionParam);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sectionParam, sections]);
 
   // Bust FieldForm's per-provider model catalog cache on section change so a
   // model alias just added under e.g. `providers.models.anthropic` shows up
   // the next time the user opens an agent form, without a hard refresh.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: route params intentionally trigger catalog cache invalidation
   useEffect(() => {
     clearFieldFormCatalogCaches();
   }, [sectionParam, typeParam, aliasParam]);

@@ -37,7 +37,7 @@ function entryValue(entry: { populated?: boolean; value?: unknown }): unknown {
 // `listProps` returns array values as a JSON-encoded string (the macro's
 // display_value), not a parsed array. Decode here so callers can `Array.isArray`.
 function entryAsStringArray(entry: { populated?: boolean; value?: unknown } | undefined): string[] {
-  if (!entry || !entry.populated) return [];
+  if (!entry?.populated) return [];
   const raw = entry.value;
   if (Array.isArray(raw)) return raw.map((v) => String(v));
   if (typeof raw !== 'string' || raw.length === 0) return [];
@@ -82,7 +82,8 @@ export async function loadAgentSummaries(): Promise<AgentSummary[]> {
             (e) => e.path === `peer_groups.${pg}.agents`,
           );
           for (const a of entryAsStringArray(agentsEntry)) {
-            (memberships[a] ||= []).push(pg);
+            if (!memberships[a]) memberships[a] = [];
+            memberships[a].push(pg);
           }
         }),
       );
@@ -137,8 +138,8 @@ export async function loadAgentSummaries(): Promise<AgentSummary[]> {
     const owned = sessions.filter((s) => s.agent_alias === summary.alias);
     summary.sessionCount = owned.length;
     summary.lastActivity = owned.reduce<string | null>((acc, s) => {
-      if (!acc) return s.last_activity;
-      return s.last_activity > acc ? s.last_activity : acc;
+      if (!acc || s.last_activity > acc) return s.last_activity;
+      return acc;
     }, null);
 
     const agentCost = cost?.by_agent?.[summary.alias];

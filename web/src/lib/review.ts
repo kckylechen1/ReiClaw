@@ -78,6 +78,7 @@ export async function loadCandidatePage(cursor: CandidateCursor | null, signal: 
     const page = await reviewFetch<CandidatePage>(candidatePagePath(cursor), signal);
     // Old gateways ignore unknown query fields and return unbounded history.
     // Require the opted-in contract rather than rendering that legacy response.
+    // biome-ignore lint/suspicious/noPrototypeBuiltins: tsconfig.app.json targets ES2020 where Object.hasOwn is unavailable
     if (!page || !Object.prototype.hasOwnProperty.call(page, 'next_cursor')) throw new ReviewError(409, 'pagination_unavailable');
     if (!Array.isArray(page.candidates) || page.candidates.length > CANDIDATE_PAGE_LIMIT) throw new Error('Invalid candidate page');
     const next = page.next_cursor;
@@ -243,6 +244,7 @@ export function exemplarBytes(value: string): number {
 // (after trimming), then empty, then too long.
 export function exemplarProblem(field: ExemplarField, value: string): ExemplarProblem | null {
     const text = value.trim();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally rejects control characters in single-line exemplars
     if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text))
         return 'single_line';
     if (!text)
@@ -308,7 +310,7 @@ export interface ChatRow {
 export function pinnedExemplarDraft(rows: readonly ChatRow[], id: string): ToneExemplar | null {
     const at = rows.findIndex(row => row.id === id);
     const reply = rows[at];
-    if (!reply || reply.role !== 'agent' || !reply.plain || !reply.text.trim())
+    if (reply?.role !== 'agent' || !reply.plain || !reply.text.trim())
         return null;
     const owner = rows.slice(0, at).reverse().find(row => row.role === 'user' && row.plain);
     return { situation: '', owner_line: owner?.text ?? '', agent_line: reply.text };
