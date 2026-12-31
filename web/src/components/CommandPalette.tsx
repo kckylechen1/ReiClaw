@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { t } from '@/lib/i18n';
 import { loadConfigSearchItems, type ConfigSearchItem } from '@/lib/configSearch';
 
@@ -109,10 +110,6 @@ function matchScore(item: PaletteItem, q: string): number | null {
   return null;
 }
 
-// Focusable selector for the simple focus trap.
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
@@ -138,7 +135,6 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [loadingConfig, setLoadingConfig] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   // Load config search items on open. Nav destinations render immediately;
@@ -224,21 +220,24 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     setSelected((s) => (results.length === 0 ? 0 : Math.min(s, results.length - 1)));
   }, [results.length]);
 
-  // On open: remember the focused element, focus the input. On close: restore.
+  // Esc closes; Tab is trapped inside the dialog; focus is restored to the
+  // trigger on close. Declared before the open-reset effect so the trap
+  // captures the trigger before focus moves into the input.
+  useFocusTrap(dialogRef, {
+    onClose,
+    enabled: open,
+    filterVisible: true,
+    preventDefaultOnEscape: true,
+  });
+
+  // On open: reset query/selection and focus the search input.
   useEffect(() => {
-    if (open) {
-      restoreFocusRef.current = document.activeElement as HTMLElement | null;
-      setQuery('');
-      setSelected(0);
-      // Defer to ensure the input is mounted before focusing.
-      const id = window.setTimeout(() => inputRef.current?.focus(), 0);
-      return () => window.clearTimeout(id);
-    }
-    const toRestore = restoreFocusRef.current;
-    if (toRestore && typeof toRestore.focus === 'function') {
-      toRestore.focus();
-    }
-    return undefined;
+    if (!open) return;
+    setQuery('');
+    setSelected(0);
+    // Defer to ensure the input is mounted before focusing.
+    const id = window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
   }, [open]);
 
   const commit = useCallback(
@@ -257,11 +256,6 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   }, [selected, open, results.length]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-      return;
-    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelected((s) => (results.length ? (s + 1) % results.length : 0));
@@ -276,29 +270,6 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       e.preventDefault();
       const target = results[selected];
       if (target) commit(target.to);
-      return;
-    }
-    // Minimal focus trap: keep Tab cycling within the dialog.
-    if (e.key === 'Tab') {
-      const root = dialogRef.current;
-      if (!root) return;
-      const focusable = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (n) => n.offsetParent !== null || n === document.activeElement,
-      );
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) {
-        e.preventDefault();
-        return;
-      }
-      const active = document.activeElement as HTMLElement | null;
-      if (e.shiftKey && active === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
     }
   };
 
