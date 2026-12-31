@@ -14,6 +14,12 @@ import { githubLight } from '@uiw/codemirror-theme-github';
 import CodeMirror from '@uiw/react-codemirror';
 import { useLocation } from 'react-router-dom';
 import { useTheme } from '@/hooks/useTheme';
+import { ConfirmDialog } from '@/components/ui';
+import {
+  skillDraftKey,
+  useConfigDraft,
+  type SkillDraftValue,
+} from '../../lib/draftStore';
 import {
   createSkill,
   deleteSkill,
@@ -50,15 +56,30 @@ export default function SkillsBundleEditor({ bundle }: Props) {
   const { resolvedTheme } = useTheme();
   const cmTheme = resolvedTheme === 'light' ? githubLight : oneDark;
 
+  const { skillDrafts, setSkillDraft, clearSkillDraft } = useConfigDraft();
+  const skillDraftsRef = useRef(skillDrafts);
+  skillDraftsRef.current = skillDrafts;
+
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [active, setActive] = useState<string | null>(null);
-  const [buffer, setBuffer] = useState<EditorBuffer | null>(null);
+  const [buffers, setBuffers] = useState<Record<string, EditorBuffer>>({});
+  const buffersRef = useRef(buffers);
+  buffersRef.current = buffers;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
+
+  useEffect(() => {
+    buffersRef.current = {};
+    setBuffers({});
+    setActive(null);
+    setConfirmDelete(false);
+    setConfirmDiscard(false);
+  }, [bundle]);
 
   const loadList = useCallback(async () => {
     try {
@@ -78,7 +99,6 @@ export default function SkillsBundleEditor({ bundle }: Props) {
     const requestedSkillKey = `${bundle}:${requestedSkill}`;
     if (!skills.some((s) => s.name === requestedSkill)) {
       setActive(null);
-      setBuffer(null);
       return;
     }
     if (appliedRequestedSkill.current === requestedSkillKey) return;
@@ -86,6 +106,8 @@ export default function SkillsBundleEditor({ bundle }: Props) {
     shouldFocusRequestedSkill.current = true;
     setActive(requestedSkill);
   }, [bundle, requestedSkill, skills]);
+
+  const buffer = active ? (buffers[active] ?? null) : null;
 
   useEffect(() => {
     if (!buffer || !shouldFocusRequestedSkill.current) return;
@@ -97,13 +119,18 @@ export default function SkillsBundleEditor({ bundle }: Props) {
     if (!active) return;
     setError(null);
     setConfirmDelete(false);
+    setConfirmDiscard(false);
+    if (buffersRef.current[active]) return;
     try {
       const doc = await readSkill(bundle, active);
       const loaded = { frontmatter: doc.frontmatter, body: doc.body };
-      setBuffer({ loaded, draft: structuredClone(loaded) });
+      const storedDraft = skillDraftsRef.current[skillDraftKey(bundle, active)];
+      const draft = storedDraft ? structuredClone(storedDraft) : structuredClone(loaded);
+      const nextBuffer: EditorBuffer = { loaded, draft };
+      buffersRef.current = { ...buffersRef.current, [active]: nextBuffer };
+      setBuffers((prev) => ({ ...prev, [active]: nextBuffer }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      setBuffer(null);
     }
   }, [active, bundle]);
 
@@ -111,8 +138,30 @@ export default function SkillsBundleEditor({ bundle }: Props) {
     void loadActive();
   }, [loadActive]);
 
+  const isSkillDirty = (name: string) => {
+    const buf = buffers[name];
+    if (buf) return JSON.stringify(buf.draft) !== JSON.stringify(buf.loaded);
+    return skillDraftKey(bundle, name) in skillDrafts;
+  };
+
   const dirty =
     buffer !== null && JSON.stringify(buffer.draft) !== JSON.stringify(buffer.loaded);
+
+  const updateActiveDraft = (updater: (draft: SkillDraftValue) => SkillDraftValue) => {
+    if (!active) return;
+    const cur = buffersRef.current[active];
+    if (!cur) return;
+    const nextDraft = updater(cur.draft);
+    const nextBuffer: EditorBuffer = { ...cur, draft: nextDraft };
+    buffersRef.current = { ...buffersRef.current, [active]: nextBuffer };
+    setBuffers((prev) => ({ ...prev, [active]: nextBuffer }));
+    const key = skillDraftKey(bundle, active);
+    if (JSON.stringify(nextDraft) !== JSON.stringify(cur.loaded)) {
+      setSkillDraft(key, structuredClone(nextDraft));
+    } else {
+      clearSkillDraft(key);
+    }
+  };
 
   const onSave = async () => {
     if (!active || !buffer) return;
@@ -120,13 +169,34 @@ export default function SkillsBundleEditor({ bundle }: Props) {
     setError(null);
     try {
       await writeSkill(bundle, active, buffer.draft);
-      setBuffer({ loaded: structuredClone(buffer.draft), draft: buffer.draft });
+      const saved: EditorBuffer = {
+        loaded: structuredClone(buffer.draft),
+        draft: structuredClone(buffer.draft),
+      };
+      buffersRef.current = { ...buffersRef.current, [active]: saved };
+      setBuffers((prev) => ({ ...prev, [active]: saved }));
+      clearSkillDraft(skillDraftKey(bundle, active));
       void loadList();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
+  };
+
+  const onDiscardConfirmed = () => {
+    if (!active) return;
+    const cur = buffersRef.current[active];
+    if (cur) {
+      const reverted: EditorBuffer = {
+        loaded: cur.loaded,
+        draft: structuredClone(cur.loaded),
+      };
+      buffersRef.current = { ...buffersRef.current, [active]: reverted };
+      setBuffers((prev) => ({ ...prev, [active]: reverted }));
+    }
+    clearSkillDraft(skillDraftKey(bundle, active));
+    setConfirmDiscard(false);
   };
 
   const onCreate = async () => {
@@ -170,7 +240,11 @@ export default function SkillsBundleEditor({ bundle }: Props) {
     setError(null);
     try {
       await deleteSkill(bundle, active, false);
-      setBuffer(null);
+      const nextBuffers = { ...buffersRef.current };
+      delete nextBuffers[active];
+      buffersRef.current = nextBuffers;
+      setBuffers(nextBuffers);
+      clearSkillDraft(skillDraftKey(bundle, active));
       setActive(null);
       setConfirmDelete(false);
       await loadList();
@@ -182,46 +256,31 @@ export default function SkillsBundleEditor({ bundle }: Props) {
   };
 
   const setFrontmatterField = (field: keyof SkillFrontmatter, value: string) => {
-    setBuffer((prev) =>
-      prev
-        ? {
-            ...prev,
-            draft: {
-              ...prev.draft,
-              frontmatter: {
-                ...prev.draft.frontmatter,
-                [field]: value || (field === 'name' || field === 'description' ? '' : null),
-              },
-            },
-          }
-        : prev,
-    );
+    updateActiveDraft((draft) => ({
+      ...draft,
+      frontmatter: {
+        ...draft.frontmatter,
+        [field]: value || (field === 'name' || field === 'description' ? '' : null),
+      },
+    }));
   };
 
   const setTags = (tags: string[]) => {
-    setBuffer((prev) => {
-      if (!prev) return prev;
-      const frontmatter = { ...prev.draft.frontmatter, tags };
+    updateActiveDraft((draft) => {
+      const frontmatter = { ...draft.frontmatter, tags };
       // Dropping the `slash` tag retires the command, so clear its now-orphaned
       // typed options: the options editor is gated on the tag, so otherwise they
       // would persist invisibly and silently reappear if the tag is re-added.
       if (!tags.includes('slash')) frontmatter.slash_options = [];
-      return { ...prev, draft: { ...prev.draft, frontmatter } };
+      return { ...draft, frontmatter };
     });
   };
 
   const setSlashOptions = (slash_options: SkillSlashOption[]) => {
-    setBuffer((prev) =>
-      prev
-        ? {
-            ...prev,
-            draft: {
-              ...prev.draft,
-              frontmatter: { ...prev.draft.frontmatter, slash_options },
-            },
-          }
-        : prev,
-    );
+    updateActiveDraft((draft) => ({
+      ...draft,
+      frontmatter: { ...draft.frontmatter, slash_options },
+    }));
   };
 
   return (
@@ -242,7 +301,7 @@ export default function SkillsBundleEditor({ bundle }: Props) {
             type="button"
             aria-pressed={s.name === active}
             onClick={() => setActive(s.name)}
-            className="text-xs px-3 py-1.5 rounded-lg border transition-colors"
+            className="text-xs px-3 py-1.5 rounded-lg border transition-colors inline-flex items-center gap-1.5"
             style={{
               borderColor: 'var(--pc-border)',
               background: s.name === active ? 'var(--pc-accent-glow)' : 'transparent',
@@ -250,7 +309,15 @@ export default function SkillsBundleEditor({ bundle }: Props) {
               fontWeight: s.name === active ? 600 : 400,
             }}
           >
-            {s.name}
+            <span>{s.name}</span>
+            {isSkillDirty(s.name) && (
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ background: 'var(--color-status-warn)' }}
+                aria-label="Unsaved changes"
+                title="Unsaved changes"
+              />
+            )}
           </button>
         ))}
         {!creating && (
@@ -373,9 +440,7 @@ export default function SkillsBundleEditor({ bundle }: Props) {
               theme={cmTheme}
               extensions={[markdown()]}
               onChange={(v) =>
-                setBuffer((prev) =>
-                  prev ? { ...prev, draft: { ...prev.draft, body: v } } : prev,
-                )
+                updateActiveDraft((draft) => ({ ...draft, body: v }))
               }
             />
           </div>
@@ -391,11 +456,7 @@ export default function SkillsBundleEditor({ bundle }: Props) {
             <button
               type="button"
               disabled={!dirty || busy}
-              onClick={() =>
-                setBuffer((prev) =>
-                  prev ? { ...prev, draft: structuredClone(prev.loaded) } : prev,
-                )
-              }
+              onClick={() => setConfirmDiscard(true)}
               className="btn-secondary text-sm"
             >
               {t('skills_bundle.discard')}
@@ -437,6 +498,19 @@ export default function SkillsBundleEditor({ bundle }: Props) {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmDiscard}
+        danger={true}
+        title="Discard unsaved changes?"
+        message={
+          active
+            ? `Unsaved edits to ${active} will be lost.`
+            : 'Unsaved edits to this skill will be lost.'
+        }
+        confirmLabel={t('skills_bundle.discard')}
+        onConfirm={onDiscardConfirmed}
+        onClose={() => setConfirmDiscard(false)}
+      />
     </div>
   );
 }

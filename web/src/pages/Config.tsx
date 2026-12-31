@@ -45,6 +45,12 @@ import CostRatesEditor, {
 import { Badge, Button, Card, PageHeader } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { managedSections } from "@/lib/managedSections";
+import {
+  hasConfigPrefixDraft,
+  hasPersonalityAgentDraft,
+  hasSkillBundleDraft,
+  useConfigDraft,
+} from "@/lib/draftStore";
 
 export default function Config() {
   // URL params drive the view. No internal mode state for picker/form —
@@ -62,6 +68,7 @@ export default function Config() {
   const lockedSection = location.pathname.startsWith("/setup/")
     ? sectionParam
     : undefined;
+  const configDraft = useConfigDraft();
   const [sections, setSections] = useState<SectionInfo[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -262,12 +269,25 @@ export default function Config() {
         />
       );
       const tabs: SectionTabSpec[] = [
-        { key: "settings", label: t("config.tab_settings"), render: form },
+        {
+          key: "settings",
+          label: t("config.tab_settings"),
+          dirty: hasConfigPrefixDraft(
+            configDraft.drafts,
+            configDraft.tombstones,
+            fieldsPrefix,
+          ),
+          render: form,
+        },
       ];
       if (isAgent) {
         tabs.push({
           key: "personality",
           label: t("config.tab_personality"),
+          dirty: hasPersonalityAgentDraft(
+            configDraft.personalityDrafts,
+            typeParam,
+          ),
           render: () => (
             <PersonalityEditor
               key={`${reloadKey}-${typeParam}-personality`}
@@ -279,6 +299,7 @@ export default function Config() {
         tabs.push({
           key: "skills",
           label: t("config.tab_skills"),
+          dirty: hasSkillBundleDraft(configDraft.skillDrafts, typeParam),
           render: () => (
             <SkillsBundleEditor
               key={`${reloadKey}-${typeParam}-skills`}

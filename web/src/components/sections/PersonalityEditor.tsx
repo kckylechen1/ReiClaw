@@ -14,6 +14,11 @@ import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import { t } from '@/lib/i18n';
 import {
+  hasPersonalityAgentDraft,
+  personalityDraftKey,
+  useConfigDraft,
+} from '../../lib/draftStore';
+import {
   ApiError,
   PersonalityConflictError,
   getPersonalityFile,
@@ -37,16 +42,25 @@ interface Props {
 }
 
 export default function PersonalityEditor({ agent }: Props) {
+  const {
+    personalityDrafts,
+    setPersonalityDraft,
+    clearPersonalityDraft,
+  } = useConfigDraft();
+  const personalityDraftsRef = useRef(personalityDrafts);
+  personalityDraftsRef.current = personalityDrafts;
 
   const [index, setIndex] = useState<PersonalityIndex | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [buffers, setBuffers] = useState<Record<string, BufferState>>({});
+  const buffersRef = useRef(buffers);
+  buffersRef.current = buffers;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [seeding, setSeeding] = useState(false);
   // null while the user hasn't picked a starting point yet. Auto-set to
-  // 'blank' on load when at least one file already exists — the user
-  // clearly isn't starting fresh, so the picker would be noise.
+  // 'blank' on load when at least one file already exists or has an unsaved
+  // draft — the user clearly isn't starting fresh, so the picker would be noise.
   const [pick, setPick] = useState<'default' | 'blank' | null>(null);
   const [conflict, setConflict] = useState<{
     filename: string;
@@ -62,10 +76,11 @@ export default function PersonalityEditor({ agent }: Props) {
       const resp = await getPersonalityIndex(agent);
       setIndex(resp);
       setActive((prev) => prev ?? resp.files[0]?.filename ?? null);
-      // If any file already exists, skip the starter-template picker —
-      // the user has already authored at least one and shouldn't have
-      // to dismiss a "fresh start" prompt every time they revisit.
-      setPick((prev) => prev ?? (resp.files.some((f) => f.exists) ? 'blank' : null));
+      // If any file already exists or has an unsaved draft, skip the
+      // starter-template picker — the user has already authored at least one
+      // and shouldn't have to dismiss a "fresh start" prompt every time they revisit.
+      const hasDraft = hasPersonalityAgentDraft(personalityDraftsRef.current, agent);
+      setPick((prev) => prev ?? (resp.files.some((f) => f.exists) || hasDraft ? 'blank' : null));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -105,6 +120,9 @@ export default function PersonalityEditor({ agent }: Props) {
           exists: false,
           truncated: false,
         };
+        if (template !== '' && !(entry.filename in buffersRef.current)) {
+          setPersonalityDraft(personalityDraftKey(agent, entry.filename), template);
+        }
       }
       setBuffers((prev) => ({ ...seeded, ...prev }));
       setPick('default');
@@ -113,7 +131,7 @@ export default function PersonalityEditor({ agent }: Props) {
     } finally {
       setSeeding(false);
     }
-  }, [fetchTemplates, index]);
+  }, [agent, fetchTemplates, index, setPersonalityDraft]);
 
   const insertTemplateIntoActive = useCallback(async () => {
     if (!active) return;
@@ -125,23 +143,27 @@ export default function PersonalityEditor({ agent }: Props) {
         setError(`${t('personality.no_template_prefix')}${active}.`);
         return;
       }
-      setBuffers((prev) => {
-        const existing = prev[active];
-        return {
-          ...prev,
-          [active]: {
-            loaded: existing?.loaded ?? '',
-            draft: template,
-            loadedMtimeMs: existing?.loadedMtimeMs ?? null,
-            exists: existing?.exists ?? false,
-            truncated: existing?.truncated ?? false,
-          },
-        };
-      });
+      const existing = buffersRef.current[active];
+      const loaded = existing?.loaded ?? '';
+      const nextBuf: BufferState = {
+        loaded,
+        draft: template,
+        loadedMtimeMs: existing?.loadedMtimeMs ?? null,
+        exists: existing?.exists ?? false,
+        truncated: existing?.truncated ?? false,
+      };
+      buffersRef.current = { ...buffersRef.current, [active]: nextBuf };
+      setBuffers((prev) => ({ ...prev, [active]: nextBuf }));
+      const key = personalityDraftKey(agent, active);
+      if (template !== loaded) {
+        setPersonalityDraft(key, template);
+      } else {
+        clearPersonalityDraft(key);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [active, fetchTemplates]);
+  }, [active, agent, clearPersonalityDraft, fetchTemplates, setPersonalityDraft]);
 
   useEffect(() => {
     void loadIndex();
@@ -152,11 +174,12 @@ export default function PersonalityEditor({ agent }: Props) {
     async (filename: string) => {
       try {
         const file = await getPersonalityFile(filename, agent);
+        const storedDraft = personalityDraftsRef.current[personalityDraftKey(agent, filename)];
         setBuffers((prev) => ({
           ...prev,
           [filename]: {
             loaded: file.content,
-            draft: file.content,
+            draft: storedDraft !== undefined ? storedDraft : file.content,
             loadedMtimeMs: file.mtime_ms,
             exists: file.exists,
             truncated: file.truncated,
@@ -175,18 +198,6 @@ export default function PersonalityEditor({ agent }: Props) {
     if (buffers[active]) return;
     void loadFile(active);
   }, [active, buffers, loadFile]);
-
-  // Warn before navigating away when any buffer has unsaved changes.
-  useEffect(() => {
-    const dirty = Object.values(buffers).some((b) => b.draft !== b.loaded);
-    if (!dirty) return;
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [buffers]);
 
   const activeBuf = active ? buffers[active] : undefined;
   const maxChars = index?.max_chars ?? 20_000;
@@ -214,6 +225,7 @@ export default function PersonalityEditor({ agent }: Props) {
           exists: true,
         },
       }));
+      clearPersonalityDraft(personalityDraftKey(agent, active));
       // Refresh index so the "exists" / size dots update.
       void loadIndex();
     } catch (e) {
@@ -245,6 +257,7 @@ export default function PersonalityEditor({ agent }: Props) {
         exists: true,
       },
     }));
+    clearPersonalityDraft(personalityDraftKey(agent, active));
     setConflict(null);
   };
 
@@ -344,18 +357,21 @@ export default function PersonalityEditor({ agent }: Props) {
         className="flex flex-wrap gap-1 border-b"
         style={{ borderColor: 'var(--pc-border)' }}
       >
-        {index.files.map((f) => (
-          <PersonalityTab
-            key={f.filename}
-            entry={f}
-            active={f.filename === active}
-            dirty={
-              !!buffers[f.filename] &&
-              buffers[f.filename]!.draft !== buffers[f.filename]!.loaded
-            }
-            onSelect={() => setActive(f.filename)}
-          />
-        ))}
+        {index.files.map((f) => {
+          const buf = buffers[f.filename];
+          const tabDirty = buf
+            ? buf.draft !== buf.loaded
+            : personalityDraftKey(agent, f.filename) in personalityDrafts;
+          return (
+            <PersonalityTab
+              key={f.filename}
+              entry={f}
+              active={f.filename === active}
+              dirty={tabDirty}
+              onSelect={() => setActive(f.filename)}
+            />
+          );
+        })}
       </div>
 
       {/* Editor */}
@@ -417,18 +433,25 @@ export default function PersonalityEditor({ agent }: Props) {
           ) : (
             <MarkdownEditor
               value={activeBuf?.draft ?? ''}
-              onChange={(value) =>
-                setBuffers((prev) => ({
-                  ...prev,
-                  [active]: {
-                    loaded: prev[active]?.loaded ?? '',
-                    draft: value,
-                    loadedMtimeMs: prev[active]?.loadedMtimeMs ?? null,
-                    exists: prev[active]?.exists ?? false,
-                    truncated: prev[active]?.truncated ?? false,
-                  },
-                }))
-              }
+              onChange={(value) => {
+                const existing = buffersRef.current[active];
+                const loaded = existing?.loaded ?? '';
+                const nextBuf: BufferState = {
+                  loaded,
+                  draft: value,
+                  loadedMtimeMs: existing?.loadedMtimeMs ?? null,
+                  exists: existing?.exists ?? false,
+                  truncated: existing?.truncated ?? false,
+                };
+                buffersRef.current = { ...buffersRef.current, [active]: nextBuf };
+                setBuffers((prev) => ({ ...prev, [active]: nextBuf }));
+                const key = personalityDraftKey(agent, active);
+                if (value !== loaded) {
+                  setPersonalityDraft(key, value);
+                } else {
+                  clearPersonalityDraft(key);
+                }
+              }}
               height="32rem"
               placeholder={`# ${active}\n\n…`}
             />
