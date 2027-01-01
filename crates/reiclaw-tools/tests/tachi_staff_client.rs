@@ -77,11 +77,17 @@ struct Fake {
     script: Script,
     calls: Mutex<Vec<Call>>,
     sessions_opened: AtomicUsize,
+    min_live_session: AtomicUsize,
     expire_next_call: AtomicBool,
     fail_next_initialize: AtomicBool,
 }
 
 impl Fake {
+    fn restart(&self) {
+        let next = self.sessions_opened.load(Ordering::SeqCst) + 1;
+        self.min_live_session.store(next, Ordering::SeqCst);
+    }
+
     fn calls(&self) -> Vec<(String, Value)> {
         self.calls
             .lock()
@@ -125,6 +131,18 @@ async fn handle(
         "tools/call" => {
             if fake.expire_next_call.swap(false, Ordering::SeqCst) {
                 return StatusCode::NOT_FOUND.into_response();
+            }
+            let min_live = fake.min_live_session.load(Ordering::SeqCst);
+            if min_live > 0 {
+                let session_num = headers
+                    .get("mcp-session-id")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.strip_prefix("session-"))
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or(0);
+                if session_num < min_live {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
             }
             let params = body.get("params").cloned().unwrap_or(Value::Null);
             let tool = params["name"].as_str().unwrap_or("").to_string();
@@ -185,6 +203,7 @@ async fn serve(
         script: Box::new(script),
         calls: Mutex::new(Vec::new()),
         sessions_opened: AtomicUsize::new(0),
+        min_live_session: AtomicUsize::new(0),
         expire_next_call: AtomicBool::new(false),
         fail_next_initialize: AtomicBool::new(false),
     });
@@ -2079,7 +2098,7 @@ async fn tachi_delegation_expired_start_recovers_only_by_submission_id() {
     let first = start.execute(args.clone()).await.unwrap();
     assert!(!first.success);
     assert_eq!(first.output.data().unwrap()["code"], "submission_unknown");
-    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
     let repeated = start.execute(args).await.unwrap();
     assert!(!repeated.success);
     assert_eq!(
@@ -2093,6 +2112,54 @@ async fn tachi_delegation_expired_start_recovers_only_by_submission_id() {
     let expected = submission_id_for_request("home", "req:expired");
     assert_eq!(calls[1].1["submission_id"], expected);
     assert_eq!(calls[2].1["submission_id"], expected);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn tachi_delegation_start_after_peer_restart_opens_fresh_session() {
+    let (fake, endpoint) = serve(|_, args| match args["action"].as_str() {
+        Some("start") => Reply::Ok(working_receipt(args["submission_id"].as_str().unwrap())),
+        Some("status") => Reply::Ok(json!({
+            "dispatch_id": args["dispatch_id"],
+            "state": "TASK_STATE_WORKING",
+        })),
+        _ => panic!("unexpected call {args}"),
+    })
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let tools = reiclaw_tools::tachi_delegation::tools("home", move |_, _| {
+        Ok((config(&endpoint), root.clone()))
+    });
+    let start = tools.iter().find(|t| t.name() == "tachi_start").unwrap();
+    let status = tools.iter().find(|t| t.name() == "tachi_status").unwrap();
+    assert!(
+        start
+            .execute(delegation_start_args("warm"))
+            .await
+            .unwrap()
+            .success
+    );
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 1);
+
+    // Simulate a peer restart invalidating the previously cached session:
+    // the next `tachi_start` must negotiate a fresh session before POSTing
+    // rather than poisoning its durable claim on the stale session.
+    fake.restart();
+    let restarted = start
+        .execute(delegation_start_args("after-restart"))
+        .await
+        .unwrap();
+    assert!(restarted.success, "{:?}", restarted.error);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
+    // And subsequent status calls reuse the newly published session-2.
+    assert!(
+        status
+            .execute(json!({"request_id": "after-restart"}))
+            .await
+            .unwrap()
+            .success
+    );
     assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
 }
 
