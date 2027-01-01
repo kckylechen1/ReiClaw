@@ -3012,6 +3012,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustls",
+ "rustls-pki-types",
  "rustls-webpki",
  "scopeguard",
  "serde",

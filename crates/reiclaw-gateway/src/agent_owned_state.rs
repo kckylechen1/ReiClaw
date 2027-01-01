@@ -27,6 +27,37 @@ pub fn live_acp_session_count(config: &Config, alias: &str) -> anyhow::Result<us
     .context("count live ACP sessions for agent")
 }
 
+fn legacy_acp_total_count(config: &Config, alias: &str) -> anyhow::Result<usize> {
+    let path = config.data_dir.join("sessions/acp-sessions.db");
+    if !path.try_exists()? {
+        return Ok(0);
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("open legacy ACP database to count agent rows")?;
+    conn.query_row(
+        "SELECT COUNT(*) FROM acp_sessions WHERE agent_alias = ?1",
+        [alias],
+        |row| row.get(0),
+    )
+    .context("count legacy ACP sessions for agent")
+}
+
+fn rename_legacy_acp_sessions(config: &Config, from: &str, to: &str) -> anyhow::Result<usize> {
+    let path = config.data_dir.join("sessions/acp-sessions.db");
+    if !path.try_exists()? {
+        return Ok(0);
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .context("open legacy ACP database for rename")?;
+    conn.execute(
+        "UPDATE acp_sessions SET agent_alias = ?2 WHERE agent_alias = ?1",
+        [from, to],
+    )
+    .context("re-point legacy ACP sessions for renamed agent")
+}
+
 /// What the owned-state cascade removed.
 #[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct OwnedStateReport {
@@ -117,6 +148,16 @@ pub async fn cascade_owned_state(
         None => 0,
     };
 
+    match legacy_acp_total_count(config, alias) {
+        Ok(n) if n > 0 => warnings.push(format!(
+            "legacy acp-sessions.db retains {n} historical row(s) for `{alias}`"
+        )),
+        Ok(_) => {}
+        Err(e) => warnings.push(format!(
+            "legacy acp-sessions.db check: {e:#}; original records retained"
+        )),
+    }
+
     if !warnings.is_empty() {
         ::reiclaw_log::record!(
             WARN,
@@ -189,6 +230,14 @@ pub async fn cascade_rename_agent(
         }
     };
 
+    let acp_sessions = match rename_legacy_acp_sessions(config, from, to) {
+        Ok(n) => n,
+        Err(e) => {
+            warnings.push(format!("legacy acp rename: {e:#}"));
+            0
+        }
+    };
+
     // Identity is already bound by the config API/CLI before committing the
     // rename. This best-effort follower must not overwrite that authority
     // after awaits or on a retry of an older owned-state cascade.
@@ -217,7 +266,7 @@ pub async fn cascade_rename_agent(
     RenameStateReport {
         memory_rows,
         cron_jobs,
-        acp_sessions: 0,
+        acp_sessions,
         sessions_repointed,
         warnings,
     }
@@ -331,6 +380,9 @@ async fn rename_residue_exists(
     {
         return true;
     }
+    if legacy_acp_total_count(config, from).unwrap_or(0) > 0 {
+        return true;
+    }
     if mem.count_agent(from).await.unwrap_or(0) > 0 {
         return true;
     }
@@ -427,6 +479,48 @@ mod archive_tests {
         )
         .unwrap();
         assert_eq!(live_acp_session_count(&config, "alpha").unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn legacy_acp_rows_follow_rename_and_free_source_alias_for_new_agent() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config {
+            data_dir: directory.path().to_owned(),
+            ..Config::default()
+        };
+        let memory: Arc<dyn Memory> = Arc::new(reiclaw_memory::none::NoneMemory::new("none"));
+        let path = config.data_dir.join("sessions/acp-sessions.db");
+        std::fs::create_dir(config.data_dir.join("sessions")).unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE acp_sessions(agent_alias TEXT, killed_at TEXT);
+             INSERT INTO acp_sessions VALUES ('alpha', NULL), ('alpha', 'ended'), ('gamma', 'ended');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let renamed = cascade_rename_agent(&config, &memory, None, "alpha", "beta").await;
+        assert_eq!(renamed.acp_sessions, 2);
+        // Renamed agent `beta` keeps the live ACP guard, while recreated `alpha` starts clean.
+        assert_eq!(live_acp_session_count(&config, "beta").unwrap(), 1);
+        assert_eq!(live_acp_session_count(&config, "alpha").unwrap(), 0);
+
+        // Deleting `gamma` (only ended legacy rows) passes the live guard and warns about retained legacy rows.
+        assert_eq!(live_acp_session_count(&config, "gamma").unwrap(), 0);
+        let deleted = cascade_owned_state(
+            &config,
+            &memory,
+            None,
+            "gamma",
+            &directory.path().join("archive-gamma"),
+        )
+        .await;
+        assert!(
+            deleted
+                .warnings
+                .iter()
+                .any(|w| w.contains("legacy acp-sessions.db retains 1 historical row(s)"))
+        );
     }
 
     #[tokio::test]
