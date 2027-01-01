@@ -22,8 +22,8 @@ import { Router } from "./router/router";
 
 // Locale context
 interface LocaleContextType {
-  locale: string;
-  setAppLocale: (locale: string) => void;
+  locale: Locale;
+  setAppLocale: (locale: Locale) => void;
 }
 
 export const LocaleContext = createContext<LocaleContextType>({
@@ -308,13 +308,13 @@ function AppContent() {
     pair,
     logout,
   } = useAuth();
-  const [locale, setLocaleState] = useState(loadLocale());
+  const [locale, setLocaleState] = useState(loadLocale);
   const draftStore = useDraftStore();
-  setLocale(locale as Locale);
+  setLocale(locale);
 
-  const setAppLocale = (newLocale: string) => {
+  const setAppLocale = (newLocale: Locale) => {
     setLocaleState(newLocale);
-    setLocale(newLocale as Locale);
+    setLocale(newLocale);
     saveLocale(newLocale);
   };
 

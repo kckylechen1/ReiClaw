@@ -25,6 +25,7 @@ mod legacy_capture;
 mod outbox;
 pub mod reflection;
 mod soul_profile;
+mod soul_store;
 mod user_model;
 mod user_model_scope;
 pub use identity::{

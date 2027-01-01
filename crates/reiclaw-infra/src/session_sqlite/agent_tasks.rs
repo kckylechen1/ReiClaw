@@ -120,7 +120,7 @@ impl SqliteSessionBackend {
     /// and items are read inside ONE read transaction so a concurrent
     /// writer cannot split them.
     pub fn task_list(&self, agent_identity: &str) -> Result<TaskList> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.read_conn();
         read_committed_list(&mut conn, agent_identity)
     }
 
@@ -352,7 +352,7 @@ fn read_list(tx: &rusqlite::Transaction, agent_identity: &str) -> Result<TaskLis
 }
 
 fn read_items(tx: &rusqlite::Transaction, agent_identity: &str) -> Result<Vec<TaskItem>> {
-    let mut query = tx.prepare(
+    let mut query = tx.prepare_cached(
         "SELECT a.task_id, a.ordinal, a.description, a.status, r.due_at
          FROM agent_tasks a
          LEFT JOIN reminder_occurrences r

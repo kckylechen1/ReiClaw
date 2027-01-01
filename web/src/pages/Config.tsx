@@ -14,21 +14,17 @@ import {
   ApiError,
   deleteMapKey,
   getDeletePlan,
-  getDrift,
   getMapKeys,
   getSections,
   renameMapKey,
   selectSectionItem,
   type DeletePlan,
-  type DriftEntry,
   type PickerItem,
   type SectionInfo,
 } from "../lib/api";
 import FieldForm, {
   clearFieldFormCatalogCaches,
 } from "../components/sections/FieldForm";
-import PersonalityEditor from "../components/sections/PersonalityEditor";
-import SkillsBundleEditor from "../components/sections/SkillsBundleEditor";
 import ReloadDaemonButton from "../components/sections/ReloadDaemonButton";
 import SectionPicker, {
   badgeIsGood,
@@ -36,9 +32,7 @@ import SectionPicker, {
 } from "../components/sections/SectionPicker";
 import SectionNavigator from "../components/sections/SectionNavigator";
 import AddEntityDialog from "../components/sections/AddEntityDialog";
-import SectionTabs, {
-  type SectionTabSpec,
-} from "../components/sections/SectionTabs";
+import SectionTabs from "../components/sections/SectionTabs";
 import CostRatesEditor, {
   type CostRatesCategory,
 } from "../components/sections/CostRatesEditor";
@@ -68,14 +62,6 @@ export default function Config() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [sectionsRetryNonce, setSectionsRetryNonce] = useState(0);
-  const [drifted, setDrifted] = useState<DriftEntry[]>([]);
-  const fetchDrift = () => {
-    void getDrift()
-      .then((r) => setDrifted(r.drifted ?? []))
-      .catch(() => undefined);
-  };
-  useEffect(fetchDrift, [activeKey]);
-
   const [reloadKey, setReloadKey] = useState(0);
   // Section whose "+ Add" affordance is open in the navigator (modal).
   const [addSection, setAddSection] = useState<SectionInfo | null>(null);
@@ -219,8 +205,7 @@ export default function Config() {
           key={`${reloadKey}-${activeSection.key}`}
           prefix={activeSection.key}
           title={activeSection.label}
-          onSaved={fetchDrift}
-          drift={drifted}
+          showDrift
         />
       );
     }
@@ -246,8 +231,7 @@ export default function Config() {
             key={`${reloadKey}-${fieldsPrefix}`}
             prefix={fieldsPrefix}
             title={`${typeParam} / ${aliasParam}`}
-            onSaved={fetchDrift}
-            drift={drifted}
+            showDrift
           />
         </div>
       );
@@ -258,44 +242,6 @@ export default function Config() {
     if (typeParam && isOneTierAliasSection) {
       const fieldsPrefix = `${activeSection.key}.${typeParam}`;
       const isAgent = activeSection.key === "agents";
-      const isSkillBundle = activeSection.key === "skill_bundles";
-
-      const form = () => (
-        <FieldForm
-          key={`${reloadKey}-${fieldsPrefix}`}
-          prefix={fieldsPrefix}
-          title={typeParam}
-          onSaved={fetchDrift}
-          drift={drifted}
-        />
-      );
-      const tabs: SectionTabSpec[] = [
-        { key: "settings", label: t("config.tab_settings"), render: form },
-      ];
-      if (isAgent) {
-        tabs.push({
-          key: "personality",
-          label: t("config.tab_personality"),
-          render: () => (
-            <PersonalityEditor
-              key={`${reloadKey}-${typeParam}-personality`}
-              agent={typeParam}
-            />
-          ),
-        });
-      } else if (isSkillBundle) {
-        tabs.push({
-          key: "skills",
-          label: t("config.tab_skills"),
-          render: () => (
-            <SkillsBundleEditor
-              key={`${reloadKey}-${typeParam}-skills`}
-              bundle={typeParam}
-            />
-          ),
-        });
-      }
-
       return (
         <div className="flex flex-col gap-3 flex-1 min-h-0">
           <div className="flex items-center justify-between gap-2">
@@ -319,7 +265,12 @@ export default function Config() {
               </Link>
             )}
           </div>
-          {tabs.length > 1 ? <SectionTabs tabs={tabs} /> : form()}
+          <FieldForm
+            key={`${reloadKey}-${fieldsPrefix}`}
+            prefix={fieldsPrefix}
+            title={typeParam}
+            showDrift
+          />
         </div>
       );
     }
@@ -356,7 +307,6 @@ export default function Config() {
                   <CostRatesEditor
                     category={costsCategory}
                     providerType={typeParam}
-                    onSaved={fetchDrift}
                   />
                 ),
               },
@@ -387,8 +337,7 @@ export default function Config() {
             key={`${reloadKey}-${typeParam}`}
             prefix={typeParam}
             title={typeParam}
-            onSaved={fetchDrift}
-            drift={drifted}
+            showDrift
           />
         </div>
       );
@@ -451,8 +400,6 @@ export default function Config() {
         }
         sectionUrl={`/config/${encodeURIComponent(activeSection.key)}`}
         reloadKey={reloadKey}
-        fetchDrift={fetchDrift}
-        drifted={drifted}
       />
     );
 
@@ -603,7 +550,6 @@ export default function Config() {
                   <ReloadDaemonButton
                     onReloaded={() => {
                       goToSection(activeSection.key);
-                      fetchDrift();
                       setReloadKey((n) => n + 1);
                       setNavRefresh((n) => n + 1);
                     }}
@@ -1044,8 +990,6 @@ interface SectionOverviewProps {
   onPickAlias: (typeKey: string, alias: string) => void;
   sectionUrl: string;
   reloadKey: number;
-  fetchDrift: () => void;
-  drifted: DriftEntry[];
 }
 
 function SectionOverview({
@@ -1053,8 +997,7 @@ function SectionOverview({
   onPickType,
   onPickAlias,
   sectionUrl,
-  fetchDrift,
-  drifted,
+  reloadKey,
 }: SectionOverviewProps) {
   const [showPicker, setShowPicker] = useState(false);
 
@@ -1071,11 +1014,10 @@ function SectionOverview({
           onPick={(item) => onPickType(item.key)}
         />
         <FieldForm
-          key={`${section.key}-fields`}
+          key={`${reloadKey}-${section.key}-fields`}
           prefix={section.key}
           title={`${section.label}${t("config.settings_suffix")}`}
-          onSaved={fetchDrift}
-          drift={drifted}
+          showDrift
         />
       </div>
     );

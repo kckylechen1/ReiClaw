@@ -5,10 +5,11 @@ use crate::session_backend::{
     SessionContext, SessionFtsHit, SessionMetadata, SessionQuery, SessionState, SessionWindow,
 };
 use anyhow::{Context, Result};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use reiclaw_api::model_provider::ChatMessage;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod affect;
 pub mod agent_tasks;
@@ -19,6 +20,7 @@ mod delegation_origin;
 #[cfg(test)]
 mod delegation_origin_tests;
 mod inference;
+mod observer;
 pub use delegation::{
     CandidateDispatchClaim, CandidateDispatchClaimInput, CandidateDispatchRecord,
     CandidateDispatchState, DispatchBindingRow, ProxyContinuationAdmission,
@@ -45,6 +47,8 @@ const OPEN_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5)
 /// SQLite-backed session store with FTS5 and WAL mode.
 pub struct SqliteSessionBackend {
     conn: Mutex<Connection>,
+    readers: [Mutex<Connection>; 2],
+    next_reader: AtomicUsize,
 }
 
 impl SqliteSessionBackend {
@@ -82,14 +86,50 @@ impl SqliteSessionBackend {
     /// Attach to the store initialized by its existing owner without creating
     /// a database or running migrations from a background observer.
     pub fn open_existing(workspace_dir: &Path) -> Result<Self> {
-        let conn = Connection::open_with_flags(
-            Self::database_path(workspace_dir),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-        )?;
-        conn.busy_timeout(std::time::Duration::from_millis(250))?;
+        let path = Self::database_path(workspace_dir);
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        conn.busy_timeout(OPEN_BUSY_TIMEOUT)?;
+        Self::configure_writer(&conn)?;
+        Self::with_readers(conn, &path)
+    }
+
+    fn configure_writer(conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute_batch(
+            "PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA mmap_size = 4194304;",
+        )
+    }
+
+    // Both constructors own file-backed stores. Open the readers alongside the
+    // writer so even infallible trait reads never need to open a file or wait
+    // for the writer. Each NO_MUTEX connection has its own exclusive guard.
+    fn with_readers(conn: Connection, path: &Path) -> Result<Self> {
+        let reader = || -> rusqlite::Result<_> {
+            let db = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            db.busy_timeout(OPEN_BUSY_TIMEOUT)?;
+            db.execute_batch(
+                "PRAGMA query_only = ON;
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA mmap_size = 4194304;",
+            )?;
+            Ok(Mutex::new(db))
+        };
         Ok(Self {
             conn: Mutex::new(conn),
+            readers: [reader()?, reader()?],
+            next_reader: AtomicUsize::new(0),
         })
+    }
+
+    fn read_conn(&self) -> MutexGuard<'_, Connection> {
+        let first = self.next_reader.fetch_add(1, Ordering::Relaxed) % self.readers.len();
+        self.readers[first]
+            .try_lock()
+            .unwrap_or_else(|| self.readers[1 - first].lock())
     }
 
     /// Open or create the sessions database.
@@ -110,14 +150,10 @@ impl SqliteSessionBackend {
             .context("Failed to set the session DB busy timeout")?;
 
         Self::enable_wal(&conn)?;
-        conn.execute_batch(
-            "PRAGMA synchronous = NORMAL;
-             PRAGMA temp_store = MEMORY;
-             PRAGMA mmap_size = 4194304;",
-        )?;
+        Self::configure_writer(&conn)?;
 
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("Failed to lock the session DB for schema setup")?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS sessions (
@@ -156,6 +192,9 @@ impl SqliteSessionBackend {
                 updated_at  TEXT NOT NULL,
                 PRIMARY KEY (session_key, request_id)
              );
+
+             CREATE INDEX IF NOT EXISTS idx_session_requests_accepted ON session_requests(accepted_at);
+             CREATE INDEX IF NOT EXISTS idx_session_requests_updated ON session_requests(updated_at);
 
              CREATE TABLE IF NOT EXISTS session_delegations (
                 agent_alias    TEXT NOT NULL,
@@ -308,9 +347,7 @@ impl SqliteSessionBackend {
             .context("Failed to migrate reminder occurrence schema")?;
 
         crate::sqlite_perms::harden_sqlite_owner_only(&db_path);
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        Self::with_readers(conn, &db_path)
     }
 
     /// Open a connection, retrying when a concurrent opener holds an
@@ -385,12 +422,21 @@ impl SqliteSessionBackend {
             .map_err(std::io::Error::other)?;
         let mut conn = self.conn.lock();
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(std::io::Error::other)?;
         let now = reiclaw_api::time::format_rfc3339(jiff::Timestamp::now());
         Self::insert_message(&tx, session_key, message, source.as_deref(), &now)
             .map_err(std::io::Error::other)?;
         tx.commit().map_err(std::io::Error::other)
+    }
+
+    fn last_message_id(conn: &Connection, session_key: &str) -> std::io::Result<Option<i64>> {
+        conn.prepare_cached(
+            "SELECT id FROM sessions WHERE session_key = ?1 ORDER BY id DESC LIMIT 1",
+        )
+        .and_then(|mut stmt| stmt.query_row(params![session_key], |row| row.get(0)))
+        .optional()
+        .map_err(std::io::Error::other)
     }
 
     fn insert_message(
@@ -400,29 +446,35 @@ impl SqliteSessionBackend {
         source: Option<&str>,
         now: &str,
     ) -> rusqlite::Result<()> {
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO sessions (session_key, role, content, created_at, message_source)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![session_key, message.role, message.content, now, source],
-        )?;
-        tx.execute(
+        )?
+        .execute(params![
+            session_key,
+            message.role,
+            message.content,
+            now,
+            source
+        ])?;
+        tx.prepare_cached(
             "INSERT INTO session_metadata (session_key, created_at, last_activity, message_count)
              VALUES (?1, ?2, ?3, 1)
              ON CONFLICT(session_key) DO UPDATE SET
                 last_activity = excluded.last_activity,
                 message_count = message_count + 1",
-            params![session_key, now, now],
-        )?;
+        )?
+        .execute(params![session_key, now, now])?;
         Ok(())
     }
 }
 
 impl SessionBackend for SqliteSessionBackend {
     fn load(&self, session_key: &str) -> Vec<ChatMessage> {
-        let conn = self.conn.lock();
-        let mut stmt = match conn
-            .prepare("SELECT role, content FROM sessions WHERE session_key = ?1 ORDER BY id ASC")
-        {
+        let conn = self.read_conn();
+        let mut stmt = match conn.prepare_cached(
+            "SELECT role, content FROM sessions WHERE session_key = ?1 ORDER BY id ASC",
+        ) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -445,8 +497,8 @@ impl SessionBackend for SqliteSessionBackend {
         session_key: &str,
     ) -> Vec<crate::session_backend::TimestampedMessage> {
         use crate::session_backend::TimestampedMessage;
-        let conn = self.conn.lock();
-        let mut stmt = match conn.prepare(
+        let conn = self.read_conn();
+        let mut stmt = match conn.prepare_cached(
             "SELECT role, content, created_at, message_source FROM sessions WHERE session_key = ?1 ORDER BY id ASC",
         ) {
             Ok(s) => s,
@@ -489,31 +541,28 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn remove_last(&self, session_key: &str) -> std::io::Result<bool> {
-        let conn = self.conn.lock();
+        let mut writer = self.conn.lock();
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(std::io::Error::other)?;
 
-        let last_id: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM sessions WHERE session_key = ?1 ORDER BY id DESC LIMIT 1",
-                params![session_key],
-                |row| row.get(0),
-            )
-            .ok();
-
+        let last_id = Self::last_message_id(&tx, session_key)?;
         let Some(id) = last_id else {
             return Ok(false);
         };
 
-        conn.execute("DELETE FROM sessions WHERE id = ?1", params![id])
+        tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])
             .map_err(std::io::Error::other)?;
 
         // Update metadata count
-        conn.execute(
+        tx.execute(
             "UPDATE session_metadata SET message_count = MAX(0, message_count - 1)
              WHERE session_key = ?1",
             params![session_key],
         )
         .map_err(std::io::Error::other)?;
 
+        tx.commit().map_err(std::io::Error::other)?;
         Ok(true)
     }
 
@@ -524,43 +573,31 @@ impl SessionBackend for SqliteSessionBackend {
         // Serialize with appenders on other handles and keep the history,
         // FTS trigger and metadata update atomic if any write fails.
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(std::io::Error::other)?;
 
-        let last_id: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM sessions WHERE session_key = ?1 ORDER BY id DESC LIMIT 1",
-                params![session_key],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(std::io::Error::other)?;
-
+        let last_id = Self::last_message_id(&tx, session_key)?;
         let Some(id) = last_id else {
             return Ok(false);
         };
 
-        tx.execute(
-            "UPDATE sessions SET role = ?1, content = ?2 WHERE id = ?3",
-            params![message.role, message.content, id],
-        )
-        .map_err(std::io::Error::other)?;
+        tx.prepare_cached("UPDATE sessions SET role = ?1, content = ?2 WHERE id = ?3")
+            .and_then(|mut stmt| stmt.execute(params![message.role, message.content, id]))
+            .map_err(std::io::Error::other)?;
 
         let now = reiclaw_api::time::format_rfc3339(jiff::Timestamp::now());
-        tx.execute(
-            "UPDATE session_metadata SET last_activity = ?1 WHERE session_key = ?2",
-            params![now, session_key],
-        )
-        .map_err(std::io::Error::other)?;
+        tx.prepare_cached("UPDATE session_metadata SET last_activity = ?1 WHERE session_key = ?2")
+            .and_then(|mut stmt| stmt.execute(params![now, session_key]))
+            .map_err(std::io::Error::other)?;
 
         tx.commit().map_err(std::io::Error::other)?;
         Ok(true)
     }
 
     fn list_sessions(&self) -> Vec<String> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         let mut stmt = match conn
-            .prepare("SELECT session_key FROM session_metadata ORDER BY last_activity DESC")
+            .prepare_cached("SELECT session_key FROM session_metadata ORDER BY last_activity DESC")
         {
             Ok(s) => s,
             Err(_) => return Vec::new(),
@@ -575,8 +612,8 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn list_sessions_with_metadata(&self) -> Vec<SessionMetadata> {
-        let conn = self.conn.lock();
-        let mut stmt = match conn.prepare(
+        let conn = self.read_conn();
+        let mut stmt = match conn.prepare_cached(
             "SELECT session_key, created_at, last_activity, message_count, name, agent_alias, channel_id, room_id, sender_id
              FROM session_metadata ORDER BY last_activity DESC",
         ) {
@@ -623,7 +660,7 @@ impl SessionBackend for SqliteSessionBackend {
     fn cleanup_stale(&self, ttl_hours: u32) -> std::io::Result<usize> {
         let mut conn = self.conn.lock();
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(std::io::Error::other)?;
         let cutoff = reiclaw_api::time::format_rfc3339(
             jiff::Timestamp::now()
@@ -634,7 +671,7 @@ impl SessionBackend for SqliteSessionBackend {
         // Find stale sessions
         let stale_keys: Vec<String> = {
             let mut stmt = tx
-                .prepare(
+                .prepare_cached(
                     "SELECT session_key FROM session_metadata WHERE last_activity < ?1
                      AND NOT EXISTS (
                          SELECT 1 FROM bridge_sources JOIN bridge_inputs USING(source_key)
@@ -694,7 +731,7 @@ impl SessionBackend for SqliteSessionBackend {
     fn clear_messages(&self, session_key: &str) -> std::io::Result<usize> {
         let mut conn = self.conn.lock();
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(std::io::Error::other)?;
 
         delegation_origin::revoke_for_session(&tx, session_key).map_err(std::io::Error::other)?;
@@ -729,7 +766,7 @@ impl SessionBackend for SqliteSessionBackend {
     fn delete_session(&self, session_key: &str) -> std::io::Result<bool> {
         let mut conn = self.conn.lock();
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(std::io::Error::other)?;
 
         // Check if session exists
@@ -775,7 +812,7 @@ impl SessionBackend for SqliteSessionBackend {
     fn clear_agent_attribution(&self, agent_alias: &str) -> std::io::Result<usize> {
         let mut conn = self.conn.lock();
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(std::io::Error::other)?;
         affect::delete_for_agent_tx(&tx, agent_alias)?;
         let rows = tx
@@ -791,7 +828,7 @@ impl SessionBackend for SqliteSessionBackend {
     fn rename_agent_attribution(&self, from: &str, to: &str) -> std::io::Result<usize> {
         let mut conn = self.conn.lock();
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(std::io::Error::other)?;
         affect::rename_agent_tx(&tx, from, to)?;
         let rows = tx
@@ -808,7 +845,7 @@ impl SessionBackend for SqliteSessionBackend {
         // Mirror the `WHERE agent_alias = ?1` predicate `rename_agent_attribution`
         // re-points across both `session_metadata` and `session_affect`, so the
         // residue probe matches everything a resume moves.
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         let meta_count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM session_metadata WHERE agent_alias = ?1",
@@ -821,7 +858,7 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn session_exists(&self, session_key: &str) -> bool {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         conn.query_row(
             "SELECT 1 FROM session_metadata WHERE session_key = ?1 LIMIT 1",
             params![session_key],
@@ -842,7 +879,7 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn get_session_name(&self, session_key: &str) -> std::io::Result<Option<String>> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         conn.query_row(
             "SELECT name FROM session_metadata WHERE session_key = ?1",
             params![session_key],
@@ -852,10 +889,11 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn get_session_metadata(&self, session_key: &str) -> Option<SessionMetadata> {
-        let conn = self.conn.lock();
-        conn.query_row(
+        let conn = self.read_conn();
+        conn.prepare_cached(
             "SELECT session_key, created_at, last_activity, message_count, name, agent_alias, channel_id, room_id, sender_id
              FROM session_metadata WHERE session_key = ?1",
+        ).ok()?.query_row(
             params![session_key],
             |row| {
                 let key: String = row.get(0)?;
@@ -1029,16 +1067,18 @@ impl SessionBackend for SqliteSessionBackend {
         state: &str,
     ) -> std::io::Result<Option<RequestReceipt>> {
         let mut conn = self.conn.lock();
-        let tx = conn.transaction().map_err(std::io::Error::other)?;
-        let known = tx.query_row(
-            "SELECT state FROM session_requests WHERE session_key = ?1 AND request_id = ?2",
-            params![session_key, request_id],
-            |row| row.get::<_, String>(0),
-        );
-        match known {
-            Ok(state) => return Ok(Some(RequestReceipt::Duplicate { state })),
-            Err(rusqlite::Error::QueryReturnedNoRows) => {}
-            Err(e) => return Err(std::io::Error::other(e)),
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(std::io::Error::other)?;
+        let known = tx
+            .prepare_cached(
+                "SELECT state FROM session_requests WHERE session_key = ?1 AND request_id = ?2",
+            )
+            .and_then(|mut stmt| stmt.query_row(params![session_key, request_id], |row| row.get(0)))
+            .optional()
+            .map_err(std::io::Error::other)?;
+        if let Some(state) = known {
+            return Ok(Some(RequestReceipt::Duplicate { state }));
         }
         let cutoff = reiclaw_api::time::format_rfc3339(
             jiff::Timestamp::now()
@@ -1077,7 +1117,12 @@ impl SessionBackend for SqliteSessionBackend {
             ));
         }
         let now = reiclaw_api::time::format_rfc3339(jiff::Timestamp::now());
-        tx.execute("INSERT INTO session_requests (session_key, request_id, state, accepted_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)", params![session_key, request_id, state, now]).map_err(std::io::Error::other)?;
+        tx.prepare_cached(
+            "INSERT INTO session_requests (session_key, request_id, state, accepted_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+        )
+        .and_then(|mut stmt| stmt.execute(params![session_key, request_id, state, now]))
+        .map_err(std::io::Error::other)?;
         tx.commit().map_err(std::io::Error::other)?;
         Ok(Some(RequestReceipt::Recorded))
     }
@@ -1104,7 +1149,7 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn get_session_state(&self, session_key: &str) -> std::io::Result<Option<SessionState>> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         conn.query_row(
             "SELECT state, turn_id, turn_started_at FROM session_metadata WHERE session_key = ?1",
             params![session_key],
@@ -1129,8 +1174,8 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn list_running_sessions(&self) -> Vec<SessionMetadata> {
-        let conn = self.conn.lock();
-        let mut stmt = match conn.prepare(
+        let conn = self.read_conn();
+        let mut stmt = match conn.prepare_cached(
             "SELECT session_key, created_at, last_activity, message_count, name, agent_alias, channel_id, room_id, sender_id
              FROM session_metadata WHERE state = 'running' ORDER BY turn_started_at DESC",
         ) {
@@ -1173,7 +1218,7 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn list_stuck_sessions(&self, threshold_secs: u64) -> Vec<SessionMetadata> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         let Ok(threshold_secs) = i64::try_from(threshold_secs) else {
             return Vec::new();
         };
@@ -1183,7 +1228,7 @@ impl SessionBackend for SqliteSessionBackend {
             return Vec::new();
         };
         let cutoff = reiclaw_api::time::format_rfc3339(cutoff);
-        let mut stmt = match conn.prepare(
+        let mut stmt = match conn.prepare_cached(
             "SELECT session_key, created_at, last_activity, message_count, name, agent_alias, channel_id, room_id, sender_id
              FROM session_metadata
              WHERE state = 'running' AND turn_started_at < ?1
@@ -1232,12 +1277,12 @@ impl SessionBackend for SqliteSessionBackend {
             return self.list_sessions_with_metadata();
         };
 
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         #[allow(clippy::cast_possible_wrap)]
         let limit = query.limit.unwrap_or(50) as i64;
 
         // FTS5 search
-        let mut stmt = match conn.prepare(
+        let mut stmt = match conn.prepare_cached(
             "SELECT DISTINCT f.session_key
              FROM sessions_fts f
              WHERE sessions_fts MATCH ?1
@@ -1314,7 +1359,7 @@ impl SessionBackend for SqliteSessionBackend {
     }
 
     fn get_session_agent_alias(&self, session_key: &str) -> std::io::Result<Option<String>> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         conn.query_row(
             "SELECT agent_alias FROM session_metadata WHERE session_key = ?1",
             params![session_key],
@@ -1358,6 +1403,117 @@ impl SessionBackend for SqliteSessionBackend {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn open_existing_preserves_missing_store_and_configures_connections() {
+        let tmp = TempDir::new().unwrap();
+        let path = SqliteSessionBackend::database_path(tmp.path());
+        assert!(SqliteSessionBackend::open_existing(tmp.path()).is_err());
+        assert!(!tmp.path().join("sessions").exists());
+        std::fs::create_dir(tmp.path().join("sessions")).unwrap();
+        assert!(SqliteSessionBackend::open_existing(tmp.path()).is_err());
+        assert!(!path.exists());
+
+        Connection::open(path)
+            .unwrap()
+            .execute_batch("CREATE TABLE legacy(id);")
+            .unwrap();
+        let db = SqliteSessionBackend::open_existing(tmp.path()).unwrap();
+        let writer = db.conn.lock();
+        let pragma = |conn: &Connection, name: &str| {
+            conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!(pragma(&writer, "busy_timeout"), 5000);
+        assert_eq!(pragma(&writer, "synchronous"), 1);
+        assert_eq!(pragma(&writer, "temp_store"), 2);
+        assert!(writer.prepare("SELECT * FROM sessions").is_err());
+        for reader in &db.readers {
+            let reader = reader.lock();
+            assert_eq!(pragma(&reader, "query_only"), 1);
+            assert_eq!(pragma(&reader, "busy_timeout"), 5000);
+            assert!(reader.execute("INSERT INTO legacy VALUES (1)", []).is_err());
+        }
+    }
+
+    #[test]
+    fn wal_readers_see_only_committed_messages_while_writer_is_held() {
+        let tmp = TempDir::new().unwrap();
+        let db = SqliteSessionBackend::new(tmp.path()).unwrap();
+        db.append("s", &ChatMessage::user("before")).unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let mut writer = db.conn.lock();
+            let tx = writer
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            tx.execute("UPDATE sessions SET content = 'after'", [])
+                .unwrap();
+            scope.spawn(|| {
+                let window = db.load_session_window("s").unwrap();
+                send.send(window.delta_messages[0].1.message.content.clone())
+                    .unwrap();
+            });
+            scope.spawn(|| {
+                send.send(db.load_with_timestamps("s")[0].message.content.clone())
+                    .unwrap();
+            });
+            for _ in 0..2 {
+                assert_eq!(
+                    recv.recv_timeout(std::time::Duration::from_secs(2))
+                        .unwrap(),
+                    "before"
+                );
+            }
+            tx.commit().unwrap();
+        });
+        assert_eq!(
+            db.load_session_window("s").unwrap().delta_messages[0]
+                .1
+                .message
+                .content,
+            "after"
+        );
+        assert_eq!(db.load_with_timestamps("s")[0].message.content, "after");
+    }
+
+    #[test]
+    fn record_request_waits_for_writer_and_serializes_competing_handles() {
+        use std::sync::{Barrier, mpsc};
+        let tmp = TempDir::new().unwrap();
+        let owner = SqliteSessionBackend::new(tmp.path()).unwrap();
+        let observer = SqliteSessionBackend::open_existing(tmp.path()).unwrap();
+        let (send, recv) = mpsc::channel();
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let mut writer = owner.conn.lock();
+            let tx = writer
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            scope.spawn(|| {
+                start.wait();
+                send.send(observer.record_request("s", "contended", "accepted"))
+                    .unwrap();
+            });
+            start.wait();
+            assert!(matches!(
+                recv.recv_timeout(std::time::Duration::from_millis(300)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            tx.commit().unwrap();
+            drop(writer);
+            let first = owner.record_request("s", "contended", "accepted").unwrap();
+            let second = recv.recv().unwrap().unwrap();
+            let recorded = Some(RequestReceipt::Recorded);
+            let duplicate = Some(RequestReceipt::Duplicate {
+                state: "accepted".into(),
+            });
+            assert!(
+                (first == recorded && second == duplicate)
+                    || (second == recorded && first == duplicate)
+            );
+        });
+    }
 
     /// The daemon's gateway, channels and bridge intake open the store
     /// together when it starts. On a fresh data dir every one of them must
@@ -1558,6 +1714,23 @@ mod tests {
         let msgs = backend.load("u");
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].content, "a");
+    }
+
+    #[test]
+    fn remove_last_rolls_back_on_metadata_failure() {
+        let tmp = TempDir::new().unwrap();
+        let db = SqliteSessionBackend::new(tmp.path()).unwrap();
+        db.append("s", &ChatMessage::user("retained")).unwrap();
+        db.conn
+            .lock()
+            .execute_batch(
+                "CREATE TRIGGER reject_count BEFORE UPDATE ON session_metadata
+             BEGIN SELECT RAISE(ABORT, 'metadata unavailable'); END;",
+            )
+            .unwrap();
+        assert!(db.remove_last("s").is_err());
+        assert_eq!(db.load("s")[0].content, "retained");
+        assert_eq!(db.get_session_metadata("s").unwrap().message_count, 1);
     }
 
     #[test]

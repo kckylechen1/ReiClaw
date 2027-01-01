@@ -21,6 +21,10 @@ impl DeviceWire {
     }
 
     async fn upgrade_path(address: std::net::SocketAddr, path: &str, token: &str) -> (u16, Self) {
+        Self::upgrade_with_headers(address, path, token, "").await
+    }
+
+    async fn upgrade_with_headers(address: std::net::SocketAddr, path: &str, token: &str, headers: &str) -> (u16, Self) {
         let mut stream = tokio::time::timeout(LIMIT, tokio::net::TcpStream::connect(address))
             .await
             .unwrap()
@@ -31,7 +35,7 @@ impl DeviceWire {
             "reiclaw.v1"
         };
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer {token}\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer {token}\r\n{headers}\r\n"
         );
         tokio::time::timeout(LIMIT, stream.write_all(request.as_bytes()))
             .await
@@ -1594,4 +1598,8 @@ async fn device_profile_reload_revokes_the_old_agent_snapshot() {
     client.send(json!({"type":"message", "id":"after", "content":"must not use old policy"})).await;
     client.denied().await;
     assert_eq!(fixture.seen.lock().len(), 1);
+}
+
+mod activity_tests {
+    include!("activity_tests.rs");
 }

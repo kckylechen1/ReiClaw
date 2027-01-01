@@ -260,7 +260,7 @@ fn continuation_bindings(
         .as_deref()
         .filter(|route| !route.is_empty())
         .context("proxy continuation requires immutable route provenance")?;
-    let mut query = conn.prepare(
+    let mut query = conn.prepare_cached(
         "SELECT rowid, agent_alias, request_id, route_digest,
                 proxy_continuations, last_proxy_revision, proxy_continuation_state
          FROM session_delegations WHERE dispatch_id = ?1 ORDER BY rowid",
@@ -398,7 +398,7 @@ fn find_binding(
     agent_alias: &str,
     request_id: &str,
 ) -> Result<Option<DelegationRequestBinding>> {
-    let mut query = conn.prepare(
+    let mut query = conn.prepare_cached(
         "SELECT agent_alias, request_digest, dispatch_id, route_digest, origin_context
          FROM session_delegations WHERE request_id = ?1",
     )?;
@@ -581,8 +581,8 @@ impl SqliteSessionBackend {
         if !(1..=21).contains(&limit) {
             bail!("recent delegation limit must be between 1 and 21");
         }
-        let conn = self.conn.lock();
-        let mut query = conn.prepare(
+        let conn = self.read_conn();
+        let mut query = conn.prepare_cached(
             "SELECT agent_alias, request_id, dispatch_id, route_digest
              FROM session_delegations
              WHERE agent_alias = ?1 OR (
@@ -685,8 +685,8 @@ impl SqliteSessionBackend {
         predicate: &str,
         bindings: impl rusqlite::Params,
     ) -> Result<Vec<DispatchBindingRow>> {
-        let conn = self.conn.lock();
-        let mut query = conn.prepare(&format!(
+        let conn = self.read_conn();
+        let mut query = conn.prepare_cached(&format!(
             "SELECT rowid, agent_alias, request_id, dispatch_id, route_digest, notified_outcome,
                     proxy_continuations, last_proxy_revision, proxy_continuation_state, origin_context, terminal_digest
              FROM session_delegations
@@ -789,24 +789,26 @@ impl SqliteSessionBackend {
     /// `None` when the row carries no marker. Read errors propagate — a
     /// lost-history overwrite is worse than a skipped flush.
     pub fn binding_notified_marker(&self, rowid: i64) -> Result<Option<String>> {
-        use rusqlite::OptionalExtension;
-        let conn = self.conn.lock();
-        conn.query_row(
-            "SELECT notified_outcome FROM session_delegations WHERE rowid = ?1",
-            params![rowid],
-            // SQL NULL (never notified) must read as None, not error.
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()
-        .context("reading a delegation notification marker")
-        .map(|value| value.flatten())
+        Self::read_marker(&self.read_conn(), rowid)
+    }
+
+    fn read_marker(conn: &Connection, rowid: i64) -> Result<Option<String>> {
+        conn.prepare_cached("SELECT notified_outcome FROM session_delegations WHERE rowid = ?1")?
+            .query_row(
+                params![rowid],
+                // SQL NULL (never notified) must read as None, not error.
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .context("reading a delegation notification marker")
+            .map(|value| value.flatten())
     }
 
     /// The highest binding rowid, or 0 for an empty table. The observer uses
     /// this at sweep start to distinguish churn (rows appearing beyond the
     /// sweep's original extent) from a finite table it is simply walking.
     pub fn max_binding_rowid(&self) -> Result<i64> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         conn.query_row(
             "SELECT COALESCE(MAX(rowid), 0) FROM session_delegations",
             [],
@@ -820,13 +822,40 @@ impl SqliteSessionBackend {
     /// receipts; the delegation claim never expires), so a long-terminal run
     /// cannot be re-notified after retention cleanup.
     pub fn mark_binding_notified(&self, rowid: i64, outcome: &str) -> Result<()> {
-        let conn = self.conn.lock();
-        conn.execute(
+        Self::write_marker(&self.conn.lock(), rowid, outcome)
+    }
+
+    fn write_marker(conn: &Connection, rowid: i64, outcome: &str) -> Result<()> {
+        conn.prepare_cached(
             "UPDATE session_delegations SET notified_outcome = ?2 WHERE rowid = ?1",
-            params![rowid, outcome],
-        )
+        )?
+        .execute(params![rowid, outcome])
         .context("marking delegation notification")?;
         Ok(())
+    }
+
+    /// Merge in order under one write lock. A later marker for the same row
+    /// sees earlier changes. The callback must not reenter the store.
+    pub fn merge_binding_notifications<T>(
+        &self,
+        updates: impl IntoIterator<Item = (i64, T)>,
+        mut merge: impl FnMut(&str, T) -> Option<String>,
+    ) -> Result<()> {
+        let mut writer = self.conn.lock();
+        let tx = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = updates.into_iter().try_for_each(|(rowid, update)| {
+            let current = Self::read_marker(&tx, rowid)?;
+            if let Some(next) = merge(current.as_deref().unwrap_or_default(), update) {
+                Self::write_marker(&tx, rowid, &next)?;
+            }
+            Ok(())
+        });
+        // Previously every successful row was durable on a later row error.
+        // Commit that prefix unless SQLite already rolled back the transaction.
+        if !tx.is_autocommit() {
+            tx.commit()?;
+        }
+        result
     }
 
     /// Record successful local digestion independently of destination notification.
@@ -876,7 +905,7 @@ impl SqliteSessionBackend {
         expected_revision: u64,
         max_attempts: u8,
     ) -> Result<Option<ProxyContinuationAdmission>> {
-        let group = continuation_bindings(&self.conn.lock(), binding)?;
+        let group = continuation_bindings(&self.read_conn(), binding)?;
         Ok(continuation_budget(&group, expected_revision, max_attempts)?.break_value())
     }
 
@@ -1081,8 +1110,8 @@ impl SqliteSessionBackend {
         if limit == 0 || limit > 500 {
             bail!("unresolved delegation limit must be between 1 and 500");
         }
-        let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
             "SELECT rowid, agent_alias, request_id, route_digest
              FROM session_delegations
              WHERE dispatch_id IS NULL AND route_digest IS NOT NULL AND route_digest != ''
@@ -1103,7 +1132,7 @@ impl SqliteSessionBackend {
         agent_alias: &str,
         request_id: &str,
     ) -> Result<Option<DelegationRequestBinding>> {
-        find_binding(&self.conn.lock(), agent_alias, request_id)
+        find_binding(&self.read_conn(), agent_alias, request_id)
             .context("reading a delegation request binding")
     }
 
@@ -1399,8 +1428,8 @@ impl SqliteSessionBackend {
         sql: &str,
         params: impl rusqlite::Params,
     ) -> Result<Vec<CandidateDispatchRecord>> {
-        let conn = self.conn.lock();
-        let mut stmt = conn.prepare(sql)?;
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(sql)?;
         let rows = stmt.query_map(params, read_raw_candidate_row)?;
         let mut records = Vec::new();
         for row in rows {
@@ -1614,6 +1643,36 @@ mod tests {
     use reiclaw_api::model_provider::ChatMessage;
     use std::sync::{Arc, Barrier};
     use tempfile::TempDir;
+
+    #[test]
+    fn marker_batch_merges_in_order_and_preserves_prefix_on_row_error() {
+        let tmp = TempDir::new().unwrap();
+        let store = SqliteSessionBackend::new(tmp.path()).unwrap();
+        store.conn.lock().execute_batch(
+            "INSERT INTO session_delegations(rowid,agent_alias,request_id,request_digest,notified_outcome)
+             VALUES (1,'agent','first','digest',NULL), (2,'agent','broken','digest',x'80'),
+                    (3,'agent','later','digest','old');",
+        ).unwrap();
+        let err = store
+            .merge_binding_notifications(
+                [(1, "a"), (1, "b"), (2, "c"), (3, "d")],
+                |history, entry| Some(format!("{history}{entry}")),
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("reading a delegation notification marker")
+        );
+        assert_eq!(
+            store.binding_notified_marker(1).unwrap().as_deref(),
+            Some("ab")
+        );
+        assert!(store.binding_notified_marker(2).is_err());
+        assert_eq!(
+            store.binding_notified_marker(3).unwrap().as_deref(),
+            Some("old")
+        );
+    }
 
     #[test]
     fn recent_claims_are_bounded_exact_agent_owned_and_include_uncertain_legacy_rows() {
