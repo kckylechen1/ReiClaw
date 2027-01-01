@@ -4,7 +4,7 @@
 //! Nothing in this module registers a model-visible tool, joins a
 //! composition, or reads configuration. The service is constructed
 //! explicitly with already-admitted root descriptors by a trusted
-//! composition root (or a test fixture); a later slice owns any wiring.
+//! composition root (or a test fixture).
 //!
 //! On platforms without the descriptor primitives every admission and
 //! every operation answers [`PersonalFileError::UnsupportedSafely`] —
@@ -74,6 +74,39 @@ impl PersonalFileService {
         Self::admit(dir, RootKind::ReadWrite)
     }
 
+    /// Create only the fixed notes child, relative to a verified non-repository
+    /// workspace descriptor. The workspace itself never enters the tool's service.
+    pub(crate) fn admit_notes(
+        workspace: &Path,
+        create: bool,
+    ) -> Result<PersonalRootRef, PersonalFileError> {
+        #[cfg(not(unix))]
+        {
+            let _ = (workspace, create);
+            Err(PersonalFileError::UnsupportedSafely(UNSUPPORTED_PLATFORM))
+        }
+        #[cfg(unix)]
+        {
+            let parent = Self::admit_read_write(workspace)?;
+            let dir = &parent.inner.dir;
+            if create && safety::stat_leaf(dir, "notes")?.is_none() {
+                safety::probe_git_at_root(&parent.inner)?;
+                match rustix::fs::mkdirat(dir, "notes", rustix::fs::Mode::from(0o700)) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                    Err(error) => return Err(rustix_errno_to_io(error)),
+                }
+            }
+            let notes = Self::admit_read_write(&workspace.join("notes"))?;
+            if notes.inner.parent_identity != parent.inner.identity
+                || !safety::stat_leaf(dir, "notes")?
+                    .is_some_and(|stat| ObjectId::of(&stat) == notes.inner.identity)
+            {
+                return Err(PersonalFileRefusal::RootIdentityChanged.into());
+            }
+            Ok(notes)
+        }
+    }
+
     /// Admit a read-only source root. Read roots are exempt from the
     /// Git-boundary admission scan (reading sources is their purpose);
     /// `.git` stays unreachable as a path component and reads can never
@@ -95,13 +128,11 @@ impl PersonalFileService {
         #[cfg(unix)]
         {
             let (canonical_display, dir_fd, identity, parent_identity) = safety::admit_root(dir)?;
-            if kind.allows_mutation()
-                && let Some(at) = safety::git_poisoned_above(Path::new(&canonical_display))
-            {
-                return Err(PersonalFileRefusal::GitRepository {
-                    at: at.display().to_string(),
-                }
-                .into());
+            if kind.allows_mutation() {
+                // Check the requested ancestry too, in case a symlinked ancestor
+                // inside a checkout points outside it.
+                safety::check_git_ancestors(dir)?;
+                safety::probe_git_ancestry(&dir_fd, &canonical_display)?;
             }
             Ok(PersonalRootRef {
                 inner: std::sync::Arc::new(RootInner {

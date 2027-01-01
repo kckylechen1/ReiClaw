@@ -29,7 +29,7 @@ use super::service::{MoveDestination, MoveSource};
 static FS_TEST_SERIALIZER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(unix)]
-async fn fs_test_guard() -> tokio::sync::MutexGuard<'static, ()> {
+pub(crate) async fn fs_test_guard() -> tokio::sync::MutexGuard<'static, ()> {
     FS_TEST_SERIALIZER.lock().await
 }
 
@@ -1095,31 +1095,56 @@ fn module_source_scans_hold() {
     }
 }
 
-/// Additive law (and the review finding that raised it): nothing registers a
-/// `personal_file` tool. The minimal membership table, the runtime tool
-/// assembly, and the Reasoning/Supervisor exact-capability surfaces must
-/// not name the capability (this slice is model-unregistered; later slices
-/// own any wiring).
+/// The full parent registry is the sole consumer. Scan the runtime tree so
+/// new child modules are covered alongside subagent_v1 and agent/confined_loop.
 #[test]
-fn personal_file_is_registered_nowhere() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let repo_root = Path::new(manifest_dir)
-        .parent()
-        .and_then(|path| path.parent())
-        .expect("repo root");
-    let surfaces = [
-        "crates/reiclaw-config/src/composition.rs",
-        "crates/reiclaw-runtime/src/tools/mod.rs",
-        "crates/reiclaw-runtime/src/subagent_v1/mod.rs",
-    ];
-    let token = ["personal", "_file"].join("");
-    for surface in surfaces {
-        let source = std::fs::read_to_string(repo_root.join(surface))
-            .unwrap_or_else(|error| panic!("read {surface}: {error}"));
-        assert!(
-            !source.contains(&token),
-            "{surface} must not reference the {token} capability (model-unregistered law)"
-        );
+fn personal_file_registration_is_bounded_to_the_parent_registry() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert!(!reiclaw_config::composition::MINIMAL_TOOL_MEMBERSHIP.contains(&"personal_file"));
+    let assembly = std::fs::read_to_string(src.join("tools/mod.rs")).unwrap();
+    assert_eq!(
+        assembly.matches("PersonalFileTool::for_workspace(").count(),
+        1
+    );
+    let adapter = std::fs::read_to_string(src.join("tools/personal_file.rs")).unwrap();
+    assert!(adapter.contains("impl Tool for PersonalFileTool"));
+    assert!(adapter.contains("PersonalFileService::admit_notes("));
+
+    let mut pending = vec![src.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let relative = path.strip_prefix(&src).unwrap();
+            if [
+                "personal_file",
+                "tools/mod.rs",
+                "tools/personal_file.rs",
+                "tools/attribution.rs",
+                "tools/scoped.rs",
+            ]
+            .iter()
+            .any(|allowed| relative == Path::new(allowed))
+            {
+                continue;
+            }
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                for line in source.lines() {
+                    if relative == Path::new("lib.rs") && line.trim() == "pub mod personal_file;" {
+                        continue;
+                    }
+                    assert!(
+                        !line.contains("personal_file") && !line.contains("PersonalFile"),
+                        "{} must not wire the personal file capability",
+                        relative.display()
+                    );
+                }
+            }
+        }
     }
 }
 
