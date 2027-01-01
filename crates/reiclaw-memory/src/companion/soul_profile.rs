@@ -1,4 +1,4 @@
-pub use reiclaw_character_store::soul::*;
+pub use super::soul_store::*;
 
 /// Resolve effective values and per-key provenance from the canonical config
 /// selection and immutable stored Tone head. The result is never persisted.
@@ -37,8 +37,8 @@ pub fn resolve_effective_tone(
     (effective, sources)
 }
 
+use super::soul_store::SoulProfileStore as Inner;
 use parking_lot::Mutex;
-use reiclaw_character_store::soul::SoulProfileStore as Inner;
 use reiclaw_config::persona::PersonaKnobs;
 use std::{
     collections::HashMap,
@@ -105,5 +105,70 @@ impl SoulProfileStore {
             .resolve_proposal_with_tone(agent, id, resolution, note, final_text, now, || {
                 tone().map(Into::into)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+    use tempfile::tempdir;
+
+    #[test]
+    fn existing_soul_keeps_history_and_owner_cas() {
+        let dir = tempdir().unwrap();
+        let db = Connection::open(dir.path().join("soul.db")).unwrap();
+        db.execute_batch(include_str!("tests/soul_profile.sql"))
+            .unwrap();
+        db.execute_batch(
+            r#"INSERT INTO soul_revisions(agent,layer,revision,source,body,created_at_unix)
+     VALUES ('nova','identity',7,'owner','{"name":"Nova"}',100);"#,
+        )
+        .unwrap();
+        let soul = SoulProfileStore::open(dir.path()).unwrap();
+        let profile = soul
+            .ensure_seeded("nova", seed_name_for_agent("nova"), 101)
+            .unwrap();
+        let identity = profile.identity.unwrap();
+        assert_eq!(identity.value.name, "Nova");
+        assert_eq!(identity.revision, 7);
+        assert!(
+            soul.set_identity("nova", identity.value.clone(), 6, 102)
+                .is_err()
+        );
+        assert_eq!(
+            soul.set_identity("nova", identity.value, 7, 102)
+                .unwrap()
+                .revision,
+            8
+        );
+        let proposal = NewSoulProposal {
+            layer: SoulProposalLayer::Principles,
+            proposal: "Ask before interrupting.".into(),
+            rationale: "Protect focus.".into(),
+            ..Default::default()
+        };
+        let SoulProposalOutcome::Recorded { id } =
+            soul.submit_proposal("nova", proposal, 103).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(soul.profile("nova").unwrap().principles, profile.principles);
+        assert_eq!(
+            soul.resolve_proposal(
+                "nova",
+                id,
+                SoulProposalResolution::Accepted,
+                None,
+                None,
+                104
+            )
+            .unwrap(),
+            Some(2)
+        );
+        assert!(soul.proposals("nova", true).unwrap().is_empty());
+        assert!(db.execute("DELETE FROM soul_revisions", []).is_err());
+        let anchor = soul.set_anchor_to_current("nova", 0, 0, 105).unwrap();
+        assert_eq!(soul.anchor("nova").unwrap(), anchor);
     }
 }

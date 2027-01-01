@@ -35,6 +35,7 @@
 //! Only the owner writes it (`source = owner`, never a proposal).
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 #[cfg(test)]
 use std::sync::Arc;
@@ -107,6 +108,32 @@ pub struct AnchorRollback {
     pub story_revision: Option<u64>,
 }
 
+fn secure_file(path: &Path) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            match fs::symlink_metadata(&name) {
+                Ok(m) if !m.is_file() => {
+                    return Err(std::io::Error::other("Expected a regular file"));
+                }
+                Ok(m) if m.permissions().mode() & 0o077 != 0 => {
+                    fs::set_permissions(name, fs::Permissions::from_mode(0o600))?
+                }
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    options.open(path)?;
+    Ok(())
+}
+
 fn storage_error(err: rusqlite::Error) -> SoulProfileError {
     SoulProfileError::Storage(err.to_string())
 }
@@ -125,7 +152,7 @@ fn checked_agent(agent: &str) -> Result<&str, SoulProfileError> {
 /// `config.data_dir`; owner-only permissions, WAL). Rows are partitioned by
 /// agent alias.
 pub struct SoulProfileStore {
-    pub(crate) conn: Mutex<Connection>,
+    conn: Mutex<Connection>,
 }
 
 impl SoulProfileStore {
@@ -133,7 +160,7 @@ impl SoulProfileStore {
     pub fn open(data_dir: &Path) -> Result<Self, SoulProfileError> {
         std::fs::create_dir_all(data_dir).map_err(|e| SoulProfileError::Storage(e.to_string()))?;
         let db_path = data_dir.join(SOUL_PROFILE_DB_FILE);
-        crate::secure_file(&db_path).map_err(|e| SoulProfileError::Storage(e.to_string()))?;
+        secure_file(&db_path).map_err(|e| SoulProfileError::Storage(e.to_string()))?;
         let conn = Connection::open(&db_path).map_err(storage_error)?;
         // Stored identifiers keep their pre-rename names (ADR-018 §1): the
         // `layer` values `voice` and `growth` (see [`SoulLayer::storage_id`])
