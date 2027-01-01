@@ -1004,6 +1004,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retired_segmented_voice_env_warns_without_applying_secrets_or_aliases() {
+        let _guard = super::env_test_lock().await;
+        for (name, path) in [
+            ("REI_tts__enabled", "tts"),
+            ("REI_transcription__api_key", "transcription"),
+            ("REI_providers__tts__openai__old__api_key", "providers.tts"),
+            (
+                "REI_providers__transcription__groq__old__api_key",
+                "providers.transcription",
+            ),
+            (
+                "REI_cost__rates__providers__tts__openai__old__per_mchar",
+                "cost.rates.providers.tts",
+            ),
+            (
+                "REI_cost__rates__providers__transcription__groq__old__per_minute",
+                "cost.rates.providers.transcription",
+            ),
+            ("REI_agents__lead__tts_provider", "agents.lead.tts_provider"),
+            (
+                "REI_agents__lead__transcription_provider",
+                "agents.lead.transcription_provider",
+            ),
+        ] {
+            let _value = EnvVarGuard::set(name, "retired-fixture-key");
+            let applied = apply_env_overrides(&mut Config::default()).unwrap();
+            assert!(applied.paths.is_empty());
+            assert!(applied.snapshots.is_empty());
+            assert_eq!(applied.tombstone_warnings.len(), 1);
+            let warning = &applied.tombstone_warnings[0];
+            assert_eq!(warning.code, "segmented_voice_removed");
+            assert_eq!(warning.path, path);
+            assert!(!warning.message.contains("retired-fixture-key"));
+        }
+    }
+
+    #[tokio::test]
     async fn walker_tombstones_voice_duplex_without_changing_live_channels() {
         let _guard = super::env_test_lock().await;
         for (name, value, path) in [

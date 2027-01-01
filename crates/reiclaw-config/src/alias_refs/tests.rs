@@ -70,27 +70,6 @@ fn provider_models_hard_and_soft() {
 }
 
 #[test]
-fn provider_tts_is_soft_clear() {
-    let mut cfg = empty_config();
-    cfg.agents.insert(
-        "voice".to_string(),
-        AliasedAgentConfig {
-            tts_provider: "elevenlabs.default".into(),
-            ..Default::default()
-        },
-    );
-    let kind = AliasKind::Provider {
-        category: ProviderCategory::Tts,
-        family: "elevenlabs".to_string(),
-    };
-    let report = plan_delete(&cfg, &kind, "default");
-    assert!(report.allowed);
-    assert_eq!(report.scrubs.len(), 1);
-    assert_eq!(report.scrubs[0].path, "agents.voice.tts_provider");
-    assert_eq!(report.scrubs[0].action, ScrubAction::ClearOptional);
-}
-
-#[test]
 fn channel_hard_and_soft() {
     let mut cfg = empty_config();
     cfg.agents.insert(
@@ -302,30 +281,6 @@ fn provider_fallback_and_embedding_route_refs_found() {
     assert!(paths.contains(&"providers.models.openai.main.fallback[0]"));
     assert!(paths.iter().any(|p| p.starts_with("embedding_routes[")));
     assert_eq!(sites.len(), 2);
-}
-
-#[test]
-fn provider_transcription_is_soft_clear() {
-    let mut cfg = empty_config();
-    cfg.agents.insert(
-        "scribe".to_string(),
-        AliasedAgentConfig {
-            transcription_provider: "deepgram.default".into(),
-            ..Default::default()
-        },
-    );
-    let kind = AliasKind::Provider {
-        category: ProviderCategory::Transcription,
-        family: "deepgram".to_string(),
-    };
-    let report = plan_delete(&cfg, &kind, "default");
-    assert!(report.allowed);
-    assert_eq!(report.scrubs.len(), 1);
-    assert_eq!(
-        report.scrubs[0].path,
-        "agents.scribe.transcription_provider"
-    );
-    assert_eq!(report.scrubs[0].action, ScrubAction::ClearOptional);
 }
 
 // ── review two delete-impact gaps ────────────────────────────────
@@ -668,23 +623,6 @@ fn cascade_removes_unreferenced_provider() {
         Some("providers.models.openai.spare")
     );
     assert!(cfg.providers.models.find("openai", "spare").is_none());
-}
-
-#[test]
-fn cascade_not_implemented_for_other_kinds() {
-    // Only TTS/transcription providers remain unimplemented now (model
-    // providers, agents, and channels are all wired).
-    let mut cfg = empty_config();
-    for category in [ProviderCategory::Tts, ProviderCategory::Transcription] {
-        let kind = AliasKind::Provider {
-            category,
-            family: "x".to_string(),
-        };
-        assert!(matches!(
-            delete_with_cascade(&mut cfg, &kind, "x", CascadePolicy::RefuseOnHard),
-            Err(CascadeError::NotImplemented(_))
-        ));
-    }
 }
 
 // ── delete_with_cascade (agents) ────────────────────────────────────────
@@ -1394,38 +1332,6 @@ fn rename_channel_rewrites_refs_and_preserves_bare_group_membership() {
         vec!["telegram.primary".to_string()]
     );
     assert!(find_all_references(&cfg, &kind, "main").is_empty());
-}
-
-#[test]
-fn rename_tts_provider_rewrites_scalar() {
-    let mut cfg = empty_config();
-    cfg.create_map_key("providers.tts.elevenlabs", "default")
-        .expect("create tts entry");
-    cfg.agents.insert(
-        "voice".to_string(),
-        AliasedAgentConfig {
-            tts_provider: "elevenlabs.default".into(),
-            ..Default::default()
-        },
-    );
-    let kind = AliasKind::Provider {
-        category: ProviderCategory::Tts,
-        family: "elevenlabs".to_string(),
-    };
-    let report = rename_with_cascade(&mut cfg, &kind, "default", "studio")
-        .expect("tts provider rename succeeds");
-    assert!(report.dirty_paths.iter().any(|p| p == "agents.voice"));
-    assert!(
-        report
-            .dirty_paths
-            .iter()
-            .any(|p| p == "providers.tts.elevenlabs.studio")
-    );
-    assert_eq!(
-        cfg.agents["voice"].tts_provider.as_str(),
-        "elevenlabs.studio"
-    );
-    assert!(find_all_references(&cfg, &kind, "default").is_empty());
 }
 
 #[test]

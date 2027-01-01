@@ -472,13 +472,6 @@ fn picker_items_for(
     use reiclaw_config::sections::Section;
     match section {
         Section::ModelProviders => PickerDispatch::Items(providers_picker(cfg)),
-        // TTS / transcription share the typed-family two-tier shape. Each
-        // family enumerates its picker via `schema_walk_picker(<family>)`
-        // — the same machinery channels uses, so no per-section catalog
-        // table to drift.
-        Section::TtsProviders | Section::TranscriptionProviders => {
-            PickerDispatch::Items(schema_walk_picker(cfg, section.as_str()))
-        }
         Section::Memory => PickerDispatch::Items(memory_picker(cfg)),
         Section::Channels => PickerDispatch::Items(schema_walk_picker(cfg, "channels")),
         Section::Agents => PickerDispatch::Items(agents_picker(cfg)),
@@ -783,7 +776,7 @@ pub async fn handle_section_select(
     };
 
     let (fields_prefix, created) = match section_enum {
-        Section::ModelProviders | Section::TtsProviders | Section::TranscriptionProviders => {
+        Section::ModelProviders => {
             let family = section_enum.as_str();
             let created = working
                 .create_map_key(&format!("{family}.{key}"), &alias)
@@ -1029,27 +1022,12 @@ mod tests {
     #[test]
     fn typed_provider_catalog_keys_create_snake_config_sections() {
         let mut cfg = reiclaw_config::schema::Config::default();
-        let cases = [
-            ("providers.models", "openai"),
-            ("providers.transcription", "local_whisper"),
-        ];
-
-        for (family, key) in cases {
-            let path = format!("{family}.{key}");
-            cfg.create_map_key(&path, "default")
-                .unwrap_or_else(|e| panic!("{key} should map to `{path}`: {e}"));
-        }
+        cfg.create_map_key("providers.models.openai", "default")
+            .expect("OpenAI should map to providers.models.openai");
 
         assert!(
             cfg.providers.models.openai.contains_key("default"),
             "created alias should land in the OpenAI provider map",
-        );
-        assert!(
-            cfg.providers
-                .transcription
-                .local_whisper
-                .contains_key("default"),
-            "created Local Whisper alias should land in the local_whisper provider map",
         );
     }
 

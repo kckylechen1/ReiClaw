@@ -104,8 +104,9 @@ use serde::{Deserialize, Serialize};
 ///   `RETIRED_CONFIG_FIELDS`).
 /// - `ui_locale_removed`: the root `locale` key is still set. ReiClaw's CLI and
 ///   tool text is English only and the Fluent catalogues were removed, so the
-///   key is ignored (see `RETIRED_CONFIG_FIELDS`). Voice and transcription
-///   `language` settings are unaffected.
+///   key is ignored (see `RETIRED_CONFIG_FIELDS`).
+/// - `segmented_voice_removed`: legacy TTS and transcription settings,
+///   provider aliases and rates have no executor in the realtime voice carrier.
 /// - `cost_optimized_routing_removed`: a runtime profile still sets
 ///   `auto_classify.cost_optimized_hint`. The unused cost selector was
 ///   removed; the three complexity hints and ordinary named routes remain.
@@ -216,6 +217,15 @@ pub const RETIRED_CONFIG_SURFACES: &[(&str, &str)] = &[
     (
         "gateway.pairing_dashboard",
         "gateway_pairing_dashboard_removed",
+    ),
+    ("tts", "segmented_voice_removed"),
+    ("transcription", "segmented_voice_removed"),
+    ("providers.tts", "segmented_voice_removed"),
+    ("providers.transcription", "segmented_voice_removed"),
+    ("cost.rates.providers.tts", "segmented_voice_removed"),
+    (
+        "cost.rates.providers.transcription",
+        "segmented_voice_removed",
     ),
     ("knowledge", "knowledge_graph_removed"),
     ("knowledge_bundles", "knowledge_bundles_removed"),
@@ -440,6 +450,8 @@ pub const RETIRED_CONFIG_FIELDS: &[(&str, &str)] = &[
         "runtime_profiles.*.auto_classify.cost_optimized_hint",
         "cost_optimized_routing_removed",
     ),
+    ("agents.*.tts_provider", "segmented_voice_removed"),
+    ("agents.*.transcription_provider", "segmented_voice_removed"),
     ("agents.*.knowledge_bundles", "knowledge_bundles_removed"),
     (
         "transcription.transcribe_non_ptt_audio",
@@ -579,6 +591,7 @@ fn retired_field_reason(code: &str) -> &'static str {
             "the OpenTelemetry exporter was removed; the `log` and `verbose` \
              sinks remain, and a retired backend value loads as `none`"
         }
+        "segmented_voice_removed" => "realtime voice does not use legacy speech providers",
         "whatsapp_audio_option_removed" => {
             "the WhatsApp-only forwarded audio selector has no runtime consumer after the transport retired"
         }
