@@ -886,9 +886,12 @@ impl TachiStaffClient {
                         } else {
                             error
                         };
-                    // A refusal leaves the session healthy; anything else
-                    // drops it so the next call starts clean.
-                    if matches!(error, TachiStaffError::Refused(_)) {
+                    // A peer may report a session error as a JSON-RPC or tool
+                    // refusal instead of HTTP 404. Discard a suspect session,
+                    // but never authorize a retry based on free-form text.
+                    if matches!(&error, TachiStaffError::Refused(detail)
+                        if !detail.to_ascii_lowercase().contains("session"))
+                    {
                         *session = Some(conn);
                     }
                     log_failure(op, &error);
