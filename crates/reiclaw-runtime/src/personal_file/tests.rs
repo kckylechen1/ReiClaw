@@ -1374,3 +1374,39 @@ async fn directory_move_refuses_nested_git_and_allocates_nothing() {
 async fn directory_trash_refuses_nested_git_and_allocates_nothing() {
     directory_mutation_refusal_fixture(true).await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn concurrent_replace_with_same_expected_hash_never_loses_an_update() {
+    let _fs_serialized = fs_test_guard().await;
+    let tmp = tempfile::tempdir().expect("replace race fixture");
+    let (svc_a, root_a) = service_with_rw_root(tmp.path());
+    let (svc_b, root_b) = service_with_rw_root(tmp.path());
+    let rel = PersonalRelativePath::parse("shared.md").expect("valid rel");
+    let PersonalFileResult::Created { identity } = svc_a
+        .create_text_no_clobber(&root_a, &rel, "initial\n")
+        .await
+        .expect("seeded")
+    else {
+        panic!("expected Created");
+    };
+
+    let (res_a, res_b) = tokio::join!(
+        svc_a.replace_text_if_expected(&root_a, &rel, &identity, "writer-a\n"),
+        svc_b.replace_text_if_expected(&root_b, &rel, &identity, "writer-b\n"),
+    );
+    let successes = usize::from(res_a.is_ok()) + usize::from(res_b.is_ok());
+    assert_eq!(
+        successes, 1,
+        "exactly one concurrent replace may win: a={res_a:?}, b={res_b:?}"
+    );
+    let loser = if res_a.is_err() {
+        res_a.unwrap_err()
+    } else {
+        res_b.unwrap_err()
+    };
+    assert!(
+        matches!(loser, PersonalFileError::Conflict { .. }),
+        "losing concurrent replace must fail with Conflict, got {loser:?}"
+    );
+}

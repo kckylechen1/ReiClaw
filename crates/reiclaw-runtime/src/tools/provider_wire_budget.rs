@@ -520,7 +520,7 @@ async fn provider_wire_budget_default_and_lean_no_skills() {
         default_budget.names.len() >= 25,
         // Lowered from 40 -> 35 (calculator/weather/knowledge, 42 -> 39) -> 30
         // (S9c-2 memory_export/memory_purge, 35 -> 33) -> 25 (escalate_to_human,
-        // sessions_*, screenshot retired and personal_file added, 33 -> 28); the
+        // sessions_*, screenshot retired and one notes tool added, 33 -> 28); the
         // guard only needs to stay far above the default_tools(6) failure mode.
         "production path is all_tools_with_runtime, not default_tools(6); got {:?}",
         default_budget.names

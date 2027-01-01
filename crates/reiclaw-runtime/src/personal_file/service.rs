@@ -31,6 +31,28 @@ const UNSUPPORTED_PLATFORM: &str =
 use rustix::fd::OwnedFd;
 #[cfg(unix)]
 use rustix::fs::{FileType, Stat, fstat};
+#[cfg(unix)]
+use std::collections::HashMap;
+#[cfg(unix)]
+use std::sync::{Arc, LazyLock, Weak};
+
+#[cfg(unix)]
+type RootLockMap = HashMap<(u64, u64), Weak<parking_lot::Mutex<()>>>;
+
+#[cfg(unix)]
+fn root_mutation_lock(id: ObjectId) -> Arc<parking_lot::Mutex<()>> {
+    static LOCKS: LazyLock<parking_lot::Mutex<RootLockMap>> =
+        LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
+    let key = (id.device, id.inode);
+    let mut map = LOCKS.lock();
+    map.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(parking_lot::Mutex::new(()));
+    map.insert(key, Arc::downgrade(&lock));
+    lock
+}
 
 /// The safe personal-file service.
 ///
@@ -440,6 +462,8 @@ impl PersonalFileService {
         #[cfg(unix)]
         {
             refuse_over_bound(new_content.len())?;
+            let root_lock = root_mutation_lock(root.inner.identity);
+            let _root_guard = root_lock.lock();
             safety::verify_root_identity(&root.inner)?;
             safety::probe_git_at_root(&root.inner)?;
             let parent = safety::walk_parents(&root.inner, path, false, true)?;
@@ -485,30 +509,9 @@ impl PersonalFileService {
                 identity: recovery_identity,
             };
 
-            // Test-only race window: an attacker step may now swap the leaf.
-            safety::run_race_hook();
-            // Re-verify immediately before publication: still a regular
-            // file, still the exact object whose identity matched, still
-            // unshared.
-            let recheck =
-                open_regular_verified(&parent, path.leaf(), &display).and_then(|(_, restat)| {
-                    safety::require_unshared_inode(&restat, &display)?;
-                    if ObjectId::of(&restat) != ObjectId::of(&stat) {
-                        return Err(PersonalFileRefusal::ConcurrentModification {
-                            path: display.clone(),
-                        }
-                        .into());
-                    }
-                    Ok(())
-                });
-            if let Err(error) = recheck {
-                safety::discard_trash_slot(&trash, &slot, &[recovery_file]);
-                return Err(error);
-            }
-
-            // Stage the new content under a freshly minted name, then
-            // publish atomically. The staged write already fsynced and
-            // proved its inode unshared on the held descriptor.
+            // Stage the new content under a freshly minted name before the
+            // final identity-and-content check so publication is a single
+            // rename right after verification.
             let staged_name = safety::staged_name_for(path.leaf());
             let (staged, staged_id) =
                 match safety::write_staged_file(&parent, &staged_name, new_content.as_bytes()) {
@@ -519,6 +522,39 @@ impl PersonalFileService {
                     }
                 };
             drop(staged);
+
+            // Test-only race window: an attacker or external writer may now
+            // swap the leaf or edit it in place before publication.
+            safety::run_race_hook();
+            // Re-verify immediately before publication: still a regular
+            // file, still the exact object whose identity and content hash
+            // matched, still unshared.
+            let recheck = open_regular_verified(&parent, path.leaf(), &display).and_then(
+                |(refile, restat)| {
+                    safety::require_unshared_inode(&restat, &display)?;
+                    if ObjectId::of(&restat) != ObjectId::of(&stat) {
+                        return Err(PersonalFileRefusal::ConcurrentModification {
+                            path: display.clone(),
+                        }
+                        .into());
+                    }
+                    let current_bytes = safety::read_bounded(refile, MAX_TEXT_BYTES)?;
+                    let current_actual = ExpectedContentIdentity::of_content(&current_bytes);
+                    if current_actual.as_hex() != expected.as_hex() {
+                        return Err(PersonalFileError::Conflict {
+                            expected: expected.as_hex().to_string(),
+                            actual: current_actual.as_hex().to_string(),
+                        });
+                    }
+                    Ok(())
+                },
+            );
+            if let Err(error) = recheck {
+                safety::remove_staged(&parent, &staged_name, &staged_id);
+                safety::discard_trash_slot(&trash, &slot, &[recovery_file]);
+                return Err(error);
+            }
+
             match safety::rename_publish(&parent, &staged_name, path.leaf()) {
                 Ok(()) => {
                     // The publication is complete; the directory-dirent
