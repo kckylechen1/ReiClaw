@@ -146,7 +146,8 @@ pub async fn handle_ws_bridge(
         )
             .into_response();
     };
-    let outbox = match BridgeOutbox::shared(&data_dir) {
+    let open = outbox_task(move || BridgeOutbox::shared(&data_dir)).await;
+    let outbox = match open {
         Ok(outbox) => outbox,
         Err(e) => {
             ::reiclaw_log::record!(
@@ -236,7 +237,7 @@ async fn run_control_socket(
 async fn serve(
     socket: WebSocket,
     auth: &AuthenticatedBridge,
-    outbox: &BridgeOutbox,
+    outbox: &Arc<BridgeOutbox>,
     replaced: &CancellationToken,
     state: &AppState,
     conn_id: u64,
@@ -247,7 +248,8 @@ async fn serve(
     // Subscribe before the first read so a write that lands between the
     // read and the wait still wakes this socket.
     let mut changed = outbox.subscribe();
-    if outbox.purge_expired().is_err() {
+    let store = Arc::clone(outbox);
+    if outbox_task(move || store.purge_expired()).await.is_err() {
         return "attention_store_unavailable";
     }
     let start = serde_json::json!({ "type": "bridge_start", "bridge": bridge });
@@ -265,7 +267,10 @@ async fn serve(
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         if let Some((id, _)) = in_flight.as_ref() {
-            match outbox.is_resolved(bridge, id) {
+            let store = Arc::clone(outbox);
+            let name = bridge.to_owned();
+            let id = id.clone();
+            match outbox_task(move || store.is_resolved(&name, &id)).await {
                 Ok(true) => *in_flight = None,
                 Ok(false) => {}
                 Err(_) => return "attention_store_unavailable",
@@ -314,20 +319,29 @@ async fn serve(
 
 type Sender = futures_util::stream::SplitSink<WebSocket, Message>;
 
+async fn outbox_task<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(work).await?
+}
+
 async fn send_pending(
     sender: &mut Sender,
     auth: &AuthenticatedBridge,
-    outbox: &BridgeOutbox,
+    outbox: &Arc<BridgeOutbox>,
     state: &AppState,
     conn_id: u64,
 ) -> Result<Option<String>, &'static str> {
     let bridge = auth.name.as_str();
-    outbox
-        .purge_expired()
+    let store = Arc::clone(outbox);
+    outbox_task(move || store.purge_expired())
+        .await
         .map_err(|_| "attention_store_unavailable")?;
     let mut after_seq = 0;
     loop {
-        let rows = match outbox.pending(bridge, after_seq, BATCH) {
+        let store = Arc::clone(outbox);
+        let name = bridge.to_owned();
+        let rows = match outbox_task(move || store.pending(&name, after_seq, BATCH)).await {
             Ok(rows) => rows,
             Err(e) => {
                 ::reiclaw_log::record!(
