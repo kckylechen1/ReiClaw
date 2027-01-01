@@ -2529,7 +2529,6 @@ dependencies = [
  "regex",
  "reiclaw-api",
  "reiclaw-config",
- "reiclaw-eval",
  "reiclaw-gateway",
  "reiclaw-gateway-client",
  "reiclaw-http",
@@ -2650,25 +2649,6 @@ dependencies = [
  "toml_edit",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "reiclaw-eval"
-version = "0.8.3"
-dependencies = [
- "anyhow",
- "async-trait",
- "clap",
- "regex",
- "reiclaw-api",
- "reiclaw-config",
- "reiclaw-memory",
- "reiclaw-runtime",
- "reiclaw-workspace-hack",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
 ]
 
 [[package]]

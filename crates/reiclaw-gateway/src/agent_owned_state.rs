@@ -7,15 +7,24 @@ use anyhow::Context;
 use reiclaw_api::memory_traits::Memory;
 use reiclaw_config::alias_refs::{self, AliasKind, RenameError};
 use reiclaw_config::schema::Config;
-use reiclaw_infra::acp_session_store::AcpSessionStore;
 use reiclaw_infra::session_backend::SessionBackend;
 
+/// CLI and Gateway deletion still guard live sessions in an existing legacy
+/// database. Never create or migrate a database just to check that guard.
 pub fn live_acp_session_count(config: &Config, alias: &str) -> anyhow::Result<usize> {
-    let store = AcpSessionStore::new(&config.data_dir)
-        .context("open ACP session store to verify live sessions")?;
-    store
-        .count_live_sessions_by_agent(alias)
-        .context("count live ACP sessions for agent")
+    let path = config.data_dir.join("sessions/acp-sessions.db");
+    if !path.try_exists()? {
+        return Ok(0);
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("open legacy ACP database to verify live sessions")?;
+    conn.query_row(
+        "SELECT COUNT(*) FROM acp_sessions WHERE agent_alias = ?1 AND killed_at IS NULL",
+        [alias],
+        |row| row.get(0),
+    )
+    .context("count live ACP sessions for agent")
 }
 
 /// What the owned-state cascade removed.
@@ -78,28 +87,21 @@ pub async fn cascade_owned_state(
 
     let owned_config = config.clone();
     let owned_alias = alias.to_owned();
-    let stores = tokio::task::spawn_blocking(move || {
-        let cron = reiclaw_runtime::cron::archive_and_remove_jobs_by_agent(
+    let cron = tokio::task::spawn_blocking(move || {
+        reiclaw_runtime::cron::archive_and_remove_jobs_by_agent(
             &owned_config,
             &owned_alias,
             &cascade_dir.join("cron.json"),
-        );
-        let acp = AcpSessionStore::new(&owned_config.data_dir).and_then(|store| {
-            store.archive_and_delete_sessions_by_agent(&owned_alias, &cascade_dir.join("acp.json"))
-        });
-        (cron, acp)
+        )
     })
     .await;
-    let (cron_removed, acp_removed) = match stores {
-        Ok((cron, acp)) => (
-            removed_or_retained("cron", cron, &mut warnings),
-            removed_or_retained("acp", acp, &mut warnings),
-        ),
+    let cron_removed = match cron {
+        Ok(result) => removed_or_retained("cron", result, &mut warnings),
         Err(error) => {
             warnings.push(format!(
                 "owned-state archive worker failed: {error}; inspect each archive before retrying"
             ));
-            (0, 0)
+            0
         }
     };
 
@@ -128,7 +130,7 @@ pub async fn cascade_owned_state(
     let mut report = OwnedStateReport {
         memory_purged,
         cron_removed,
-        acp_removed,
+        acp_removed: 0,
         sessions_cleared,
         archived_to: Some(archive_dir.display().to_string()),
         warnings,
@@ -187,20 +189,6 @@ pub async fn cascade_rename_agent(
         }
     };
 
-    let acp_sessions = match AcpSessionStore::new(&config.data_dir) {
-        Ok(store) => match store.rename_sessions_by_agent(from, to) {
-            Ok(n) => n,
-            Err(e) => {
-                warnings.push(format!("acp rename: {e}"));
-                0
-            }
-        },
-        Err(e) => {
-            warnings.push(format!("acp store open: {e}"));
-            0
-        }
-    };
-
     // Identity is already bound by the config API/CLI before committing the
     // rename. This best-effort follower must not overwrite that authority
     // after awaits or on a retry of an older owned-state cascade.
@@ -229,7 +217,7 @@ pub async fn cascade_rename_agent(
     RenameStateReport {
         memory_rows,
         cron_jobs,
-        acp_sessions,
+        acp_sessions: 0,
         sessions_repointed,
         warnings,
     }
@@ -343,14 +331,6 @@ async fn rename_residue_exists(
     {
         return true;
     }
-    if let Ok(store) = AcpSessionStore::new(&config.data_dir)
-        && store
-            .list_sessions_by_agent(from)
-            .map(|sessions| !sessions.is_empty())
-            .unwrap_or(false)
-    {
-        return true;
-    }
     if mem.count_agent(from).await.unwrap_or(0) > 0 {
         return true;
     }
@@ -427,6 +407,28 @@ mod archive_tests {
     use reiclaw_config::schema::MemoryConfig;
     use reiclaw_memory::{MEMORYCORE_COMPILED, create_memory};
 
+    #[test]
+    fn legacy_acp_delete_guard_never_creates_a_store_and_fails_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config {
+            data_dir: directory.path().to_owned(),
+            ..Config::default()
+        };
+        let path = config.data_dir.join("sessions/acp-sessions.db");
+        assert_eq!(live_acp_session_count(&config, "alpha").unwrap(), 0);
+        assert!(!path.exists());
+
+        std::fs::create_dir(config.data_dir.join("sessions")).unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        assert!(live_acp_session_count(&config, "alpha").is_err());
+        conn.execute_batch(
+            "CREATE TABLE acp_sessions(agent_alias TEXT, killed_at TEXT);
+             INSERT INTO acp_sessions VALUES ('alpha', NULL), ('alpha', 'ended'), ('beta', NULL);",
+        )
+        .unwrap();
+        assert_eq!(live_acp_session_count(&config, "alpha").unwrap(), 1);
+    }
+
     #[tokio::test]
     async fn failed_archive_keeps_memory_and_reports_independent_store_results() {
         if !MEMORYCORE_COMPILED {
@@ -473,7 +475,8 @@ mod archive_tests {
                 .any(|warning| warning.contains("memory archive/purge"))
         );
         assert!(archive.join("cascade/cron.json").is_file());
-        assert!(archive.join("cascade/acp.json").is_file());
+        assert!(!archive.join("cascade/acp.json").exists());
+        assert!(!config.data_dir.join("sessions/acp-sessions.db").exists());
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(archive.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["memory_rows"], 0);

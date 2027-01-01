@@ -1229,14 +1229,6 @@ fn normalized_webhook_path(path: Option<&str>) -> String {
     }
 }
 
-fn companion_outbox_from_state(state: &AppState) -> reiclaw_api::companion::CompanionOutboxHealth {
-    match state.companion_store.as_deref() {
-        None => reiclaw_api::companion::CompanionOutboxHealth::not_configured(),
-        // Read-only SELECT. Aging WARN belongs to the 5-minute observe tick.
-        Some(store) => store.outbox_health(),
-    }
-}
-
 /// GET /api/health — component health snapshot
 pub async fn handle_api_health(
     State(state): State<AppState>,
@@ -1247,10 +1239,9 @@ pub async fn handle_api_health(
     }
 
     let snapshot = reiclaw_runtime::health::snapshot();
-    let companion_outbox = companion_outbox_from_state(&state);
     Json(serde_json::json!({
         "health": snapshot,
-        "companion_outbox": companion_outbox,
+        "companion_outbox": reiclaw_api::companion::CompanionOutboxHealth::not_configured(),
     }))
     .into_response()
 }
@@ -2130,18 +2121,6 @@ pub(crate) mod tests {
             .expect("response body")
             .to_bytes();
         serde_json::from_slice(&body).expect("valid json response")
-    }
-
-    #[test]
-    fn companion_outbox_from_state_is_not_configured_without_a_store() {
-        let state = test_state(reiclaw_config::schema::Config::default());
-        let health = companion_outbox_from_state(&state);
-        assert_eq!(
-            health.status,
-            reiclaw_api::companion::CompanionOutboxStatus::NotConfigured
-        );
-        assert_eq!(health.pending_count, 0);
-        assert_eq!(health.oldest_pending_age_secs, None);
     }
 
     #[tokio::test]
