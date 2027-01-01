@@ -1,4 +1,5 @@
 import { createContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import type { Locale } from '../lib/i18n';
 import { colorThemeMap, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type ColorThemeId } from './colorThemes';
 
 // ── Types (was ThemeContextDef.ts) ───────────────────────────────────────────
@@ -62,11 +63,12 @@ export const ThemeContext = createContext<ThemeContextValue>({
 
 export const LOCALE_STORAGE_KEY = 'reiclaw-locale';
 
-export function loadLocale(): string {
-  return localStorage.getItem(LOCALE_STORAGE_KEY) ?? 'en';
+export function loadLocale(): Locale {
+  const language = localStorage.getItem(LOCALE_STORAGE_KEY)?.toLowerCase().split(/[-_]/, 1)[0];
+  return language === 'zh' ? 'zh' : 'en';
 }
 
-export function saveLocale(locale: string) {
+export function saveLocale(locale: Locale) {
   localStorage.setItem(LOCALE_STORAGE_KEY, locale);
 }
 
