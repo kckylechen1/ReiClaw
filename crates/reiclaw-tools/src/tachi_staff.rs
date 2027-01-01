@@ -280,6 +280,19 @@ impl TachiStaffClient {
             .ok_or_else(|| TachiStaffError::UnknownHarness(harness.trim().to_string()))
     }
 
+    /// Start a delegated run on `harness` using a freshly negotiated MCP session
+    /// so an idle peer restart cannot strand a durable `TachiDelegation` claim
+    /// in `submission_unresolved`, and publish that session on success.
+    pub async fn start_fresh(
+        &self,
+        harness: &str,
+        task: &str,
+        reason: StaffingReason,
+        refs: &StaffRefs,
+    ) -> Result<StaffReceipt, TachiStaffError> {
+        self.start_inner(harness, task, reason, refs, true).await
+    }
+
     /// Start a delegated run on `harness`.
     ///
     /// # Errors
@@ -293,6 +306,17 @@ impl TachiStaffClient {
         task: &str,
         reason: StaffingReason,
         refs: &StaffRefs,
+    ) -> Result<StaffReceipt, TachiStaffError> {
+        self.start_inner(harness, task, reason, refs, false).await
+    }
+
+    async fn start_inner(
+        &self,
+        harness: &str,
+        task: &str,
+        reason: StaffingReason,
+        refs: &StaffRefs,
+        force_fresh_session: bool,
     ) -> Result<StaffReceipt, TachiStaffError> {
         let profile = self.profile_for(harness)?.to_string();
         let task = task.trim();
@@ -341,7 +365,12 @@ impl TachiStaffClient {
                 }
             }
         }
-        let payload = self.call("start", TACHI_STAFF_TOOL, args).await?;
+        let op = if force_fresh_session {
+            "start_fresh"
+        } else {
+            "start"
+        };
+        let payload = self.call(op, TACHI_STAFF_TOOL, args).await?;
         let receipt: StaffReceipt = decode("start", payload)
             .map_err(|error| TachiStaffError::SubmissionUnknown(error.to_string()))?;
         if receipt.dispatch_id.trim().is_empty() || receipt.run_dir.trim().is_empty() {
@@ -850,20 +879,21 @@ impl TachiStaffClient {
     /// Retry stale sessions for reads only. A 404/410 arrives after the POST;
     /// it does not prove that a mutating request was never dispatched.
     ///
-    /// `start` always opens a fresh session before transmitting `tools/call` so
-    /// an idle peer restart cannot turn a new start into an unresolved claim,
-    /// and publishes the new session on success for follow-up status/cancel/result
-    /// calls. In-flight exchanges do not hold the session mutex so `cancel` and
-    /// `status` never queue behind a slow `start`.
+    /// `start_fresh` always opens a fresh session before transmitting `tools/call`
+    /// so an idle peer restart cannot turn a new delegation claim into an
+    /// unresolved claim, and publishes the new session on success for follow-up
+    /// status/cancel/result calls. In-flight exchanges do not hold the session
+    /// mutex so `cancel` and `status` never queue behind a slow `start`.
     async fn call(&self, op: &str, tool: &str, args: Value) -> Result<Value, TachiStaffError> {
-        if op == "start" {
+        let log_op = if op == "start_fresh" { "start" } else { op };
+        if op == "start_fresh" {
             let conn = match self.open_session().await {
                 Ok(conn) => Arc::new(conn),
                 Err(error) => {
                     // Only this path can return Unavailable for start:
                     // tools/call has not been constructed or transmitted.
                     let error = TachiStaffError::Unavailable(error.to_string());
-                    log_failure(op, &error);
+                    log_failure(log_op, &error);
                     return Err(error);
                 }
             };
@@ -878,9 +908,9 @@ impl TachiStaffClient {
                 Ok(Exchange::StaleSession) => {
                     self.evict_session(conn.generation, true).await;
                     let error = TachiStaffError::SubmissionUnknown(format!(
-                        "MCP session expired after {op} POST"
+                        "MCP session expired after {log_op} POST"
                     ));
-                    log_failure(op, &error);
+                    log_failure(log_op, &error);
                     Err(error)
                 }
                 Err(error) => {
@@ -894,7 +924,7 @@ impl TachiStaffClient {
                     } else {
                         error
                     };
-                    log_failure(op, &error);
+                    log_failure(log_op, &error);
                     Err(error)
                 }
             };

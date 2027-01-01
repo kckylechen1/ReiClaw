@@ -849,7 +849,12 @@ impl Tool for TachiDelegationTool {
             let receipt = match REQUEST_GRANT
                 .scope(
                     grant,
-                    client.start(&start.harness, &outbound_task, start.staffing_reason, &refs),
+                    client.start_fresh(
+                        &start.harness,
+                        &outbound_task,
+                        start.staffing_reason,
+                        &refs,
+                    ),
                 )
                 .await
             {
