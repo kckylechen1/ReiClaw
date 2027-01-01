@@ -156,7 +156,9 @@ impl ScopedAssembled {
 
 fn tool_allowed_in_context(name: &str, exclude_memory: bool, intimate_mode: bool) -> bool {
     (!exclude_memory || !reiclaw_tools::MEMORY_TOOL_NAMES.contains(&name))
-        && (!intimate_mode || !reiclaw_config::affect::INTIMATE_DENIED_TOOLS.contains(&name))
+        && (!intimate_mode
+            || (name != tools::PersonalFileTool::NAME
+                && !reiclaw_config::affect::INTIMATE_DENIED_TOOLS.contains(&name)))
 }
 
 impl ScopedToolRegistry {
@@ -703,6 +705,12 @@ mod tests {
                 "the readable outside file must be rejected by the path policy"
             );
         }
+    }
+
+    #[test]
+    fn personal_file_is_excluded_from_intimate_mode_on_live_reload() {
+        assert!(tool_allowed_in_context("personal_file", false, false));
+        assert!(!tool_allowed_in_context("personal_file", false, true));
     }
 
     #[tokio::test]

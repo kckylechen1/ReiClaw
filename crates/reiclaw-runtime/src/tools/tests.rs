@@ -210,9 +210,19 @@ async fn retired_tools_stay_absent_without_removing_human_channel_tools() {
         "send_via has no turn-routing consumer and must not be offered or elevated"
     );
     assert!(names.contains(&"ask_user"));
-    assert!(names.contains(&"escalate_to_human"));
+    for retired in [
+        "escalate_to_human",
+        "sessions_list",
+        "sessions_history",
+        "sessions_send",
+        "sessions_current",
+        "screenshot",
+    ] {
+        assert!(is_retired_operator_tool_name(retired));
+        assert!(!names.contains(&retired));
+    }
     assert!(registry.ask_user_handle.is_some());
-    assert!(registry.escalate_handle.is_some());
+    assert!(registry.escalate_handle.is_none());
 }
 
 #[test]
@@ -269,8 +279,8 @@ fn shared_store_tools_open_data_dir_not_per_agent_workspace() {
 
     let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
     assert!(
-        names.iter().any(|n| n.starts_with("sessions")),
-        "session tools must register"
+        names.contains(&"session_search"),
+        "scoped session search must register"
     );
 
     // The store opens under the shared data_dir, never the per-agent
