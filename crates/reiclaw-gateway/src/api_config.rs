@@ -226,10 +226,6 @@ pub struct ListEntry {
     /// it to split General / Providers / Channels / etc.
     #[serde(skip_serializing_if = "str::is_empty")]
     pub tab: &'static str,
-    /// Surface hint from `#[multiline]`: render a multi-line text area
-    /// (e.g. a PEM key body) instead of a single-line input.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub multiline: bool,
 }
 
 /// Stable wire-form name for a `PropKind` variant. Matches the lower-kebab
@@ -365,7 +361,6 @@ fn lookup_prop_field(
                     reiclaw_api::config_metadata::ConfigTab::None,
                     &[],
                     None,
-                    false,
                 )
             })
         })
@@ -937,7 +932,6 @@ pub async fn handle_list(
                 enum_variants,
                 section,
                 tab: info.tab.label(),
-                multiline: info.multiline,
             }
         })
         .collect();
@@ -1524,12 +1518,6 @@ pub async fn handle_delete_plan(
         })
         .into_response();
     };
-    if let Some(message) = unsupported_delete_cascade_message(&kind) {
-        return error_response(
-            ConfigApiError::new(ConfigApiCode::OpNotSupported, message)
-                .with_path(format!("{}.{}", q.path, q.key)),
-        );
-    }
     let plan = reiclaw_config::alias_refs::plan_delete(&config, &kind, &q.key);
     let is_agent = matches!(kind, reiclaw_config::alias_refs::AliasKind::Agent);
     // For agents the live-ACP gate also blocks; it fails closed (an error
@@ -1550,19 +1538,6 @@ pub async fn handle_delete_plan(
         cascades_owned_state: is_agent,
     })
     .into_response()
-}
-
-fn unsupported_delete_cascade_message(
-    kind: &reiclaw_config::alias_refs::AliasKind,
-) -> Option<&'static str> {
-    use reiclaw_config::alias_refs::{AliasKind, ProviderCategory};
-    match kind {
-        AliasKind::Provider {
-            category: ProviderCategory::Tts | ProviderCategory::Transcription,
-            ..
-        } => Some("TTS/transcription provider delete-with-cascade is not yet implemented"),
-        _ => None,
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1615,7 +1590,7 @@ fn rename_error_response(
 
 /// Map a [`CascadeError`](reiclaw_config::alias_refs::CascadeError) to the
 /// HTTP error response for config-only alias deletes. `Refused` and
-/// `NotImplemented` are expected operator-facing outcomes, while
+/// `NotFound` are expected operator-facing outcomes, while
 /// `PostCondition` is an internal guard failure and must not be persisted.
 fn delete_error_response(
     path: &str,
@@ -1640,7 +1615,6 @@ fn delete_error_response(
             ConfigApiCode::PathNotFound,
             format!("{p} is not configured"),
         ),
-        CascadeError::NotImplemented(m) => (ConfigApiCode::OpNotSupported, m),
         CascadeError::PostCondition(m) => (
             ConfigApiCode::InternalError,
             format!("delete cascade post-condition failed: {m}"),
@@ -3580,78 +3554,6 @@ mod tests {
         assert!(!written.contains("telegram.main"));
     }
 
-    #[tokio::test]
-    async fn delete_plan_rejects_unsupported_tts_provider_delete() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut config = temp_config(&tmp);
-        config
-            .create_map_key("providers.tts.elevenlabs", "default")
-            .unwrap();
-        config.agents.insert(
-            "voice".to_string(),
-            reiclaw_config::schema::AliasedAgentConfig {
-                tts_provider: "elevenlabs.default".into(),
-                ..Default::default()
-            },
-        );
-
-        let state = test_state(config);
-        let (status, json) = response_json(
-            handle_delete_plan(
-                axum::extract::State(state),
-                axum::http::HeaderMap::new(),
-                axum::extract::Query(MapKeyQuery {
-                    path: "providers.tts.elevenlabs".to_string(),
-                    key: "default".to_string(),
-                }),
-            )
-            .await,
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(json["code"], "op_not_supported");
-        assert_eq!(json["path"], "providers.tts.elevenlabs.default");
-    }
-
-    #[tokio::test]
-    async fn delete_map_key_handler_rejects_unsupported_tts_without_raw_delete() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut config = temp_config(&tmp);
-        config
-            .create_map_key("providers.tts.elevenlabs", "default")
-            .unwrap();
-        config.save().await.unwrap();
-
-        let state = test_state(config);
-        let (status, json) = response_json(
-            handle_delete_map_key(
-                ConnectInfo("127.0.0.1:12345".parse().unwrap()),
-                axum::extract::State(state.clone()),
-                axum::http::HeaderMap::new(),
-                axum::extract::Query(MapKeyQuery {
-                    path: "providers.tts.elevenlabs".to_string(),
-                    key: "default".to_string(),
-                }),
-            )
-            .await,
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(json["code"], "op_not_supported");
-        assert!(
-            state
-                .config
-                .read()
-                .get_map_keys("providers.tts.elevenlabs")
-                .unwrap_or_default()
-                .iter()
-                .any(|k| k == "default"),
-            "unsupported provider delete must not fall back to raw deletion"
-        );
-    }
-
     #[test]
     fn delete_cascade_resolves_custom_workspace_before_removing_entry() {
         let custom = std::path::PathBuf::from("/var/lib/zc-test/custom-victim-ws");
@@ -4626,7 +4528,6 @@ mod tests {
             enum_variants: vec![],
             section: Some("providers.models"),
             tab: "",
-            multiline: false,
         };
         let json = serde_json::to_value(&entry).expect("serialize");
         let obj = json.as_object().expect("object");

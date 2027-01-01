@@ -572,6 +572,8 @@ fn generate_never_emits_retired_config_surfaces() {
             "generate({target}) must retain {retained}"
         );
     }
+    assert!(value.get("tts").is_none());
+    assert!(value.get("transcription").is_none());
     assert!(
         value
             .get("transcription")
@@ -1173,16 +1175,9 @@ fn map_key_sections_exposes_typed_family_slots() {
         .filter(|s| matches!(s.kind, reiclaw_config::traits::MapKeyKind::Map))
         .map(|s| s.path)
         .collect();
-    for required in [
-        "providers.models.openai",
-        "providers.models.openai",
-        "providers.tts.openai",
-        "providers.transcription.openai",
-    ] {
-        assert!(
-            paths.contains(required),
-            "map_key_sections() must expose `{required}` — frontend depends on this via /api/config/templates",
-        );
+    assert!(paths.contains("providers.models.openai"));
+    for path in ["providers.tts.openai", "providers.transcription.openai"] {
+        assert!(!paths.contains(path), "retired provider slot {path}");
     }
 }
 

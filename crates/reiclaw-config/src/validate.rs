@@ -112,10 +112,9 @@ pub(crate) const SUPPORTED_PROXY_SERVICE_KEYS: &[&str] = &[
     "tool.http_request",
     "tool.web_search",
     "memory.embeddings",
-    "transcription.groq",
 ];
 
-/// Service keys of retired channels and tools. Still accepted by
+/// Retired service keys and selectors. Still accepted by
 /// `ProxyConfig::validate` so a
 /// leftover `proxy.services` entry does not fail config load, but no longer
 /// advertised: nothing consumes them.
@@ -131,15 +130,12 @@ const RETIRED_PROXY_SERVICE_KEYS: &[&str] = &[
     "channel.whatsapp",
     "tool.composio",
     "tool.pushover",
-];
-
-pub(crate) const SUPPORTED_PROXY_SERVICE_SELECTORS: &[&str] = &[
-    "model_provider.*",
-    "channel.*",
-    "tool.*",
-    "memory.*",
+    "transcription.groq",
     "transcription.*",
 ];
+
+pub(crate) const SUPPORTED_PROXY_SERVICE_SELECTORS: &[&str] =
+    &["model_provider.*", "channel.*", "tool.*", "memory.*"];
 
 pub(crate) const MCP_MAX_TOOL_TIMEOUT_SECS: u64 = 600;
 
@@ -1163,13 +1159,6 @@ impl Config {
                 "nodes.mdns.peer_ttl_secs must be greater than nodes.mdns.announce_interval_secs"
             );
         }
-        if matches!(self.transcription.max_audio_bytes, Some(0)) {
-            validation_bail!(
-                InvalidNumericRange,
-                "transcription.max_audio_bytes",
-                "transcription.max_audio_bytes must be greater than zero"
-            );
-        }
         // Typed-memory producers are a Tachi-only slice: the enabled write
         // path stores through `store_with_options_and_agent`, and only the
         // Tachi backend persists the full typed StoreOptions surface. Any
@@ -1961,21 +1950,8 @@ impl Config {
                 }
             }
 
-            // Per-agent provider refs that resolve into the typed provider
-            // sections. Empty = no preference for that category (no TTS / no
-            // STT for this agent), which is valid. Non-empty values must
-            // match a configured `[providers.<category>.<type>.<alias>]`
-            // entry, fail loud with the dangling ref otherwise.
-            // there is no global default-X-provider concept — every consumer
-            // either picks a configured alias or opts out entirely.
+            // Nonempty model references must resolve to configured aliases.
             let typed_provider_refs: &[(&str, &str, &str)] = &[
-                ("providers.tts", "tts_provider", agent.tts_provider.trim()),
-                (
-                    "providers.transcription",
-                    "transcription_provider",
-                    agent.transcription_provider.trim(),
-                ),
-                // New field:
                 (
                     "providers.models",
                     "classifier_provider",

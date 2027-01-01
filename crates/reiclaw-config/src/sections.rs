@@ -112,11 +112,8 @@ pub fn section_group_for_key(key: &str) -> SectionGroup {
 
 #[must_use]
 pub fn humanize_section_key(key: &str) -> String {
-    match key {
-        "providers.models" => return "Model providers".to_string(),
-        "providers.tts" => return "TTS providers".to_string(),
-        "providers.transcription" => return "Transcription providers".to_string(),
-        _ => {}
+    if key == "providers.models" {
+        return "Model providers".to_string();
     }
     let mut s = key.replace(['_', '-', '.'], " ");
     if let Some(c) = s.get_mut(0..1) {
@@ -365,23 +362,6 @@ sections! {
                 servers its bundles grant; with no bundle it gets no MCP servers.",
     },
 
-    // Tier 5 — Modal IO. Optional voice in/out providers.
-    TtsProviders => {
-        key:   "providers.tts",
-        shape: TypedFamilyMap,
-        group: Foundation,
-        help:  "Text-to-speech providers (OpenAI, ElevenLabs, Google, Edge, Piper). \
-                Configure one per voice / language; agents reference them by alias.",
-    },
-    TranscriptionProviders => {
-        key:   "providers.transcription",
-        shape: TypedFamilyMap,
-        group: Foundation,
-        help:  "Speech-to-text providers (OpenAI Whisper, Groq, Deepgram, AssemblyAI, \
-                Google, local Whisper). Configure one per pipeline; agents reference \
-                them by alias.",
-    },
-
     // Tier 6 — Channels. How agents listen. agents.<alias>.channels
     // references channel aliases, so channels must exist first.
     Channels => {
@@ -485,9 +465,7 @@ pub fn section_has_signal(cfg: &crate::schema::Config, section: Section) -> bool
         // Routes' existence in the Vec is the signal, same as McpServers.
         Section::ModelRoutes => !cfg.model_routes.is_empty(),
         Section::EmbeddingRoutes => !cfg.embedding_routes.is_empty(),
-        Section::TtsProviders
-        | Section::TranscriptionProviders
-        | Section::Memory
+        Section::Memory
         | Section::Agents
         | Section::Skills
         | Section::SkillBundles
@@ -725,10 +703,6 @@ mod tests {
         // Curated rows, including former gap sections.
         assert_eq!(
             section_group_for_key("providers.models"),
-            SectionGroup::Foundation
-        );
-        assert_eq!(
-            section_group_for_key("providers.tts"),
             SectionGroup::Foundation
         );
         assert_eq!(section_group_for_key("mcp.servers"), SectionGroup::Tools);

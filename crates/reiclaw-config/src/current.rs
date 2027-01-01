@@ -736,22 +736,31 @@ temperature = "hot"
         let raw = r#"
 schema_version = 3
 
-[providers.tts]
-edge = "oops"
+[providers.models]
+broken_family = "oops"
+
+[providers.models.openai]
+broken = "oops"
 
 [providers.models.openai.rag_bot]
 uri = "http://localhost:8000/v1"
 model = "m"
 "#;
         let load = parse_current_salvaged(raw).unwrap();
-        assert_eq!(load.dropped, vec!["providers.tts.edge"]);
+        assert_eq!(
+            load.dropped,
+            vec![
+                "providers.models.broken_family",
+                "providers.models.openai.broken"
+            ]
+        );
         assert!(
             load.config
                 .providers
                 .models
                 .find("openai", "rag_bot")
                 .is_some(),
-            "valid model alias must survive a malformed TTS family"
+            "valid model alias must survive a malformed sibling"
         );
     }
 

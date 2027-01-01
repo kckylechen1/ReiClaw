@@ -187,11 +187,11 @@ fn cost_category_resolves_only_rate_bearing_sections() {
     );
     assert_eq!(
         super::cost_category_for_provider_section("providers.tts"),
-        Some("tts")
+        None
     );
     assert_eq!(
         super::cost_category_for_provider_section("providers.transcription"),
-        Some("transcription")
+        None
     );
     assert_eq!(super::cost_category_for_provider_section("channels"), None);
     assert_eq!(
@@ -1624,8 +1624,6 @@ async fn config_toml_roundtrip() {
         mcp_bundles: HashMap::new(),
         peer_groups: HashMap::new(),
         hooks: HooksConfig::default(),
-        transcription: TranscriptionConfig::default(),
-        tts: TtsConfig::default(),
         mcp: McpConfig::default(),
         tachi: crate::tachi::TachiConfig::default(),
         nodes: NodesConfig::default(),
@@ -2369,8 +2367,6 @@ async fn config_save_and_load_tmpdir() {
         mcp_bundles: HashMap::new(),
         peer_groups: HashMap::new(),
         hooks: HooksConfig::default(),
-        transcription: TranscriptionConfig::default(),
-        tts: TtsConfig::default(),
         mcp: McpConfig::default(),
         tachi: crate::tachi::TachiConfig::default(),
         nodes: NodesConfig::default(),
@@ -3068,7 +3064,7 @@ async fn hyperion_wake_rejects_invalid_bindings_without_displaying_credentials()
 
 #[test]
 async fn hyperion_wake_secret_is_classified_masked_and_encrypted_in_place() {
-    use crate::traits::{CredentialSurfaceClass, MaskSecrets};
+    use crate::traits::CredentialSurfaceClass;
 
     let dir = TempDir::new().unwrap();
     let mut config = crate::current::parse_current(WAKE_CONFIG).unwrap();
@@ -3105,15 +3101,6 @@ async fn hyperion_wake_secret_is_classified_masked_and_encrypted_in_place() {
     ] {
         assert!(!display.contains("synthetic-wake-key"));
     }
-
-    let mut masked = config.clone();
-    masked.mask_secrets();
-    assert_eq!(
-        masked.gateway.hyperion_wake.as_ref().unwrap().hmac_secret,
-        crate::traits::MASKED_SECRET
-    );
-    masked.restore_secrets_from(&config);
-    assert_eq!(masked.gateway.hyperion_wake, config.gateway.hyperion_wake);
 
     config.save().await.unwrap();
     let text = fs::read_to_string(&config.config_path).await.unwrap();
@@ -4049,7 +4036,7 @@ port = 8080
         "personal"
     };
     assert_eq!(config.channels.webhook[webhook_alias].port, 8080);
-    assert_eq!(config.transcription.max_duration_secs, 90);
+    assert!(config.get_prop("transcription.max_duration_secs").is_err());
     assert!(
         config.peer_groups.is_empty(),
         "retired restrictions must not authorize another transport"
@@ -6163,59 +6150,67 @@ async fn world_readable_config_is_detectable() {
 }
 
 #[test]
-async fn transcription_max_audio_bytes_round_trips_through_prop_path() {
-    let mut config = Config::default();
-
-    assert_eq!(
-        config
-            .get_prop("transcription.max_audio_bytes")
-            .unwrap()
-            .as_str(),
-        "<unset>"
-    );
-
-    config
-        .set_prop("transcription.max_audio_bytes", "65536")
+async fn retired_segmented_voice_warns_without_exposing_or_materializing_settings() {
+    let _env_guard = env_override_lock().await;
+    let dir = TempDir::new().unwrap();
+    let _config_guard = EnvValueGuard::set("REI_CONFIG_DIR", dir.path());
+    let raw = r#"schema_version = 3
+[tts]
+enabled = true
+[transcription]
+api_key = "retired-fixture-key"
+[providers.tts.openai.legacy]
+api_key = "retired-fixture-key"
+[providers.transcription.groq.legacy]
+api_key = "retired-fixture-key"
+[cost.rates.providers.tts.openai.voice]
+per_mchar = 1
+[cost.rates.providers.transcription.groq.speech]
+per_minute = 2
+[agents.assistant]
+tts_provider = "openai.legacy"
+transcription_provider = "groq.legacy"
+[providers.models.openai.live]
+model = "kept"
+"#;
+    fs::write(dir.path().join("config.toml"), raw)
+        .await
         .unwrap();
-    assert_eq!(config.transcription.max_audio_bytes, Some(65_536));
+    let mut config = Box::pin(Config::load_or_init()).await.unwrap();
+    assert!(Config::unknown_keys(raw).is_empty());
+    let warnings = config.collect_warnings();
+    assert!(!format!("{warnings:?}").contains("retired-fixture-key"));
+    let paths: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.code == "segmented_voice_removed")
+        .map(|w| w.path.as_str())
+        .collect();
+    let expected = [
+        "tts",
+        "transcription",
+        "providers.tts",
+        "providers.transcription",
+        "cost.rates.providers.tts",
+        "cost.rates.providers.transcription",
+        "agents.*.tts_provider",
+        "agents.*.transcription_provider",
+    ];
+    assert_eq!(paths.len(), expected.len(), "{warnings:?}");
+    for path in expected {
+        assert!(paths.contains(&path), "{path}: {warnings:?}");
+    }
+    assert!(config.degraded_sections.is_empty());
+    assert!(config.agents.contains_key("assistant"));
     assert_eq!(
-        config.get_prop("transcription.max_audio_bytes").unwrap(),
-        "65536"
+        config.providers.models.openai["live"].base.model.as_deref(),
+        Some("kept")
     );
-
-    config
-        .set_prop("transcription.max_audio_bytes", "")
-        .unwrap();
-    assert!(config.transcription.max_audio_bytes.is_none());
-    assert_eq!(
-        config.get_prop("transcription.max_audio_bytes").unwrap(),
-        "<unset>"
-    );
-}
-
-#[test]
-async fn config_validate_rejects_zero_transcription_max_audio_bytes() {
-    let mut config = Config::default();
-    config.transcription.max_audio_bytes = Some(0);
-
-    let err = config.validate().unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("transcription.max_audio_bytes must be greater than zero"),
-        "got: {err}"
-    );
-}
-
-#[test]
-async fn config_without_transcription_uses_defaults() {
-    let toml_str = r#"
-        default_model_provider = "openai"
-        default_model = "test-model"
-        default_temperature = 0.7
-    "#;
-    let parsed = parse_test_config(toml_str);
-    assert!(!parsed.transcription.enabled);
-    assert_eq!(parsed.transcription.max_duration_secs, 120);
+    let serialized = toml::to_string(&config).unwrap();
+    assert!(!serialized.contains("retired-fixture-key"));
+    for path in ["providers.tts.openai", "providers.transcription.groq"] {
+        assert!(config.create_map_key(path, "legacy").is_err());
+        assert!(config.get_map_keys(path).is_none());
+    }
 }
 
 #[test]
@@ -6429,13 +6424,6 @@ async fn security_validation_still_rejects_malformed_gated_action() {
         .expect_err("malformed gated action must still be rejected");
     assert!(err.to_string().contains("gated_actions"));
 }
-
-// The two `validate_*_transcription_default_provider` tests were removed
-// alongside the deleted `TranscriptionConfig.default_transcription_provider`
-// field in. there is no global default-provider concept; the equivalent
-// dangling-reference enforcement now lives on the per-agent
-// `agent.transcription_provider` field (see
-// `Config::validate()` checks for `tts_provider` / `transcription_provider`).
 
 #[tokio::test]
 async fn channel_secret_telegram_bot_token_roundtrip() {
@@ -7072,26 +7060,23 @@ async fn cost_enforcement_config_defaults() {
 // ── Configurable macro tests ──
 
 #[test]
-async fn set_secret_updates_field() {
+async fn set_prop_updates_secret_field() {
     let mut mx = TelegramConfig {
         bot_token: "old".into(),
         ..Default::default()
     };
-    mx.set_secret("channels.telegram.bot_token", "new-token".into())
+    mx.set_prop("channels.telegram.bot_token", "new-token")
         .unwrap();
     assert_eq!(mx.bot_token, "new-token");
 }
 
 #[test]
-async fn set_secret_unknown_name_fails() {
+async fn set_prop_unknown_secret_name_fails() {
     let mut mx = TelegramConfig {
         bot_token: "tok".into(),
         ..Default::default()
     };
-    assert!(
-        mx.set_secret("channels.telegram.nonexistent", "val".into())
-            .is_err()
-    );
+    assert!(mx.set_prop("channels.telegram.nonexistent", "val").is_err());
 }
 
 #[test]
@@ -7123,7 +7108,7 @@ async fn config_tree_traversal_discovers_nested_secrets() {
 }
 
 #[test]
-async fn config_set_secret_dispatches_to_child() {
+async fn config_set_prop_dispatches_secret_to_child() {
     let mut config = Config::default();
     config.channels.telegram.insert(
         "default".to_string(),
@@ -7134,7 +7119,7 @@ async fn config_set_secret_dispatches_to_child() {
     );
 
     config
-        .set_secret("channels.telegram.bot_token", "new".into())
+        .set_prop("channels.telegram.default.bot_token", "new")
         .unwrap();
     assert_eq!(
         config.channels.telegram.get("default").unwrap().bot_token,
@@ -7143,13 +7128,9 @@ async fn config_set_secret_dispatches_to_child() {
 }
 
 #[test]
-async fn config_set_secret_unknown_fails() {
+async fn config_set_prop_unknown_secret_fails() {
     let mut config = Config::default();
-    assert!(
-        config
-            .set_secret("nonexistent.field", "val".into())
-            .is_err()
-    );
+    assert!(config.set_prop("nonexistent.field", "val").is_err());
 }
 
 #[test]
@@ -10129,8 +10110,6 @@ async fn create_map_key_inserts_default_alias_under_typed_family() {
 async fn ensure_map_key_for_path_materializes_typed_provider_maps() {
     for (path, value) in [
         ("providers.models.openai.default.model", "gpt-4o"),
-        ("providers.tts.openai.default.voice", "alloy"),
-        ("providers.transcription.openai.default.model", "whisper-1"),
         ("channels.telegram.default.bot_token", "tok"),
     ] {
         let mut config = Config::default();
@@ -10538,42 +10517,6 @@ async fn create_map_key_rejects_unknown_section() {
 }
 
 #[test]
-async fn provider_slot_names_match_struct_fields() {
-    // TtsProviders/TranscriptionProviders::slot_names are inline lists
-    // (their slot macros carry a rate-type param); pin them against the
-    // actual serialized field names so adding a family without updating
-    // slot_names fails here.
-    let tts = toml::Value::try_from(crate::providers::TtsProviders {
-        openai: std::iter::once(("a".to_string(), Default::default())).collect(),
-        elevenlabs: std::iter::once(("a".to_string(), Default::default())).collect(),
-        google: std::iter::once(("a".to_string(), Default::default())).collect(),
-        edge: std::iter::once(("a".to_string(), Default::default())).collect(),
-        piper: std::iter::once(("a".to_string(), Default::default())).collect(),
-    })
-    .unwrap();
-    let mut tts_fields: Vec<&str> = tts.as_table().unwrap().keys().map(String::as_str).collect();
-    tts_fields.sort_unstable();
-    let mut tts_slots = crate::providers::TtsProviders::slot_names().to_vec();
-    tts_slots.sort_unstable();
-    assert_eq!(tts_fields, tts_slots);
-
-    let tr = toml::Value::try_from(crate::providers::TranscriptionProviders {
-        groq: std::iter::once(("a".to_string(), Default::default())).collect(),
-        openai: std::iter::once(("a".to_string(), Default::default())).collect(),
-        deepgram: std::iter::once(("a".to_string(), Default::default())).collect(),
-        assemblyai: std::iter::once(("a".to_string(), Default::default())).collect(),
-        google: std::iter::once(("a".to_string(), Default::default())).collect(),
-        local_whisper: std::iter::once(("a".to_string(), Default::default())).collect(),
-    })
-    .unwrap();
-    let mut tr_fields: Vec<&str> = tr.as_table().unwrap().keys().map(String::as_str).collect();
-    tr_fields.sort_unstable();
-    let mut tr_slots = crate::providers::TranscriptionProviders::slot_names().to_vec();
-    tr_slots.sort_unstable();
-    assert_eq!(tr_fields, tr_slots);
-}
-
-#[test]
 async fn unknown_provider_families_flags_silent_serde_drop() {
     // serde ignores unknown keys under providers.models, so a typo'd
     // family parses cleanly and its aliases vanish on reload. The
@@ -10600,7 +10543,7 @@ model = "gpt-4o"
         Config::unknown_provider_families(
             "schema_version = 3\n[providers.tts.bogustts.x]\nenabled = true\n",
         ),
-        vec!["tts.bogustts".to_string()]
+        Vec::<String>::new()
     );
     assert!(Config::unknown_provider_families("not even toml {{{").is_empty());
     // Hostile shapes: scalar providers node, scalar kind node,
@@ -11440,19 +11383,6 @@ async fn credential_shaped_prop_fields_have_explicit_classification() {
         .openai
         .insert("default".into(), OpenAIModelProviderConfig::default());
     config
-        .providers
-        .tts
-        .openai
-        .insert("default".into(), OpenAITtsProviderConfig::default());
-    config.providers.transcription.openai.insert(
-        "default".into(),
-        OpenAiTranscriptionProviderConfig::default(),
-    );
-    config.providers.transcription.local_whisper.insert(
-        "default".into(),
-        LocalWhisperTranscriptionProviderConfig::default(),
-    );
-    config
         .channels
         .telegram
         .insert("default".into(), TelegramConfig::default());
@@ -11499,15 +11429,6 @@ async fn prop_fields_carry_credential_classification_from_schema_fields() {
         },
     );
     config
-        .providers
-        .tts
-        .openai
-        .insert("default".into(), OpenAITtsProviderConfig::default());
-    config.providers.transcription.local_whisper.insert(
-        "default".into(),
-        LocalWhisperTranscriptionProviderConfig::default(),
-    );
-    config
         .channels
         .telegram
         .insert("default".into(), TelegramConfig::default());
@@ -11522,14 +11443,6 @@ async fn prop_fields_carry_credential_classification_from_schema_fields() {
 
     assert_eq!(
         class_for("providers.models.openai.codex.api_key"),
-        Some(crate::config::CredentialSurfaceClass::EncryptedSecret)
-    );
-    assert_eq!(
-        class_for("providers.tts.openai.default.api_key"),
-        Some(crate::config::CredentialSurfaceClass::EncryptedSecret)
-    );
-    assert_eq!(
-        class_for("providers.transcription.local_whisper.default.bearer_token"),
         Some(crate::config::CredentialSurfaceClass::EncryptedSecret)
     );
     assert_eq!(
@@ -11569,10 +11482,7 @@ async fn prop_fields_carry_credential_classification_from_schema_fields() {
         Some(crate::config::CredentialSurfaceClass::EncryptedSecret)
     );
     assert!(Config::prop_is_secret(
-        "providers.tts.openai.default.api_key"
-    ));
-    assert!(Config::prop_is_secret(
-        "providers.transcription.local_whisper.default.bearer_token"
+        "providers.models.openai.codex.api_key"
     ));
     assert!(Config::prop_is_secret(
         "channels.telegram.default.bot_token"
@@ -12238,8 +12148,6 @@ async fn validate_accepts_valid_peer_group_with_two_compatible_members() {
 
 #[test]
 async fn config_validate_rejects_classifier_provider_pointing_at_missing_alias() {
-    // Use the SHARED `typed_provider_refs` validation loop — same error
-    // surface as tts_provider / transcription_provider.
     let toml = r#"
         [providers.models.openai.default]
         api_key = "k"

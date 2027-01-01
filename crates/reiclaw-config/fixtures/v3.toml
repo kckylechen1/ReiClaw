@@ -373,11 +373,7 @@ enabled = true
 
 [storage]
 
-[transcription]
-
 [trust]
-
-[tts]
 
 [tunnel]
 tunnel_provider = "none"
