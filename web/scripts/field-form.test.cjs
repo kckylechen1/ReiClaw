@@ -25,7 +25,7 @@ const entry = (path, value, extra = {}) => ({
 let root;
 afterEach(() => act(async () => root?.unmount()));
 
-async function open(prefix, entries, refuse) {
+async function open(prefix, entries, refuse, drifted) {
   const patches = [];
   const asked = [];
   globalThis.fetch = window.fetch = async (url, init = {}) => {
@@ -42,7 +42,13 @@ async function open(prefix, entries, refuse) {
         ? reply(refuse, 400)
         : reply({ saved: true, results: ops, warnings: [] });
     }
-    if (pathname.endsWith('/config/list')) return reply({ entries });
+    if (pathname.endsWith('/config/list')) {
+      return reply({ entries, drifted: patches.length ? [] : drifted });
+    }
+    assert.ok(
+      !pathname.endsWith('/config/drift'),
+      'form uses the drift from its list response',
+    );
     if (pathname.endsWith('/resolve-alias-source')) {
       asked.push(searchParams.get('source'));
       return reply({ source: '', values: ['one', 'two'] });
@@ -59,7 +65,10 @@ async function open(prefix, entries, refuse) {
         React.createElement(
           ConfigDraftProvider,
           null,
-          React.createElement(FieldForm, { prefix }),
+          React.createElement(FieldForm, {
+            prefix,
+            showDrift: drifted !== undefined,
+          }),
         ),
       ),
     ),
@@ -153,6 +162,30 @@ test('an untouched secret is not sent and never shown', async () => {
       },
     ],
   ]);
+});
+
+test('a managed form shows list drift and refreshes it after saving', async ({
+  mock,
+}) => {
+  mock.property(globalThis, 'Event', window.Event);
+  const path = 'skill_bundles.docs.directory';
+  const form = await open(
+    'skill_bundles.docs',
+    [entry(path, 'running-docs')],
+    undefined,
+    [
+      {
+        path,
+        drifted: true,
+        in_memory_value: 'running-docs',
+        on_disk_value: 'disk-docs',
+      },
+    ],
+  );
+  assert.match(form.host.textContent, /disk-docs/);
+  await form.type(path, 'new-docs');
+  await form.save();
+  assert.doesNotMatch(form.host.textContent, /disk-docs/);
 });
 
 test('a refused save keeps the edit and names the field', async () => {

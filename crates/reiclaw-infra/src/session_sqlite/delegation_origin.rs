@@ -103,7 +103,7 @@ pub(super) fn is_current(conn: &Connection, binding: &DispatchBindingRow) -> Res
         return Ok(false);
     }
     let origin_json = serde_json::to_string(origin)?;
-    conn.query_row(
+    conn.prepare_cached(
         "SELECT EXISTS(
            SELECT 1 FROM session_delegations d JOIN session_metadata s
              ON s.session_key = json_extract(d.origin_context, '$.session_key')
@@ -112,6 +112,8 @@ pub(super) fn is_current(conn: &Connection, binding: &DispatchBindingRow) -> Res
              AND d.origin_context = ?6 AND d.origin_revoked = 0
              AND s.agent_alias = d.agent_alias
          )",
+    )?
+    .query_row(
         params![
             binding.rowid,
             binding.agent_alias,
@@ -168,8 +170,8 @@ impl SqliteSessionBackend {
         else {
             anyhow::bail!("operator delegation scope required");
         };
-        let conn = self.conn.lock();
-        let mut query = conn.prepare(
+        let conn = self.read_conn();
+        let mut query = conn.prepare_cached(
             "SELECT d.request_id, s.session_key, d.dispatch_id IS NOT NULL
              FROM session_delegations d JOIN session_metadata s
                ON s.session_key = json_extract(d.origin_context, '$.session_key')
@@ -214,7 +216,7 @@ impl SqliteSessionBackend {
     }
 
     pub fn delegation_origin_is_current(&self, binding: &DispatchBindingRow) -> Result<bool> {
-        is_current(&self.conn.lock(), binding)
+        is_current(&self.read_conn(), binding)
     }
 
     /// Missing, revoked or replaced sources yield no data, including after a
@@ -224,7 +226,7 @@ impl SqliteSessionBackend {
         binding: &DispatchBindingRow,
         query: &str,
     ) -> Result<Option<DelegationSessionFacts>> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.read_conn();
         let tx = conn.transaction()?;
         if !is_current(&tx, binding)? {
             return Ok(None);
@@ -234,7 +236,7 @@ impl SqliteSessionBackend {
             .as_ref()
             .context("missing delegation source")?;
         let checkpoint_digests = tx
-            .prepare(
+            .prepare_cached(
                 "SELECT digest FROM session_checkpoints
              WHERE session_key = ?1 AND format_version = ?2 ORDER BY slot LIMIT 2",
             )?
@@ -270,8 +272,8 @@ impl SqliteSessionBackend {
             matches!(origin.scope, DelegationOriginScope::SessionFacts { .. }),
             "no session fact grant"
         );
-        let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
             "SELECT d.request_id FROM session_delegations d
              JOIN session_metadata s ON s.session_key = json_extract(d.origin_context, '$.session_key')
              WHERE json_extract(d.origin_context, '$.session_key') = ?1 AND d.agent_alias = ?2
@@ -301,8 +303,8 @@ impl SqliteSessionBackend {
         watermarks: &[i64],
     ) -> Result<Vec<jiff::Timestamp>> {
         use rusqlite::OptionalExtension;
-        let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
             "SELECT r.created_at FROM sessions r
              JOIN session_metadata s ON s.session_key = r.session_key
              WHERE r.id = ?1 AND r.session_key = ?2 AND s.agent_alias = ?3 AND r.role = 'assistant'",

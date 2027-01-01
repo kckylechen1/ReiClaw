@@ -306,7 +306,7 @@ impl SqliteSessionBackend {
         applied_watermark: i64,
     ) -> io::Result<Option<SessionWindow>> {
         let watermark = {
-            let conn = self.conn.lock();
+            let conn = self.read_conn();
             conn.query_row(
                 "SELECT up_to_message_id FROM session_checkpoints
                  WHERE session_key = ?1 AND slot = 'active' AND format_version = ?2",
@@ -330,14 +330,14 @@ impl SqliteSessionBackend {
     }
 
     pub(super) fn load_session_window_impl(&self, session_key: &str) -> io::Result<SessionWindow> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.read_conn();
         let tx = conn.transaction().map_err(io::Error::other)?;
 
         let mut active_checkpoint = None;
         let mut staged_checkpoint = None;
         {
             let mut stmt = tx
-                .prepare(
+                .prepare_cached(
                     "SELECT slot, up_to_message_id, digest, created_at, updated_at
                      FROM session_checkpoints
                      WHERE session_key = ?1 AND format_version = ?2",
@@ -385,7 +385,7 @@ impl SqliteSessionBackend {
 
         let delta_messages = {
             let mut stmt = tx
-                .prepare(
+                .prepare_cached(
                     "SELECT id, role, content, created_at, message_source
                      FROM sessions
                      WHERE session_key = ?1 AND id > ?2
@@ -432,7 +432,7 @@ impl SqliteSessionBackend {
         query: &str,
         limit: usize,
     ) -> io::Result<Vec<SessionFtsHit>> {
-        search_session_fts_on(&self.conn.lock(), allowed_session_keys, query, limit)
+        search_session_fts_on(&self.read_conn(), allowed_session_keys, query, limit)
     }
 }
 
@@ -491,7 +491,7 @@ pub(super) fn search_session_fts_on(
     }
     param_values.push(&limit_i64);
 
-    let mut stmt = conn.prepare(&sql).map_err(io::Error::other)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(io::Error::other)?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(param_values), |row| {
             let session_key: String = row.get(0)?;

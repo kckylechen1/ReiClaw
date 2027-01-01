@@ -117,7 +117,7 @@ impl SqliteSessionBackend {
         if session_key.is_empty() || agent_alias.is_empty() {
             return Ok(None);
         }
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         let row = conn.query_row(
             "SELECT mood, mood_intensity, desire, restraint, desire_focus,
                     afterglow_until_ms, last_interaction_ms, last_tick_ms,
@@ -253,8 +253,8 @@ impl SqliteSessionBackend {
         if session_key.is_empty() {
             return Vec::new();
         }
-        let conn = self.conn.lock();
-        let Ok(mut stmt) = conn.prepare(
+        let conn = self.read_conn();
+        let Ok(mut stmt) = conn.prepare_cached(
             "SELECT DISTINCT agent_alias FROM session_affect WHERE session_key = ?1 ORDER BY agent_alias ASC",
         ) else {
             return Vec::new();
