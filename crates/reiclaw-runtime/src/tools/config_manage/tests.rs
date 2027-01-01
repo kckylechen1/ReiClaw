@@ -156,6 +156,13 @@ async fn protects_entire_batch_before_disk_access() {
         "tachi.endpoint",
         "tachi.headers.authorization",
         "tachi.agent_identity",
+        "tachi.harnesses.codex",
+        "tasks.reminder_target.bridge",
+        "tasks.reminder_target.recipient",
+        "tasks.reminder_target.thread_id",
+        "personas.casual.warmth",
+        "personas.casual.challenge",
+        "agents.main.persona",
     ] {
         for action in ["preview", "apply"] {
             let mut args = edit(action, "pacing.step_timeout_secs", "90");
@@ -169,7 +176,7 @@ async fn protects_entire_batch_before_disk_access() {
     for value in [MASKED_SECRET, "vault:test", "enc2:dummy", "sk-example"] {
         refused(
             &tool,
-            edit("apply", "tachi.harnesses.runner", value),
+            edit("apply", "agents.main.model_provider", value),
             PROTECTED,
         )
         .await;
@@ -239,7 +246,17 @@ model_provider = "openai.main"
 
 #[tokio::test]
 async fn rollback_rechecks_protected_raw_toml_and_ignores_untrusted_ids() {
-    let (_dir, tool) = fixture(BASE);
+    let base = format!(
+        r#"{BASE}
+[providers.models.openai.main]
+model = "test"
+[risk_profiles.standard]
+[agents.main]
+risk_profile = "standard"
+model_provider = "openai.main"
+"#
+    );
+    let (_dir, tool) = fixture(&base);
     let receipt = run(&tool, edit("apply", "pacing.step_timeout_secs", "60")).await;
     let original = fs::read_to_string(&tool.root.config_path).unwrap();
     let id = receipt["snapshot_id"].as_str().unwrap();
@@ -249,14 +266,22 @@ async fn rollback_rechecks_protected_raw_toml_and_ignores_untrusted_ids() {
         "[security.estop]\nenabled=false",
         "[risk_profiles.main]\nalways_ask=[]",
         "[tachi]\nendpoint='http://localhost'",
-        "[providers.models.openai.main]\napi_key='hidden'",
+        "api_key='hidden'",
         "[nodes]\nenabled=true",
         "[agents.new]\nmodel_provider='openai.main'",
         "[hooks]\nenabled=true",
         "[memory.policy]\nredact_on_write=false",
         "[secrets]\nencrypt=false",
+        "[tasks.reminder_target]\nbridge='alerts'\nrecipient='other'",
+        "[tachi.harnesses]\ncodex='broad'",
+        "[personas.casual]\nchallenge='minimal'",
     ] {
-        fs::write(dir.join(format!("{id}.toml")), format!("{BASE}\n{extra}\n")).unwrap();
+        let tampered = if extra == "api_key='hidden'" {
+            base.replace("model = \"test\"", "model = \"test\"\napi_key = \"hidden\"")
+        } else {
+            format!("{base}\n{extra}\n")
+        };
+        fs::write(dir.join(format!("{id}.toml")), tampered).unwrap();
         refused(
             &tool,
             json!({"action":"rollback","snapshot_id":id}),
@@ -268,6 +293,21 @@ async fn rollback_rechecks_protected_raw_toml_and_ignores_untrusted_ids() {
             original
         );
     }
+    fs::write(
+        dir.join(format!("{id}.toml")),
+        format!("{base}persona = \"casual\"\n"),
+    )
+    .unwrap();
+    refused(
+        &tool,
+        json!({"action":"rollback","snapshot_id":id}),
+        PROTECTED,
+    )
+    .await;
+    assert_eq!(
+        fs::read_to_string(&tool.root.config_path).unwrap(),
+        original
+    );
     refused(
         &tool,
         json!({"action":"rollback","snapshot_id":"../../config"}),
@@ -330,16 +370,16 @@ async fn read_only_and_device_session_fail_closed() {
 }
 
 #[tokio::test]
-async fn snapshot_cap_and_harness_leaf_persistence() {
-    let (_dir, tool) = fixture(&format!("{BASE}\n[tachi.harnesses]\npeer = 'keep'\n"));
+async fn snapshot_cap_rotates_oldest_entry() {
+    let (_dir, tool) = fixture(BASE);
     let mut first = Value::Null;
     for index in 0..9 {
         let result = run(
             &tool,
             edit(
                 "apply",
-                "tachi.harnesses.runner",
-                &format!("profile_{index}"),
+                "pacing.step_timeout_secs",
+                &format!("{}", 31 + index),
             ),
         )
         .await;
@@ -348,13 +388,11 @@ async fn snapshot_cap_and_harness_leaf_persistence() {
         }
     }
     let disk = parse_current(&fs::read_to_string(&tool.root.config_path).unwrap()).unwrap();
-    assert_eq!(disk.tachi.harnesses["peer"], "keep");
-    assert_eq!(disk.tachi.harnesses["runner"], "profile_8");
+    assert_eq!(disk.pacing.step_timeout_secs, Some(39));
     let listing = run(&tool, json!({"action":"snapshots"})).await;
     let snapshots = listing["snapshots"].as_array().unwrap();
     assert_eq!(snapshots.len(), 8);
     assert!(snapshots.iter().all(|s| s["snapshot_id"] != first));
-    assert!(!listing.to_string().contains("profile_"));
 }
 
 #[tokio::test]
@@ -442,25 +480,19 @@ async fn operational_batch_roundtrips_without_rewriting_credentials() {
 [providers.models.openai.main]
 api_key = "enc2:kept"
 model = "example"
-[gateway.bridges.alerts]
-token_hash = "{}"
-"#,
-        "a".repeat(64)
+"#
     );
     let (_dir, tool) = fixture(&input);
     let changes = json!([
-        {"path":"personas.casual.warmth","value":"high"},
         {"path":"memory.response_cache_ttl_minutes","value":"15"},
         {"path":"cost.daily_limit_usd","value":"2.5"},
         {"path":"skills.prompt_injection_mode","value":"compact"},
-        {"path":"tasks.reminder_target.bridge","value":"alerts"},
-        {"path":"tasks.reminder_target.recipient","value":"owner"},
         {"path":"tachi.poll_secs","value":"42"}
     ]);
     let preview = run(&tool, json!({"action":"preview","changes":changes})).await;
     assert!(!preview.to_string().contains("enc2:"));
     let result = run(&tool, json!({"action":"apply","changes":changes})).await;
-    assert_eq!(result["applied"].as_array().unwrap().len(), 7);
+    assert_eq!(result["applied"].as_array().unwrap().len(), 4);
     let persisted = fs::read_to_string(&tool.root.config_path).unwrap();
     assert!(persisted.contains("api_key = \"enc2:kept\""));
     assert_eq!(parse_current(&persisted).unwrap().tachi.poll_secs, 42);

@@ -12,7 +12,7 @@ use reiclaw_config::composition::Composition;
 use reiclaw_config::current::parse_current;
 use reiclaw_config::helpers::resolve_field_path;
 use reiclaw_config::schema::Config;
-use reiclaw_config::traits::{MASKED_SECRET, PropFieldSpec, PropKind, UNSET_DISPLAY};
+use reiclaw_config::traits::{MASKED_SECRET, PropFieldSpec, PropKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +25,6 @@ const DENIED: &str = "policy_denied";
 const IO_ERROR: &str = "config_io_error";
 const RESTART: &str = "restart_required";
 const MAX_CHANGES: usize = 16;
-const HARNESS: &str = "tachi.harnesses.";
 type Result<T> = std::result::Result<T, &'static str>;
 
 // Registries are per agent. Hold across the entire read / validate / publish
@@ -138,67 +137,53 @@ fn operational(path: &str) -> bool {
         return false;
     }
     let parts: Vec<_> = path.split('.').collect();
-    match parts.as_slice() {
+    matches!(
+        parts.as_slice(),
         [
             "agents",
             _,
-            "model_provider" | "summary_provider" | "classifier_provider" | "persona",
-        ]
-        | [
-            "personas",
-            _,
-            "warmth" | "directness" | "explanation_density" | "challenge" | "humor",
-        ]
-        | ["skills", "prompt_injection_mode"]
-        | [
-            "tasks",
-            "reminder_target",
-            "bridge" | "recipient" | "thread_id",
-        ]
-        | ["tachi", "poll_secs"]
-        | ["pacing", _]
-        | [
-            "cost",
-            "enabled" | "daily_limit_usd" | "monthly_limit_usd" | "warn_at_percent"
-            | "track_per_agent",
-        ]
-        | ["cost", "rates", ..]
-        | [
-            "memory",
-            "auto_save"
-            | "hygiene_enabled"
-            | "consolidation_extract_facts"
-            | "embedding_dimensions"
-            | "embedding_cache_size"
-            | "vector_weight"
-            | "keyword_weight"
-            | "search_mode"
-            | "min_relevance_score"
-            | "chunk_max_tokens"
-            | "response_cache_enabled"
-            | "response_cache_ttl_minutes"
-            | "response_cache_max_entries"
-            | "response_cache_hot_entries"
-            | "retrieval_stages"
-            | "candidate_multiplier"
-            | "rerank_enabled"
-            | "rerank_threshold"
-            | "rerank_strategy"
-            | "mmr_lambda"
-            | "importance_weight"
-            | "recency_weight"
-            | "fts_early_return_score"
-            | "conflict_threshold"
-            | "dedup_jaccard_threshold",
-        ] => true,
-        ["tachi", "harnesses", name] => {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        }
-        _ => false,
-    }
+            "model_provider" | "summary_provider" | "classifier_provider",
+        ] | ["skills", "prompt_injection_mode"]
+            | ["tachi", "poll_secs"]
+            | ["pacing", _]
+            | [
+                "cost",
+                "enabled"
+                    | "daily_limit_usd"
+                    | "monthly_limit_usd"
+                    | "warn_at_percent"
+                    | "track_per_agent",
+            ]
+            | ["cost", "rates", ..]
+            | [
+                "memory",
+                "auto_save"
+                    | "hygiene_enabled"
+                    | "consolidation_extract_facts"
+                    | "embedding_dimensions"
+                    | "embedding_cache_size"
+                    | "vector_weight"
+                    | "keyword_weight"
+                    | "search_mode"
+                    | "min_relevance_score"
+                    | "chunk_max_tokens"
+                    | "response_cache_enabled"
+                    | "response_cache_ttl_minutes"
+                    | "response_cache_max_entries"
+                    | "response_cache_hot_entries"
+                    | "retrieval_stages"
+                    | "candidate_multiplier"
+                    | "rerank_enabled"
+                    | "rerank_threshold"
+                    | "rerank_strategy"
+                    | "mmr_lambda"
+                    | "importance_weight"
+                    | "recency_weight"
+                    | "fts_early_return_score"
+                    | "conflict_threshold"
+                    | "dedup_jaccard_threshold",
+            ]
+    )
 }
 
 fn fields(config: &Config) -> BTreeMap<String, String> {
@@ -221,10 +206,13 @@ fn fields(config: &Config) -> BTreeMap<String, String> {
         );
     }
     for (name, value) in &config.tachi.harnesses {
-        let path = format!("{HARNESS}{name}");
-        if operational(&path) {
+        if !name.is_empty()
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
             fields.insert(
-                path,
+                format!("tachi.harnesses.{name}"),
                 if sensitive(value) {
                     MASKED_SECRET.into()
                 } else {
@@ -291,19 +279,6 @@ fn check_changes(changes: &[Change]) -> Result<()> {
 
 fn set_changes(config: &mut Config, changes: Vec<Change>) -> Result<BTreeMap<String, String>> {
     let mut previous = BTreeMap::new();
-    for change in &changes {
-        let raw = &change.path;
-        // Only tone dials may create a named entry. Never create an agent.
-        if raw.starts_with("personas.") && config.ensure_map_key_for_path(raw) {
-            return Err(INVALID);
-        }
-        if raw.starts_with("tasks.reminder_target.") {
-            config
-                .tasks
-                .reminder_target
-                .get_or_insert_with(Default::default);
-        }
-    }
     let schema = config.prop_schema();
     let known = schema.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
     for change in changes {
@@ -314,32 +289,17 @@ fn set_changes(config: &mut Config, changes: Vec<Change>) -> Result<BTreeMap<Str
         if !operational(&path) {
             return Err(PROTECTED);
         }
-        // The schema stores harnesses as a plain string map, without
-        // per-entry prop setters. Track the leaf so siblings stay untouched.
-        let old = if let Some(name) = path.strip_prefix(HARNESS) {
-            if change.value.trim().is_empty() {
-                return Err("invalid_value");
-            }
-            config.mark_dirty(&path);
-            config
-                .tachi
-                .harnesses
-                .insert(name.into(), change.value)
-                .unwrap_or_else(|| UNSET_DISPLAY.into())
-        } else {
-            let spec = schema
-                .iter()
-                .find(|s| s.name == path)
-                .ok_or("unknown_path")?;
-            if classified(spec) {
-                return Err(PROTECTED);
-            }
-            let old = config.get_prop(&path).map_err(|_| "unknown_path")?;
-            config
-                .set_prop_persistent(&path, &change.value)
-                .map_err(|_| "invalid_value")?;
-            old
-        };
+        let spec = schema
+            .iter()
+            .find(|s| s.name == path)
+            .ok_or("unknown_path")?;
+        if classified(spec) {
+            return Err(PROTECTED);
+        }
+        let old = config.get_prop(&path).map_err(|_| "unknown_path")?;
+        config
+            .set_prop_persistent(&path, &change.value)
+            .map_err(|_| "invalid_value")?;
         if sensitive(&old) {
             return Err(PROTECTED);
         }
@@ -352,12 +312,6 @@ fn validate(config: &Config) -> Result<()> {
     config
         .validate()
         .map_err(|e| ConfigApiError::from_validation(e).code.as_str())?;
-    if let Some(target) = &config.tasks.reminder_target {
-        target.validate().map_err(|_| "invalid_target")?;
-        if !config.gateway.bridges.contains_key(&target.bridge) {
-            return Err("dangling_reference");
-        }
-    }
     Ok(())
 }
 
@@ -370,12 +324,7 @@ fn warnings(config: &Config) -> Vec<String> {
 }
 
 fn proposed_value(config: &Config, path: &str) -> Result<String> {
-    let value = if let Some(name) = path.strip_prefix(HARNESS) {
-        config.tachi.harnesses.get(name).cloned()
-    } else {
-        config.get_prop(path).ok()
-    }
-    .ok_or("unknown_path")?;
+    let value = config.get_prop(path).ok().ok_or("unknown_path")?;
     if sensitive(&value) {
         return Err(PROTECTED);
     }
@@ -571,9 +520,7 @@ impl ConfigManageTool {
                     .chain(restored_config.prop_schema())
                     .collect::<Vec<_>>();
                 for path in &paths {
-                    if !path.starts_with(HARNESS)
-                        && !schema.iter().any(|s| s.name == *path && !classified(s))
-                    {
+                    if !schema.iter().any(|s| s.name == *path && !classified(s)) {
                         return Err(PROTECTED);
                     }
                 }
