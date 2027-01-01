@@ -32,6 +32,7 @@ pub mod propose_soul_change;
 pub mod screenshot;
 pub mod session_search;
 pub mod sessions;
+pub mod tachi_activity;
 pub mod tachi_admission;
 pub mod tachi_delegation;
 pub mod tachi_staff;

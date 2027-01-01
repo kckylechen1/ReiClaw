@@ -76,7 +76,7 @@ export default function DoctorFixModal({
 
       {/* Body — the entity's editable fields. FieldForm owns its own Save. */}
       <div className="px-6 py-4 max-h-[60vh] overflow-y-auto">
-        <FieldForm prefix={prefix} drift={[]} onSaved={() => undefined} inlineSaveBar />
+        <FieldForm prefix={prefix} inlineSaveBar />
       </div>
 
       {/* Footer — escape hatch to the full config page + close. */}
