@@ -836,7 +836,7 @@ struct DispatchActionCandidateRequest {
     context_brief: Option<String>,
 }
 
-fn tachi_estop_allows(config: &Config, tool: &str) -> bool {
+pub(crate) fn tachi_estop_allows(config: &Config, tool: &str) -> bool {
     if !config.security.estop.enabled {
         return true;
     }

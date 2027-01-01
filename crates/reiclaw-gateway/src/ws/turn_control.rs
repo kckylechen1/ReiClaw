@@ -404,6 +404,10 @@ pub(super) fn handle(
         log_refusal(scope, alias, request, "INVALID_CONTENT", 0);
         return (Some(error_op("INVALID_CONTENT")), None);
     };
+    // Private side queries must never enter a model turn or steering journal.
+    if content.split_whitespace().next() == Some("/activity") {
+        return (Some(error_op("UNSUPPORTED_FIELD")), None);
+    }
     // `attachments` is the sole admitted extra field: the same #491 scoped
     // handles, shape, limits and authorization as the legacy path — it grants
     // no new source or identity authority.
