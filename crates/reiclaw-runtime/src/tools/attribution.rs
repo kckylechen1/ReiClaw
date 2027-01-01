@@ -3,6 +3,7 @@ use reiclaw_api::tool_attribution;
 
 use crate::subagent_v1::ReasoningSubagentTool;
 use crate::tools::ArcToolRef;
+use crate::tools::config_manage::ConfigManageTool;
 use crate::tools::cron_add::CronAddTool;
 use crate::tools::cron_list::CronListTool;
 use crate::tools::cron_remove::CronRemoveTool;
@@ -19,6 +20,7 @@ use crate::tools::shell::ShellTool;
 use crate::tools::skill_http::SkillHttpTool;
 use crate::tools::skill_tool::{SkillBuiltinTool, SkillShellTool};
 
+tool_attribution!(ConfigManageTool, ToolKind::Plugin);
 tool_attribution!(CronAddTool, ToolKind::Plugin);
 tool_attribution!(CronListTool, ToolKind::Plugin);
 tool_attribution!(CronRemoveTool, ToolKind::Plugin);

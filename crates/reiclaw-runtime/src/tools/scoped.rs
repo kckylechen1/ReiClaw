@@ -155,6 +155,10 @@ impl ScopedAssembled {
 }
 
 fn tool_allowed_in_context(name: &str, exclude_memory: bool, intimate_mode: bool) -> bool {
+    if name == tools::ConfigManageTool::NAME {
+        // Public device sessions and ACP both assemble with exclude_memory.
+        return !exclude_memory && !intimate_mode;
+    }
     (!exclude_memory || !reiclaw_tools::MEMORY_TOOL_NAMES.contains(&name))
         && (!intimate_mode
             || (name != tools::PersonalFileTool::NAME

@@ -490,6 +490,8 @@ async fn provider_wire_budget_default_and_lean_no_skills() {
         data_dir: default_tmp.path().join("data"),
         ..Config::default()
     };
+    // Exercise the installed parent surface, including guarded configuration.
+    std::fs::write(&default_config.config_path, "schema_version = 3\n").unwrap();
     let (_, default_budget) = assemble_turn(TurnRequest {
         config: &default_config,
         agent_alias: "default",
@@ -500,6 +502,7 @@ async fn provider_wire_budget_default_and_lean_no_skills() {
     })
     .await;
     print_budget("default (informational)", &default_budget);
+    assert!(default_budget.names.iter().any(|n| n == "config_manage"));
 
     let lean_tmp = TempDir::new().unwrap();
     let lean = lean_config(&lean_tmp);
