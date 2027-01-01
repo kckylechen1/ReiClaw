@@ -110,7 +110,7 @@ interface FieldFormProps {
   showDelete?: boolean;
   title?: string;
   /** Differences between the running settings and config.toml. */
-  drift?: DriftEntry[];
+  showDrift?: boolean;
   /** Render the save bar in place instead of pinned to the bottom. */
   inlineSaveBar?: boolean;
 }
@@ -436,7 +436,7 @@ export default function FieldForm({
   onSaved,
   showDelete = true,
   title,
-  drift,
+  showDrift = false,
   inlineSaveBar = false,
 }: FieldFormProps) {
   const configDraft = useConfigDraft();
@@ -444,6 +444,7 @@ export default function FieldForm({
   configDraftsRef.current = configDraft.drafts;
   const lastRevisionRef = useRef(configDraft.revision);
   const [fields, setFields] = useState<Field[]>([]);
+  const [drift, setDrift] = useState<DriftEntry[]>([]);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, ConfigApiError>>({});
   const [topError, setTopError] = useState<string | null>(null);
@@ -473,6 +474,7 @@ export default function FieldForm({
         return entry ? [{ ...f, entry }] : [];
       });
       setFields(next);
+      setDrift(showDrift ? resp.drifted ?? [] : []);
       setDraft(
         Object.fromEntries(
           next.map((f) => [
@@ -496,7 +498,7 @@ export default function FieldForm({
   useEffect(() => {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefix]);
+  }, [prefix, showDrift]);
 
   // Sync mounted form state when UnsavedChangesBanner completes Save all or Discard all.
   useEffect(() => {
@@ -653,7 +655,7 @@ export default function FieldForm({
                   : undefined
               }
               description={descriptionForPath(schema, f.path)}
-              drift={drift?.find((d) => d.path === f.path) ?? null}
+              drift={drift.find((d) => d.path === f.path) ?? null}
             />
           ))}
         </form>

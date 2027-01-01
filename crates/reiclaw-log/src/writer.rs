@@ -13,18 +13,14 @@
 //! and `try_send`-ing onto a bounded `std::sync::mpsc::sync_channel`;
 //! when the channel is full (worker is slow or disk is stalled) the
 //! event is dropped with a `tracing::warn!` so a single slow disk
-//! cannot wedge an agent turn. The worker re-opens the active file
-//! per write (matching the prior single-threaded semantics — required
-//! because rolling trim and size-based rotation rename the file out
-//! from under an open handle), runs the rotation hooks inline, and
-//! calls `sync_all` on a periodic cadence (every
-//! `SYNC_EVERY_N_WRITES` writes or `SYNC_INTERVAL` of wall-clock
-//! time, whichever comes first). This trades per-event durability
-//! (the prior behaviour was `sync_data` after every write) for bounded
-//! write latency: a process crash may lose up to one sync interval of
-//! pending writes.
+//! cannot wedge an agent turn. The worker reuses the active file and drains
+//! bounded batches of writes before flushing the buffer to disk. Rolling
+//! compaction leaves headroom between background rewrites and enforces the
+//! exact cap at explicit flush and shutdown boundaries. Durability syncs
+//! run every `SYNC_EVERY_N_WRITES` or `SYNC_INTERVAL` (whichever comes
+//! first), and before publishing a replacement file.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,10 +52,13 @@ pub const EPHEMERAL_BROADCAST_MARKER: &str = "_ephemeral_credentials";
 /// blocking the async task.
 const QUEUE_CAPACITY: usize = 1024;
 
+/// Bound queue drains so a continuous producer cannot delay maintenance.
+const WRITE_BATCH_SIZE: usize = 64;
+
 /// Worker calls `sync_all` after every N successful writes (in addition
 /// to the wall-clock cadence below). Tuned so a steady-state event stream
 /// of 1000 events/sec still gets ~10 fsyncs/sec.
-const SYNC_EVERY_N_WRITES: u64 = 100;
+const SYNC_EVERY_N_WRITES: usize = 100;
 
 /// Worker calls `sync_all` at least this often in wall-clock time even if
 /// `SYNC_EVERY_N_WRITES` has not been reached. Bounds the data-loss window
@@ -263,127 +262,270 @@ fn spawn_worker(rx: Receiver<WriterJob>, state: Arc<WorkerState>) {
 }
 
 fn worker_main(rx: Receiver<WriterJob>, state: Arc<WorkerState>) {
-    let mut writes_since_sync: u64 = 0;
+    let mut active = None;
+    let mut writes_since_sync = 0;
     let mut last_sync = Instant::now();
     let mut shutdown_ack = None;
+    let mut pending = None;
+    let mut batch = Vec::with_capacity(WRITE_BATCH_SIZE);
+    let policy = &state.policy;
+    let rotating = policy.storage == StoragePolicy::Rotating;
+    let rolling_limit = policy
+        .max_entries
+        .saturating_add((policy.max_entries / 8).max(WRITE_BATCH_SIZE));
 
     loop {
-        let job = match rx.recv_timeout(IDLE_TICK) {
-            Ok(job) => Some(job),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        let job = match pending.take() {
+            Some(job) => Some(job),
+            None => match rx.recv_timeout(IDLE_TICK) {
+                Ok(job) => Some(job),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
         };
 
-        if let Some(job) = job {
-            match job {
-                WriterJob::Write(value) => {
-                    if let Err(err) = write_one(&state, &value) {
-                        tracing::warn!(
-                            target: "zeroclaw_log_internal",
-                            error = ?err,
-                            path = %state.policy.path.display(),
-                            "log: worker write failed"
-                        );
-                    } else {
-                        writes_since_sync += 1;
+        match job {
+            Some(WriterJob::Write(first)) => {
+                // Keep rotation at individual record boundaries and never
+                // drain past a control job or a scheduled sync point.
+                let limit = if rotating {
+                    1
+                } else {
+                    WRITE_BATCH_SIZE.min(SYNC_EVERY_N_WRITES - writes_since_sync)
+                };
+                batch.push(first);
+                while batch.len() < limit {
+                    match rx.try_recv() {
+                        Ok(WriterJob::Write(value)) => batch.push(value),
+                        Ok(barrier) => {
+                            pending = Some(barrier);
+                            break;
+                        }
+                        Err(_) => break,
                     }
                 }
-                WriterJob::Flush(ack) => {
-                    let result = sync_active_file(&state);
-                    if let Err(err) = &result {
-                        tracing::warn!(
-                            target: "zeroclaw_log_internal",
-                            error = ?err,
-                            "log: worker flush sync_all failed"
-                        );
+                match append_batch(policy, &mut active, batch.drain(..)) {
+                    Ok(written) => writes_since_sync += written,
+                    Err(err) => {
+                        active = None;
+                        report_worker_error(policy, "log: worker append failed", &err);
                     }
-                    writes_since_sync = 0;
-                    last_sync = Instant::now();
-                    let _ = ack.send(result);
                 }
-                WriterJob::Shutdown(ack) => {
-                    shutdown_ack = Some(ack);
-                    break;
-                }
-                #[cfg(test)]
-                WriterJob::Pause { entered, release } => {
-                    let _ = entered.send(());
-                    let _ = release.recv();
+                if policy.storage == StoragePolicy::Rolling
+                    && let Some(file) = active.as_mut()
+                    && file.nonempty_lines > rolling_limit
+                {
+                    match file.trim(&policy.path, policy.max_entries) {
+                        Ok(()) => {
+                            writes_since_sync = 0;
+                            last_sync = Instant::now();
+                        }
+                        Err(err) => report_worker_error(policy, "log: worker trim failed", &err),
+                    }
                 }
             }
+            Some(WriterJob::Flush(ack)) => {
+                let result = finish_active_file(policy, &mut active, true);
+                if let Err(err) = &result {
+                    report_worker_error(policy, "log: worker flush failed", err);
+                }
+                writes_since_sync = 0;
+                last_sync = Instant::now();
+                let _ = ack.send(result);
+            }
+            Some(WriterJob::Shutdown(ack)) => {
+                shutdown_ack = Some(ack);
+                break;
+            }
+            #[cfg(test)]
+            Some(WriterJob::Pause { entered, release }) => {
+                let _ = entered.send(());
+                let _ = release.recv();
+            }
+            None => {}
         }
 
         if writes_since_sync > 0
             && (writes_since_sync >= SYNC_EVERY_N_WRITES || last_sync.elapsed() >= SYNC_INTERVAL)
         {
-            if let Err(err) = sync_active_file(&state) {
-                tracing::warn!(
-                    target: "zeroclaw_log_internal",
-                    error = ?err,
-                    "log: worker periodic sync_all failed"
-                );
+            if let Err(err) = finish_active_file(policy, &mut active, false) {
+                report_worker_error(policy, "log: worker periodic sync failed", &err);
             }
             writes_since_sync = 0;
             last_sync = Instant::now();
         }
     }
 
-    // Channel closed or an ordered shutdown was requested. Final sync so any
-    // writes pulled from the queue land on disk before exit is acknowledged.
-    let _ = sync_active_file(&state);
+    if let Err(err) = finish_active_file(policy, &mut active, true) {
+        report_worker_error(policy, "log: worker shutdown flush failed", &err);
+    }
+    drop(active);
     state.worker_dead.store(true, Ordering::Release);
     if let Some(ack) = shutdown_ack {
         let _ = ack.send(());
     }
 }
 
-/// Serialize + write one event. Opens the active file fresh, runs the
-/// rotation hooks inline (so they can rename the file out from under
-/// the next write), and drops the handle on return. No `sync_data` —
-/// durability is the worker's periodic `sync_all`.
-fn write_one(state: &Arc<WorkerState>, value: &Value) -> Result<()> {
-    // Date-boundary rotation runs *before* the append so a new day's
-    // first event lands in a fresh file. Idempotent when no rotation
-    // is needed.
-    if state.policy.storage == StoragePolicy::Rotating {
-        maybe_rotate_for_date(state)?;
+fn report_worker_error(policy: &ResolvedPolicy, message: &str, err: &anyhow::Error) {
+    tracing::warn!(
+        target: "zeroclaw_log_internal",
+        error = ?err,
+        path = %policy.path.display(),
+        "{message}"
+    );
+}
+
+struct ActiveFile {
+    writer: BufWriter<File>,
+    /// Snapshot of the on-disk length, identity, and modification time.
+    metadata: Metadata,
+    nonempty_lines: usize,
+    ends_with_newline: bool,
+}
+
+impl ActiveFile {
+    fn open(policy: &ResolvedPolicy) -> Result<Self> {
+        let mut file = open_active_file(&policy.path)?;
+        let metadata = file.metadata().context("reading log file metadata")?;
+        let ends_with_newline = metadata.len() == 0 || ends_with_newline(&mut file)?;
+        let nonempty_lines = if policy.storage == StoragePolicy::Rolling {
+            file.rewind().context("rewinding log to count lines")?;
+            count_nonempty_lines(&file)?
+        } else {
+            0
+        };
+        Ok(Self {
+            writer: BufWriter::new(file),
+            metadata,
+            nonempty_lines,
+            ends_with_newline,
+        })
     }
-    let mut file = open_active_file(state)?;
-    let prepend_newline = needs_leading_newline(&mut file)?;
+
+    fn matches_path(&self, path: &Path) -> bool {
+        fs::metadata(path).is_ok_and(|current| same_file_state(&self.metadata, &current))
+    }
+
+    fn sync(&self) -> Result<()> {
+        self.writer.get_ref().sync_all().context("syncing log file")
+    }
+}
+
+fn same_file_state(previous: &Metadata, current: &Metadata) -> bool {
+    #[cfg(unix)]
     {
-        let mut writer = BufWriter::new(&mut file);
-        if prepend_newline {
-            writer
-                .write_all(b"\n")
-                .context("writing separating newline")?;
+        use std::os::unix::fs::MetadataExt;
+        if (previous.dev(), previous.ino(), previous.mode())
+            != (current.dev(), current.ino(), current.mode())
+        {
+            return false;
         }
-        write_jsonl_line(&mut writer, value)?;
-        writer.flush()?;
     }
-    match state.policy.storage {
-        StoragePolicy::Rolling => trim_to_last_entries(state)?,
-        StoragePolicy::Rotating => maybe_rotate_for_size(state)?,
-        StoragePolicy::None | StoragePolicy::Full => {}
+    #[cfg(not(unix))]
+    if previous.created().ok() != current.created().ok() {
+        return false;
     }
-    Ok(())
+    previous.len() == current.len() && previous.modified().ok() == current.modified().ok()
 }
 
-/// Open the active file just long enough to call `sync_all`. Used for
-/// Flush and the periodic sync cadence. Returns Ok(()) when the file
-/// does not exist yet (no writes have happened this run).
-fn sync_active_file(state: &Arc<WorkerState>) -> Result<()> {
-    let file = open_active_file(state)?;
-    file.sync_all()
-        .with_context(|| format!("syncing log file {}", state.policy.path.display()))?;
-    Ok(())
+fn active_file<'a>(
+    policy: &ResolvedPolicy,
+    active: &'a mut Option<ActiveFile>,
+) -> Result<&'a mut ActiveFile> {
+    if active
+        .as_ref()
+        .is_some_and(|file| !file.matches_path(&policy.path))
+    {
+        // The path may have moved to a new inode. Sync accepted appends on
+        // the old handle before switching. The buffer is empty between batches.
+        if let Some(file) = active.take() {
+            file.sync()?;
+        }
+    }
+    if active.is_none() {
+        *active = Some(ActiveFile::open(policy)?);
+    }
+    active.as_mut().context("active log file is unavailable")
 }
 
-/// Open (or create) the active log file in append mode with the
-/// 0o600 Unix permission bit. Called once at worker startup and again
-/// after any operation that may have renamed the file out from under
-/// us (rotation, rolling trim).
-fn open_active_file(state: &Arc<WorkerState>) -> Result<File> {
-    if let Some(parent) = state.policy.path.parent() {
+fn append_batch(
+    policy: &ResolvedPolicy,
+    active: &mut Option<ActiveFile>,
+    batch: impl Iterator<Item = Value>,
+) -> Result<usize> {
+    let rotating = policy.storage == StoragePolicy::Rotating;
+    let file = active_file(policy, active)?;
+    if rotating && policy.rotate_daily && file.metadata.len() != 0 {
+        let modified = rotation_timestamp(&file.metadata)?;
+        let utc = jiff::tz::Offset::UTC;
+        if utc.to_datetime(modified).date() < utc.to_datetime(jiff::Timestamp::now()).date() {
+            file.sync()?;
+            rotate_active(policy, modified)?;
+            *active = None;
+        }
+    }
+
+    let file = match active.as_mut() {
+        Some(file) => file,
+        None => active.insert(ActiveFile::open(policy)?),
+    };
+    let mut written = 0;
+    let result = (|| {
+        for value in batch {
+            if !file.ends_with_newline {
+                file.writer
+                    .write_all(b"\n")
+                    .context("writing separating newline")?;
+            }
+            serde_json::to_writer(&mut file.writer, &value).context("serializing log line")?;
+            file.writer.write_all(b"\n").context("writing newline")?;
+            file.ends_with_newline = true;
+            if policy.storage == StoragePolicy::Rolling {
+                file.nonempty_lines += 1;
+            }
+            written += 1;
+        }
+        file.writer.flush().context("flushing log buffer")
+    })();
+    if let Err(err) = result {
+        // Drop the broken buffer without implicitly retrying its suffix.
+        if let Some(file) = active.take() {
+            let _ = file.writer.into_parts();
+        }
+        return Err(err);
+    }
+
+    file.metadata = file
+        .writer
+        .get_ref()
+        .metadata()
+        .context("reading log file metadata")?;
+    if rotating && policy.max_bytes != 0 && file.metadata.len() >= policy.max_bytes {
+        file.sync()?;
+        rotate_active(policy, rotation_timestamp(&file.metadata)?)?;
+        *active = None;
+    }
+    Ok(written)
+}
+
+fn finish_active_file(
+    policy: &ResolvedPolicy,
+    active: &mut Option<ActiveFile>,
+    exact_cap: bool,
+) -> Result<()> {
+    let file = active_file(policy, active)?;
+    if exact_cap
+        && policy.storage == StoragePolicy::Rolling
+        && file.nonempty_lines > policy.max_entries
+    {
+        // Trim syncs the replacement before making it visible.
+        return file.trim(&policy.path, policy.max_entries);
+    }
+    file.sync()
+}
+
+fn open_active_file(path: &Path) -> Result<File> {
+    if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("creating log directory {}", parent.display()))?;
     }
@@ -395,14 +537,21 @@ fn open_active_file(state: &Arc<WorkerState>) -> Result<File> {
         options.mode(0o600);
     }
     let file = options
-        .open(&state.policy.path)
-        .with_context(|| format!("opening log file {}", state.policy.path.display()))?;
+        .open(path)
+        .with_context(|| format!("opening log file {}", path.display()))?;
+    restrict_permissions(&file)?;
+    Ok(file)
+}
+
+fn restrict_permissions(_file: &File) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&state.policy.path, fs::Permissions::from_mode(0o600));
+        _file
+            .set_permissions(fs::Permissions::from_mode(0o600))
+            .context("setting log file permissions")?;
     }
-    Ok(file)
+    Ok(())
 }
 
 /// Public accessor for the canonical log file path. Used by the gateway's
@@ -598,196 +747,119 @@ fn deep_merge(target: &mut Value, incoming: &Value) {
     }
 }
 
-/// Serialize one event as a single JSONL line (terminated with `\n`) to the
-/// provided buffered writer. Pure helper: does not open, flush, or fsync the
-/// file — the caller owns the [`BufWriter`] lifecycle.
-///
-/// Used by the production append path (`append_line`). The rolling trim path
-/// (`trim_to_last_entries`) writes the original JSONL bytes from the
-/// line-buffered reader directly, so it stays inline rather than going
-/// through this helper (re-serializing would risk non-byte-identical output
-/// for non-canonical input, e.g. reordered keys or whitespace).
-/// Inspect the last byte of an already-opened append handle so upgrading from
-/// a pre-v2 log file that ended without `\n` never glues the first v2 event
-/// onto the old line (which `/api/logs` would skip as malformed JSON).
-fn needs_leading_newline(file: &mut File) -> Result<bool> {
-    if file.metadata().context("reading log file metadata")?.len() == 0 {
-        return Ok(false);
-    }
+/// Inspect the last byte once per opened file so an unterminated legacy
+/// record stays separate from the first appended event.
+fn ends_with_newline(file: &mut File) -> Result<bool> {
     file.seek(SeekFrom::End(-1))
         .context("seeking to last byte of log file")?;
     let mut last = [0_u8; 1];
     file.read_exact(&mut last)
         .context("reading last byte of log file")?;
-    file.seek(SeekFrom::End(0))
-        .context("restoring log file cursor to end")?;
-    Ok(last[0] != b'\n')
+    Ok(last[0] == b'\n')
 }
 
-fn write_jsonl_line<W: Write + ?Sized>(writer: &mut W, value: &Value) -> Result<()> {
-    serde_json::to_writer(&mut *writer, value).context("serializing log line")?;
-    writer.write_all(b"\n").context("writing newline")?;
-    Ok(())
-}
-
-/// Rolling trim. Streams the file line-by-line into a temp file, keeping
-/// the last `max_entries` lines, then atomically renames. Never loads the
-/// whole file into memory.
-fn trim_to_last_entries(state: &Arc<WorkerState>) -> Result<()> {
-    // Count lines first (cheap pass).
-    let total = count_nonempty_lines(&state.policy.path)?;
-    if total <= state.policy.max_entries {
-        return Ok(());
-    }
-    let skip = total - state.policy.max_entries;
-
-    let tmp = state.policy.path.with_extension(format!(
-        "tmp.{}.{}",
-        std::process::id(),
-        jiff::Timestamp::now().as_nanosecond(),
-    ));
-
-    {
-        let mut opts = OpenOptions::new();
-        opts.create_new(true).write(true);
+impl ActiveFile {
+    /// Copy only the kept records and publish the synced replacement with a rename.
+    fn trim(&mut self, path: &Path, keep: usize) -> Result<()> {
+        let tmp = path.with_extension(format!(
+            "tmp.{}.{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond(),
+        ));
+        let mut options = OpenOptions::new();
+        options.create_new(true).read(true).append(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+            options.mode(0o600);
         }
-        let out_file = opts
+        let output = options
             .open(&tmp)
             .with_context(|| format!("creating trim temp file {}", tmp.display()))?;
-        let mut out = BufWriter::new(out_file);
 
-        let in_file = fs::File::open(&state.policy.path)
-            .with_context(|| format!("opening log for trim: {}", state.policy.path.display()))?;
-        let reader = BufReader::new(in_file);
-
-        let mut index: usize = 0;
-        for line in reader.lines() {
-            let line = line.context("reading log line during trim")?;
-            if line.trim().is_empty() {
-                continue;
+        let result = (|| {
+            let mut out = BufWriter::new(output);
+            let mut input = self.writer.get_ref();
+            input.rewind().context("rewinding log for trim")?;
+            let mut reader = BufReader::new(input);
+            let mut line = Vec::new();
+            let mut skip = self.nonempty_lines - keep;
+            let mut kept = 0;
+            while reader
+                .read_until(b'\n', &mut line)
+                .context("reading log for trim")?
+                != 0
+            {
+                if is_nonempty_line(&line) {
+                    if skip == 0 {
+                        out.write_all(&line).context("writing trim line")?;
+                        if !line.ends_with(b"\n") {
+                            out.write_all(b"\n").context("writing trim newline")?;
+                        }
+                        kept += 1;
+                    } else {
+                        skip -= 1;
+                    }
+                }
+                line.clear();
             }
-            if index >= skip {
-                out.write_all(line.as_bytes())
-                    .context("writing trim line")?;
-                out.write_all(b"\n").context("writing trim newline")?;
-            }
-            index += 1;
+            anyhow::ensure!(skip == 0 && kept == keep, "log changed during trim");
+            out.flush().context("flushing trim file")?;
+            restrict_permissions(out.get_ref())?;
+            out.get_ref().sync_all().context("syncing trim file")?;
+            let metadata = out
+                .get_ref()
+                .metadata()
+                .context("reading trim file metadata")?;
+            anyhow::ensure!(self.matches_path(path), "log changed during trim");
+            fs::rename(&tmp, path)
+                .with_context(|| format!("replacing log file {}", path.display()))?;
+            *self = Self {
+                writer: out,
+                metadata,
+                nonempty_lines: kept,
+                ends_with_newline: true,
+            };
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
         }
-        out.flush().context("flushing trim file")?;
-        out.into_inner()
-            .context("taking trim file out of buf writer")?
-            .sync_data()
-            .context("fsync trim file")?;
+        result
     }
+}
 
-    #[cfg(unix)]
+fn is_nonempty_line(line: &[u8]) -> bool {
+    !std::str::from_utf8(line).is_ok_and(|line| line.trim().is_empty())
+}
+
+fn count_nonempty_lines(file: &File) -> Result<usize> {
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    let mut count = 0;
+    while reader
+        .read_until(b'\n', &mut line)
+        .context("reading log line for count")?
+        != 0
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        count += usize::from(is_nonempty_line(&line));
+        line.clear();
     }
-    fs::rename(&tmp, &state.policy.path).with_context(|| {
-        format!(
-            "renaming trim temp {} → {}",
-            tmp.display(),
-            state.policy.path.display()
-        )
-    })?;
-
-    Ok(())
+    Ok(count)
 }
 
-fn count_nonempty_lines(path: &Path) -> Result<usize> {
-    let file = fs::File::open(path)
-        .with_context(|| format!("opening log to count lines: {}", path.display()))?;
-    let reader = BufReader::new(file);
-    let mut n = 0usize;
-    for line in reader.lines() {
-        let line = line.context("reading log line for count")?;
-        if !line.trim().is_empty() {
-            n += 1;
-        }
-    }
-    Ok(n)
+fn rotation_timestamp(metadata: &Metadata) -> Result<jiff::Timestamp> {
+    jiff::Timestamp::try_from(metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH))
+        .context("log modification time is outside the supported range")
 }
 
-/// Rotate the active file to an archive when it has crossed a UTC day boundary
-/// since its last write. No-op when daily rotation is off, the file is absent,
-/// or it was last written today.
-fn maybe_rotate_for_date(state: &Arc<WorkerState>) -> Result<()> {
-    if !state.policy.rotate_daily {
-        return Ok(());
-    }
-    let path = &state.policy.path;
-    let meta = match fs::metadata(path) {
-        Ok(m) => m,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => {
-            return Err(err)
-                .with_context(|| format!("stat log for date rotation: {}", path.display()));
-        }
-    };
-    // An empty active file has nothing worth archiving.
-    if meta.len() == 0 {
-        return Ok(());
-    }
-    let modified: jiff::Timestamp =
-        jiff::Timestamp::try_from(meta.modified().unwrap_or(SystemTime::UNIX_EPOCH))
-            .context("log modification time is outside the supported range")?;
-    if jiff::tz::Offset::UTC.to_datetime(modified).date()
-        < jiff::tz::Offset::UTC
-            .to_datetime(jiff::Timestamp::now())
-            .date()
-    {
-        rotate_active(state, modified)?;
-    }
-    Ok(())
-}
-
-/// Rotate the active file when a just-completed append left it at or above the
-/// configured byte budget. No-op when size rotation is disabled (`max_bytes`
-/// `== 0`) or the file is under budget.
-fn maybe_rotate_for_size(state: &Arc<WorkerState>) -> Result<()> {
-    let max = state.policy.max_bytes;
-    if max == 0 {
-        return Ok(());
-    }
-    let path = &state.policy.path;
-    let meta = match fs::metadata(path) {
-        Ok(m) => m,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => {
-            return Err(err)
-                .with_context(|| format!("stat log for size rotation: {}", path.display()));
-        }
-    };
-    if meta.len() >= max {
-        // Stamp the archive with the file's last-write time (its newest event),
-        // matching date rotation, so the archive name reflects its contents.
-        let when: jiff::Timestamp =
-            jiff::Timestamp::try_from(meta.modified().unwrap_or(SystemTime::UNIX_EPOCH))
-                .context("log modification time is outside the supported range")?;
-        rotate_active(state, when)?;
-    }
-    Ok(())
-}
-
-fn rotate_active(state: &Arc<WorkerState>, when: jiff::Timestamp) -> Result<()> {
-    let path = &state.policy.path;
+fn rotate_active(policy: &ResolvedPolicy, when: jiff::Timestamp) -> Result<()> {
+    let path = &policy.path;
     let archive = archive_path(path, when)?;
     fs::rename(path, &archive)
-        .with_context(|| format!("rotating log {} → {}", path.display(), archive.display()))?;
+        .with_context(|| format!("rotating log {} to {}", path.display(), archive.display()))?;
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&archive, fs::Permissions::from_mode(0o600));
-    }
-
-    run_retention(&state.policy);
+    run_retention(policy);
     Ok(())
 }
 
@@ -1126,6 +1198,138 @@ mod tests {
             let v: Value = serde_json::from_str(line).unwrap();
             assert_eq!(v["message"].as_str().unwrap(), format!("event-{}", idx + 7));
         }
+    }
+
+    #[test]
+    fn rolling_stream_keeps_last_200_and_bounds_background_growth() {
+        let _guard = WRITER_TEST_LOCK.lock();
+        let tmp = tempfile::tempdir().unwrap();
+        install_writer(tmp.path(), 200);
+        let path = runtime_trace_path().unwrap();
+        let state = current_state().unwrap();
+
+        for i in 0..1000 {
+            state.tx.send(WriterJob::Write(i.into())).unwrap();
+        }
+        let release = pause_after_queued_writes(&state);
+        let live_count = count_lines(&path);
+        assert!(
+            (200..=327).contains(&live_count),
+            "live count: {live_count}"
+        );
+        release.send(()).unwrap();
+
+        flush_for_test().unwrap();
+        let records: Vec<u32> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records, (800..1000).collect::<Vec<_>>());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        // Shutdown tightens a fresh overage even without a preceding flush.
+        state.tx.send(WriterJob::Write(1000.into())).unwrap();
+        shutdown_current_writer(SHUTDOWN_WARN_AFTER);
+        let records: Vec<u32> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records, (801..=1000).collect::<Vec<_>>());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rolling_steady_writes_reuse_inode_until_trim_threshold() {
+        use std::os::unix::fs::MetadataExt;
+
+        let _guard = WRITER_TEST_LOCK.lock();
+        let tmp = tempfile::tempdir().unwrap();
+        install_writer(tmp.path(), 3);
+        let path = runtime_trace_path().unwrap();
+        let state = current_state().unwrap();
+        for i in 0..3 {
+            state.tx.send(WriterJob::Write(i.into())).unwrap();
+        }
+        flush_for_test().unwrap();
+        let original = File::open(&path).unwrap();
+        let inode = original.metadata().unwrap().ino();
+
+        for i in 3..9 {
+            state.tx.send(WriterJob::Write(i.into())).unwrap();
+            let release = pause_after_queued_writes(&state);
+            assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+            assert_eq!(count_lines(&path), i + 1);
+            release.send(()).unwrap();
+        }
+        flush_for_test().unwrap();
+        assert_ne!(fs::metadata(&path).unwrap().ino(), inode);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "6\n7\n8\n");
+        shutdown_current_writer(SHUTDOWN_WARN_AFTER);
+    }
+
+    #[test]
+    fn rolling_reloads_external_changes_and_repairs_unterminated_records() {
+        let _guard = WRITER_TEST_LOCK.lock();
+        let tmp = tempfile::tempdir().unwrap();
+        install_writer(tmp.path(), 3);
+        let path = runtime_trace_path().unwrap();
+        let state = current_state().unwrap();
+        let append = |i: u32| {
+            state.tx.send(WriterJob::Write(i.into())).unwrap();
+            flush_for_test().unwrap();
+        };
+
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"0\n\n1").unwrap();
+        append(2);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0\n\n1\n2\n");
+
+        // Truncate and seed the same file while the worker still owns its handle.
+        fs::write(&path, b"3").unwrap();
+        append(4);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "3\n4\n");
+
+        let renamed = path.with_extension("external");
+        fs::rename(&path, &renamed).unwrap();
+        fs::write(&path, b"5\n6\n").unwrap(); // Same length as the old active file.
+        append(7);
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), "3\n4\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "5\n6\n7\n");
+
+        // Flush must also detect rows appended outside the worker.
+        let mut external = OpenOptions::new().append(true).open(&path).unwrap();
+        external.write_all(b"8\n9").unwrap();
+        drop(external);
+        flush_for_test().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "7\n8\n9\n");
+
+        fs::remove_file(&path).unwrap();
+        append(10);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "10\n");
+        shutdown_current_writer(SHUTDOWN_WARN_AFTER);
+    }
+
+    fn pause_after_queued_writes(state: &WriterState) -> SyncSender<()> {
+        let (entered_tx, entered_rx) = sync_channel(0);
+        let (release_tx, release_rx) = sync_channel(0);
+        state
+            .tx
+            .send(WriterJob::Pause {
+                entered: entered_tx,
+                release: release_rx,
+            })
+            .unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        release_tx
     }
 
     #[test]

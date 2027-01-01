@@ -279,7 +279,7 @@ impl UserModelStore {
         let db_path = data_dir.join("user_model.db");
         create_owner_only_file(&db_path)?;
         let conn = Connection::open(&db_path)?;
-        conn.execute_batch(reiclaw_character_store::USER_MODEL_SCHEMA)?;
+        conn.execute_batch(include_str!("user.sql"))?;
         #[cfg(feature = "voice-surface")]
         voice::migrate(&conn)?;
         harden_sqlite_owner_only(&db_path);

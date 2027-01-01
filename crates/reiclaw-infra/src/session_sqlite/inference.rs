@@ -16,8 +16,8 @@ impl SqliteSessionBackend {
         let cutoff = reiclaw_api::time::format_rfc3339(
             jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_secs(300))?,
         );
-        let conn = self.conn.lock();
-        let mut statement = conn.prepare(
+        let conn = self.read_conn();
+        let mut statement = conn.prepare_cached(
             "SELECT turn,id,binding FROM inference_calls
              WHERE session_key=?1 AND conversation=?2 AND turn!=?3
                AND receipt IS NULL AND updated_at>?4

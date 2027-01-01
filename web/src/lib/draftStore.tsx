@@ -1,16 +1,15 @@
-// Cross-section draft store for the config dashboard and authoring editors.
+// Cross-section draft store for the config dashboard.
 //
 // Each config field's unsaved value lives here keyed by its dotted prop path so
 // drafts survive section navigation (clicking Channels then Memory and
 // back doesn't lose the half-typed Channels webhook). The store also
 // holds tombstones (paths the operator clicked "unset" on but hasn't
-// committed yet) and in-memory markdown authoring drafts for PersonalityEditor
-// (`agent:filename`) and SkillsBundleEditor (`bundle:skillName`).
+// committed yet).
 //
 // The top "unsaved changes" banner (rendered in Layout) subscribes to
 // `useConfigDirtyCount`; FieldForm reads/writes drafts through `useConfigDraft`
 // and syncs on `revision` / `lastAction` updates. One global `beforeunload`
-// listener protects all dirty config and authoring drafts from any route.
+// listener protects all dirty config drafts from any route.
 
 import {
   createContext,
@@ -26,7 +25,6 @@ import {
   patchConfig,
   type PatchOp,
   type PatchResponse,
-  type SkillFrontmatter,
 } from './api';
 
 type DraftEntry = {
@@ -39,19 +37,6 @@ type DraftEntry = {
 };
 
 export type DraftSyncAction = 'save' | 'discard' | null;
-
-export interface SkillDraftValue {
-  frontmatter: SkillFrontmatter;
-  body: string;
-}
-
-export function personalityDraftKey(agent: string | undefined, filename: string): string {
-  return `${agent ?? ''}:${filename}`;
-}
-
-export function skillDraftKey(bundle: string, skillName: string): string {
-  return `${bundle}:${skillName}`;
-}
 
 export function hasConfigPrefixDraft(
   drafts: Record<string, DraftEntry>,
@@ -68,22 +53,6 @@ export function hasConfigPrefixDraft(
   return false;
 }
 
-export function hasPersonalityAgentDraft(
-  personalityDrafts: Record<string, string>,
-  agent: string | undefined,
-): boolean {
-  const prefix = `${agent ?? ''}:`;
-  return Object.keys(personalityDrafts).some((k) => k.startsWith(prefix));
-}
-
-export function hasSkillBundleDraft(
-  skillDrafts: Record<string, SkillDraftValue>,
-  bundle: string,
-): boolean {
-  const prefix = `${bundle}:`;
-  return Object.keys(skillDrafts).some((k) => k.startsWith(prefix));
-}
-
 type ConfigDraftState = {
   drafts: Record<string, DraftEntry>;
   tombstones: Set<string>;
@@ -91,10 +60,6 @@ type ConfigDraftState = {
   revision: number;
   /** Latest global banner action that incremented `revision`. */
   lastAction: DraftSyncAction;
-  /** In-memory unsaved personality markdown drafts keyed by `agent:filename`. */
-  personalityDrafts: Record<string, string>;
-  /** In-memory unsaved skill drafts keyed by `bundle:skillName`. */
-  skillDrafts: Record<string, SkillDraftValue>;
 };
 
 type ConfigDraftCtx = ConfigDraftState & {
@@ -108,14 +73,6 @@ type ConfigDraftCtx = ConfigDraftState & {
   discardAll: () => void;
   /** Commit every staged draft + tombstone as a single PATCH and clear on success. */
   saveAll: () => Promise<PatchResponse>;
-  /** Store an unsaved personality markdown draft keyed by `agent:filename`. */
-  setPersonalityDraft: (key: string, draft: string) => void;
-  /** Clear a personality markdown draft keyed by `agent:filename`. */
-  clearPersonalityDraft: (key: string) => void;
-  /** Store an unsaved skill draft keyed by `bundle:skillName`. */
-  setSkillDraft: (key: string, draft: SkillDraftValue) => void;
-  /** Clear a skill draft keyed by `bundle:skillName`. */
-  clearSkillDraft: (key: string) => void;
 };
 
 const Context = createContext<ConfigDraftCtx | null>(null);
@@ -127,8 +84,6 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
     revision: number;
     lastAction: DraftSyncAction;
   }>({ revision: 0, lastAction: null });
-  const [personalityDrafts, setPersonalityDrafts] = useState<Record<string, string>>({});
-  const [skillDrafts, setSkillDrafts] = useState<Record<string, SkillDraftValue>>({});
 
   const setDraft = useCallback((path: string, input: string, value?: unknown) => {
     setDrafts((prev) => ({ ...prev, [path]: { input, value } }));
@@ -230,42 +185,11 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
     }
   }, [drafts, tombstones]);
 
-  const setPersonalityDraft = useCallback((key: string, draft: string) => {
-    setPersonalityDrafts((prev) => {
-      if (prev[key] === draft) return prev;
-      return { ...prev, [key]: draft };
-    });
-  }, []);
-
-  const clearPersonalityDraft = useCallback((key: string) => {
-    setPersonalityDrafts((prev) => {
-      if (!(key in prev)) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-  }, []);
-
-  const setSkillDraft = useCallback((key: string, draft: SkillDraftValue) => {
-    setSkillDrafts((prev) => ({ ...prev, [key]: draft }));
-  }, []);
-
-  const clearSkillDraft = useCallback((key: string) => {
-    setSkillDrafts((prev) => {
-      if (!(key in prev)) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-  }, []);
-
-  // One global unload guard active whenever any config draft, tombstone,
-  // personality draft, or skill draft is dirty — regardless of the active route.
+  // One global unload guard active whenever any config draft or tombstone
+  // is dirty — regardless of the active route.
   const hasAnyDirty =
     Object.keys(drafts).length > 0 ||
-    tombstones.size > 0 ||
-    Object.keys(personalityDrafts).length > 0 ||
-    Object.keys(skillDrafts).length > 0;
+    tombstones.size > 0;
 
   useEffect(() => {
     if (!hasAnyDirty || typeof window === 'undefined') return;
@@ -283,8 +207,6 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
       tombstones,
       revision: syncState.revision,
       lastAction: syncState.lastAction,
-      personalityDrafts,
-      skillDrafts,
       setDraft,
       clearDraft,
       stageTombstone,
@@ -292,18 +214,12 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
       discardSection,
       discardAll,
       saveAll,
-      setPersonalityDraft,
-      clearPersonalityDraft,
-      setSkillDraft,
-      clearSkillDraft,
     }),
     [
       drafts,
       tombstones,
       syncState.revision,
       syncState.lastAction,
-      personalityDrafts,
-      skillDrafts,
       setDraft,
       clearDraft,
       stageTombstone,
@@ -311,10 +227,6 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
       discardSection,
       discardAll,
       saveAll,
-      setPersonalityDraft,
-      clearPersonalityDraft,
-      setSkillDraft,
-      clearSkillDraft,
     ],
   );
 

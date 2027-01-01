@@ -267,6 +267,58 @@ the conversation, which can include the appearance of the last turn. Negotiated 
 it with `UNSUPPORTED_FIELD`. A restricted bridge that sends it on a `message` frame is refused with
 `BRIDGE_OPERATION_DENIED`. An older Gateway ignores the field.
 
+### Local harness activity
+
+Use a direct loopback WebSocket connection. Send the local key in exactly one
+`X-ReiClaw-Activity-Key` upgrade header alongside ordinary pairing. After `connect`, require
+`"harness_activity": true` in `connected`. If absent, keep the command on the client. Older
+Gateways may treat it as model input. This flag indicates Gateway admission only. Each
+harness still requires separate Tachi consent. Before negotiating turn controls, send
+`/activity codex` or `/activity claude` as an ordinary message with an ID.
+
+```json
+{"type":"message","id":"r-44","content":"/activity codex"}
+```
+
+The Gateway replies only to this socket with a non-durable `ack` (`turn: "btw"`) followed by
+`btw_response` (`full_response`) or `btw_error`. Invalid requests return an error. Appearance
+is ignored. Source envelopes and attachments are refused. The command and result stay out of
+the model, shared history and delegation ledger. A client can retain its own copy.
+
+Access is off by default. To opt in, the owner must do all of the following.
+
+1. Keep Gateway pairing and session persistence enabled. Choose the paired device UUID from
+   `GET /api/devices`. Pairing again assigns a new UUID. Shared task grants have no effect.
+2. Use Tachi's local `tachi harness activity --enable codex` or `--enable claude` separately.
+   Enroll a dedicated client with `tachi harness activity --enroll-client reiclaw`. Store the
+   one-time bearer in Tachi Vault or 1Password.
+3. At Gateway startup set `REICLAW_TACHI_ACTIVITY_DEVICE_ID` to that device UUID and
+   `REICLAW_TACHI_ACTIVITY_TOKEN_REF` to the `vault:` or `op://` reference. Plaintext is refused.
+4. Keep a separate random 32-byte key in the local desktop client's Keychain. Encode it as
+   64 lowercase hexadecimal characters. Set `REICLAW_TACHI_ACTIVITY_CLIENT_KEY_SHA256` at
+   Gateway startup to the SHA-256 hex digest of that exact ASCII string without a newline.
+   Never reuse pairing, operator, bridge or daemon credentials. Never proxy this connection,
+   sync the key to another device or log the upgrade headers. A relay carrying both valid
+   credentials can impersonate the local client.
+
+Remove any of the three settings and restart to close access. Tachi can revoke the enrolled
+client independently.
+
+Leave delegation disabled for activity alone. In that mode the only supported address is the
+default local daemon at `127.0.0.1:6919`. A non-default disabled endpoint blocks activity.
+With delegation enabled, the Gateway uses the same loopback daemon as `[tachi].endpoint`
+(path `/mcp`). Restart after changing the endpoint or delegation switch. The separate read
+calls `GET /harness-activity`. Bridges, forwarded or browser-origin requests, voice and
+intimate sessions cannot use it.
+
+Each query covers up to 20 recent entries for one harness across workspaces. Tachi reports
+disabled tools, unreadable sessions and partial scans. An offline daemon or revoked credential
+makes the view unavailable. Quiet sessions can still be running. Open the original session
+to check its outcome or continue. The view has no control operations. Claude titles are
+omitted because legacy reports can substitute summaries. Claude requests require
+`require_metadata_only=true`. Older Tachi daemons reject this flag and Claude activity
+stays unavailable. The Gateway never retries with the legacy reader.
+
 ### Non-Telegram turn controls (version 1)
 
 After the ordinary authenticated `connect` / `connected` exchange, opt in with
