@@ -1,14 +1,12 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import type { ApprovalDecision, PendingApproval, SessionMessageRow, WsMessage } from '@/types/api';
 import { WebSocketClient, getOrCreateSessionId, rememberSession, isSideQueryRequestId } from '@/lib/ws';
-import { DraftContext, type DraftAttachment } from '@/hooks/useDraft';
-import { CHAT_DELETED, clearLocalChat, draftKey, deleteChat } from '@/lib/chatSessions';
+import { CHAT_DELETED, ChatDrafts, clearLocalChat, draftKey, deleteChat, type DraftAttachment } from '@/lib/chatSessions';
 import { generateUUID } from '@/lib/uuid';
 import { t } from '@/lib/i18n';
 import { sideQueryQuestion } from '@/lib/slashCommands';
 import { getProp, putProp, listProps, getStatus, getSessionMessages, abortSession, SessionPersistenceDisabled } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
-import { primeModelProviderCatalog, modelProviderDisplayName } from '@/lib/modelProviders';
 import type { ToolCallInfo } from '@/components/ToolCallCard';
 import { resolveToolResultIndex } from '@/lib/toolCardMatch';
 import { TurnSequencer, type SequencedRelease } from '@/lib/turnSequencer';
@@ -169,8 +167,7 @@ function friendlyAgentError(message?: string): string {
     const provider = localConnectFailure[1] ?? '';
     const model = localConnectFailure[2] ?? 'the selected model';
     const url = localConnectFailure[3] ?? 'the configured endpoint';
-    const displayProvider = modelProviderDisplayName(provider);
-    return `${displayProvider} is unreachable at ${url}. Start the local provider service, confirm it serves ${model}, then try again.`;
+    return `${provider} is unreachable at ${url}. Start the local provider service, confirm it serves ${model}, then try again.`;
   }
   return raw;
 }
@@ -192,15 +189,15 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
   // Only IDs from this mounted agent. The gateway may have no saved row
   // for a local-only chat or an unsent draft. Never enumerate browser storage.
   const [previousIds, setPreviousIds] = useState<string[]>([]);
-  const { getDraft, getDraftAttachments, clearDraft } = useContext(DraftContext);
+  const drafts = useContext(ChatDrafts);
   const requireTurnControl = useRef(false);
   const { id, fresh, deleting, failure } = selection;
 
   const select = (next: string | undefined, hasMessages: boolean) => {
     const target = next ?? generateUUID();
-    const key = draftKey(agentAlias, id);
-    const draft = getDraft(key).trim();
-    const hasDraftAttachments = getDraftAttachments(key).length > 0;
+    const saved = drafts.get(draftKey(agentAlias, id));
+    const draft = saved?.text.trim();
+    const hasDraftAttachments = (saved?.attachments.length ?? 0) > 0;
     setPreviousIds(ids => {
       const others = ids.filter(old => old !== id && old !== target);
       return hasMessages || (draft && draft !== '/new') || hasDraftAttachments ? [id, ...others] : others;
@@ -217,7 +214,7 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
     } catch { /* Private browsing. */ }
     const retire = (removed: string) => {
       if (removed !== id && !previousIds.includes(removed)) return;
-      clearDraft(draftKey(agentAlias, removed));
+      drafts.delete(draftKey(agentAlias, removed));
       if (removed !== id) {
         setPreviousIds(ids => ids.filter(old => old !== removed));
         return;
@@ -238,13 +235,13 @@ export function AgentProvider({ agentAlias, children }: AgentProviderProps) {
       window.removeEventListener(CHAT_DELETED, local);
       window.removeEventListener('storage', otherTab);
     };
-  }, [agentAlias, id, clearDraft, previousIds]);
+  }, [agentAlias, id, drafts, previousIds]);
 
   const remove = async (retained: ChatMessage[]) => {
     setSelection({ id, fresh, deleting: true });
     try {
       await deleteChat(agentAlias, id);
-      clearDraft(draftKey(agentAlias, id));
+      drafts.delete(draftKey(agentAlias, id));
     } catch (error) {
       setSelection(current => {
         if (current.id !== id) return current;
@@ -358,12 +355,6 @@ function ConversationProvider({ agentAlias, sessionId, fresh, requireTurnControl
   const lastEpochRef = useRef<string | null>(null);
   const mayRecoverOnOpenRef = useRef(!fresh);
   const terminalWaitersRef = useRef(new Map<string, () => void>());
-
-  // Prime the model-provider catalog once so error formatting can resolve
-  // display names from the backend registry rather than a local shadow list.
-  useEffect(() => {
-    void primeModelProviderCatalog();
-  }, []);
 
   // Give each read its own signal. Otherwise the GET coalescer could
   // answer the receipt refresh with a still-pending pre-commit response.

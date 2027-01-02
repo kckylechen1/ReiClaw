@@ -490,7 +490,7 @@ impl GroundedContinuationResolver {
         if !(ctx.source_is_current)() {
             return Vec::new();
         }
-        let Ok(sessions) = SqliteSessionBackend::open_existing(&self.data_dir) else {
+        let Ok(sessions) = SqliteSessionBackend::shared_existing(&self.data_dir) else {
             return Vec::new();
         };
         let Ok(Some(snapshot)) = sessions.delegation_session_facts(ctx.binding, prompt) else {
@@ -897,7 +897,7 @@ async fn reserve_and_send_continuation(
     if !continuation_is_current(config, data_dir, stop, row) || !source_is_current() {
         return Ok(ProxySubmission::Skipped);
     }
-    let reservation = match SqliteSessionBackend::open_existing(data_dir)?
+    let reservation = match SqliteSessionBackend::shared_existing(data_dir)?
         .reserve_proxy_continuation(row, revision, MAX_PROXY_CONTINUATIONS_PER_DISPATCH)?
     {
         ProxyContinuationAdmission::Reserved(reservation) => reservation,
@@ -927,14 +927,14 @@ async fn reserve_and_send_continuation(
     // config/estop change before sender invocation is still provably unsent.
     if !continuation_is_current(config, data_dir, stop, row) || !source_is_current() {
         anyhow::ensure!(
-            SqliteSessionBackend::open_existing(data_dir)?
+            SqliteSessionBackend::shared_existing(data_dir)?
                 .release_unsent_proxy_continuation(&reservation)?,
             "continuation reservation changed before unsent release"
         );
         return Ok(ProxySubmission::Skipped);
     }
     let result = send(row, route, revision, answer).await;
-    let sessions = SqliteSessionBackend::open_existing(data_dir)?;
+    let sessions = SqliteSessionBackend::shared_existing(data_dir)?;
     match result {
         Ok(receipt)
             if receipt.dispatch_id == row.dispatch_id
@@ -1095,7 +1095,7 @@ async fn digest_terminal_result(
             "terminal digest Episode scope conflicts"
         );
         if admitted() {
-            SqliteSessionBackend::open_existing(data_dir)?.record_terminal_digest(row, None)?;
+            SqliteSessionBackend::shared_existing(data_dir)?.record_terminal_digest(row, None)?;
         }
         return Ok(());
     }
@@ -1121,7 +1121,7 @@ async fn digest_terminal_result(
             .revision
             .filter(|rev| Some(*rev) == status.revision)
         {
-            SqliteSessionBackend::open_existing(data_dir)?
+            SqliteSessionBackend::shared_existing(data_dir)?
                 .record_terminal_digest(row, Some(revision))?;
         }
         return Ok(());
@@ -1148,7 +1148,7 @@ async fn digest_terminal_result(
     };
     memory.commit_episode(&episode).await?;
     if admitted() {
-        SqliteSessionBackend::open_existing(data_dir)?.record_terminal_digest(row, None)?;
+        SqliteSessionBackend::shared_existing(data_dir)?.record_terminal_digest(row, None)?;
     }
     Ok(())
 }
@@ -1230,7 +1230,7 @@ fn enqueue_deduped_notice(
 /// Return whether the observed revision is already accounted for here.
 /// This suppresses only owner notices, never a continuation audit.
 fn observe_input(
-    data_dir: &Path,
+    sessions: &SqliteSessionBackend,
     outbox: &BridgeOutbox,
     row: &DispatchBindingRow,
     target: &TargetSnapshot,
@@ -1273,21 +1273,21 @@ fn observe_input(
             // Persist before invoking the resolver or sending anything. A
             // successful continuation can advance the revision immediately,
             // even if this process never gets to flush its audit notice.
-            let sessions = SqliteSessionBackend::open_existing(data_dir)?;
-            let existing = sessions
-                .binding_notified_marker(row.rowid)?
-                .unwrap_or_default();
-            if seen_version(&existing) {
-                return Ok(marker_contains(&existing, &uncertain)
-                    || marker_contains(&existing, &format!("{outcome}{destination}")));
-            }
-            let retained = existing
-                .split('\u{1e}')
-                .filter(|item| *item != old.as_str())
-                .collect::<Vec<_>>()
-                .join("\u{1e}");
-            sessions.mark_binding_notified(row.rowid, &marker_push(&retained, &uncertain))?;
-            return Ok(true);
+            let mut observed = true;
+            sessions.merge_binding_notifications([(row.rowid, ())], |existing, ()| {
+                if seen_version(existing) {
+                    observed = marker_contains(existing, &uncertain)
+                        || marker_contains(existing, &format!("{outcome}{destination}"));
+                    return None;
+                }
+                let retained = existing
+                    .split('\u{1e}')
+                    .filter(|item| *item != old.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\u{1e}");
+                Some(marker_push(&retained, &uncertain))
+            })?;
+            return Ok(observed);
         }
     }
     Ok(false)
@@ -1343,7 +1343,7 @@ pub(crate) async fn reconcile_with_deps(
     if !eligible(&config.read(), data_dir) {
         return Ok(0);
     }
-    let sessions = SqliteSessionBackend::open_existing(data_dir)?;
+    let sessions = SqliteSessionBackend::shared_existing(data_dir)?;
     let hint = rotation.pending_hint.take();
     let page = if let Some(hint) = hint.as_ref() {
         if !route_is_current(
@@ -1382,7 +1382,8 @@ pub(crate) async fn reconcile_with_deps(
         }
         page
     };
-    drop(sessions);
+    // Keep the page's store (no locks) across awaits. A replacement database
+    // may reuse these rowids and must never inherit these marker updates.
     if page.is_empty() {
         return Ok(0);
     }
@@ -1521,7 +1522,8 @@ pub(crate) async fn reconcile_with_deps(
             let version = status
                 .revision
                 .map_or_else(|| "unknown".to_string(), |rev| rev.to_string());
-            let observed = match observe_input(data_dir, &outbox, row, &observed_target, &version) {
+            let observed = match observe_input(&sessions, &outbox, row, &observed_target, &version)
+            {
                 Ok(observed) => observed,
                 Err(error) => {
                     outbox_failure = Some(error);
@@ -1571,7 +1573,6 @@ pub(crate) async fn reconcile_with_deps(
                     if let (Some(resolver), Some(send_continue)) =
                         (deps.continuation_resolver, deps.send_continue)
                     {
-                        let source_sessions = SqliteSessionBackend::open_existing(data_dir)?;
                         let source_is_current = || {
                             continuation_is_current(config, data_dir, stop, row)
                                 && row.origin.as_ref().is_some_and(|origin| {
@@ -1579,8 +1580,8 @@ pub(crate) async fn reconcile_with_deps(
                                         authorize(&row.agent_alias, origin)
                                     })
                                 })
-                                && source_sessions
-                                    .delegation_origin_is_current(row)
+                                && SqliteSessionBackend::shared_existing(data_dir)
+                                    .and_then(|store| store.delegation_origin_is_current(row))
                                     .unwrap_or(false)
                         };
                         let ctx = ContinuationContext {
@@ -1661,7 +1662,7 @@ pub(crate) async fn reconcile_with_deps(
                                             // cannot hide the next decision at the new target.
                                             let migration = if target != observed_target {
                                                 observe_input(
-                                                    data_dir, &outbox, row, &target, &version,
+                                                    &sessions, &outbox, row, &target, &version,
                                                 )
                                                 .map(|_| ())
                                             } else {
@@ -1723,7 +1724,7 @@ pub(crate) async fn reconcile_with_deps(
                 let accounted_for = if target == observed_target {
                     Ok(observed)
                 } else {
-                    observe_input(data_dir, &outbox, row, &target, &version)
+                    observe_input(&sessions, &outbox, row, &target, &version)
                 };
                 match accounted_for {
                     Ok(true) => continue,
@@ -1859,27 +1860,23 @@ pub(crate) async fn reconcile_with_deps(
         )
         .await;
     }
-    // Batched marker persistence: one short-lived handle per pass, after the
+    // Batched marker persistence: one transaction per pass, after the
     // awaits — reached on success, cancellation AND enqueue failure alike.
     // A crash between enqueue and this write is bounded by the outbox dedup
     // window (documented residual: at most one re-notification per outcome
     // after retention eviction, requiring a crash in that window).
     if !marks.is_empty() {
-        let sessions = SqliteSessionBackend::open_existing(data_dir)?;
-        for update in &marks {
-            // Per-row read with a propagated error: treating a read failure
-            // as empty history would silently drop remembered destinations.
-            let existing = sessions.binding_notified_marker(update.rowid)?;
-            let retained = existing
-                .as_deref()
-                .unwrap_or("")
-                .split('\u{1e}')
-                .filter(|entry| Some(*entry) != update.replaces.as_deref())
-                .collect::<Vec<_>>()
-                .join("\u{1e}");
-            let merged = marker_push(&retained, &update.entry);
-            sessions.mark_binding_notified(update.rowid, &merged)?;
-        }
+        sessions.merge_binding_notifications(
+            marks.iter().map(|update| (update.rowid, update)),
+            |existing, update| {
+                let retained = existing
+                    .split('\u{1e}')
+                    .filter(|entry| Some(*entry) != update.replaces.as_deref())
+                    .collect::<Vec<_>>()
+                    .join("\u{1e}");
+                Some(marker_push(&retained, &update.entry))
+            },
+        )?;
     }
     if let Some(error) = outbox_failure {
         return Err(error);
@@ -2106,7 +2103,7 @@ pub(crate) async fn reconcile_unresolved_submissions(
     if stop.is_cancelled() || !eligible(&config.read(), data_dir) {
         return 0;
     }
-    let Ok(sessions) = SqliteSessionBackend::open_existing(data_dir) else {
+    let Ok(sessions) = SqliteSessionBackend::shared_existing(data_dir) else {
         return 0;
     };
     let Ok(rows) = sessions.list_unresolved_delegation_claims(PAGE_SIZE) else {
@@ -2138,7 +2135,7 @@ pub(crate) async fn reconcile_unresolved_submissions(
         else {
             continue;
         };
-        if let Ok(sessions) = SqliteSessionBackend::open_existing(data_dir)
+        if let Ok(sessions) = SqliteSessionBackend::shared_existing(data_dir)
             && sessions
                 .bind_unresolved_delegation_rowid(
                     rowid,
@@ -2209,7 +2206,7 @@ fn start_with_resolver(
                             .origin
                             .as_ref()
                             .is_some_and(|origin| authorize(&row.agent_alias, origin))
-                        && SqliteSessionBackend::open_existing(&data_dir)
+                        && SqliteSessionBackend::shared_existing(&data_dir)
                             .and_then(|store| store.delegation_origin_is_current(&row))
                             .unwrap_or(false)
                 });

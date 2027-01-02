@@ -11,19 +11,13 @@ use reiclaw_config::schema::Config;
 fn parse_provider_category(category: &str) -> Result<ProviderCategory> {
     match category {
         "models" => Ok(ProviderCategory::Models),
-        "tts" => Ok(ProviderCategory::Tts),
-        "transcription" => Ok(ProviderCategory::Transcription),
-        other => {
-            bail!("unknown provider category `{other}` (expected models | tts | transcription)")
-        }
+        other => bail!("unknown provider category `{other}` (expected models)"),
     }
 }
 
 fn parse_provider_family(category: &str, family: String) -> Result<AliasKind> {
     let category = parse_provider_category(category)?;
-    if category == ProviderCategory::Models {
-        reiclaw_config::providers::require_openai_model_provider(&family)?;
-    }
+    reiclaw_config::providers::require_openai_model_provider(&family)?;
     Ok(AliasKind::Provider { category, family })
 }
 
@@ -32,14 +26,7 @@ fn parse_provider_family(category: &str, family: String) -> Result<AliasKind> {
 fn section_path(kind: &AliasKind) -> String {
     match kind {
         AliasKind::Agent => "agents".to_string(),
-        AliasKind::Provider { category, family } => {
-            let cat = match category {
-                ProviderCategory::Models => "models",
-                ProviderCategory::Tts => "tts",
-                ProviderCategory::Transcription => "transcription",
-            };
-            format!("providers.{cat}.{family}")
-        }
+        AliasKind::Provider { family, .. } => format!("providers.models.{family}"),
         AliasKind::Channel { channel_type } => format!("channels.{channel_type}"),
     }
 }
@@ -466,35 +453,13 @@ fn warn_agent_owned_state() {
 pub async fn handle_providers(cmd: ProvidersCommands, config: &mut Config) -> Result<()> {
     match cmd {
         ProvidersCommands::List { category } => {
-            let cats = match category {
-                Some(c) => vec![parse_provider_category(&c)?],
-                None => vec![
-                    ProviderCategory::Models,
-                    ProviderCategory::Tts,
-                    ProviderCategory::Transcription,
-                ],
-            };
-            for cat in cats {
-                let cat_name = match cat {
-                    ProviderCategory::Models => "models",
-                    ProviderCategory::Tts => "tts",
-                    ProviderCategory::Transcription => "transcription",
-                };
-                // Enumerate families under this category, then their aliases.
-                if let Some(families) = config.get_map_keys(&format!("providers.{cat_name}")) {
-                    let mut families = families;
-                    families.sort();
-                    for family in families {
-                        if let Some(mut aliases) =
-                            config.get_map_keys(&format!("providers.{cat_name}.{family}"))
-                        {
-                            aliases.sort();
-                            for a in aliases {
-                                println!("{cat_name}.{family}.{a}");
-                            }
-                        }
-                    }
-                }
+            if let Some(category) = category {
+                parse_provider_category(&category)?;
+            }
+            for alias in
+                config.resolve_alias_source(reiclaw_config::traits::AliasSource::ModelProviders)
+            {
+                println!("models.{alias}");
             }
             Ok(())
         }
@@ -993,14 +958,8 @@ mod tests {
             parse_provider_category("models").unwrap(),
             ProviderCategory::Models
         );
-        assert_eq!(
-            parse_provider_category("tts").unwrap(),
-            ProviderCategory::Tts
-        );
-        assert_eq!(
-            parse_provider_category("transcription").unwrap(),
-            ProviderCategory::Transcription
-        );
+        assert!(parse_provider_category("tts").is_err());
+        assert!(parse_provider_category("transcription").is_err());
         assert!(parse_provider_category("bogus").is_err());
     }
 
@@ -1013,13 +972,6 @@ mod tests {
                 family: "openai".to_string(),
             }),
             "providers.models.openai"
-        );
-        assert_eq!(
-            section_path(&AliasKind::Provider {
-                category: ProviderCategory::Tts,
-                family: "elevenlabs".to_string(),
-            }),
-            "providers.tts.elevenlabs"
         );
         assert_eq!(
             section_path(&AliasKind::Channel {

@@ -183,7 +183,6 @@ mod tests {
                 .iter()
                 .all(|field| !field.name.starts_with("tunnel."))
         );
-        assert!(crate::sections::Section::from_key("tunnel").is_none());
         assert!(
             toml::Value::try_from(config)
                 .unwrap()

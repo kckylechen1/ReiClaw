@@ -3,13 +3,6 @@
 const AUTO_DELIVERY_DEFAULT_CHANNELS: &[&str] =
     &["telegram", "slack", "mattermost", "matrix", "dingtalk"];
 
-/// Tools that take an optional `channel` arg and otherwise pick
-/// `channels.iter().next()` (HashMap order). Without an originating-channel
-/// default they can route an interactive prompt to a random external channel
-/// while the user is sitting in the RPC/ACP/WS session that issued the turn —
-/// which looks like a hang until timeout/cancel.
-const ORIGINATING_CHANNEL_TOOLS: &[&str] = &["ask_user", "escalate_to_human"];
-
 /// When `tool_args` omits `channel`, fill it from the turn's originating
 /// channel name so interactive tools prefer the conversation back-channel
 /// (`rpc` / `acp` / `ws` / …) over an arbitrary map entry.
@@ -18,7 +11,7 @@ pub(crate) fn maybe_inject_originating_channel(
     tool_args: &mut serde_json::Value,
     channel_name: &str,
 ) {
-    if !ORIGINATING_CHANNEL_TOOLS.contains(&tool_name) {
+    if tool_name != "ask_user" {
         return;
     }
     let channel_name = channel_name.trim();
@@ -192,31 +185,5 @@ mod tests {
         let mut args = serde_json::json!({ "question": "hi" });
         maybe_inject_originating_channel("ask_user", &mut args, "agent");
         assert!(args.get("channel").is_none());
-    }
-
-    #[test]
-    fn escalate_also_gets_originating_channel() {
-        let mut args = serde_json::json!({ "question": "q" });
-        maybe_inject_originating_channel("escalate_to_human", &mut args, "acp");
-        assert_eq!(args["channel"], "acp");
-    }
-
-    #[test]
-    fn injected_channel_matches_escalate_tool_schema_parameter() {
-        // Guard against the injection being a no-op: `escalate_to_human` must
-        // actually declare the `channel` parameter we inject, otherwise the
-        // helper "passes" while the tool ignores the key and falls back to
-        // channels.iter().next(). Behavioural coverage of the routing itself
-        // lives in zeroclaw-tools::escalate tests.
-        let tool = reiclaw_tools::escalate::EscalateToHumanTool::new(
-            std::sync::Arc::new(reiclaw_policy::SecurityPolicy::default()),
-            vec![],
-            std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
-        );
-        let schema = reiclaw_api::tool::Tool::parameters_schema(&tool);
-        assert!(
-            schema["properties"]["channel"].is_object(),
-            "escalate_to_human must declare the injected `channel` parameter; schema: {schema}"
-        );
     }
 }

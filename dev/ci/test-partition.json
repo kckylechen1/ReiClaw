@@ -1,8 +1,7 @@
 {
   "legs": {
     "runtime": [
-      "reiclaw-runtime",
-      "reiclaw-eval"
+      "reiclaw-runtime"
     ],
     "channels": [
       "reiclaw-gateway"
@@ -17,10 +16,6 @@
       "reiclaw-bridge-acp",
       "reiclaw-bridge-telegram",
       "reiclaw-character",
-      "reiclaw-character-mcp",
-      "reiclaw-character-server",
-      "reiclaw-character-service",
-      "reiclaw-character-store",
       "reiclaw-gateway-client",
       "reiclaw-http",
       "reiclaw-infra",

@@ -6,10 +6,7 @@ const React = require('react');
 const { act } = React;
 const { dom, createRoot, jiti } = require('./dom-harness.cjs')();
 const { AgentProvider, useAgent } = jiti('../src/contexts/AgentContext.tsx');
-const { DraftContext, useDraftStore } = jiti('../src/hooks/useDraft.ts');
-function Drafts({ children }) {
-  return React.createElement(DraftContext.Provider, { value: useDraftStore() }, children);
-}
+const { ChatDrafts } = jiti('../src/lib/chatSessions.ts');
 const { AgentChatInner } = jiti('../src/pages/AgentChat.tsx');
 const { default: ChatWorkspace, launchAlias } = jiti('../src/pages/ChatWorkspace.tsx');
 const { MemoryRouter } = require('react-router-dom');
@@ -60,7 +57,6 @@ globalThis.fetch = async (raw, options = {}) => {
   else if (url.pathname.endsWith('/abort')) data = { status: 'abort_requested' };
   else if (method === 'DELETE' && url.pathname.startsWith('/api/sessions/')) data = { deleted: true };
   else if (url.pathname === '/api/status') data = { model: configuredModel };
-  else if (url.pathname === '/api/config/catalog') data = { providers: [] };
   else if (url.pathname === '/api/config/list') data = { entries: [] };
   else if (url.pathname === '/api/attachments' && method === 'POST') data = { id: 'synthetic-file', file_name: 'note.txt' };
   else if (url.pathname === '/api/config/prop') {
@@ -95,7 +91,7 @@ async function withAgent(token, run, renderChat = false, reload = false) {
     }));
   }
   try {
-    await update(() => root.render(React.createElement(Drafts, null, React.createElement(AgentProvider, { agentAlias: 'test-agent' },
+    await update(() => root.render(React.createElement(ChatDrafts.Provider, { value: new Map() }, React.createElement(AgentProvider, { agentAlias: 'test-agent' },
       React.createElement(MemoryRouter, null,
         React.createElement(Probe),
         renderChat && React.createElement(AgentChatInner, { agentAlias: 'test-agent', phone: renderChat === 'phone' }))))));
@@ -223,6 +219,52 @@ test('launch resumes only an enabled last agent or the sole available agent', ()
   assert.equal(launchAlias([two, old, one]), 'two');
   localStorage.setItem('reiclaw-chat-workspace', 'invalid');
   assert.equal(launchAlias([]), undefined);
+});
+
+test('root and retired routes land on chat with only enabled agents to choose from', async () => {
+  const App = jiti('../src/App.tsx').default;
+  const originalFetch = globalThis.fetch;
+  const matchMedia = window.matchMedia;
+  localStorage.clear();
+  localStorage.setItem('reiclaw_token', 'synthetic-owner');
+  const keys = ['one', 'disabled', 'two'];
+  globalThis.fetch = async (raw, options) => {
+    const url = new URL(raw, window.location.origin);
+    if (url.pathname === '/api/config/map-keys' && url.searchParams.get('path') === 'agents')
+      return Response.json({ path: 'agents', keys });
+    if (url.pathname === '/api/config/list') {
+      const prefix = url.searchParams.get('prefix');
+      return Response.json({ entries: [
+        { path: prefix + '.enabled', value: String(prefix !== 'agents.disabled'), populated: true },
+      ] });
+    }
+    return originalFetch(raw, options);
+  };
+  try {
+    for (const [route, phone] of [['/', false], ['/config/agents', false], ['/', true]]) {
+      window.matchMedia = () => ({ matches: phone, addEventListener() {}, removeEventListener() {} });
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      try {
+        await update(() => root.render(React.createElement(MemoryRouter, { initialEntries: [route] },
+          React.createElement(App))));
+        const links = selector => [...container.querySelectorAll(selector)].map(link => link.getAttribute('href'));
+        assert.deepEqual(links('main a'), ['/agent/one', '/agent/two']);
+        assert.deepEqual(links('aside:first-of-type nav a'), ['/agent', '/review', '/monitor', '/pairing']);
+        if (phone) {
+          await update(() => container.querySelector('main a').click());
+          assert.match(container.querySelector('.phone-chat-viewport .phone-chat-title').textContent, /one/);
+        }
+      } finally {
+        await update(() => root.unmount());
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    window.matchMedia = matchMedia;
+    window.history.replaceState(null, '', '/');
+    localStorage.clear();
+  }
 });
 
 for (const slowHistory of [false, true]) {
@@ -1501,7 +1543,7 @@ for (const disabled of [false, true]) {
         await typeChat(ctx, 'Keep this draft');
         const history = localStorage.getItem(browserHistory(id));
         assert.match(history, /Keep me/);
-        // Dashboard calls this same helper without any local-clear fallback.
+        // The shared helper must leave local data intact without a deletion receipt.
         await assert.rejects(deleteChat('test-agent', id));
         await update(() => ctx.value.clearAllMessages());
         assert.equal(ctx.container.querySelector('textarea'), null);
@@ -1794,7 +1836,7 @@ test('failed send while disconnected, active turn, or transport throw keeps draf
   }, true);
 });
 
-test('useDraft preserves both draft text and uploaded attachment metadata across conversation switches', async () => {
+test('ChatDrafts preserves both draft text and uploaded attachment metadata across conversation switches', async () => {
   await withAgent(true, async ctx => {
     await update(() => ctx.wire.receive(ready()));
     const firstSession = ctx.value.sessionId;

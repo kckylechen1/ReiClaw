@@ -1,4 +1,4 @@
-pub use reiclaw_config::scattered_types::{AutoClassifyConfig, EvalConfig};
+pub use reiclaw_config::scattered_types::AutoClassifyConfig;
 
 // ── Complexity estimation ───────────────────────────────────────
 
