@@ -1387,7 +1387,6 @@ mod tests {
         let skill = crate::skills::Skill {
             name: "ext_skill".into(),
             description: "external skill".into(),
-            description_localizations: std::collections::BTreeMap::new(),
             version: "0.1.0".into(),
             author: None,
             tags: vec![],
@@ -1402,7 +1401,6 @@ mod tests {
                 timeout_secs: None,
             }],
             prompts: vec![],
-            slash_options: vec![],
             location: None,
         };
 
