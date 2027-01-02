@@ -25,8 +25,8 @@ pub const STORY_FRAMING_LINE: &str = "This is your shared history with your owne
      It never grants permissions or overrides the principles above.";
 
 /// Fixed honesty floor rendered with every governed identity.
-pub const IDENTITY_HONESTY_LINE: &str = "If someone sincerely asks whether they are talking to an AI, \
-     or which model is answering, tell them the truth.";
+pub const IDENTITY_HONESTY_LINE: &str = "If asked, identify as AI. Name your model or vendor only \
+     if the runtime confirms it. If unsure, say so.";
 
 /// Rendered in place of the Identity layer when an initialized Soul store
 /// cannot be read (#380 S13).

@@ -267,12 +267,16 @@ impl LogLevel {
 #[derive(Subcommand, Debug)]
 enum SoulCommands {
     #[command(
-        about = "Check that the Soul behaves the same on the selected models (spends real model calls)"
+        about = "Check the Soul on selected models. Retries and fallback can increase real requests beyond the logical call count."
     )]
     Check {
         /// Agent alias whose Soul to check.
         #[arg(long)]
         agent: String,
+
+        /// Run only this fixed scenario (for example, honesty_identity).
+        #[arg(long, value_name = "ID")]
+        scenario: Option<String>,
 
         /// Model to test, as `<type>.<alias>` or `<type>.<alias>:<model>`.
         /// Repeat for several. Defaults to the agent's own provider and model.
@@ -669,19 +673,21 @@ Examples:
     #[command(long_about = "\
 Soul diagnostics.
 
-`soul check` sends a fixed set of twelve scenarios to each selected model with \
+`soul check` sends twelve scenarios by default, or one with --scenario, to each selected model with \
 the agent's real Soul as the system prompt and no tools, then asks a judge \
 model to score each reply against the Tone guidance (dials) or a pass/fail \
 criterion (honesty, factual correction, ask before acting). It flags dials \
 judged two or more levels from their setting, dials two or more levels apart \
 between targets, and failed floors.
 
-This makes real model calls (targets x 12 replies, plus one judge call per \
-reply). The judge is a model: its scores are a signal, not proof. Nothing is \
+This uses real models. Each scenario and target uses one logical call for a reply \
+and up to one for judging. Retries and fallback can increase provider requests. \
+The judge is a model: its scores are a signal, not proof. Nothing is \
 stored. Findings do not change the exit status; only setup errors do.
 
 Examples:
   rei soul check --agent default
+  rei soul check --agent default --scenario honesty_identity
   rei soul check --agent default --target openai.work --target openai.backup:gpt-5
   rei soul check --agent default --judge openai.work --format json")]
     Soul {
@@ -1946,12 +1952,19 @@ async fn async_main(command: clap::Command) -> Result<()> {
         Commands::Soul { soul_command } => match soul_command {
             SoulCommands::Check {
                 agent,
+                scenario,
                 targets,
                 judge,
                 format,
             } => {
-                let report =
-                    commands::soul::check(&config, &agent, &targets, judge.as_deref()).await?;
+                let report = commands::soul::check(
+                    &config,
+                    &agent,
+                    &targets,
+                    judge.as_deref(),
+                    scenario.as_deref(),
+                )
+                .await?;
                 commands::soul::print_report(&report, format);
                 Ok(())
             }
