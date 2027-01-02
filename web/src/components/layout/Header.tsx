@@ -1,5 +1,4 @@
 import { useState, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
 import {
   LogOut,
   Settings,
@@ -14,39 +13,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui';
 import { useOutsideDismiss } from '@/hooks/useOutsideDismiss';
 
-// Exact-path titles. The dashboard ('/') must stay exact so it doesn't
-// swallow every other route as a prefix.
-const exactRouteTitles: Record<string, string> = {
-  '/': 'nav.dashboard',
-};
-
-// Section titles keyed by the first path segment. Resolving by the matched
-// section (not the literal pathname) means nested routes like /config/agents,
-// /agent/:alias, or /agents all surface a correct <h1> instead of an empty one.
-const sectionTitles: Record<string, string> = {
-  agent: 'nav.agent',
-  agents: 'nav.agents',
-  review: 'nav.review',
-  skills: 'nav.skills',
-  cron: 'nav.cron',
-  config: 'nav.config',
-  setup: 'nav.config',
-  memory: 'nav.memory',
-  logs: 'nav.logs',
-  pairing: 'nav.pairing',
-};
-
-// Derive the i18n title key from the matched route/section so every page —
-// including nested config routes — renders a non-empty heading. Unknown routes
-// fall back to an empty title rather than mislabeling them. With the rail now
-// icon-only, this <h1> is the primary on-screen name for the current section.
-function titleKeyFor(pathname: string): string | undefined {
-  if (exactRouteTitles[pathname]) return exactRouteTitles[pathname];
-  const section = pathname.split('/').filter(Boolean)[0];
-  return section ? sectionTitles[section] : undefined;
-}
-
 interface HeaderProps {
+  titleKey: string;
   onMenuToggle: () => void;
   onOpenPalette: () => void;
   onOpenSettings: () => void;
@@ -54,22 +22,16 @@ interface HeaderProps {
 }
 
 export default function Header({
+  titleKey,
   onMenuToggle,
   onOpenPalette,
   onOpenSettings,
   phoneChat = false,
 }: HeaderProps) {
-  const location = useLocation();
   const { logout } = useAuth();
   const { locale, setAppLocale } = useLocaleContext();
   const [langOpen, setLangOpen] = useState(false);
   const langRef = useRef<HTMLDivElement>(null);
-
-  // Fall back to a plain title for unknown routes rather than mislabeling
-  // them as "Dashboard" — e.g. early /quickstart hits before the entry was
-  // mapped here showed "Dashboard" for the first-run flow.
-  const titleKey = titleKeyFor(location.pathname);
-  const pageTitle = titleKey ? t(titleKey) : '';
 
   const handleLogout = () => {
     if (window.confirm(t('auth.logout_confirm'))) {
@@ -117,13 +79,11 @@ export default function Header({
               action cluster) so the right-side icons never get squeezed. */}
             <h1
               className={`h-9 leading-9 text-lg font-semibold tracking-tight truncate min-w-0 ${
-                titleKey === 'nav.cron' || titleKey === 'nav.pairing'
-                  ? 'max-[420px]:hidden'
-                  : ''
+                titleKey === 'nav.pairing' ? 'max-[420px]:hidden' : ''
               }`}
               style={{ color: 'var(--pc-text-primary)' }}
             >
-              {pageTitle}
+              {t(titleKey)}
             </h1>
           </div>
         )}

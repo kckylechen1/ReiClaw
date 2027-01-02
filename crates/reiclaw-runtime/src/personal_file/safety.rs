@@ -91,7 +91,7 @@
 //! compiled into production builds.
 
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rustix::fd::OwnedFd;
 use rustix::fs::{
@@ -281,7 +281,21 @@ fn probe_git_entry(dir: &OwnedFd, display: &str) -> SafetyResult<()> {
 
 /// Probe the root directory itself (the first ancestor of every target).
 pub(crate) fn probe_git_at_root(root: &RootInner) -> SafetyResult<()> {
-    probe_git_entry(&root.dir, &format!("{} (at root)", root.canonical_display))
+    probe_git_ancestry(&root.dir, &root.canonical_display)
+}
+
+/// Recheck the actual parents of the held root, including repositories
+/// initialized above it after admission. Stop at the filesystem root.
+pub(crate) fn probe_git_ancestry(dir: &OwnedFd, display: &str) -> SafetyResult<()> {
+    let mut current = dup_fd(dir)?;
+    loop {
+        probe_git_entry(&current, display)?;
+        let parent = open_leaf_dir(&current, "..").map_err(errno_to_io)?;
+        if identity_of(&parent)? == identity_of(&current)? {
+            return Ok(());
+        }
+        current = parent;
+    }
 }
 
 /// `statat` no-follow. `None` means the entry does not exist.
@@ -827,20 +841,21 @@ pub(crate) fn admit_root(
 /// Read-only source roots are exempt (reading sources is their purpose);
 /// `.git` itself remains unreachable as a path component at the type
 /// boundary for every operation.
-pub(crate) fn git_poisoned_above(canonical: &Path) -> Option<PathBuf> {
-    let mut current = canonical.to_path_buf();
-    loop {
-        let candidate = current.join(".git");
-        if std::fs::symlink_metadata(&candidate)
-            .map(|metadata| metadata.is_dir() || metadata.is_file())
-            .unwrap_or(false)
-        {
-            return Some(candidate);
-        }
-        if !current.pop() {
-            return None;
+pub(crate) fn check_git_ancestors(dir: &Path) -> SafetyResult<()> {
+    for ancestor in dir.ancestors() {
+        let candidate = ancestor.join(".git");
+        match std::fs::symlink_metadata(&candidate) {
+            Ok(_) => {
+                return Err(PersonalFileRefusal::GitRepository {
+                    at: candidate.display().to_string(),
+                }
+                .into());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
     }
+    Ok(())
 }
 
 /// Display string for a root-relative path (audit/refusal messages).

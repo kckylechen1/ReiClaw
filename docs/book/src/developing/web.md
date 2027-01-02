@@ -4,13 +4,19 @@ ReiClaw uses one React client for desktop and phone. The client talks to the
 Gateway over same-origin HTTP and WebSocket routes. Its source and npm lockfile
 are self-contained in `web/`.
 
+The client has four views. **Chat** opens conversations and tool approvals.
+**Review** covers Soul, the User Model, daily digests and proposed actions.
+**Monitor** shows live turn and wire events. **Pairing** manages devices.
+The command palette opens these views and **Settings** for local appearance
+and typography. For operational changes, ask the agent to use `config_manage`
+or use `rei config` or `config.toml` on the host.
+
 ## Private standalone client
 
 Run `npm ci && npm run build:client` in `web/` on a build machine. Publish only
 `client-dist/` on a dedicated private HTTPS origin. This build checks
 `/health` for required pairing before opening chat, including on a returning
-device. It hides host reload controls. The existing `npm run build` still emits
-`dist/` for Gateway hosting. Both builds use the same chat and approval code.
+device. Run `npm run build` for the Gateway-hosted bundle in `dist/`. Both builds use the same chat and approval code.
 
 Keep `rei gateway` on loopback with `gateway.require_pairing = true`. For
 off-site access, use the host's existing [private network](../ops/network-deployment.md#option-2-host-managed-tunnel-or-vpn).
@@ -75,10 +81,15 @@ and pair there. The installed app may have separate browser storage. If it
 asks for a code, issue a fresh one on the Gateway host. Never copy another
 device's token. Each pairing appears separately in **Pairing**.
 
-Fresh phone visits to the root and launches from the installed icon open
-the last enabled chat on this browser, or the sole enabled agent. With
-several choices and no match, select an agent. A desktop browser still opens
-the dashboard. The phone menu keeps the dashboard and settings accessible.
+Desktop and phone visits to `/` open `/agent`, as do installed launches.
+Chat resumes the last enabled agent on this browser or opens the sole
+enabled agent. When several are available and none matches, choose an agent.
+A direct link to `/agent/:alias` opens that chat.
+
+Chat and Review discover agents with `GET /api/config/map-keys?path=agents`.
+Chat reads enabled flags and configured models from `GET /api/config/list`,
+then reads or changes the selected model through `/api/config/prop`.
+Review verifies owner access on the requested record after alias selection.
 
 Use the phone keyboard for typing or system dictation. Return inserts a
 line break. Tap **Send** to submit the edited draft. The camera button asks
@@ -99,21 +110,6 @@ workspace is open. An in-page reminder points to a different chat that
 needs approval or has new activity. Open it to see the actual request or
 reply. The reminder cannot approve anything. Use **Stop** to cancel the
 current turn, or send updated instructions while the turn accepts them.
-
-In **Automations**, expand **Reminders** on a scheduled job with announcement
-delivery. Keep that panel visible to check for new receipts every 45 seconds.
-Returning to the tab triggers a check. Only receipts for that job, bridge
-and recipient appear. A completed run can still have a queued reminder.
-Only delivery through a configured Gateway bridge creates these receipts.
-
-An authorized operator can snooze a queued reminder for 15 minutes if it
-will still be valid, dismiss a message, or mute and unmute that job's
-reminders. Dismissal clears the message in the delivery queue. It cannot
-recall a message already sent. These actions leave the schedule unchanged.
-If a reply is lost, **Retry action** sends the same request while the panel
-stays open. If access is denied, pairing still works for chat. The device
-needs separate operator authorization on a Gateway with operator tokens.
-Neither the panel nor the chat banner sends background notifications.
 
 Both builds provide `_app/manifest.webmanifest`, icons and `_app/sw.js`.
 The worker response needs `Service-Worker-Allowed` set to the installation
@@ -152,23 +148,22 @@ cargo web install       # npm install in web/
 
 ## Editing flow
 
-1. Change a gateway handler in `crates/zeroclaw-gateway/`.
+1. Change a gateway handler in `crates/reiclaw-gateway/`.
 2. Update the matching types and calls in `web/src/lib/api.ts` and `web/src/types/api.ts`.
-3. Run `cargo web check` to typecheck the dashboard.
-4. `cargo web build` for the final bundle into `web/dist/` (gitignored).
+3. Run `cargo web check` to typecheck the client.
+4. `cargo web build` for the final bundle into `web/dist/`. Preserve the tracked `logo.png`.
 
 ## CI and release builds
 
 `scripts/dev/pre-push.sh --web` and CI's Policy and Web job run the same web
-checks. They install dependencies with `npm ci`, run Biome lint and format
-checks with `npm run check`, run the permissions, review, chat (including PWA),
-and monitor regressions, then typecheck and build both the gateway dashboard
-and the standalone client. Locally in `web/`, run `npm run format` to auto-fix
-formatting, `npm run format:check` to verify formatting only, `npm run lint`
-for strict lint and React Hook checks, or `npm run check` for the full CI
-check. Rust lint/build/test jobs use a `web/dist/.gitkeep` placeholder so the
-gateway crate compiles without the bundle. Producing a release artifact that
-includes the dashboard is a separate step:
+checks in `web/`. Run `npm ci`, then `npm run check` for Biome lint and format
+checks, followed by `npm run test:review`, `npm run test:chat` (including PWA),
+and `npm run test:monitor`. Locally in `web/`, run `npm run format` to auto-fix
+formatting, `npm run format:check` to verify formatting only, or `npm run lint`
+for strict lint and React Hook checks. Both `npm run build` and
+`npm run build:client` typecheck the client before bundling it.
+Rust jobs use a `web/dist/.gitkeep` placeholder to compile without the bundle.
+Build the client separately when packaging a release.
 
 <div class="os-tabs-src">
 
@@ -181,7 +176,7 @@ cargo build --release --features gateway
 
 </div>
 
-The gateway loads `web/dist/` from the filesystem at runtime via `static_files.rs`, so the Rust compile and the web build are decoupled. Ship the populated `web/dist/` alongside the binary for installs that should serve the dashboard.
+The gateway loads `web/dist/` from the filesystem at runtime via `static_files.rs`, so the Rust compile and the web build are decoupled. Ship the populated `web/dist/` alongside the binary for installs that should serve the web client.
 
 ## Required tools
 
@@ -191,14 +186,14 @@ The gateway loads `web/dist/` from the filesystem at runtime via `static_files.r
 | `cargo`| <https://rustup.rs>                    |
 
 The repo root `.nvmrc` pins the Node major version used by release web builds.
-Use it for local dashboard work so `npm install`, `cargo web check`, and
+Use it for local web work so `npm install`, `cargo web check`, and
 manual release builds all run against the same Node line.
 
 `cargo web` fails fast with an install hint if `npm` is missing.
 
 ## Supported browsers (minimum)
 
-The dashboard targets evergreen browsers with support for both `color-mix()`
+The web client targets evergreen browsers with support for both `color-mix()`
 and `structuredClone()`.
 
 - Chrome 111+
@@ -260,7 +255,7 @@ Installability is covered by the separate phone checks above. Deploy the web
 bundle alongside a gateway with the review APIs. Rolling back the web bundle
 leaves canonical Soul and User Model records intact.
 
-Run `npm run test:review`, the existing permission tests and `npm run build`
+Run `npm run test:review` and `npm run build`
 from `web/`. Validate the rendered owner entry, pending/empty/error states,
 review actions and revision conflicts at 375px and desktop widths with
 synthetic records before shipping. Desktop viewport tests do not prove a

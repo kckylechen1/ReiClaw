@@ -1,5 +1,13 @@
-import { memo, useState, useEffect, useRef, useCallback } from 'react';
 import {
+  memo,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from 'react';
+import {
+  Link,
   Navigate,
   useNavigate,
   useOutletContext,
@@ -28,7 +36,6 @@ import {
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
-import { useDraft } from '@/hooks/useDraft';
 import { useOutsideDismiss } from '@/hooks/useOutsideDismiss';
 import { t } from '@/lib/i18n';
 import {
@@ -37,7 +44,7 @@ import {
   attachmentMaxBytes,
   uploadAttachment,
 } from '@/lib/api';
-import { draftKey } from '@/lib/chatSessions';
+import { ChatDrafts, draftKey } from '@/lib/chatSessions';
 import { ConversationPicker } from '@/components/ConversationPicker';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { pinnedExemplarDraft, type ChatRow } from '@/lib/review';
@@ -52,7 +59,10 @@ import {
 } from '@/lib/slashCommands';
 import { Button } from '@/components/ui';
 import ChatWorkspace, { launchAlias } from '@/pages/ChatWorkspace';
-import { loadAgentPickerSummaries } from '@/lib/agents';
+import {
+  loadAgentPickerSummaries,
+  type AgentPickerSummary,
+} from '@/lib/agents';
 
 import ToolCallCard from '@/components/ToolCallCard';
 import ApprovalBanner from '@/components/ApprovalBanner';
@@ -127,27 +137,86 @@ export default function AgentChat() {
   return <ChatWorkspace initialAlias={alias} phone={phone} />;
 }
 
+/**
+ * Fallback copy using a temporary textarea for HTTP contexts
+ * where navigator.clipboard is unavailable.
+ */
+function fallbackCopy(text: string): boolean {
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    document.execCommand('copy');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
+
 function ChatLaunch() {
-  const [target, setTarget] = useState<string>();
+  const [agents, setAgents] = useState<AgentPickerSummary[] | null>();
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt intentionally triggers a retry
   useEffect(() => {
     let stale = false;
     loadAgentPickerSummaries()
-      .then(launchAlias)
-      .catch(() => undefined)
-      .then((alias) => {
-        if (!stale)
-          setTarget(alias ? `/agent/${encodeURIComponent(alias)}` : '/agents');
+      .then((result) => {
+        if (!stale) setAgents(result);
+      })
+      .catch(() => {
+        if (!stale) setAgents(null);
       });
     return () => {
       stale = true;
     };
-  }, []);
-  return target ? (
-    <Navigate to={target} replace />
-  ) : (
-    <p role="status" className="m-auto text-sm text-pc-text-secondary">
-      Opening chat…
-    </p>
+  }, [attempt]);
+
+  if (agents === undefined)
+    return (
+      <p role="status" className="m-auto p-6">
+        {t('common.loading')}
+      </p>
+    );
+  const target = agents && launchAlias(agents);
+  if (target)
+    return <Navigate to={`/agent/${encodeURIComponent(target)}`} replace />;
+
+  const choices = agents?.filter((agent) => agent.enabled);
+  return (
+    <section className="mx-auto max-w-md space-y-3 p-6">
+      <h2 className="text-lg font-semibold">{t('agent.choose')}</h2>
+      {choices?.length ? (
+        choices.map(({ alias }) => (
+          <Link
+            key={alias}
+            className="block rounded-lg border border-pc-border p-3 break-words hover:text-pc-accent"
+            to={`/agent/${encodeURIComponent(alias)}`}
+            replace
+          >
+            {alias}
+          </Link>
+        ))
+      ) : (
+        <>
+          <p role="status">
+            {t(agents ? 'agent.none_enabled' : 'workspace.picker_error')}
+          </p>
+          <Button
+            onClick={() => {
+              setAgents(undefined);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {t('common.retry')}
+          </Button>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -213,10 +282,9 @@ export function AgentChatInner({
   } = useAgent();
 
   const [dialog, setDialog] = useState<'picker' | 'delete' | null>(null);
-  const { draft, saveDraft, clearDraft } = useDraft(
-    draftKey(agentAlias, sessionId),
-  );
-  const [input, setInput] = useState(draft);
+  const drafts = useContext(ChatDrafts);
+  const key = draftKey(agentAlias, sessionId);
+  const [input, setInput] = useState(() => drafts.get(key) ?? '');
   // The gateway also reserves /btw after the documented // escape is removed.
   const sideQuestion = sideQueryQuestion(input.trim().replace(/^\/\//, '/'));
   const isSideQuery = sideQuestion !== null;
@@ -345,8 +413,9 @@ export function AgentChatInner({
 
   // Persist draft to in-memory store so it survives route changes
   useEffect(() => {
-    saveDraft(input);
-  }, [input, saveDraft]);
+    if (input) drafts.set(key, input);
+    else drafts.delete(key);
+  }, [drafts, key, input]);
 
   const waitingForApproval = Boolean(pendingApproval);
   useEffect(() => {
@@ -367,7 +436,7 @@ export function AgentChatInner({
   ]);
 
   // Scroll the pane, and let readers stay on earlier messages while streaming.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: message and streaming state changes intentionally trigger auto-scroll
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll when messages or streaming output updates
   useEffect(() => {
     const transcript = transcriptRef.current;
     if (visible && transcript && followLatest.current)
@@ -534,7 +603,7 @@ export function AgentChatInner({
     setInput('');
     setAttachments([]);
     setAttachmentError(null);
-    clearDraft();
+    drafts.delete(key);
     followLatest.current = true;
     if (inputRef.current) {
       inputRef.current.style.height = 'auto';
@@ -1441,24 +1510,3 @@ const MessageItem = memo(function MessageItem({
     </div>
   );
 });
-
-/**
- * Fallback copy using a temporary textarea for HTTP contexts
- * where navigator.clipboard is unavailable.
- */
-function fallbackCopy(text: string): boolean {
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  try {
-    document.execCommand('copy');
-    return true;
-  } catch {
-    return false;
-  } finally {
-    document.body.removeChild(textarea);
-  }
-}

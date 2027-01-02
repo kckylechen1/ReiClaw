@@ -15,13 +15,10 @@ pub enum AliasKind {
     Agent,
 }
 
-/// Which typed provider section the alias lives in. Selects which referrer
-/// fields can point at it (model refs vs TTS vs transcription).
+/// Provider category in a typed alias path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderCategory {
     Models,
-    Tts,
-    Transcription,
 }
 
 #[must_use]
@@ -30,19 +27,12 @@ pub fn alias_kind_for_map_path(path: &str) -> Option<AliasKind> {
         return Some(AliasKind::Agent);
     }
 
-    if let Some(rest) = path.strip_prefix("providers.") {
-        let (cat, family) = rest.split_once('.')?;
+    if let Some(family) = path.strip_prefix("providers.models.") {
         if family.is_empty() || family.contains('.') {
             return None;
         }
-        let category = match cat {
-            "models" => ProviderCategory::Models,
-            "tts" => ProviderCategory::Tts,
-            "transcription" => ProviderCategory::Transcription,
-            _ => return None,
-        };
         return Some(AliasKind::Provider {
-            category,
+            category: ProviderCategory::Models,
             family: family.to_string(),
         });
     }
@@ -146,8 +136,8 @@ pub struct ImpactReport {
 pub fn find_all_references(cfg: &Config, kind: &AliasKind, alias: &str) -> Vec<RefSite> {
     let mut sites = Vec::new();
     match kind {
-        AliasKind::Provider { category, family } => {
-            collect_provider_refs(cfg, *category, family, alias, &mut sites);
+        AliasKind::Provider { family, .. } => {
+            collect_provider_refs(cfg, family, alias, &mut sites);
         }
         AliasKind::Channel { channel_type } => {
             collect_channel_refs(cfg, channel_type, alias, &mut sites);
@@ -229,7 +219,7 @@ pub fn dirty_entry_for(refsite_path: &str) -> String {
         // providers.<cat>.<fam>.<alias>.* → the provider entry.
         Some("providers") if segs.len() >= 4 => segs[..4].join("."),
         // Scalars / whole-vector fields (heartbeat.agent,
-        // escalation.alert_channels[i], model_routes[i]…) → strip any index.
+        // model_routes[i]…) → strip any index.
         _ => refsite_path
             .split('[')
             .next()
@@ -249,8 +239,6 @@ pub enum CascadeError {
     Refused(Box<ImpactReport>),
     /// The target alias does not exist.
     NotFound(String),
-    /// This alias kind is not yet wired into `delete_with_cascade`.
-    NotImplemented(String),
     PostCondition(String),
 }
 
@@ -263,7 +251,6 @@ impl std::fmt::Display for CascadeError {
                 report.blockers.len()
             ),
             Self::NotFound(path) => write!(f, "alias not found: {path}"),
-            Self::NotImplemented(msg) => write!(f, "{msg}"),
             Self::PostCondition(msg) => write!(f, "cascade post-condition failed: {msg}"),
         }
     }
@@ -282,11 +269,6 @@ pub fn delete_with_cascade(
             category: ProviderCategory::Models,
             family,
         } => delete_model_provider(cfg, family, alias, policy)?,
-        AliasKind::Provider { .. } => {
-            return Err(CascadeError::NotImplemented(
-                "TTS/transcription provider delete-with-cascade is not yet implemented".to_string(),
-            ));
-        }
         AliasKind::Agent => delete_agent(cfg, alias, policy)?,
         AliasKind::Channel { channel_type } => delete_channel(cfg, channel_type, alias, policy)?,
     };
@@ -358,21 +340,8 @@ fn advisor_model_ref_is(agent: &crate::schema::AliasedAgentConfig, target: &str)
 
 fn scrub_model_provider_refs(cfg: &mut Config, target: &str) {
     for agent in cfg.agents.values_mut() {
-        if agent.classifier_provider.trim() == target {
-            agent.classifier_provider = crate::providers::ModelProviderRef::default();
-        }
-        if agent.summary_provider.trim() == target {
-            agent.summary_provider = crate::providers::ModelProviderRef::default();
-        }
         if advisor_model_ref_is(agent, target) {
             agent.advisor = None;
-        }
-    }
-    // Profile-level context-compression summarizer ref
-    for profile in cfg.runtime_profiles.values_mut() {
-        if profile.context_compression.summary_provider.trim() == target {
-            profile.context_compression.summary_provider =
-                crate::providers::ModelProviderRef::default();
         }
     }
     for (_ty, _al, profile) in cfg.providers.models.iter_entries_mut() {
@@ -534,9 +503,6 @@ fn scrub_channel_refs(cfg: &mut Config, target: &str) {
     for agent in cfg.agents.values_mut() {
         agent.channels.retain(|ch| ch.trim() != target);
     }
-    cfg.escalation
-        .alert_channels
-        .retain(|ch| ch.trim() != target);
 }
 
 // ── rename-with-cascade─────────────────────────────────────────────
@@ -662,8 +628,8 @@ pub fn rename_with_cascade(
     // fn returns the entry/section paths it touched (for the surface to persist).
     let mut dirty_paths = match kind {
         AliasKind::Agent => rewrite_agent_refs(cfg, old_alias, new_alias),
-        AliasKind::Provider { category, family } => {
-            rewrite_provider_refs(cfg, *category, family, old_alias, new_alias)
+        AliasKind::Provider { family, .. } => {
+            rewrite_model_provider_refs(cfg, family, old_alias, new_alias)
         }
         AliasKind::Channel { channel_type } => {
             rewrite_channel_refs(cfg, channel_type, old_alias, new_alias)
@@ -701,18 +667,8 @@ pub fn rename_with_cascade(
 fn section_path(kind: &AliasKind) -> String {
     match kind {
         AliasKind::Agent => "agents".to_string(),
-        AliasKind::Provider { category, family } => {
-            format!("providers.{}.{family}", provider_section(*category))
-        }
+        AliasKind::Provider { family, .. } => format!("providers.models.{family}"),
         AliasKind::Channel { channel_type } => format!("channels.{channel_type}"),
-    }
-}
-
-fn provider_section(category: ProviderCategory) -> &'static str {
-    match category {
-        ProviderCategory::Models => "models",
-        ProviderCategory::Tts => "tts",
-        ProviderCategory::Transcription => "transcription",
     }
 }
 
@@ -762,24 +718,6 @@ fn rewrite_agent_refs(cfg: &mut Config, old: &str, new: &str) -> Vec<String> {
     dirty
 }
 
-/// Dispatch the provider rewrite by category (mirrors the `collect_provider_refs`
-/// per-category arms).
-fn rewrite_provider_refs(
-    cfg: &mut Config,
-    category: ProviderCategory,
-    family: &str,
-    old: &str,
-    new: &str,
-) -> Vec<String> {
-    match category {
-        ProviderCategory::Models => rewrite_model_provider_refs(cfg, family, old, new),
-        ProviderCategory::Tts => rewrite_tts_provider_refs(cfg, family, old, new),
-        ProviderCategory::Transcription => {
-            rewrite_transcription_provider_refs(cfg, family, old, new)
-        }
-    }
-}
-
 fn rewrite_model_provider_refs(
     cfg: &mut Config,
     family: &str,
@@ -795,14 +733,6 @@ fn rewrite_model_provider_refs(
             agent.model_provider = new_target.as_str().into();
             touched = true;
         }
-        if agent.classifier_provider.trim() == old_target {
-            agent.classifier_provider = new_target.as_str().into();
-            touched = true;
-        }
-        if agent.summary_provider.trim() == old_target {
-            agent.summary_provider = new_target.as_str().into();
-            touched = true;
-        }
         if advisor_model_ref_is(agent, &old_target) {
             agent.advisor = Some(crate::advisor::AdvisorTarget::Model(
                 new_target.as_str().into(),
@@ -811,15 +741,6 @@ fn rewrite_model_provider_refs(
         }
         if touched {
             dirty.push(format!("agents.{name}"));
-        }
-    }
-    // Profile-level context-compression summarizer ref
-    for (pname, profile) in cfg.runtime_profiles.iter_mut() {
-        if profile.context_compression.summary_provider.trim() == old_target {
-            profile.context_compression.summary_provider = new_target.as_str().into();
-            dirty.push(format!(
-                "runtime_profiles.{pname}.context_compression.summary_provider"
-            ));
         }
     }
     for (ty, al, profile) in cfg.providers.models.iter_entries_mut() {
@@ -857,43 +778,6 @@ fn rewrite_model_provider_refs(
     dirty
 }
 
-/// Rewrite the single optional `tts_provider` scalar (SOFT, TRIM-matched) from
-/// `"<family>.<old>"` to `"<family>.<new>"` across all agents. Returns touched
-/// `agents.<name>` paths.
-fn rewrite_tts_provider_refs(cfg: &mut Config, family: &str, old: &str, new: &str) -> Vec<String> {
-    let old_target = format!("{family}.{old}");
-    let new_target = format!("{family}.{new}");
-    let mut dirty = Vec::new();
-    for (name, agent) in cfg.agents.iter_mut() {
-        if agent.tts_provider.trim() == old_target {
-            agent.tts_provider = new_target.as_str().into();
-            dirty.push(format!("agents.{name}"));
-        }
-    }
-    dirty
-}
-
-/// Rewrite the single optional `transcription_provider` scalar (SOFT,
-/// TRIM-matched) from `"<family>.<old>"` to `"<family>.<new>"` across all agents.
-/// Returns touched `agents.<name>` paths.
-fn rewrite_transcription_provider_refs(
-    cfg: &mut Config,
-    family: &str,
-    old: &str,
-    new: &str,
-) -> Vec<String> {
-    let old_target = format!("{family}.{old}");
-    let new_target = format!("{family}.{new}");
-    let mut dirty = Vec::new();
-    for (name, agent) in cfg.agents.iter_mut() {
-        if agent.transcription_provider.trim() == old_target {
-            agent.transcription_provider = new_target.as_str().into();
-            dirty.push(format!("agents.{name}"));
-        }
-    }
-    dirty
-}
-
 fn rewrite_channel_refs(cfg: &mut Config, channel_type: &str, old: &str, new: &str) -> Vec<String> {
     let old_target = format!("{channel_type}.{old}");
     let new_target = format!("{channel_type}.{new}");
@@ -915,16 +799,6 @@ fn rewrite_channel_refs(cfg: &mut Config, channel_type: &str, old: &str, new: &s
             group.channel = new_target.as_str().into();
             dirty.push(format!("peer_groups.{gname}"));
         }
-    }
-    let mut alert_touched = false;
-    for ch in cfg.escalation.alert_channels.iter_mut() {
-        if ch.trim() == old_target {
-            *ch = new_target.clone(); // String field
-            alert_touched = true;
-        }
-    }
-    if alert_touched {
-        dirty.push("escalation.alert_channels".to_string());
     }
     dirty
 }
@@ -997,121 +871,53 @@ fn sorted_peer_groups(cfg: &Config) -> Vec<(&String, &crate::multi_agent::PeerGr
     v
 }
 
-fn collect_provider_refs(
-    cfg: &Config,
-    category: ProviderCategory,
-    family: &str,
-    alias: &str,
-    sites: &mut Vec<RefSite>,
-) {
+fn collect_provider_refs(cfg: &Config, family: &str, alias: &str, sites: &mut Vec<RefSite>) {
     let target = format!("{family}.{alias}");
-    match category {
-        ProviderCategory::Models => {
-            for (name, agent) in sorted_agents(cfg) {
-                if agent.model_provider.trim() == target {
-                    sites.push(RefSite::hard(
-                        format!("agents.{name}.model_provider"),
-                        ScrubAction::Refuse,
-                        agent.model_provider.as_str(),
-                    ));
-                }
-                if agent.classifier_provider.trim() == target {
-                    sites.push(RefSite::soft(
-                        format!("agents.{name}.classifier_provider"),
-                        ScrubAction::ClearOptional,
-                        agent.classifier_provider.as_str(),
-                    ));
-                }
-                if agent.summary_provider.trim() == target {
-                    sites.push(RefSite::soft(
-                        format!("agents.{name}.summary_provider"),
-                        ScrubAction::ClearOptional,
-                        agent.summary_provider.as_str(),
-                    ));
-                }
-                if advisor_model_ref_is(agent, &target)
-                    && let Some(advisor) = &agent.advisor
-                {
-                    sites.push(RefSite::soft(
-                        format!("agents.{name}.advisor"),
-                        ScrubAction::ClearOptional,
-                        &advisor.to_string(),
-                    ));
-                }
-            }
-            // Profile-level context-compression summarizer ref
-            {
-                let mut pnames: Vec<&String> = cfg.runtime_profiles.keys().collect();
-                pnames.sort();
-                for pname in pnames {
-                    let sp = &cfg.runtime_profiles[pname]
-                        .context_compression
-                        .summary_provider;
-                    if sp.trim() == target {
-                        sites.push(RefSite::soft(
-                            format!(
-                                "runtime_profiles.{pname}.context_compression.summary_provider"
-                            ),
-                            ScrubAction::ClearOptional,
-                            sp.as_str(),
-                        ));
-                    }
-                }
-            }
-            for (ty, al, profile) in cfg.providers.models.iter_entries() {
-                for (i, fb) in profile.fallback.iter().enumerate() {
-                    if fb.trim() == target {
-                        sites.push(RefSite::soft(
-                            format!("providers.models.{ty}.{al}.fallback[{i}]"),
-                            ScrubAction::DropFromVec { index: i },
-                            fb.as_str(),
-                        ));
-                    }
-                }
-            }
-            for (i, route) in cfg.model_routes.iter().enumerate() {
-                if route.model_provider.trim() == target {
-                    sites.push(RefSite::soft(
-                        format!("model_routes[{i}].model_provider"),
-                        ScrubAction::DropFromVec { index: i },
-                        route.model_provider.as_str(),
-                    ));
-                }
-            }
-            for (i, route) in cfg.embedding_routes.iter().enumerate() {
-                if route.model_provider.trim() == target {
-                    sites.push(RefSite::soft(
-                        format!("embedding_routes[{i}].model_provider"),
-                        ScrubAction::DropFromVec { index: i },
-                        route.model_provider.as_str(),
-                    ));
-                }
+    for (name, agent) in sorted_agents(cfg) {
+        if agent.model_provider.trim() == target {
+            sites.push(RefSite::hard(
+                format!("agents.{name}.model_provider"),
+                ScrubAction::Refuse,
+                agent.model_provider.as_str(),
+            ));
+        }
+        if advisor_model_ref_is(agent, &target)
+            && let Some(advisor) = &agent.advisor
+        {
+            sites.push(RefSite::soft(
+                format!("agents.{name}.advisor"),
+                ScrubAction::ClearOptional,
+                &advisor.to_string(),
+            ));
+        }
+    }
+    for (ty, al, profile) in cfg.providers.models.iter_entries() {
+        for (i, fb) in profile.fallback.iter().enumerate() {
+            if fb.trim() == target {
+                sites.push(RefSite::soft(
+                    format!("providers.models.{ty}.{al}.fallback[{i}]"),
+                    ScrubAction::DropFromVec { index: i },
+                    fb.as_str(),
+                ));
             }
         }
-        // TTS / transcription preferences are optional scalars (empty = opt-out),
-        // so deletion clears them. Mirrors the typed-provider-ref loop at
-        // schema.rs:17216-17253.
-        ProviderCategory::Tts => {
-            for (name, agent) in sorted_agents(cfg) {
-                if agent.tts_provider.trim() == target {
-                    sites.push(RefSite::soft(
-                        format!("agents.{name}.tts_provider"),
-                        ScrubAction::ClearOptional,
-                        agent.tts_provider.as_str(),
-                    ));
-                }
-            }
+    }
+    for (i, route) in cfg.model_routes.iter().enumerate() {
+        if route.model_provider.trim() == target {
+            sites.push(RefSite::soft(
+                format!("model_routes[{i}].model_provider"),
+                ScrubAction::DropFromVec { index: i },
+                route.model_provider.as_str(),
+            ));
         }
-        ProviderCategory::Transcription => {
-            for (name, agent) in sorted_agents(cfg) {
-                if agent.transcription_provider.trim() == target {
-                    sites.push(RefSite::soft(
-                        format!("agents.{name}.transcription_provider"),
-                        ScrubAction::ClearOptional,
-                        agent.transcription_provider.as_str(),
-                    ));
-                }
-            }
+    }
+    for (i, route) in cfg.embedding_routes.iter().enumerate() {
+        if route.model_provider.trim() == target {
+            sites.push(RefSite::soft(
+                format!("embedding_routes[{i}].model_provider"),
+                ScrubAction::DropFromVec { index: i },
+                route.model_provider.as_str(),
+            ));
         }
     }
 }
@@ -1157,18 +963,6 @@ fn collect_channel_refs(cfg: &Config, channel_type: &str, alias: &str, sites: &m
                     group.channel.as_str(),
                 ));
             }
-        }
-    }
-    // escalation.alert_channels[] — runtime WARN-skips unknown names (not
-    // load-validated, schema.rs:6841); trim defensively (the runtime tolerates
-    // padding) and drop the element.
-    for (i, ch) in cfg.escalation.alert_channels.iter().enumerate() {
-        if ch.trim() == target {
-            sites.push(RefSite::soft(
-                format!("escalation.alert_channels[{i}]"),
-                ScrubAction::DropFromVec { index: i },
-                ch.as_str(),
-            ));
         }
     }
     let type_prefix = format!("{channel_type}.");

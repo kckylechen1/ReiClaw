@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, ConfirmDialog } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { t } from '@/lib/i18n';
+import { getMapKeys } from '@/lib/api';
 import { askOwnerKey } from '@/lib/ownerKey';
 import {
   reflectionOutcome,
@@ -354,7 +355,7 @@ function DailyDigestCard({
   const [insightsText, setInsightsText] = useState(
     digest.latent_insights.join('\n'),
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: digest.day_key resets form state when switching days
+  // biome-ignore lint/correctness/useExhaustiveDependencies: digest.day_key resets editor state when switching days
   useEffect(() => {
     setNarrative(digest.narrative);
     setSettledText(digest.settled_decisions.join('\n'));
@@ -963,49 +964,52 @@ export default function Review() {
   const readSequence = useRef(0);
   const candidateRead = useRef(0);
   const candidateRequest = useRef<AbortController | null>(null);
-  const resetCandidateHistory = () => {
+  const resetCandidateHistory = useCallback(() => {
     candidateRequest.current?.abort();
     candidateRequest.current = null;
     candidateRead.current++;
     setPastCandidates(null);
     setHistoryLoading(false);
-  };
-  const report = (err: unknown) => {
-    if (
-      err instanceof ReviewError &&
-      (err.status === 401 || err.status === 403)
-    ) {
-      setAccessError(err.status);
-      setEditing(null);
-      setAnchorRollback(false);
-      setRollback(null);
-      setInbox(null);
-      setSoul(null);
-      setHeadRead(null);
-      setHistory(null);
-      setCandidate(null);
-      resetCandidateHistory();
-      setDriftRead(null);
-    }
-    setError(
-      t(
-        err instanceof ReviewError && err.code === 'pagination_unavailable'
-          ? 'review.upgrade_history'
-          : err instanceof ReviewError &&
-              err.status === 400 &&
-              err.code === 'invalid'
-            ? validationMessage(err)
+  }, []);
+  const report = useCallback(
+    (err: unknown) => {
+      if (
+        err instanceof ReviewError &&
+        (err.status === 401 || err.status === 403)
+      ) {
+        setAccessError(err.status);
+        setEditing(null);
+        setAnchorRollback(false);
+        setRollback(null);
+        setInbox(null);
+        setSoul(null);
+        setHeadRead(null);
+        setHistory(null);
+        setCandidate(null);
+        resetCandidateHistory();
+        setDriftRead(null);
+      }
+      setError(
+        t(
+          err instanceof ReviewError && err.code === 'pagination_unavailable'
+            ? 'review.upgrade_history'
             : err instanceof ReviewError &&
-                err.status === 429 &&
-                err.code === 'tone_dial_cooldown'
-              ? 'review.dial_cooldown'
-              : err instanceof ReviewError
-                ? `review.error_${[401, 403, 409, 429, 503].includes(err.status) ? err.status : 'other'}`
-                : 'review.error_other',
-      ),
-    );
-  };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: version intentionally re-triggers pairing health check on manual refresh
+                err.status === 400 &&
+                err.code === 'invalid'
+              ? validationMessage(err)
+              : err instanceof ReviewError &&
+                  err.status === 429 &&
+                  err.code === 'tone_dial_cooldown'
+                ? 'review.dial_cooldown'
+                : err instanceof ReviewError
+                  ? `review.error_${[401, 403, 409, 429, 503].includes(err.status) ? err.status : 'other'}`
+                  : 'review.error_other',
+        ),
+      );
+    },
+    [resetCandidateHistory],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version intentionally triggers a refresh
   useEffect(() => {
     if (!needsPair) return;
     const controller = new AbortController();
@@ -1020,7 +1024,7 @@ export default function Review() {
       });
     return () => controller.abort();
   }, [needsPair, version]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: version triggers reload; report and resetCandidateHistory are render-scoped helpers
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version intentionally triggers a refresh
   useEffect(() => {
     const request = ++generation.current;
     const controller = new AbortController();
@@ -1042,21 +1046,17 @@ export default function Review() {
     setLoading(true);
     // Resolve stale bookmarks from current options, then verify operator
     // authority with an actual owner-only read, never with token presence.
-    reviewFetch<{ agents: string[] }>(
-      '/api/config/agent-options',
-      controller.signal,
-    )
-      .then(async (options) => {
+    getMapKeys('agents', (path) => reviewFetch(path, controller.signal))
+      .then(async ({ keys }) => {
         if (request !== generation.current) return;
-        setAgents(options.agents);
-        if (
-          (!agent && options.agents.length) ||
-          (agent && !options.agents.includes(agent))
-        ) {
+        // Keep the gateway's order for other aliases and prefer main on first visit.
+        const aliases = keys.includes('main')
+          ? ['main', ...keys.filter((key) => key !== 'main')]
+          : keys;
+        setAgents(aliases);
+        if ((!agent && aliases.length) || (agent && !aliases.includes(agent))) {
           if (agent) setNotice(t('review.agent_changed'));
-          setParams(options.agents[0] ? { agent: options.agents[0] } : {}, {
-            replace: true,
-          });
+          setParams(aliases[0] ? { agent: aliases[0] } : {}, { replace: true });
           return;
         }
         // Verify authority using only the selected tab's owner-only API.
@@ -1107,12 +1107,12 @@ export default function Review() {
       candidateRequest.current?.abort();
       generation.current++;
     };
-  }, [agent, token, tab, version, setParams]);
+  }, [agent, token, tab, version, setParams, report, resetCandidateHistory]);
   // The drift card has its own read, so an old gateway or a failing drift
   // route never blocks the inbox or the profile. The Soul is read first: its
   // revisions are what keep and roll back check, so a write landing between
   // the two reads makes the action stale (409) rather than wrong.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: version triggers reload; report is a render-scoped error helper
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version intentionally triggers a refresh
   useEffect(() => {
     if (
       accessError ||
@@ -1147,7 +1147,7 @@ export default function Review() {
       }
     })();
     return () => controller.abort();
-  }, [agent, token, tab, version, accessError]);
+  }, [agent, token, tab, version, accessError, report]);
   const perform = async (
     work: () => Promise<unknown>,
     recordDecision = true,
@@ -1204,7 +1204,7 @@ export default function Review() {
     }
   };
   // An editor belongs to one agent; switching agents drops its draft.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: agent change intentionally clears the draft editor
+  // biome-ignore lint/correctness/useExhaustiveDependencies: agent intentionally resets editor draft on switch
   useEffect(() => {
     setEditing(null);
   }, [agent]);

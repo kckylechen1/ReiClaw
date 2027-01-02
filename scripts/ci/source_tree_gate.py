@@ -42,7 +42,6 @@ APPROVED_CRATES = frozenset(
         "crates/reiclaw-api",
         "crates/reiclaw-character",
         "crates/reiclaw-config",
-        "crates/reiclaw-eval",
         "crates/reiclaw-gateway",
         "crates/reiclaw-gateway-client",
         "crates/reiclaw-http",

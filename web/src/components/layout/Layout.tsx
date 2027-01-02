@@ -1,43 +1,28 @@
 import { useState, useEffect, useRef } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useParams } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import Sidebar from '@/components/layout/Sidebar';
 import Header from '@/components/layout/Header';
-import ReloadBanner from '@/components/layout/ReloadBanner';
-import UnsavedChangesBanner from '@/components/layout/UnsavedChangesBanner';
+import { ChatDrafts } from '@/lib/chatSessions';
+import { navigation } from '@/router/navigation';
 import CommandPalette, { useCommandPalette } from '@/components/CommandPalette';
 import { ErrorBoundary } from '@/App';
 import { SettingsModal } from '@/components/SettingsModal';
 import { t } from '@/lib/i18n';
 
-// First-path-segment → i18n title key, so the browser tab/history/bookmark
-// reflects the current page instead of a constant "ReiClaw".
-const TITLE_KEYS: Record<string, string> = {
-  agents: 'nav.agents',
-  review: 'nav.review',
-  config: 'nav.config',
-  setup: 'nav.config',
-  tools: 'nav.tools',
-  skills: 'nav.skills',
-  integrations: 'nav.integrations',
-  cron: 'nav.cron',
-  logs: 'nav.logs',
-  doctor: 'nav.doctor',
-  pairing: 'nav.pairing',
-  canvas: 'nav.canvas',
-  'acp-console': 'nav.acp',
-  quickstart: 'nav.quickstart',
-  memory: 'nav.memory',
-};
-
-export const PHONE_CHAT_MEDIA =
+const PHONE_CHAT_MEDIA =
   '(max-width: 767px), (max-width: 1023px) and (max-height: 499px)';
 
 export default function Layout() {
   const { pathname } = useLocation();
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const isChat = pathname.startsWith('/agent/');
+  const [drafts] = useState(() => new Map<string, string>());
+  const { alias } = useParams();
+  const section = pathname.split('/')[1];
+  const page = navigation.find((item) => item.to === `/${section}`);
+  const titleKey = page?.labelKey ?? 'nav.chat';
+  const isChat = section === 'agent' && !!alias;
   const [phoneSize, setPhoneSize] = useState(
     () => window.matchMedia(PHONE_CHAT_MEDIA).matches,
   );
@@ -80,39 +65,31 @@ export default function Layout() {
   }, [phone]);
 
   // Close the mobile drawer on route change.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: close drawer when pathname or phone breakpoint changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close mobile drawer when route or phone breakpoint changes
   useEffect(() => {
     setSidebarOpen(false);
   }, [pathname, phone]);
 
-  // Per-route browser tab title.
+  const title = isChat ? `${alias} · ${t(titleKey)}` : t(titleKey);
   useEffect(() => {
-    const seg = pathname.split('/').filter(Boolean);
-    const first = seg[0];
-    let name: string | null;
-    if (!first) {
-      name = t('nav.dashboard');
-    } else if (first === 'agent' && seg[1]) {
-      name = `${decodeURIComponent(seg[1])} · ${t('nav.group.chat')}`;
-    } else {
-      const key = TITLE_KEYS[first];
-      name = key ? t(key) : null;
-    }
-    document.title = name ? `${name} — ReiClaw` : 'ReiClaw';
-  }, [pathname]);
+    document.title = `${title} — ReiClaw`;
+  }, [title]);
+
+  const openSettings = () => {
+    setSidebarOpen(false);
+    setSettingsOpen(true);
+  };
 
   const header = (
     <Header
+      titleKey={titleKey}
       phoneChat={phone}
       onMenuToggle={() => setSidebarOpen((open) => !open)}
       onOpenPalette={() => {
         setSidebarOpen(false);
         openPalette();
       }}
-      onOpenSettings={() => {
-        setSidebarOpen(false);
-        setSettingsOpen(true);
-      }}
+      onOpenSettings={openSettings}
     />
   );
 
@@ -139,15 +116,6 @@ export default function Layout() {
         className={`flex flex-col min-w-0 ${phone ? 'h-full' : 'h-screen md:ml-14'}`}
       >
         {!phone && header}
-        <ReloadBanner />
-        <UnsavedChangesBanner />
-
-        {/* Page content — ErrorBoundary keyed by the first path segment
-            so the boundary resets when the user navigates between pages
-            (e.g. /agent → /config), but stays mounted across param-only
-            changes within a page (e.g. /config/providers → /config/browser).
-            Keying on the full pathname remounted the entire route tree
-            on every section click and reset scroll/state. */}
         <main
           className={`flex-1 min-h-0 ${phone ? 'relative overflow-hidden' : 'overflow-y-auto'}`}
         >
@@ -162,15 +130,21 @@ export default function Layout() {
               <Menu aria-hidden="true" size={21} />
             </button>
           )}
-          <ErrorBoundary key={pathname.split('/')[1] ?? ''}>
-            <Outlet context={phone} />
+          <ErrorBoundary key={section}>
+            <ChatDrafts.Provider value={drafts}>
+              <Outlet context={phone} />
+            </ChatDrafts.Provider>
           </ErrorBoundary>
         </main>
       </div>
 
       {/* Command palette — mounted once for the whole app. Toggled globally
           via ⌘K / Ctrl+K and from the Header search trigger. */}
-      <CommandPalette open={paletteOpen} onClose={closePalette} />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={closePalette}
+        onOpenSettings={openSettings}
+      />
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

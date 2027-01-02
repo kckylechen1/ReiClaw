@@ -1,18 +1,7 @@
 import { Suspense } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import Layout, { PHONE_CHAT_MEDIA } from '../components/layout/Layout';
-import {
-  AgentChat,
-  AgentsList,
-  Config,
-  Cron,
-  Dashboard,
-  Logs,
-  Monitor,
-  Pairing,
-  Skills,
-  Review,
-} from './lazyPages';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import Layout from '../components/layout/Layout';
+import { AgentChat, Monitor, Pairing, Review } from './lazyPages';
 
 function RouteFallback() {
   return (
@@ -28,45 +17,17 @@ function RouteFallback() {
   );
 }
 
-function Home() {
-  const { key, search, hash } = useLocation();
-  // Only a fresh phone launch. Keep explicit dashboard links, the drawer's
-  // Home action and desktop navigation intact.
-  if (
-    key === 'default' &&
-    !search &&
-    !hash &&
-    window.matchMedia(PHONE_CHAT_MEDIA).matches
-  ) {
-    return <Navigate to="/agent" replace />;
-  }
-  return <Dashboard />;
-}
-
 export const Router = () => (
   <Suspense fallback={<RouteFallback />}>
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Navigate to="/agent" replace />} />
         <Route path="/agent" element={<AgentChat />} />
-        <Route path="/agents" element={<AgentsList />} />
         <Route path="/agent/:alias" element={<AgentChat />} />
         <Route path="/review" element={<Review />} />
-        <Route path="/cron" element={<Cron />} />
-        <Route path="/skills" element={<Skills />} />
-        <Route
-          path="/memory"
-          element={<Navigate to="/?tab=memories" replace />}
-        />
-        <Route path="/config" element={<Config />} />
-        <Route path="/config/:section" element={<Config />} />
-        <Route path="/config/:section/:type" element={<Config />} />
-        <Route path="/config/:section/:type/:alias" element={<Config />} />
-        <Route path="/setup/:section" element={<Config />} />
-        <Route path="/logs" element={<Logs />} />
         <Route path="/monitor" element={<Monitor />} />
         <Route path="/pairing" element={<Pairing />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to="/agent" replace />} />
       </Route>
     </Routes>
   </Suspense>

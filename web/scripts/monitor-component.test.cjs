@@ -10,7 +10,7 @@ const categories = ['session', 'tool', 'agent'];
 const firstStart = '2026-01-01T10:00:00Z';
 const nextStart = '2026-01-01T11:00:00Z';
 const truncatedNotice =
-  'Some older events are beyond the page limit; open Logs for the full history.';
+  'Some older events are beyond the page limit. Check the gateway logs for the full history.';
 const event = (id, timestamp) => ({
   id,
   '@timestamp': timestamp,

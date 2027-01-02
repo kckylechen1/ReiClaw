@@ -93,8 +93,7 @@ nodes = ["dep:ring"]
 memory-core = ["reiclaw-memory/memorycore"]
 # Explicit opt-in to spoken-text presentation; no audio transport.
 voice-surface = ["reiclaw-memory/voice-surface"]
-# Enables OPTIONS /api/config* responses with the schemars-generated
-# JSON Schema body. Turning it off returns a small placeholder instead.
+# Keep schema derives for the public config types and forward the workspace feature.
 schema-export = ["reiclaw-config/schema-export", "reiclaw-runtime/schema-export", "dep:schemars"]
 embedded-web = ["dep:include_dir"]
 
