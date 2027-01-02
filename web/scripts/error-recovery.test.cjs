@@ -16,14 +16,11 @@ Object.assign(globalThis, {
   sessionStorage: dom.window.sessionStorage,
 });
 
-const { MemoryRouter } = require('react-router-dom');
 const { ErrorState } = jiti('../src/components/ui/ErrorState.tsx');
 const { ErrorBoundary } = jiti('../src/App.tsx');
 const { AuthProvider, useAuth } = jiti('../src/hooks/useAuth.ts');
 const auth = jiti('../src/lib/auth.ts');
-const AgentsList = jiti('../src/pages/AgentsList.tsx').default;
 const Pairing = jiti('../src/pages/Pairing.tsx').default;
-const Cron = jiti('../src/pages/Cron.tsx').default;
 
 const act = (action) =>
   React.act(async () => {
@@ -190,36 +187,6 @@ test('useAuth sets connectionError when /health fails on standard web client and
   );
 });
 
-test('AgentsList shows ErrorState with Retry instead of EmptyState when initial load fails', async () => {
-  let fail = true;
-  globalThis.fetch = async (url) => {
-    if (fail) return new Response('gateway down', { status: 503 });
-    if (String(url).includes('/api/config/map-keys')) {
-      return Response.json({ keys: [] });
-    }
-    return Response.json([]);
-  };
-
-  await mount(
-    React.createElement(MemoryRouter, null, React.createElement(AgentsList)),
-    async (container) => {
-      const alert = container.querySelector('[role="alert"]');
-      assert.ok(alert, 'should render ErrorState alert on initial load failure');
-      const retryBtn = alert.querySelector('button');
-      assert.ok(retryBtn, 'should render Retry button');
-      assert.doesNotMatch(
-        container.textContent,
-        /No agents yet|Create your first agent/i,
-        'must not fall through to EmptyState on load failure',
-      );
-
-      fail = false;
-      await act(() => retryBtn.click());
-      assert.equal(container.querySelector('[role="alert"]'), null);
-    },
-  );
-});
-
 test('Pairing shows ErrorState with Retry instead of no_devices when initial load fails', async () => {
   let fail = true;
   globalThis.fetch = async (url) => {
@@ -240,64 +207,6 @@ test('Pairing shows ErrorState with Retry instead of no_devices when initial loa
 
     fail = false;
     await act(() => retryBtn.click());
-    assert.equal(container.querySelector('[role="alert"]'), null);
-  });
-});
-
-test('Cron preserves loaded job list and shows dismissible banner when delete fails', async () => {
-  globalThis.fetch = async (url, options = {}) => {
-    const u = String(url);
-    if (u.endsWith('/api/cron') && (!options.method || options.method === 'GET')) {
-      return Response.json({
-        jobs: [
-          {
-            id: 'job-1',
-            name: 'Nightly backup',
-            command: 'echo backup',
-            expression: '0 2 * * *',
-            schedule: { kind: 'cron', expr: '0 2 * * *' },
-            enabled: true,
-            next_run: '2026-12-31T02:00:00Z',
-            last_run: null,
-            last_status: null,
-            job_type: 'shell',
-          },
-        ],
-      });
-    }
-    if (u.endsWith('/api/cron/job-1') && options.method === 'DELETE') {
-      return Response.json({ error: 'Delete rejected by daemon' }, { status: 500 });
-    }
-    if (u.endsWith('/api/cron/settings')) {
-      return Response.json({ catch_up_on_startup: false });
-    }
-    return Response.json({ keys: [] });
-  };
-
-  await mount(React.createElement(Cron), async (container) => {
-    assert.match(container.textContent, /Nightly backup/);
-
-    // Click the delete trash button for job-1
-    const deleteButtons = [...container.querySelectorAll('button')].filter(
-      (b) => /delete/i.test(b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent || ''),
-    );
-    assert.ok(deleteButtons.length > 0, 'should find delete button');
-    await act(() => deleteButtons[0].click());
-
-    // Confirm delete
-    const confirmBtn = [...container.querySelectorAll('button')].find(
-      (b) => /^(yes|confirm|delete)$/i.test(b.textContent.trim()),
-    );
-    assert.ok(confirmBtn, 'should find confirm delete button');
-    await act(() => confirmBtn.click());
-
-    // Loaded job list must remain visible, and an inline dismissible error banner must appear
-    assert.match(container.textContent, /Nightly backup/);
-    const alert = container.querySelector('[role="alert"]');
-    assert.ok(alert, 'should render inline action error banner');
-    const dismissBtn = alert.querySelector('button[aria-label]');
-    assert.ok(dismissBtn, 'action error banner should be dismissible');
-    await act(() => dismissBtn.click());
     assert.equal(container.querySelector('[role="alert"]'), null);
   });
 });

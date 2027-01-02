@@ -12,17 +12,14 @@ pub mod constants;
 pub mod document;
 pub mod frontmatter;
 pub mod reference;
-pub mod scaffold;
 pub mod service;
 
 pub use bundle::{BundleError, BundleSummary};
 pub use document::{DocumentParseError, SkillDocument};
 pub use frontmatter::SkillFrontmatter;
 pub use reference::{SkillRef, SkillRefError};
-pub use scaffold::{ScaffoldError, ScaffoldOptions};
 pub use service::{
-    EffectiveSkill, EffectiveSkillSet, RemoveMode, ServiceError, SkillOrigin, SkillSummary,
-    SkillsService,
+    EffectiveSkill, EffectiveSkillSet, ServiceError, SkillOrigin, SkillSummary, SkillsService,
 };
 
 /// A skill is a user-defined or community-built capability.
@@ -32,12 +29,6 @@ pub use service::{
 pub struct Skill {
     pub name: String,
     pub description: String,
-    /// Per-locale translations of `description`, keyed by Discord locale code
-    /// (e.g. `fr`, `es-ES`, `ja`). Consumed by slash-capable channels to
-    /// localize the command description; empty for unlocalized skills. Declared
-    /// in SKILL.toml under `[skill]` as `description_localizations`.
-    #[serde(default)]
-    pub description_localizations: BTreeMap<String, String>,
     pub version: String,
     #[serde(default)]
     pub author: Option<String>,
@@ -47,11 +38,6 @@ pub struct Skill {
     pub tools: Vec<SkillTool>,
     #[serde(default)]
     pub prompts: Vec<String>,
-    /// Typed slash-command options a `slash`-tagged skill exposes (e.g. on
-    /// Discord). Empty for skills that take no structured input — slash channels
-    /// then fall back to a single free-text option. See [`SkillSlashOption`].
-    #[serde(default)]
-    pub slash_options: Vec<SkillSlashOption>,
     #[serde(skip)]
     pub location: Option<PathBuf>,
 }
@@ -92,155 +78,6 @@ pub struct ShadowedSkill {
     pub name: String,
     /// Origin of the lower-precedence skill: `"bundle"`.
     pub origin_hint: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SlashOptionKind {
-    String,
-    Integer,
-    Number,
-    Boolean,
-    User,
-    Channel,
-    Role,
-    Mentionable,
-}
-
-impl SlashOptionKind {
-    /// Every kind, in the order surfaces should offer them. Walked (not
-    /// restated) by every registry consumer.
-    pub const ALL: [Self; 8] = [
-        Self::String,
-        Self::Integer,
-        Self::Number,
-        Self::Boolean,
-        Self::User,
-        Self::Channel,
-        Self::Role,
-        Self::Mentionable,
-    ];
-
-    /// The canonical `type` token written in frontmatter.
-    pub fn manifest_name(self) -> &'static str {
-        match self {
-            Self::String => "string",
-            Self::Integer => "integer",
-            Self::Number => "number",
-            Self::Boolean => "boolean",
-            Self::User => "user",
-            Self::Channel => "channel",
-            Self::Role => "role",
-            Self::Mentionable => "mentionable",
-        }
-    }
-
-    /// Predefined `choices` apply only to string/integer/number options.
-    pub fn supports_choices(self) -> bool {
-        match self {
-            Self::String | Self::Integer | Self::Number => true,
-            Self::Boolean | Self::User | Self::Channel | Self::Role | Self::Mentionable => false,
-        }
-    }
-
-    /// `min`/`max` numeric bounds apply only to integer/number options.
-    pub fn supports_numeric_bounds(self) -> bool {
-        match self {
-            Self::Integer | Self::Number => true,
-            Self::String
-            | Self::Boolean
-            | Self::User
-            | Self::Channel
-            | Self::Role
-            | Self::Mentionable => false,
-        }
-    }
-
-    /// `min_length`/`max_length` bounds apply only to string options.
-    pub fn supports_length_bounds(self) -> bool {
-        match self {
-            Self::String => true,
-            Self::Integer
-            | Self::Number
-            | Self::Boolean
-            | Self::User
-            | Self::Channel
-            | Self::Role
-            | Self::Mentionable => false,
-        }
-    }
-
-    /// The wire-facing capability row for this kind, consumed by API surfaces.
-    pub fn descriptor(self) -> SlashOptionKindDescriptor {
-        SlashOptionKindDescriptor {
-            manifest_name: self.manifest_name().to_string(),
-            supports_choices: self.supports_choices(),
-            supports_numeric_bounds: self.supports_numeric_bounds(),
-            supports_length_bounds: self.supports_length_bounds(),
-        }
-    }
-}
-
-/// Serialized capability row for one [`SlashOptionKind`], as published to
-/// surfaces (the web dashboard mirrors this shape). Built by walking
-/// [`SlashOptionKind::ALL`]; never hand-authored.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-pub struct SlashOptionKindDescriptor {
-    pub manifest_name: String,
-    pub supports_choices: bool,
-    pub supports_numeric_bounds: bool,
-    pub supports_length_bounds: bool,
-}
-
-/// The full registry, produced by exhaustively walking [`SlashOptionKind::ALL`].
-pub fn slash_option_kinds() -> Vec<SlashOptionKindDescriptor> {
-    SlashOptionKind::ALL
-        .into_iter()
-        .map(SlashOptionKind::descriptor)
-        .collect()
-}
-
-/// A typed option a `slash`-tagged skill exposes on its slash command. Shaped
-/// after the Discord Application Command Option model but channel-agnostic; a
-/// slash-capable channel maps `kind` to its wire option type. Declared in
-/// SKILL.toml under `[[skill.slash_options]]`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SkillSlashOption {
-    pub name: String,
-    pub description: String,
-    /// Per-locale translations of `description`, keyed by Discord locale code.
-    /// Empty for unlocalized options. Declared under
-    /// `[[skill.slash_options]]` as `description_localizations`.
-    #[serde(default)]
-    pub description_localizations: BTreeMap<String, String>,
-    /// `string` | `integer` | `number` | `boolean` | `user` | `channel` |
-    /// `role` | `mentionable`. Unknown values are dropped by the channel.
-    #[serde(rename = "type")]
-    pub kind: String,
-    #[serde(default)]
-    pub required: bool,
-    /// Predefined choices (string/integer/number options only). The `value` is
-    /// kept as text and coerced to the option's type by the channel.
-    #[serde(default)]
-    pub choices: Vec<SkillSlashChoice>,
-    /// Inclusive bounds for integer/number options.
-    #[serde(default)]
-    pub min: Option<f64>,
-    #[serde(default)]
-    pub max: Option<f64>,
-    /// Length bounds for string options.
-    #[serde(default)]
-    pub min_length: Option<u32>,
-    #[serde(default)]
-    pub max_length: Option<u32>,
-}
-
-/// A predefined choice for a typed slash option.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SkillSlashChoice {
-    pub name: String,
-    pub value: String,
 }
 
 impl ::reiclaw_api::attribution::Attributable for Skill {
@@ -296,8 +133,6 @@ struct SkillManifest {
 struct SkillMeta {
     name: String,
     description: String,
-    #[serde(default)]
-    description_localizations: BTreeMap<String, String>,
     #[serde(default = "default_version")]
     version: String,
     #[serde(default)]
@@ -306,8 +141,6 @@ struct SkillMeta {
     tags: Vec<String>,
     #[serde(default)]
     prompts: Vec<String>,
-    #[serde(default)]
-    slash_options: Vec<SkillSlashOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -346,11 +179,6 @@ struct SkillMarkdownMeta {
     version: Option<String>,
     author: Option<String>,
     tags: Vec<String>,
-    /// Typed slash-command options from the nested `slash_options:` frontmatter
-    /// block. Parsed by the shared helper in `document` (not the flat scanner)
-    /// so a SKILL.md skill can drive native Discord slash commands — parity with
-    /// SKILL.toml's `[[skill.slash_options]]`.
-    slash_options: Vec<SkillSlashOption>,
 }
 
 fn default_version() -> String {
@@ -691,13 +519,11 @@ fn load_skill_toml(path: &Path) -> Result<Skill> {
     Ok(Skill {
         name: manifest.skill.name,
         description: manifest.skill.description,
-        description_localizations: manifest.skill.description_localizations,
         version: manifest.skill.version,
         author: manifest.skill.author,
         tags: manifest.skill.tags,
         tools: manifest.tools,
         prompts,
-        slash_options: manifest.skill.slash_options,
         location: Some(path.to_path_buf()),
     })
 }
@@ -719,14 +545,11 @@ fn load_skill_md(path: &Path, dir: &Path) -> Result<Skill> {
             .description
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| extract_description(&parsed.body)),
-        // SKILL.md frontmatter carries no localizations.
-        description_localizations: Default::default(),
         version: parsed.meta.version.unwrap_or_else(default_version),
         author: parsed.meta.author,
         tags: parsed.meta.tags,
         tools: Vec::new(),
         prompts: vec![parsed.body],
-        slash_options: parsed.meta.slash_options,
         location: Some(path.to_path_buf()),
     })
 }
@@ -797,6 +620,10 @@ fn parse_simple_frontmatter(s: &str) -> SkillMarkdownMeta {
             // Non-list-item line → stop collecting tags
             collecting_tags = false;
         }
+        // Ignore nested metadata outside a recognized scalar or list.
+        if line.starts_with([' ', '\t']) {
+            continue;
+        }
         let Some((key, val)) = line.split_once(':') else {
             continue;
         };
@@ -833,10 +660,6 @@ fn parse_simple_frontmatter(s: &str) -> SkillMarkdownMeta {
     if let Some(ref key) = collecting_multiline {
         flush_multiline(key, &multiline_parts, &mut meta);
     }
-    // The one nested field. Parsed by the shared helper so the loader and the
-    // service (`SkillDocument`) read `slash_options` identically — no second
-    // nested parser to drift.
-    meta.slash_options = document::parse_slash_options(s);
     meta
 }
 

@@ -299,8 +299,6 @@ fn check_model_provider_env<'a>(tail: &'a str, value: &str) -> Result<std::borro
                 | "default_model_provider"
                 | "default_provider"
                 | "vision_model_provider"
-                | "classifier_provider"
-                | "summary_provider"
         )
     ) {
         reject_retired_model_provider(value)?;
@@ -1004,6 +1002,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retired_segmented_voice_env_warns_without_applying_secrets_or_aliases() {
+        let _guard = super::env_test_lock().await;
+        for (name, path) in [
+            ("REI_tts__enabled", "tts"),
+            ("REI_transcription__api_key", "transcription"),
+            ("REI_providers__tts__openai__old__api_key", "providers.tts"),
+            (
+                "REI_providers__transcription__groq__old__api_key",
+                "providers.transcription",
+            ),
+            (
+                "REI_cost__rates__providers__tts__openai__old__per_mchar",
+                "cost.rates.providers.tts",
+            ),
+            (
+                "REI_cost__rates__providers__transcription__groq__old__per_minute",
+                "cost.rates.providers.transcription",
+            ),
+            ("REI_agents__lead__tts_provider", "agents.lead.tts_provider"),
+            (
+                "REI_agents__lead__transcription_provider",
+                "agents.lead.transcription_provider",
+            ),
+        ] {
+            let _value = EnvVarGuard::set(name, "retired-fixture-key");
+            let applied = apply_env_overrides(&mut Config::default()).unwrap();
+            assert!(applied.paths.is_empty());
+            assert!(applied.snapshots.is_empty());
+            assert_eq!(applied.tombstone_warnings.len(), 1);
+            let warning = &applied.tombstone_warnings[0];
+            assert_eq!(warning.code, "segmented_voice_removed");
+            assert_eq!(warning.path, path);
+            assert!(!warning.message.contains("retired-fixture-key"));
+        }
+    }
+
+    #[tokio::test]
     async fn walker_tombstones_voice_duplex_without_changing_live_channels() {
         let _guard = super::env_test_lock().await;
         for (name, value, path) in [
@@ -1069,6 +1104,72 @@ mod tests {
                 "{kind}: {error:#}"
             );
             assert!(!format!("{error:#}").contains("private-test-value"));
+        }
+    }
+
+    #[tokio::test]
+    async fn w4a_tombstones_ignore_legacy_env_overrides() {
+        let _guard = super::env_test_lock().await;
+        let cases = [
+            (
+                "REI_storage__markdown__notes__directory",
+                "storage",
+                "unused_kernel_config_removed",
+            ),
+            (
+                "REI_storage__sqlite__default__path",
+                "storage.sqlite",
+                "memory_backend_removed",
+            ),
+            (
+                "REI_memory__search_mode",
+                "memory.search_mode",
+                "unused_memory_setting_removed",
+            ),
+            (
+                "REI_memory__policy__retention_days_by_category__core",
+                "memory.policy.retention_days_by_category",
+                "unused_memory_setting_removed",
+            ),
+            (
+                "REI_runtime_profiles__work__context_compression__summary_provider",
+                "runtime_profiles.work.context_compression",
+                "unused_kernel_config_removed",
+            ),
+            (
+                "REI_runtime_profiles__work__history_pruning__keep_recent",
+                "runtime_profiles.work.history_pruning.keep_recent",
+                "unused_kernel_config_removed",
+            ),
+            (
+                "REI_agents__owner__classifier_provider",
+                "agents.owner.classifier_provider",
+                "unused_kernel_config_removed",
+            ),
+        ];
+        let _values: Vec<_> = cases
+            .iter()
+            .map(|(key, _, _)| EnvVarGuard::set(key, "xai.old"))
+            .collect();
+
+        let mut config = Config::default();
+        let applied = apply_env_overrides_matching(&mut config, |tail| {
+            cases
+                .iter()
+                .any(|(key, _, _)| key.strip_prefix(PREFIX) == Some(tail))
+        })
+        .expect("retired overrides should warn");
+        assert!(applied.paths.is_empty());
+        assert_eq!(applied.tombstone_warnings.len(), cases.len());
+        for (_, path, code) in cases {
+            assert!(
+                applied
+                    .tombstone_warnings
+                    .iter()
+                    .any(|warning| { warning.path == path && warning.code == code }),
+                "missing warning for {path}: {:?}",
+                applied.tombstone_warnings
+            );
         }
     }
 

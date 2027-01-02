@@ -121,10 +121,6 @@ impl Tool for CronUpdateTool {
                             "description": "If true (default), recall and inject memory context before agent job runs. Set to false for stateless digest/report jobs.",
                             "default": true
                         },
-                        // NOTE: oneOf is correct for OpenAI-compatible APIs (including OpenRouter).
-                        // Gemini does not support oneOf in tool schemas; if Gemini native tool calling
-                        // is ever wired up, SchemaCleanr::clean_for_gemini must be applied before
-                        // tool specs are sent. See src/tools/schema.rs.
                         "schedule": {
                             "description": "New schedule for the job. Exactly one of three forms must be used.",
                             "oneOf": [

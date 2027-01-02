@@ -3,6 +3,7 @@
 use crate::session_backend::{
     REQUEST_RECEIPT_PROTECTION_MINUTES, RequestReceipt, SessionBackend, SessionCheckpoint,
     SessionContext, SessionFtsHit, SessionMetadata, SessionQuery, SessionState, SessionWindow,
+    TimestampedMessage,
 };
 use anyhow::{Context, Result};
 use parking_lot::{Mutex, MutexGuard};
@@ -469,6 +470,25 @@ impl SqliteSessionBackend {
     }
 }
 
+fn timestamped_message(
+    row: &rusqlite::Row<'_>,
+    offset: usize,
+) -> rusqlite::Result<TimestampedMessage> {
+    let created_at_raw: Option<String> = row.get(offset + 2).ok();
+    Ok(TimestampedMessage {
+        message: ChatMessage {
+            role: row.get(offset)?,
+            content: row.get(offset + 1)?,
+        },
+        created_at: created_at_raw
+            .as_deref()
+            .and_then(|s| reiclaw_api::time::parse_rfc3339(s).ok()),
+        ingress: row
+            .get::<_, Option<String>>(offset + 3)?
+            .and_then(|raw| serde_json::from_str(&raw).ok()),
+    })
+}
+
 impl SessionBackend for SqliteSessionBackend {
     fn load(&self, session_key: &str) -> Vec<ChatMessage> {
         let conn = self.read_conn();
@@ -492,11 +512,7 @@ impl SessionBackend for SqliteSessionBackend {
         rows.filter_map(|r| r.ok()).collect()
     }
 
-    fn load_with_timestamps(
-        &self,
-        session_key: &str,
-    ) -> Vec<crate::session_backend::TimestampedMessage> {
-        use crate::session_backend::TimestampedMessage;
+    fn load_with_timestamps(&self, session_key: &str) -> Vec<TimestampedMessage> {
         let conn = self.read_conn();
         let mut stmt = match conn.prepare_cached(
             "SELECT role, content, created_at, message_source FROM sessions WHERE session_key = ?1 ORDER BY id ASC",
@@ -505,26 +521,45 @@ impl SessionBackend for SqliteSessionBackend {
             Err(_) => return Vec::new(),
         };
 
-        let rows = match stmt.query_map(params![session_key], |row| {
-            let role: String = row.get(0)?;
-            let content: String = row.get(1)?;
-            let created_at_raw: Option<String> = row.get(2).ok();
-            let created_at = created_at_raw
-                .as_deref()
-                .and_then(|s| reiclaw_api::time::parse_rfc3339(s).ok());
-            Ok(TimestampedMessage {
-                message: ChatMessage { role, content },
-                created_at,
-                ingress: row
-                    .get::<_, Option<String>>(3)?
-                    .and_then(|raw| serde_json::from_str(&raw).ok()),
-            })
-        }) {
+        let rows = match stmt.query_map(params![session_key], |row| timestamped_message(row, 0)) {
             Ok(r) => r,
             Err(_) => return Vec::new(),
         };
 
         rows.filter_map(|r| r.ok()).collect()
+    }
+
+    fn load_recent_messages(
+        &self,
+        session_key: &str,
+        before_id: Option<i64>,
+        limit: usize,
+    ) -> std::io::Result<Vec<(i64, TimestampedMessage)>> {
+        let limit = i64::try_from(limit).map_err(std::io::Error::other)?;
+        let conn = self.read_conn();
+        // A separate cursor statement lets SQLite seek on both index columns.
+        // An optional OR predicate would walk newer rows before the cursor.
+        let sql = if before_id.is_some() {
+            "SELECT id, role, content, created_at, message_source
+             FROM sessions INDEXED BY idx_sessions_key_id
+             WHERE session_key = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
+        } else {
+            "SELECT id, role, content, created_at, message_source
+             FROM sessions INDEXED BY idx_sessions_key_id
+             WHERE session_key = ?1 ORDER BY id DESC LIMIT ?2"
+        };
+        let mut stmt = conn.prepare_cached(sql).map_err(std::io::Error::other)?;
+        let decode = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, timestamped_message(row, 1)?));
+        let rows = match before_id {
+            Some(id) => stmt.query_map(params![session_key, id, limit], decode),
+            None => stmt.query_map(params![session_key, limit], decode),
+        };
+        let mut messages = rows
+            .map_err(std::io::Error::other)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(std::io::Error::other)?;
+        messages.reverse();
+        Ok(messages)
     }
 
     fn append(&self, session_key: &str, message: &ChatMessage) -> std::io::Result<()> {
@@ -1458,7 +1493,11 @@ mod tests {
                 send.send(db.load_with_timestamps("s")[0].message.content.clone())
                     .unwrap();
             });
-            for _ in 0..2 {
+            scope.spawn(|| {
+                let recent = db.load_recent_messages("s", None, 1).unwrap();
+                send.send(recent[0].1.message.content.clone()).unwrap();
+            });
+            for _ in 0..3 {
                 assert_eq!(
                     recv.recv_timeout(std::time::Duration::from_secs(2))
                         .unwrap(),
@@ -1475,6 +1514,13 @@ mod tests {
             "after"
         );
         assert_eq!(db.load_with_timestamps("s")[0].message.content, "after");
+        assert_eq!(
+            db.load_recent_messages("s", None, 1).unwrap()[0]
+                .1
+                .message
+                .content,
+            "after"
+        );
     }
 
     #[test]

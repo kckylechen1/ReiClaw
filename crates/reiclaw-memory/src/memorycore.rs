@@ -17,12 +17,10 @@
 //! # Known limitations
 //!
 //! - `reindex` is not implemented (trait default).
-//! - Embedding-identity reconciliation (`auto_reindex_on_identity_change`) is
-//!   sqlite-specific and not mirrored here.
 //! - Snapshot / auto-hydrate are not wired for this backend.
 //! - Light-sleep governance (near-dup / promote / stale archive) runs on the
 //!   live store handle via [`Memory::run_light_sleep_governance`], invoked from
-//!   the factory hygiene cadence in [`crate::create_memory_with_storage_and_routes`]
+//!   the factory hygiene cadence in [`crate::create_memory_with_routes`]
 //!   (and from `DefaultMemoryStrategy::run_governance`).
 //! - Optional LLM enrichment (summary/keywords/entities) runs via
 //!   [`Memory::run_llm_enrichment`] with a per-call provider from

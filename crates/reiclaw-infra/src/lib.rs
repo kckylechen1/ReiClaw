@@ -1,6 +1,5 @@
 //! Channel and session infrastructure: session backends, outbox, and process/network guards.
 
-pub mod acp_session_store;
 pub mod bridge_outbox;
 pub mod gateway_session_owner;
 pub mod net_guard;

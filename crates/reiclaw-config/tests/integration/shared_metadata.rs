@@ -6,8 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
 
 use reiclaw_api::config_metadata::{
-    ChannelInfo, ConfigTab, CredentialSurfaceClass, NestedOptionEntry, PropFieldSpec, PropKind,
-    SecretFieldInfo,
+    ChannelInfo, ConfigTab, CredentialSurfaceClass, PropFieldSpec, PropKind, SecretFieldInfo,
 };
 use reiclaw_config::schema::{Config, TelegramConfig};
 use reiclaw_config::traits::{AliasSource, ChannelConfig, PropFieldInfo};
@@ -44,7 +43,7 @@ fn generated_property_and_secret_metadata_use_api_types() {
             .any(|field| field.name == token.name && field.is_set)
     );
 
-    let provider = reiclaw_config::schema::OpenAITtsProviderConfig::default();
+    let provider = reiclaw_config::schema::OpenAIModelProviderConfig::default();
     let credential = provider
         .prop_fields()
         .into_iter()
@@ -82,21 +81,6 @@ fn channel_and_integration_metadata_remain_derived_from_config() {
             .unwrap()
             .configured
     );
-}
-
-#[test]
-fn nested_option_metadata_uses_current_config_presence() {
-    let mut config = Config::default();
-    let before: Vec<NestedOptionEntry> = config.gateway.nested_option_entries();
-    let before = before.iter().find(|entry| entry.field == "tls").unwrap();
-    assert!(!before.present);
-    config.gateway.tls = Some(Default::default());
-    let after: Vec<reiclaw_config::traits::NestedOptionEntry> =
-        config.gateway.nested_option_entries();
-    let after = after.iter().find(|entry| entry.field == "tls").unwrap();
-    assert!(after.present);
-    assert_eq!(before.display_name, after.display_name);
-    assert_eq!(before.description, after.description);
 }
 
 #[test]
@@ -155,9 +139,6 @@ struct ObservedEntry {
     #[secret]
     #[credential_class = "encrypted_secret"]
     token: String,
-    #[serde(default)]
-    #[derived_from_secret]
-    derived: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
@@ -198,7 +179,6 @@ fn core_discovery_does_not_serialize_values_in_any_nested_shape() {
         name: "north.east".into(),
         enabled: true,
         token: "fixture-secret-never-in-core".into(),
-        derived: "fixture-derived-never-in-core".into(),
     };
     let mut probe = DiscoveryProbe {
         leaf: entry.clone(),
@@ -254,11 +234,6 @@ fn core_discovery_does_not_serialize_values_in_any_nested_shape() {
         token.credential_class,
         Some(CredentialSurfaceClass::EncryptedSecret)
     );
-    assert!(
-        specs
-            .iter()
-            .any(|field| field.name == "probe.leaf.derived" && field.derived_from_secret)
-    );
     assert_eq!(
         specs
             .iter()
@@ -299,16 +274,6 @@ fn typed_alias_sources_preserve_complete_keys_and_sort_outputs() {
         .openai
         .insert("ops".into(), Default::default());
     config
-        .providers
-        .tts
-        .openai
-        .insert("voice.eu".into(), Default::default());
-    config
-        .providers
-        .transcription
-        .openai
-        .insert("speech_eu".into(), Default::default());
-    config
         .channels
         .telegram
         .insert("bot.eu".into(), Default::default());
@@ -319,11 +284,6 @@ fn typed_alias_sources_preserve_complete_keys_and_sort_outputs() {
         (
             AliasSource::ModelProviders,
             vec!["openai.ops", "openai.ops.eu"],
-        ),
-        (AliasSource::TtsProviders, vec!["openai.voice.eu"]),
-        (
-            AliasSource::TranscriptionProviders,
-            vec!["openai.speech_eu"],
         ),
         (AliasSource::Channels, vec!["telegram.bot.eu"]),
         (AliasSource::RiskProfiles, vec!["risk.eu"]),

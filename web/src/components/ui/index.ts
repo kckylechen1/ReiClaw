@@ -4,9 +4,6 @@
 export { Card } from './Card';
 export type { CardProps } from './Card';
 
-export { StatCard } from './StatCard';
-export type { StatCardProps, StatTone } from './StatCard';
-
 export { Button } from './Button';
 export type { ButtonProps, ButtonVariant, ButtonSize } from './Button';
 
@@ -18,14 +15,5 @@ export type { PageHeaderProps } from './PageHeader';
 
 export { ConfirmDialog } from './ConfirmDialog';
 export type { ConfirmDialogProps } from './ConfirmDialog';
-
-export { ComboBox } from './ComboBox';
-export type { ComboBoxProps } from './ComboBox';
-
-export { Select } from './Select';
-export type { SelectProps, SelectOption } from './Select';
-
-export { HelpTip } from './HelpTip';
-
 export { ErrorState } from './ErrorState';
 export type { ErrorStateProps, ErrorStateVariant } from './ErrorState';
