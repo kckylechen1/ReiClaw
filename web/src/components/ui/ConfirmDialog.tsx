@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { t } from '@/lib/i18n';
 
 export interface ConfirmDialogProps {
@@ -45,50 +46,24 @@ export function ConfirmDialog({
   const titleId = useId();
   const descId = useId();
 
-  // Focus the confirm button on open; restore focus to the previously-focused
-  // element (the trigger) on close. The confirm button is the last focusable
+  // Esc closes; Tab is trapped inside the dialog panel; focus is restored to
+  // the trigger on close. Declared before the focus-on-open effect so the trap
+  // captures the trigger before focus moves into the panel.
+  useFocusTrap(panelRef, {
+    onClose,
+    enabled: open,
+    filterVisible: true,
+    preventDefaultOnEscape: true,
+  });
+
+  // Focus the confirm button on open. The confirm button is the last focusable
   // control in the panel, so we target it via the panel rather than a ref —
   // the shared `Button` primitive does not forward refs.
   useEffect(() => {
     if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
     const buttons = panelRef.current?.querySelectorAll<HTMLButtonElement>('button');
     buttons?.[buttons.length - 1]?.focus();
-    return () => previouslyFocused?.focus?.();
   }, [open]);
-
-  // Esc closes; Tab is trapped inside the dialog panel.
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const focusable = Array.from(
-        panel.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) return;
-      const active = document.activeElement;
-      if (e.shiftKey && active === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, onClose]);
 
   if (!open) return null;
 

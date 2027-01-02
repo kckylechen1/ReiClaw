@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Settings, Sun, Moon, Monitor, Laptop, Check, Type, CaseSensitive, Palette } from 'lucide-react';
+import { FOCUSABLE_SELECTOR, useFocusTrap } from '@/hooks/useFocusTrap';
 import { useTheme } from '@/hooks/useTheme';
 import { t } from '@/lib/i18n';
 import type { AccentColor, UiFont, MonoFont, ThemeMode } from '@/contexts/ThemeContext';
@@ -161,50 +162,21 @@ export function SettingsModal({ open, onClose }: Props) {
   const darkThemes = useMemo(() => colorThemes.filter(ct => ct.scheme === 'dark'), []);
   const lightThemes = useMemo(() => colorThemes.filter(ct => ct.scheme === 'light'), []);
 
-  // Focus management: focus the first control on open, restore focus to the
-  // trigger on close.
-  useEffect(() => {
-    if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const panel = panelRef.current;
-    const firstFocusable = panel?.querySelector<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    firstFocusable?.focus();
-    return () => previouslyFocused?.focus?.();
-  }, [open]);
+  // Esc closes; Tab is trapped within the modal panel; focus is restored to
+  // the trigger on close. Declared before the focus-on-open effect so the trap
+  // captures the trigger before focus moves into the panel.
+  useFocusTrap(panelRef, {
+    onClose,
+    enabled: open,
+    filterVisible: true,
+  });
 
-  // Esc closes; Tab is trapped within the modal panel.
+  // Focus the first control on open. (Store/restore + Esc/Tab handled above.)
   useEffect(() => {
     if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const focusable = Array.from(
-        panel.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) return;
-      const active = document.activeElement;
-      if (e.shiftKey && active === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, onClose]);
+    const firstFocusable = panelRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    firstFocusable?.focus();
+  }, [open]);
 
   if (!open) return null;
 
