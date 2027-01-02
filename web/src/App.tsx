@@ -8,20 +8,16 @@ import {
   type ReactNode,
 } from "react";
 import OwnerKeyDialog from "./components/OwnerKeyDialog";
-import { ThemeProvider } from "./contexts/ThemeContext";
-
-import { loadLocale, saveLocale } from "./contexts/ThemeContext";
+import { ThemeProvider, loadLocale, saveLocale } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
-import { DraftContext, useDraftStore } from "./hooks/useDraft";
 import { basePath, standaloneClient } from "./lib/basePath";
-import { ConfigDraftProvider } from "./lib/draftStore";
 import { setLocale, t, type Locale } from "./lib/i18n";
 import { Router } from "./router/router";
 
 // Locale context
 interface LocaleContextType {
-  locale: string;
-  setAppLocale: (locale: string) => void;
+  locale: Locale;
+  setAppLocale: (locale: Locale) => void;
 }
 
 export const LocaleContext = createContext<LocaleContextType>({
@@ -237,13 +233,12 @@ function PairingDialog({
 
 function AppContent() {
   const { isAuthenticated, requiresPairing, loading, connectionError, pair, logout } = useAuth();
-  const [locale, setLocaleState] = useState(loadLocale());
-  const draftStore = useDraftStore();
-  setLocale(locale as Locale);
+  const [locale, setLocaleState] = useState(loadLocale);
+  setLocale(locale);
 
-  const setAppLocale = (newLocale: string) => {
+  const setAppLocale = (newLocale: Locale) => {
     setLocaleState(newLocale);
-    setLocale(newLocale as Locale);
+    setLocale(newLocale);
     saveLocale(newLocale);
   };
 
@@ -292,14 +287,10 @@ function AppContent() {
   }
 
   return (
-    <DraftContext.Provider value={draftStore}>
-      <ConfigDraftProvider>
-        <LocaleContext.Provider value={{ locale, setAppLocale }}>
-          <Router />
-          <OwnerKeyDialog />
-        </LocaleContext.Provider>
-      </ConfigDraftProvider>
-    </DraftContext.Provider>
+    <LocaleContext.Provider value={{ locale, setAppLocale }}>
+      <Router />
+      <OwnerKeyDialog />
+    </LocaleContext.Provider>
   );
 }
 

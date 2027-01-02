@@ -251,7 +251,7 @@ pub(super) async fn execute(
     alias: &str,
     route: &str,
     args: Value,
-    client: TachiStaffClient,
+    client: Arc<TachiStaffClient>,
 ) -> anyhow::Result<ToolResult> {
     let denied = || {
         failure(
@@ -268,8 +268,11 @@ pub(super) async fn execute(
         return Ok(denied());
     }
     let guard = seen.clone();
-    let client = client.with_request_guard(move || guard.current());
-    let status = match client.status(&row.dispatch_id).await {
+    let grant: TaskGrant = Arc::new(move || guard.current());
+    let status = match REQUEST_GRANT
+        .scope(grant.clone(), client.status(&row.dispatch_id))
+        .await
+    {
         Ok(status) => status,
         Err(error) => return Ok(staff_failure(error)),
     };
@@ -313,8 +316,11 @@ pub(super) async fn execute(
     };
     // A crash after reservation leaves the attempt blocked. Only proof that
     // the writer did not transmit can refund it, even on stale/refused errors.
-    let result = client
-        .continue_run(&row.dispatch_id, seen.revision, &next.task)
+    let result = REQUEST_GRANT
+        .scope(
+            grant,
+            client.continue_run(&row.dispatch_id, seen.revision, &next.task),
+        )
         .await;
     match result {
         Ok(receipt)

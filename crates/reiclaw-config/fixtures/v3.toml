@@ -145,15 +145,10 @@ archive_after_days = 7
 audit_enabled = false
 audit_retention_days = 30
 auto_save = true
-chunk_max_tokens = 512
 conflict_threshold = 0.85
-conversation_retention_days = 30
-default_namespace = "default"
-embedding_cache_size = 10000
 embedding_dimensions = 1536
 embedding_model = "text-embedding-3-small"
 embedding_provider = "none"
-fts_early_return_score = 0.85
 hygiene_enabled = true
 keyword_weight = 0.3
 min_relevance_score = 0.4
@@ -164,12 +159,6 @@ response_cache_enabled = false
 response_cache_hot_entries = 256
 response_cache_max_entries = 5000
 response_cache_ttl_minutes = 60
-retrieval_stages = [
-    "cache",
-    "fts",
-    "vector",
-]
-search_mode = "hybrid"
 vector_weight = 0.7
 
 [memory.policy]
@@ -344,14 +333,6 @@ encrypt = true
 
 [security]
 
-[security_ops]
-auto_triage = false
-enabled = false
-max_auto_severity = "low"
-playbooks_dir = "~/.zeroclaw/playbooks"
-report_output_dir = "~/.zeroclaw/security-reports"
-require_approval_for_actions = true
-
 [shell_tool]
 timeout_secs = 60
 
@@ -371,18 +352,10 @@ similarity_threshold = 0.85
 cooldown_secs = 3600
 enabled = true
 
-[storage]
-
-[transcription]
-
 [trust]
-
-[tts]
 
 [tunnel]
 tunnel_provider = "none"
-
-[verifiable_intent]
 
 [web_fetch]
 allowed_domains = ["*"]

@@ -16,10 +16,6 @@ pub enum Severity {
 }
 
 impl Severity {
-    // SCREAMING_SNAKE_CASE aliases so the `record!` macro can mirror
-    // `tracing::Level::INFO` syntax at the call site (and so the macro
-    // body's `$crate::Severity::$level` token forwarding works).
-    pub const TRACE: Self = Self::Trace;
     pub const DEBUG: Self = Self::Debug;
     pub const INFO: Self = Self::Info;
     pub const WARN: Self = Self::Warn;
@@ -176,14 +172,14 @@ pub const COMPOSITE_PREFIXES: &[&str] = &[
 /// Derive the `_type` decomposed key for a composite prefix. Single source
 /// of the `_type` suffix — every reader/writer routes through this.
 #[must_use]
-pub fn type_field(prefix: &str) -> String {
+fn type_field(prefix: &str) -> String {
     format!("{prefix}_type")
 }
 
 /// Derive the `_alias` decomposed key for a composite prefix. Single source
 /// of the `_alias` suffix.
 #[must_use]
-pub fn alias_field(prefix: &str) -> String {
+fn alias_field(prefix: &str) -> String {
     format!("{prefix}_alias")
 }
 
@@ -250,19 +246,6 @@ impl ZeroclawAttribution {
         if self.duration_ms.is_none() {
             self.duration_ms = other.duration_ms;
         }
-    }
-
-    /// True when every plain field in [`ATTRIBUTION_FIELDS`] and every
-    /// composite in [`COMPOSITE_PREFIXES`] has been populated — the
-    /// span-walk uses this as a "no point looking further up" check.
-    #[must_use]
-    pub fn is_fully_populated(&self) -> bool {
-        ATTRIBUTION_FIELDS
-            .iter()
-            .all(|k| self.fields.contains_key(*k))
-            && COMPOSITE_PREFIXES
-                .iter()
-                .all(|p| self.fields.contains_key(*p))
     }
 }
 
@@ -334,7 +317,7 @@ fn default_schema_version() -> u8 {
 }
 
 impl LogEvent {
-    pub const SCHEMA_VERSION: u8 = 2;
+    const SCHEMA_VERSION: u8 = 2;
 
     /// Build a fresh event with the given level + action + category.
     /// Caller fills in attribution and message before emission.

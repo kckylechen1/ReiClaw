@@ -2529,7 +2529,6 @@ dependencies = [
  "regex",
  "reiclaw-api",
  "reiclaw-config",
- "reiclaw-eval",
  "reiclaw-gateway",
  "reiclaw-gateway-client",
  "reiclaw-http",
@@ -2625,56 +2624,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "reiclaw-character-mcp"
-version = "0.8.3"
-dependencies = [
- "reiclaw-character",
- "reiclaw-character-service",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "reiclaw-character-server"
-version = "0.8.3"
-dependencies = [
- "clap",
- "reiclaw-character",
- "reiclaw-character-mcp",
- "reiclaw-character-service",
- "reiclaw-character-store",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "reiclaw-character-service"
-version = "0.8.3"
-dependencies = [
- "reiclaw-character",
- "reiclaw-character-store",
- "serde",
- "serde_json",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "reiclaw-character-store"
-version = "0.8.3"
-dependencies = [
- "parking_lot",
- "reiclaw-character",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
 name = "reiclaw-config"
 version = "0.8.3"
 dependencies = [
@@ -2700,25 +2649,6 @@ dependencies = [
  "toml_edit",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "reiclaw-eval"
-version = "0.8.3"
-dependencies = [
- "anyhow",
- "async-trait",
- "clap",
- "regex",
- "reiclaw-api",
- "reiclaw-config",
- "reiclaw-memory",
- "reiclaw-runtime",
- "reiclaw-workspace-hack",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
 ]
 
 [[package]]
@@ -2860,7 +2790,6 @@ dependencies = [
  "regex",
  "reiclaw-api",
  "reiclaw-character",
- "reiclaw-character-store",
  "reiclaw-config",
  "reiclaw-http",
  "reiclaw-infra",
@@ -3083,6 +3012,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustls",
+ "rustls-pki-types",
  "rustls-webpki",
  "scopeguard",
  "serde",

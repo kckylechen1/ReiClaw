@@ -1314,7 +1314,6 @@ mod tests {
         let skill = Skill {
             name: "ops".to_string(),
             description: "d".to_string(),
-            description_localizations: Default::default(),
             version: "1".to_string(),
             author: None,
             tags: vec![],
@@ -1329,7 +1328,6 @@ mod tests {
                 timeout_secs: None,
             }],
             prompts: vec![],
-            slash_options: Vec::new(),
             location: None,
         };
         crate::tools::register_skill_tools_with_context(

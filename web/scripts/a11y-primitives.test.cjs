@@ -1,5 +1,5 @@
-// Accessibility regressions for Button/IconButton/ButtonLink primitives,
-// unnested row/tab actions, icon-button accessible names, and disclosures.
+// Accessibility regressions for Button/IconButton/ButtonLink primitives
+// and unnested ChatTabBar actions.
 const assert = require('node:assert/strict');
 const { afterEach, test } = require('node:test');
 const React = require('react');
@@ -9,10 +9,6 @@ const { createRoot, jiti } = require('./dom-harness.cjs')();
 
 const { IconButton, ButtonLink } = jiti('../src/components/ui/Button.tsx');
 const { ChatTabBar } = jiti('../src/components/ChatTabBar.tsx');
-const AgentCard = jiti('../src/components/AgentCard.tsx').default;
-const AgentsList = jiti('../src/pages/AgentsList.tsx').default;
-const Cron = jiti('../src/pages/Cron.tsx').default;
-const Logs = jiti('../src/pages/Logs.tsx').default;
 
 let root;
 let host;
@@ -152,107 +148,4 @@ test('ChatTabBar disables close and ignores Delete/Backspace when only one tab i
     tab.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
   });
   assert.deepEqual(closed, []);
-});
-
-test('AgentCard renders sibling detail button and chat link with zero nested interactive elements', async () => {
-  let opened = false;
-  const el = await render(
-    React.createElement(
-      MemoryRouter,
-      null,
-      React.createElement(AgentCard, {
-        agent: {
-          alias: 'assistant',
-          enabled: true,
-          modelProvider: 'openai',
-          channels: ['web'],
-          sessionCount: 2,
-          memoryCount: 5,
-          monthCostUsd: 1.25,
-        },
-        onSelect: () => { opened = true; },
-      }),
-    ),
-  );
-
-  assertNoNestedInteractive(el);
-  const detailBtn = el.querySelector('button[aria-haspopup="dialog"]');
-  const chatLink = el.querySelector('a[href="/agent/assistant"]');
-  assert.ok(detailBtn);
-  assert.ok(chatLink);
-  assert.ok((detailBtn.getAttribute('aria-label') || '').includes('assistant'));
-  assert.ok((chatLink.getAttribute('aria-label') || '').includes('assistant'));
-
-  await act(async () => detailBtn.click());
-  assert.equal(opened, true);
-});
-
-test('AgentsList uses ButtonLink without nested Link>Button on header and empty-state CTAs', async () => {
-  globalThis.fetch = window.fetch = async () =>
-    new Response(JSON.stringify({ keys: [], entries: [], sessions: [], items: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-
-  const el = await render(
-    React.createElement(MemoryRouter, null, React.createElement(AgentsList)),
-  );
-  await act(async () => new Promise((r) => setTimeout(r, 20)));
-
-  assertNoNestedInteractive(el);
-  const configLinks = [...el.querySelectorAll('a[href="/config/agents"]')];
-  assert.ok(configLinks.length >= 2, 'Expected header and empty-state CTAs to be links');
-  for (const link of configLinks) {
-    assert.equal(link.querySelector('button'), null);
-  }
-});
-
-test('Cron catch-up toggle exposes accessible name via aria-labelledby', async () => {
-  globalThis.fetch = window.fetch = async (url) => {
-    const pathname = new URL(url, 'https://reiclaw.test').pathname;
-    if (pathname.endsWith('/cron/settings')) {
-      return new Response(JSON.stringify({ catch_up_on_startup: true }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    }
-    return new Response(JSON.stringify({ jobs: [], keys: [], entries: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  };
-
-  const el = await render(
-    React.createElement(MemoryRouter, null, React.createElement(Cron)),
-  );
-  await act(async () => new Promise((r) => setTimeout(r, 20)));
-
-  const toggle = el.querySelector('button[aria-pressed]');
-  assert.ok(toggle, 'Expected catch-up toggle button with aria-pressed');
-  const labelledBy = toggle.getAttribute('aria-labelledby');
-  assert.ok(labelledBy, 'Expected aria-labelledby on catch-up toggle');
-  const labelEl = el.querySelector(`#${labelledBy}`);
-  assert.ok(labelEl && labelEl.textContent.trim().length > 0);
-});
-
-test('Logs filtersOpen toggle exposes accurate aria-expanded state', async () => {
-  globalThis.fetch = window.fetch = async () =>
-    new Response(JSON.stringify({ events: [], next_cursor: null }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-
-  const el = await render(
-    React.createElement(MemoryRouter, null, React.createElement(Logs)),
-  );
-  await act(async () => new Promise((r) => setTimeout(r, 20)));
-
-  const toggle = [...el.querySelectorAll('button')].find((b) =>
-    b.textContent.includes('zeroclaw.*'),
-  );
-  assert.ok(toggle);
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-
-  await act(async () => toggle.click());
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
 });

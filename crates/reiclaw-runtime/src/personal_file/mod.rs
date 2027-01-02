@@ -1,17 +1,6 @@
-//! The model-unregistered `personal_file` safe core
-//! (the personal_file slice of the LAST-A capability split).
-//!
-//! A typed filesystem kernel for personal documents (notes, config
-//! drafts) that can operate **only** inside explicitly admitted root
-//! descriptors supplied by a trusted composition root. This slice is
-//! deliberately additive and default-closed:
-//!
-//! ```text
-//! no model-visible tool registration
-//! no composition membership
-//! no config producer changes
-//! no shell/file_write/file_edit change
-//! ```
+//! Descriptor-bound personal document operations. The runtime's
+//! `PersonalFileTool` admits only the agent workspace's `notes` directory.
+//! The model can supply relative paths, never a root or a workspace.
 //!
 //! The frozen authority law (the owner-ratified personal-file decisions):
 //!
@@ -58,10 +47,6 @@
 //! safety.rs    the descriptor-bound containment core (Unix)
 //! service.rs   operation semantics over the safety core
 //! ```
-//!
-//! Follow-up slices own root/read wiring, migration closure, and the
-//! atomic authority cutover. Until then nothing outside this module may
-//! reference it.
 
 mod domain;
 #[cfg(unix)]
@@ -70,6 +55,8 @@ mod service;
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+pub(crate) use tests::fs_test_guard;
 
 pub use domain::{
     ExpectedContentIdentity, ListedEntry, MAX_LIST_ENTRIES, MAX_TEXT_BYTES, PersonalFileError,

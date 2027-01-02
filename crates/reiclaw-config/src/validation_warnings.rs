@@ -8,16 +8,6 @@ use serde::{Deserialize, Serialize};
 /// One non-fatal validation issue surfaced after a successful save.
 ///
 /// Stable codes (extend as new warnings are added):
-/// - `memory_semantic_search_without_embedder`: `memory.search_mode` requests
-///   vector search on tachi memory, but no effective embedder is configured.
-/// - `memory_config_knob_inert`: a `[memory]` knob is set to a non-default
-///   value but has no runtime consumer yet, so it currently has no effect
-///   (see `validate_memory_semantics` in `schema.rs` for the current list).
-/// - `context_compression_unsupported`: a `runtime_profiles.<alias>.context_compression`
-///   knob (`enabled = true`, or any other field set to a non-default value)
-///   has no runtime consumer — the context compressor was removed —
-///   so it currently has no effect. One warning per non-default field (see
-///   `collect_context_compression_ignored_warnings` in `schema.rs`).
 /// - `otp_action_gating_unsupported`: a `[security.otp]` action-gating knob
 ///   (`gated_actions`, `gated_domains`, `gated_domain_categories`, or
 ///   `challenge_max_attempts`) is set to a non-default value but ReiClaw
@@ -104,8 +94,9 @@ use serde::{Deserialize, Serialize};
 ///   `RETIRED_CONFIG_FIELDS`).
 /// - `ui_locale_removed`: the root `locale` key is still set. ReiClaw's CLI and
 ///   tool text is English only and the Fluent catalogues were removed, so the
-///   key is ignored (see `RETIRED_CONFIG_FIELDS`). Voice and transcription
-///   `language` settings are unaffected.
+///   key is ignored (see `RETIRED_CONFIG_FIELDS`).
+/// - `segmented_voice_removed`: legacy TTS and transcription settings,
+///   provider aliases and rates have no executor in the realtime voice carrier.
 /// - `cost_optimized_routing_removed`: a runtime profile still sets
 ///   `auto_classify.cost_optimized_hint`. The unused cost selector was
 ///   removed; the three complexity hints and ordinary named routes remain.
@@ -128,8 +119,10 @@ use serde::{Deserialize, Serialize};
 /// - `unenforced_security_config_removed`: an empty/default-only Nevis,
 ///   WebAuthn or node-transport section is retired. Configured policy or
 ///   credentials reject admission before deserialization instead of warning.
-/// - `unused_kernel_config_removed`: an ACP, trust-score, media-pipeline or
-///   link-enricher section has no kernel consumer and is ignored.
+/// - `unused_kernel_config_removed`: a section or field with no runtime
+///   consumer is ignored.
+/// - `unused_memory_setting_removed`: a retired memory setting with no
+///   runtime consumer is ignored.
 /// - `session_backend_selector_removed`: the old SQLite default is ignored;
 ///   JSONL, unknown and malformed selections refuse config admission.
 /// - `unused_channel_setting_removed`: a global channel setting has no
@@ -216,6 +209,15 @@ pub const RETIRED_CONFIG_SURFACES: &[(&str, &str)] = &[
     (
         "gateway.pairing_dashboard",
         "gateway_pairing_dashboard_removed",
+    ),
+    ("tts", "segmented_voice_removed"),
+    ("transcription", "segmented_voice_removed"),
+    ("providers.tts", "segmented_voice_removed"),
+    ("providers.transcription", "segmented_voice_removed"),
+    ("cost.rates.providers.tts", "segmented_voice_removed"),
+    (
+        "cost.rates.providers.transcription",
+        "segmented_voice_removed",
     ),
     ("knowledge", "knowledge_graph_removed"),
     ("knowledge_bundles", "knowledge_bundles_removed"),
@@ -360,6 +362,10 @@ pub const RETIRED_CONFIG_SURFACES: &[(&str, &str)] = &[
     ("storage.qdrant", "memory_backend_removed"),
     ("storage.sqlite", "memory_backend_removed"),
     ("storage.lucid", "memory_backend_removed"),
+    ("escalation", "unused_kernel_config_removed"),
+    ("verifiable_intent", "unused_kernel_config_removed"),
+    ("security_ops", "unused_kernel_config_removed"),
+    ("storage", "unused_kernel_config_removed"),
 ];
 
 /// Memory backend names that were removed. The memory factory classifies
@@ -388,6 +394,63 @@ pub fn is_retired_channel_type(channel_type: &str) -> bool {
 /// deleted from its struct, serde silently drops the unknown key, and this
 /// checker makes the retirement visible instead of a silent no-op.
 pub const RETIRED_CONFIG_FIELDS: &[(&str, &str)] = &[
+    ("memory.retrieval_stages", "unused_memory_setting_removed"),
+    (
+        "memory.fts_early_return_score",
+        "unused_memory_setting_removed",
+    ),
+    ("memory.search_mode", "unused_memory_setting_removed"),
+    (
+        "memory.embedding_cache_size",
+        "unused_memory_setting_removed",
+    ),
+    ("memory.chunk_max_tokens", "unused_memory_setting_removed"),
+    (
+        "memory.auto_reindex_on_identity_change",
+        "unused_memory_setting_removed",
+    ),
+    (
+        "memory.conversation_retention_days",
+        "unused_memory_setting_removed",
+    ),
+    (
+        "memory.daily_retention_days",
+        "unused_memory_setting_removed",
+    ),
+    (
+        "memory.core_retention_days",
+        "unused_memory_setting_removed",
+    ),
+    ("memory.default_namespace", "unused_memory_setting_removed"),
+    ("memory.core_max_rows", "unused_memory_setting_removed"),
+    ("memory.core_max_bytes", "unused_memory_setting_removed"),
+    ("memory.daily_max_rows", "unused_memory_setting_removed"),
+    ("memory.evict_order", "unused_memory_setting_removed"),
+    ("memory.pin_namespaces", "unused_memory_setting_removed"),
+    ("memory.pin_min_importance", "unused_memory_setting_removed"),
+    (
+        "memory.policy.retention_days_by_category",
+        "unused_memory_setting_removed",
+    ),
+    (
+        "runtime_profiles.*.context_compression",
+        "unused_kernel_config_removed",
+    ),
+    ("runtime_profiles.*.eval", "unused_kernel_config_removed"),
+    (
+        "runtime_profiles.*.history_pruning.keep_recent",
+        "unused_kernel_config_removed",
+    ),
+    (
+        "runtime_profiles.*.history_pruning.collapse_tool_results",
+        "unused_kernel_config_removed",
+    ),
+    ("agents.*.precheck", "unused_kernel_config_removed"),
+    ("agents.*.summary_provider", "unused_kernel_config_removed"),
+    (
+        "agents.*.classifier_provider",
+        "unused_kernel_config_removed",
+    ),
     (
         "channels.session_backend",
         "session_backend_selector_removed",
@@ -440,6 +503,8 @@ pub const RETIRED_CONFIG_FIELDS: &[(&str, &str)] = &[
         "runtime_profiles.*.auto_classify.cost_optimized_hint",
         "cost_optimized_routing_removed",
     ),
+    ("agents.*.tts_provider", "segmented_voice_removed"),
+    ("agents.*.transcription_provider", "segmented_voice_removed"),
     ("agents.*.knowledge_bundles", "knowledge_bundles_removed"),
     (
         "transcription.transcribe_non_ptt_audio",
@@ -549,6 +614,9 @@ fn retired_field_reason(code: &str) -> &'static str {
             "automatic skill authoring and registry sync were retired; use reviewed local \
              bundles or an explicit audited install. Script policy remains in skills.allow_scripts"
         }
+        "unused_kernel_config_removed" | "unused_memory_setting_removed" => {
+            "the setting has no runtime consumer"
+        }
         "unused_channel_setting_removed" => {
             "the global channel setting has no runtime consumer; Telegram alias settings are unchanged"
         }
@@ -579,6 +647,7 @@ fn retired_field_reason(code: &str) -> &'static str {
             "the OpenTelemetry exporter was removed; the `log` and `verbose` \
              sinks remain, and a retired backend value loads as `none`"
         }
+        "segmented_voice_removed" => "realtime voice does not use legacy speech providers",
         "whatsapp_audio_option_removed" => {
             "the WhatsApp-only forwarded audio selector has no runtime consumer after the transport retired"
         }
@@ -778,8 +847,19 @@ pub fn retired_section_tombstones(contents: &str) -> Vec<ValidationWarning> {
             if !crate::retired_security::permits_section_warning(path, &root) {
                 return None;
             }
+            // Keep the more specific backend warnings for old storage tables.
+            // Warn for the root if it is empty or contains anything else.
+            if *path == "storage"
+                && root.get("storage").and_then(toml::Value::as_table).is_some_and(|storage| {
+                    !storage.is_empty() && storage.iter().all(|(name, value)| {
+                        RETIRED_MEMORY_BACKENDS.contains(&name.as_str()) && value.is_table()
+                    })
+                })
+            {
+                return None;
+            }
             let message = if *path == "eval" && table_path_exists(root.as_table(), path) {
-                "[eval] in config.toml is no longer used: the evaluation harness moved to the development CLI. Pass suite_dir as --suite and mode as --mode; [runtime_profiles.<alias>.eval] is unchanged.".to_string()
+                "[eval] in config.toml is no longer used: the evaluation harness moved to the development CLI. Pass suite_dir as --suite and mode as --mode.".to_string()
             } else if *code == "backup_retention_engine_removed" && table_path_exists(root.as_table(), path) {
                 format!("[{path}] in config.toml is ignored: the in-process backup and retention engine was retired. Configure host-managed backups and retention, including encryption and scheduling, for the active config/data directories. Existing archives are unchanged; no backup or purge is scheduled from this section. Remove the section.")
             } else if table_path_exists(root.as_table(), path) {

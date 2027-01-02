@@ -483,12 +483,26 @@ mod tests {
 
     #[tokio::test]
     async fn remind_at_arms_clears_and_requires_destination() {
+        let base_due = (reiclaw_api::time::epoch_second(jiff::Timestamp::now()) / 3600 + 24) * 3600;
+        let first_rfc =
+            reiclaw_api::time::format_rfc3339_z(jiff::Timestamp::from_second(base_due).unwrap());
+        let second_due = base_due + 16 * 3600;
+        let second_zoned = jiff::Timestamp::from_second(second_due)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(
+                jiff::tz::Offset::from_seconds(8 * 3600).unwrap(),
+            ));
+        let second_rfc = reiclaw_api::time::format_rfc3339_zoned(&second_zoned);
+        let third_rfc = reiclaw_api::time::format_rfc3339_z(
+            jiff::Timestamp::from_second(base_due + 48 * 3600).unwrap(),
+        );
+
         // Without a configured target, arming is refused with a clear error.
         let (_tmp, _b, tool) = fixture();
         let refused = tool
             .execute(json!({
                 "expected_revision": 0,
-                "ops": [{"op": "add", "description": "x", "remind_at": "2027-01-01T09:00:00Z"}]
+                "ops": [{"op": "add", "description": "x", "remind_at": first_rfc}]
             }))
             .await
             .unwrap();
@@ -501,13 +515,13 @@ mod tests {
             .execute(json!({
                 "expected_revision": 0,
                 "ops": [{"op": "add", "description": "call the vet",
-                         "remind_at": "2027-01-01T09:00:00Z"}]
+                         "remind_at": first_rfc}]
             }))
             .await
             .unwrap();
         let payload = armed.output.data().cloned().unwrap();
         assert_eq!(payload["applied"], true);
-        assert_eq!(payload["list"]["items"][0]["remind_at"], 1_798_794_000_i64);
+        assert_eq!(payload["list"]["items"][0]["remind_at"], base_due);
         let task_id = payload["list"]["items"][0]["task_id"]
             .as_str()
             .unwrap()
@@ -518,13 +532,13 @@ mod tests {
             .execute(json!({
                 "expected_revision": 1,
                 "ops": [{"op": "update", "task_id": task_id,
-                         "remind_at": "2027-01-02T09:00:00+08:00"}]
+                         "remind_at": second_rfc}]
             }))
             .await
             .unwrap();
         let payload = rescheduled.output.data().cloned().unwrap();
         assert_eq!(
-            payload["list"]["items"][0]["remind_at"], 1_798_851_600_i64,
+            payload["list"]["items"][0]["remind_at"], second_due,
             "offset-aware RFC3339 reschedules the occurrence"
         );
 
@@ -544,7 +558,7 @@ mod tests {
             .execute(json!({
                 "expected_revision": 3,
                 "ops": [{"op": "update", "task_id": task_id,
-                         "remind_at": "2027-01-03T09:00:00Z",
+                         "remind_at": third_rfc,
                          "status": "completed"}]
             }))
             .await

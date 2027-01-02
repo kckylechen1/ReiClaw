@@ -25,6 +25,7 @@ pub(super) fn initialize(conn: &Connection) -> rusqlite::Result<()> {
             agent_alias TEXT NOT NULL,
             cursor INTEGER NOT NULL DEFAULT 0 CHECK (cursor >= 0)
          );
+         CREATE INDEX IF NOT EXISTS idx_bridge_sources_session ON bridge_sources(session_key);
          CREATE TABLE IF NOT EXISTS bridge_inputs (
             source_key TEXT NOT NULL,
             update_id INTEGER NOT NULL,
@@ -161,7 +162,7 @@ fn has_capacity(conn: &Connection, source: &BridgeSource, bytes: i64) -> io::Res
         .query_row(
             "SELECT
                 (SELECT COUNT(*) FROM bridge_inputs WHERE source_key = ?1),
-                COUNT(*), COALESCE(SUM(LENGTH(CAST(payload AS BLOB))), 0)
+                COUNT(*), COALESCE(SUM(OCTET_LENGTH(payload)), 0)
              FROM bridge_inputs",
             [&source.key],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -293,7 +294,7 @@ impl SqliteSessionBackend {
         let cursor = ensure_source(&tx, source)?;
         let inputs = {
             let mut query = tx
-                .prepare(
+                .prepare_cached(
                     "SELECT update_id, previous_cursor, request_id, payload, state
                      FROM bridge_inputs WHERE source_key = ?1 ORDER BY update_id",
                 )
@@ -316,7 +317,7 @@ impl SqliteSessionBackend {
         if update_id < 0 {
             return Err(invalid("invalid bridge update id"));
         }
-        let mut conn = self.conn.lock();
+        let mut conn = self.read_conn();
         let tx = conn.transaction().map_err(io::Error::other)?;
         let Some(cursor) = source_cursor(&tx, source)? else {
             return Ok(None);
@@ -744,6 +745,20 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM bridge_inputs", [], |r| r.get(0))
             .unwrap();
         assert_eq!(total, MAX_INPUTS);
+    }
+
+    #[test]
+    fn capacity_counts_utf8_bytes_including_embedded_nul() {
+        let tmp = TempDir::new().unwrap();
+        let store = SqliteSessionBackend::new(tmp.path()).unwrap();
+        let source = source();
+        let mut row = input(0, 0);
+        row.payload = "a\0水🌊".into();
+        store.bridge_record(&source, &row).unwrap();
+        let remaining = MAX_PAYLOAD_BYTES - i64::try_from(row.payload.len()).unwrap();
+        let reader = store.read_conn();
+        assert!(has_capacity(&reader, &source, remaining).unwrap());
+        assert!(!has_capacity(&reader, &source, remaining + 1).unwrap());
     }
 
     #[test]
