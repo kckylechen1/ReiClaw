@@ -2,8 +2,8 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use reiclaw::providers::traits::ChatMessage;
 use reiclaw::providers::{ChatRequest, ChatResponse, ModelProvider};
+use reiclaw_api::model_provider::ChatMessage;
 use std::sync::{Arc, Mutex};
 
 /// Mock model_provider that returns scripted responses in FIFO order.

@@ -49,7 +49,7 @@ pub const STREAM_INTERRUPTED_MARKER: &str = "[stream interrupted]";
 pub(crate) fn uses_owner_approval(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "shell" | "schedule" | "cron_add" | "cron_update" | "cron_run" | "web_fetch"
+        "shell" | "cron_add" | "cron_update" | "cron_run" | "web_fetch"
     )
 }
 

@@ -758,7 +758,7 @@ Every device-bound chat turn uses the bridge's `risk_profile`, regardless of
 use `full`, and must explicitly list allowed tools. Public-tier tools are
 `web_search_tool` and individually named `<server>__<tool>` search MCP tools;
 MCP discovery must use `explicit_only`. Shell/process, file, messaging/channel,
-memory, session, cron/schedule tools and `tool_search` are always denied.
+memory, session, cron tools and `tool_search` are always denied.
 Every allowed tool must appear in `auto_approve`; `always_ask` must be empty
 and `approval_route` absent. Any unexpected approval prompt is immediately
 denied without routing or waiting.

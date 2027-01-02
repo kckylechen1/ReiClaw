@@ -155,15 +155,9 @@ A literal tilde is **not** expanded by the gateway; use an absolute path for `ga
 export REI_gateway__web_dist_dir="$HOME/rei/web/dist"   # shell expands $HOME
 ```
 
-Companion [PR #6961](https://github.com/zeroclaw-labs/zeroclaw/pull/6961) adds
-the targeted "looks like an unexpanded `~` / `$VAR`,
-[`shellexpand`](https://crates.io/crates/shellexpand) it before writing this
-value" check tracked in
-[issue #6079](https://github.com/zeroclaw-labs/zeroclaw/issues/6079) to both
-`zeroclaw doctor` and `zeroclaw self-test` as a Warn-severity diagnostic.
-Neither command surfaces it on current `master`, until #6961 lands, expand
-`~` / `$VAR` yourself before writing `gateway.web_dist_dir` (for example
-write `/home/alice/zeroclaw/web/dist` instead of `~/zeroclaw/web/dist`).
+`rei doctor` warns when `gateway.web_dist_dir` contains an unexpanded
+`~` or `$VAR`. Write the expanded path in `config.toml`, for example
+`/home/alice/zeroclaw/web/dist`.
 
 ### Relative paths resolve against CWD, not the config file
 

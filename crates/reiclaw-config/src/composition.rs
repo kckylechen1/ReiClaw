@@ -30,8 +30,6 @@ use serde::{Deserialize, Serialize};
 /// initial set is anchored on the measured lean assembly (12 tools, ~4k
 /// provider-wire tokens) plus the companion primitives the minimal profile
 /// must preserve: bounded user interaction and the SubAgent entry point.
-/// The Tachi bridge seam joins here when its tool lands; scheduling stays
-/// one compact primitive rather than the full cron family.
 pub const MINIMAL_TOOL_MEMBERSHIP: &[&str] = &[
     // conversation/session/context — workspace basics
     "shell",
@@ -61,8 +59,6 @@ pub const MINIMAL_TOOL_MEMBERSHIP: &[&str] = &[
     "tachi_result",
     "tachi_cancel",
     "tachi_watch",
-    // attention/scheduling semantics
-    "schedule",
     // governed Soul: propose a change for owner review (ADR-015 §3)
     "propose_soul_change",
     "note_owner_correction",

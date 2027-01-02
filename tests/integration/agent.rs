@@ -5,8 +5,8 @@ use crate::support::helpers::{
     tool_response,
 };
 use crate::support::{CountingTool, EchoTool, MockModelProvider, RecordingModelProvider};
-use reiclaw::providers::traits::ChatMessage;
 use reiclaw::providers::{ChatResponse, ConversationMessage, ToolCall};
+use reiclaw_api::model_provider::ChatMessage;
 use std::sync::Arc;
 
 // ═════════════════════════════════════════════════════════════════════════════

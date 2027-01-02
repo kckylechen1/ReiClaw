@@ -145,14 +145,13 @@ With the daemon running, open the dashboard in a browser:
 #### sh
 
 ```sh
-zeroclaw daemon
+rei daemon
 ```
 
 </div>
 
-`zeroclaw daemon` runs the full runtime: the gateway, your configured channels,
-the scheduler, and the heartbeat monitor. (`zeroclaw gateway` starts only the
-HTTP gateway if that is all you need.)
+`rei daemon` starts the gateway, scheduler, and heartbeat monitor. Channel
+bridges connect separately. Use `rei gateway start` to run the gateway alone.
 
 Then open `http://127.0.0.1:42617/`. Agents, providers, and channels are edited
 under **Config** in the dashboard or directly in `config.toml`.

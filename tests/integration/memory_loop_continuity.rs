@@ -472,7 +472,7 @@ async fn memory_survives_rapid_consolidation() {
 async fn session_backend_persists_messages() {
     use reiclaw::channels::session_backend::SessionBackend;
     use reiclaw::channels::session_sqlite::SqliteSessionBackend;
-    use reiclaw::providers::traits::ChatMessage;
+    use reiclaw_api::model_provider::ChatMessage;
 
     let tmp = tempfile::TempDir::new().unwrap();
     let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
@@ -502,7 +502,7 @@ async fn session_state_transitions() {
     assert!(state.is_none(), "Initial state should be absent");
 
     // Create the session row by appending a message (set_session_state only UPDATEs)
-    use reiclaw::providers::traits::ChatMessage;
+    use reiclaw_api::model_provider::ChatMessage;
     let msg = ChatMessage::user("hello".to_string());
     backend.append("test_session", &msg).unwrap();
 

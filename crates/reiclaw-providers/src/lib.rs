@@ -335,23 +335,6 @@ pub fn create_model_provider_with_options(
     create_model_provider_inner(None, name, "default", api_key, None, options)
 }
 
-/// Factory: create model_provider with optional custom base URL.
-/// Legacy entry point — see [`create_model_provider`].
-pub fn create_model_provider_with_url(
-    name: &str,
-    api_key: Option<&str>,
-    api_url: Option<&str>,
-) -> anyhow::Result<Box<dyn ModelProvider>> {
-    create_model_provider_inner(
-        None,
-        name,
-        "default",
-        api_key,
-        api_url,
-        &ModelProviderRuntimeOptions::default(),
-    )
-}
-
 pub fn create_model_provider_for_alias(
     config: &reiclaw_config::schema::Config,
     family: &str,
@@ -360,18 +343,6 @@ pub fn create_model_provider_for_alias(
     options: &ModelProviderRuntimeOptions,
 ) -> anyhow::Result<Box<dyn ModelProvider>> {
     create_model_provider_inner(Some(config), family, alias, api_key, None, options)
-}
-
-/// Factory: create model_provider with alias context AND custom base URL.
-pub fn create_model_provider_for_alias_with_url(
-    config: &reiclaw_config::schema::Config,
-    family: &str,
-    alias: &str,
-    api_key: Option<&str>,
-    api_url: Option<&str>,
-    options: &ModelProviderRuntimeOptions,
-) -> anyhow::Result<Box<dyn ModelProvider>> {
-    create_model_provider_inner(Some(config), family, alias, api_key, api_url, options)
 }
 
 /// Apply the config `vision` capability override to a freshly-constructed

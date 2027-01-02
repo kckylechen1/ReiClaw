@@ -1,5 +1,10 @@
 # ACP: Agent Client Protocol
 
+For current ReiClaw installations, run `rei-acp-bridge` as described in
+[Owner ACP bridge](../gateway/api.md#bounded-owner-bridges-and-acp).
+The material below documents the retired in-process server and its legacy
+session format.
+
 **ACP** is a JSON-RPC 2.0 protocol over stdio that lets editors and IDEs drive a running ZeroClaw agent as a session host. Newline-delimited JSON, lightweight, streamable, easy to wire to a subprocess.
 
 Think of it as "LSP for agents": the editor launches `zeroclaw acp`, sends prompts over stdin, and receives session updates on stdout.

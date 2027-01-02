@@ -1225,12 +1225,11 @@ fn retired_model_providers_fail_before_alias_or_kind_override_can_reroute() {
             ..ModelProviderRuntimeOptions::default()
         };
         assert!(
-            create_model_provider_for_alias_with_url(
+            create_model_provider_for_alias(
                 &config,
                 "openai",
                 "test",
                 Some("private-test-key"),
-                None,
                 &options,
             )
             .err()

@@ -209,9 +209,8 @@ To try a local read-only Node, build with the `nodes` feature and follow
   the retained Procedure/TaskIntent seam has no production Tachi peer.
   Production delegated execution uses the Staff interface above.
 - **ACP**: the optional [gateway-backed ACP bridge](docs/book/src/gateway/api.md)
-  supports new Zed text sessions (#517). Legacy `rei acp` and its
-  [session store](docs/book/src/channels/acp.md) remain until their consumers
-  migrate under #378.
+  supports new Zed text sessions (#517). Launch `rei-acp-bridge` from the
+  editor to connect to the gateway.
 
 ## Configuration
 
@@ -225,34 +224,8 @@ One TOML file at `~/.rei/config.toml` (env override precedence:
 
 A V3 config has at minimum four section headers (`<type>.<alias>` shaped): a provider entry, an agent that references it, and a risk profile the agent gates against. See [Provider Configuration → Minimal working example](docs/book/src/providers/configuration.md#minimal-working-example).
 
-For standard OpenAI Codex subscription auth, Quickstart can write the provider
-entry for you:
-
-```bash
-rei auth login --model-provider openai-codex --import ~/.codex/auth.json  # if already signed in with Codex CLI
-rei quickstart --model-provider openai-codex --model gpt-5.4
-```
-
-The provider entry uses the canonical OpenAI shape; the alias below is an
-example:
-
-```toml
-[providers.models.openai.coding]   # type = openai; alias = coding (you choose)
-model = "gpt-5.4"
-wire_api = "responses"
-requires_openai_auth = true
-```
-
-…and point your agent at it with `model_provider = "openai.<alias>"`.
-
-Notes:
-
-- Normal OpenAI Codex subscription auth uses stored auth profiles, not an `api_key` on the provider entry.
-- Claude Max setup-token auth stays on the canonical Anthropic slot: run `claude setup-token`, choose `setup_token` in Quickstart, and paste the generated token into the API key/token prompt.
-- Only set `api_key` / `uri` on `[providers.models.openai.<alias>]` when intentionally targeting a custom OpenAI-compatible gateway or endpoint.
-- Retryable streaming failures may fall back to non-streaming chat. Authentication
-  failures stop before that fallback (#504); check `rei auth status` before
-  changing provider config.
+For provider endpoints and credentials, see the
+[OpenAI Responses configuration guide](docs/book/src/providers/configuration.md).
 
 ## Architecture
 

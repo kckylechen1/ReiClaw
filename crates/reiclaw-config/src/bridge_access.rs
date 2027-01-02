@@ -87,7 +87,6 @@ pub const DEVICE_DENIED_TOOLS: &[&str] = &[
     "cron_update",
     "cron_run",
     "cron_runs",
-    "schedule",
     "tool_search",
 ];
 

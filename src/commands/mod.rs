@@ -1,5 +1,4 @@
 #[cfg(feature = "agent-runtime")]
-#[cfg(feature = "agent-runtime")]
 pub mod chat;
 #[cfg(feature = "agent-runtime")]
 pub mod config;
