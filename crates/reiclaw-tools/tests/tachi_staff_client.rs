@@ -77,11 +77,17 @@ struct Fake {
     script: Script,
     calls: Mutex<Vec<Call>>,
     sessions_opened: AtomicUsize,
+    min_live_session: AtomicUsize,
     expire_next_call: AtomicBool,
     fail_next_initialize: AtomicBool,
 }
 
 impl Fake {
+    fn restart(&self) {
+        let next = self.sessions_opened.load(Ordering::SeqCst) + 1;
+        self.min_live_session.store(next, Ordering::SeqCst);
+    }
+
     fn calls(&self) -> Vec<(String, Value)> {
         self.calls
             .lock()
@@ -125,6 +131,18 @@ async fn handle(
         "tools/call" => {
             if fake.expire_next_call.swap(false, Ordering::SeqCst) {
                 return StatusCode::NOT_FOUND.into_response();
+            }
+            let min_live = fake.min_live_session.load(Ordering::SeqCst);
+            if min_live > 0 {
+                let session_num = headers
+                    .get("mcp-session-id")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.strip_prefix("session-"))
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or(0);
+                if session_num < min_live {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
             }
             let params = body.get("params").cloned().unwrap_or(Value::Null);
             let tool = params["name"].as_str().unwrap_or("").to_string();
@@ -185,6 +203,7 @@ async fn serve(
         script: Box::new(script),
         calls: Mutex::new(Vec::new()),
         sessions_opened: AtomicUsize::new(0),
+        min_live_session: AtomicUsize::new(0),
         expire_next_call: AtomicBool::new(false),
         fail_next_initialize: AtomicBool::new(false),
     });
@@ -1941,6 +1960,227 @@ async fn recover_submission_only_binds_confirmed_receipts() {
             .expect("unconfirmed recovery"),
         SubmissionRecovery::Unconfirmed
     );
+}
+
+fn delegation_start_args(id: &str) -> Value {
+    json!({
+        "request_id": id, "harness": "codex", "task": "review the adapter",
+        "staffing_reason": "explicit_user_request"
+    })
+}
+
+#[tokio::test]
+async fn tachi_delegation_reuses_session_until_live_profile_change_or_restart() {
+    let (fake, endpoint) = serve(|_, args| match args["action"].as_str() {
+        Some("start") => Reply::Ok(working_receipt("d-cache")),
+        Some("status") => Reply::Ok(json!({
+            "dispatch_id": args["dispatch_id"], "state": "TASK_STATE_WORKING"
+        })),
+        _ => panic!("unexpected call {args}"),
+    })
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let live = Arc::new(parking_lot::RwLock::new(config(&endpoint)));
+    let current = live.clone();
+    let tools = reiclaw_tools::tachi_delegation::tools("home", move |_, _| {
+        Ok((current.read().clone(), root.clone()))
+    });
+    let start = tools.iter().find(|t| t.name() == "tachi_start").unwrap();
+    let status = tools.iter().find(|t| t.name() == "tachi_status").unwrap();
+    let accepted = start
+        .execute(delegation_start_args("req:cache"))
+        .await
+        .unwrap();
+    assert!(accepted.success, "{:?}", accepted.error);
+    let read = || status.execute(json!({"request_id":"req:cache"}));
+    for _ in 0..2 {
+        let result = read().await.unwrap();
+        assert!(result.success, "{:?}", result.error);
+    }
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 1);
+    live.write()
+        .harnesses
+        .insert("codex".into(), "new_profile".into());
+    assert!(read().await.unwrap().success);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
+    fake.expire_next_call.store(true, Ordering::SeqCst);
+    assert!(read().await.unwrap().success);
+    assert!(read().await.unwrap().success);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 3);
+    live.write().project = Some("other".into());
+    let conflict = read().await.unwrap();
+    assert!(!conflict.success);
+    assert_eq!(conflict.output.data().unwrap()["code"], "route_conflict");
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 3);
+    let calls = fake.calls.lock().unwrap();
+    let ids: Vec<_> = calls
+        .iter()
+        .map(|call| call.headers["mcp-session-id"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "session-1",
+            "session-1",
+            "session-1",
+            "session-2",
+            "session-3",
+            "session-3"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn tachi_cached_writer_blocks_a_newly_revoked_start() {
+    use reiclaw_api::delegation_request::{
+        DELEGATION_ORIGIN_CONTEXT, DelegationOrigin, DelegationOriginResolver,
+        DelegationOriginScope,
+    };
+
+    let (fake, endpoint) = serve(|_, _| Reply::Ok(working_receipt("warm"))).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let tools = reiclaw_tools::tachi_delegation::tools("home", move |_, _| {
+        Ok((config(&endpoint), root.clone()))
+    });
+    let start = tools.iter().find(|t| t.name() == "tachi_start").unwrap();
+    let send = |id: &str| start.execute(delegation_start_args(id));
+    assert!(send("warm").await.unwrap().success);
+
+    // Admit the source and confirm it after the claim. Revoke at the writer.
+    let checks = AtomicUsize::new(0);
+    let resolver: DelegationOriginResolver = Arc::new(move |_| {
+        (checks.fetch_add(1, Ordering::SeqCst) < 2).then(|| DelegationOrigin {
+            session_key: "device".into(),
+            scope: DelegationOriginScope::SourceOnly,
+        })
+    });
+    let blocked = DELEGATION_ORIGIN_CONTEXT
+        .scope(resolver, send("revoked"))
+        .await
+        .unwrap();
+    assert!(!blocked.success);
+    assert_eq!(blocked.output.data().unwrap()["code"], "unavailable");
+    assert_eq!(fake.calls().len(), 1);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 1);
+    let db = reiclaw_infra::session_sqlite::SqliteSessionBackend::new(tmp.path()).unwrap();
+    assert!(
+        db.read_delegation_request("home", "revoked")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn tachi_delegation_expired_start_recovers_only_by_submission_id() {
+    let (fake, endpoint) = serve(|_, args| match args["action"].as_str() {
+        Some("start") if args["submission_id"] == submission_id_for_request("home", "warm") => {
+            Reply::Ok(working_receipt("warm"))
+        }
+        Some("start") => Reply::Http(StatusCode::NOT_FOUND),
+        Some("status") => Reply::Ok(json!({
+            "submission": {"submission_id":args["submission_id"], "binding_state":"unconfirmed"},
+            "receipt_available":false,
+        })),
+        _ => panic!("unexpected call {args}"),
+    })
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let tools = reiclaw_tools::tachi_delegation::tools("home", move |_, _| {
+        Ok((config(&endpoint), root.clone()))
+    });
+    let start = tools.iter().find(|t| t.name() == "tachi_start").unwrap();
+    let warm = start.execute(delegation_start_args("warm")).await.unwrap();
+    assert!(warm.success);
+    let args = delegation_start_args("req:expired");
+    let first = start.execute(args.clone()).await.unwrap();
+    assert!(!first.success);
+    assert_eq!(first.output.data().unwrap()["code"], "submission_unknown");
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
+    let repeated = start.execute(args).await.unwrap();
+    assert!(!repeated.success);
+    assert_eq!(
+        repeated.output.data().unwrap()["code"],
+        "submission_unresolved"
+    );
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1].1["action"], "start");
+    assert_eq!(calls[2].1["action"], "status");
+    let expected = submission_id_for_request("home", "req:expired");
+    assert_eq!(calls[1].1["submission_id"], expected);
+    assert_eq!(calls[2].1["submission_id"], expected);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn tachi_delegation_start_after_peer_restart_opens_fresh_session() {
+    let (fake, endpoint) = serve(|_, args| match args["action"].as_str() {
+        Some("start") => Reply::Ok(working_receipt(args["submission_id"].as_str().unwrap())),
+        Some("status") => Reply::Ok(json!({
+            "dispatch_id": args["dispatch_id"],
+            "state": "TASK_STATE_WORKING",
+        })),
+        _ => panic!("unexpected call {args}"),
+    })
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let tools = reiclaw_tools::tachi_delegation::tools("home", move |_, _| {
+        Ok((config(&endpoint), root.clone()))
+    });
+    let start = tools.iter().find(|t| t.name() == "tachi_start").unwrap();
+    let status = tools.iter().find(|t| t.name() == "tachi_status").unwrap();
+    assert!(
+        start
+            .execute(delegation_start_args("warm"))
+            .await
+            .unwrap()
+            .success
+    );
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 1);
+
+    // Simulate a peer restart invalidating the previously cached session:
+    // the next `tachi_start` must negotiate a fresh session before POSTing
+    // rather than poisoning its durable claim on the stale session.
+    fake.restart();
+    let restarted = start
+        .execute(delegation_start_args("after-restart"))
+        .await
+        .unwrap();
+    assert!(restarted.success, "{:?}", restarted.error);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
+    // And subsequent status calls reuse the newly published session-2.
+    assert!(
+        status
+            .execute(json!({"request_id": "after-restart"}))
+            .await
+            .unwrap()
+            .success
+    );
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn tachi_session_rpc_refusal_drops_session_without_replay() {
+    let (fake, endpoint) = serve(|_, args| {
+        if args["dispatch_id"] == "expired" {
+            return Reply::RpcError(-32000, "Invalid MCP session".into());
+        }
+        Reply::Ok(json!({"dispatch_id":args["dispatch_id"], "state":"TASK_STATE_WORKING"}))
+    })
+    .await;
+    let client = client(&endpoint);
+    client.status("warm").await.unwrap();
+    assert!(matches!(
+        client.status("expired").await,
+        Err(TachiStaffError::Refused(_))
+    ));
+    client.status("fresh").await.unwrap();
+    assert_eq!(fake.calls().len(), 3);
+    assert_eq!(fake.sessions_opened.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

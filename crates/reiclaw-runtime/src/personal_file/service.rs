@@ -4,7 +4,7 @@
 //! Nothing in this module registers a model-visible tool, joins a
 //! composition, or reads configuration. The service is constructed
 //! explicitly with already-admitted root descriptors by a trusted
-//! composition root (or a test fixture); a later slice owns any wiring.
+//! composition root (or a test fixture).
 //!
 //! On platforms without the descriptor primitives every admission and
 //! every operation answers [`PersonalFileError::UnsupportedSafely`] —
@@ -31,6 +31,28 @@ const UNSUPPORTED_PLATFORM: &str =
 use rustix::fd::OwnedFd;
 #[cfg(unix)]
 use rustix::fs::{FileType, Stat, fstat};
+#[cfg(unix)]
+use std::collections::HashMap;
+#[cfg(unix)]
+use std::sync::{Arc, LazyLock, Weak};
+
+#[cfg(unix)]
+type RootLockMap = HashMap<(u64, u64), Weak<parking_lot::Mutex<()>>>;
+
+#[cfg(unix)]
+fn root_mutation_lock(id: ObjectId) -> Arc<parking_lot::Mutex<()>> {
+    static LOCKS: LazyLock<parking_lot::Mutex<RootLockMap>> =
+        LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
+    let key = (id.device, id.inode);
+    let mut map = LOCKS.lock();
+    map.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(parking_lot::Mutex::new(()));
+    map.insert(key, Arc::downgrade(&lock));
+    lock
+}
 
 /// The safe personal-file service.
 ///
@@ -74,6 +96,39 @@ impl PersonalFileService {
         Self::admit(dir, RootKind::ReadWrite)
     }
 
+    /// Create only the fixed notes child, relative to a verified non-repository
+    /// workspace descriptor. The workspace itself never enters the tool's service.
+    pub(crate) fn admit_notes(
+        workspace: &Path,
+        create: bool,
+    ) -> Result<PersonalRootRef, PersonalFileError> {
+        #[cfg(not(unix))]
+        {
+            let _ = (workspace, create);
+            Err(PersonalFileError::UnsupportedSafely(UNSUPPORTED_PLATFORM))
+        }
+        #[cfg(unix)]
+        {
+            let parent = Self::admit_read_write(workspace)?;
+            let dir = &parent.inner.dir;
+            if create && safety::stat_leaf(dir, "notes")?.is_none() {
+                safety::probe_git_at_root(&parent.inner)?;
+                match rustix::fs::mkdirat(dir, "notes", rustix::fs::Mode::from(0o700)) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                    Err(error) => return Err(rustix_errno_to_io(error)),
+                }
+            }
+            let notes = Self::admit_read_write(&workspace.join("notes"))?;
+            if notes.inner.parent_identity != parent.inner.identity
+                || !safety::stat_leaf(dir, "notes")?
+                    .is_some_and(|stat| ObjectId::of(&stat) == notes.inner.identity)
+            {
+                return Err(PersonalFileRefusal::RootIdentityChanged.into());
+            }
+            Ok(notes)
+        }
+    }
+
     /// Admit a read-only source root. Read roots are exempt from the
     /// Git-boundary admission scan (reading sources is their purpose);
     /// `.git` stays unreachable as a path component and reads can never
@@ -95,13 +150,11 @@ impl PersonalFileService {
         #[cfg(unix)]
         {
             let (canonical_display, dir_fd, identity, parent_identity) = safety::admit_root(dir)?;
-            if kind.allows_mutation()
-                && let Some(at) = safety::git_poisoned_above(Path::new(&canonical_display))
-            {
-                return Err(PersonalFileRefusal::GitRepository {
-                    at: at.display().to_string(),
-                }
-                .into());
+            if kind.allows_mutation() {
+                // Check the requested ancestry too, in case a symlinked ancestor
+                // inside a checkout points outside it.
+                safety::check_git_ancestors(dir)?;
+                safety::probe_git_ancestry(&dir_fd, &canonical_display)?;
             }
             Ok(PersonalRootRef {
                 inner: std::sync::Arc::new(RootInner {
@@ -409,6 +462,8 @@ impl PersonalFileService {
         #[cfg(unix)]
         {
             refuse_over_bound(new_content.len())?;
+            let root_lock = root_mutation_lock(root.inner.identity);
+            let _root_guard = root_lock.lock();
             safety::verify_root_identity(&root.inner)?;
             safety::probe_git_at_root(&root.inner)?;
             let parent = safety::walk_parents(&root.inner, path, false, true)?;
@@ -454,30 +509,9 @@ impl PersonalFileService {
                 identity: recovery_identity,
             };
 
-            // Test-only race window: an attacker step may now swap the leaf.
-            safety::run_race_hook();
-            // Re-verify immediately before publication: still a regular
-            // file, still the exact object whose identity matched, still
-            // unshared.
-            let recheck =
-                open_regular_verified(&parent, path.leaf(), &display).and_then(|(_, restat)| {
-                    safety::require_unshared_inode(&restat, &display)?;
-                    if ObjectId::of(&restat) != ObjectId::of(&stat) {
-                        return Err(PersonalFileRefusal::ConcurrentModification {
-                            path: display.clone(),
-                        }
-                        .into());
-                    }
-                    Ok(())
-                });
-            if let Err(error) = recheck {
-                safety::discard_trash_slot(&trash, &slot, &[recovery_file]);
-                return Err(error);
-            }
-
-            // Stage the new content under a freshly minted name, then
-            // publish atomically. The staged write already fsynced and
-            // proved its inode unshared on the held descriptor.
+            // Stage the new content under a freshly minted name before the
+            // final identity-and-content check so publication is a single
+            // rename right after verification.
             let staged_name = safety::staged_name_for(path.leaf());
             let (staged, staged_id) =
                 match safety::write_staged_file(&parent, &staged_name, new_content.as_bytes()) {
@@ -488,6 +522,39 @@ impl PersonalFileService {
                     }
                 };
             drop(staged);
+
+            // Test-only race window: an attacker or external writer may now
+            // swap the leaf or edit it in place before publication.
+            safety::run_race_hook();
+            // Re-verify immediately before publication: still a regular
+            // file, still the exact object whose identity and content hash
+            // matched, still unshared.
+            let recheck = open_regular_verified(&parent, path.leaf(), &display).and_then(
+                |(refile, restat)| {
+                    safety::require_unshared_inode(&restat, &display)?;
+                    if ObjectId::of(&restat) != ObjectId::of(&stat) {
+                        return Err(PersonalFileRefusal::ConcurrentModification {
+                            path: display.clone(),
+                        }
+                        .into());
+                    }
+                    let current_bytes = safety::read_bounded(refile, MAX_TEXT_BYTES)?;
+                    let current_actual = ExpectedContentIdentity::of_content(&current_bytes);
+                    if current_actual.as_hex() != expected.as_hex() {
+                        return Err(PersonalFileError::Conflict {
+                            expected: expected.as_hex().to_string(),
+                            actual: current_actual.as_hex().to_string(),
+                        });
+                    }
+                    Ok(())
+                },
+            );
+            if let Err(error) = recheck {
+                safety::remove_staged(&parent, &staged_name, &staged_id);
+                safety::discard_trash_slot(&trash, &slot, &[recovery_file]);
+                return Err(error);
+            }
+
             match safety::rename_publish(&parent, &staged_name, path.leaf()) {
                 Ok(()) => {
                     // The publication is complete; the directory-dirent

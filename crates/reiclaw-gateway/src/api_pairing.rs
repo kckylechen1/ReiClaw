@@ -303,6 +303,13 @@ impl DeviceRegistry {
         self.cache.lock().len()
     }
 
+    pub(crate) fn matches_device(&self, subject: &str, id: &str) -> bool {
+        self.cache
+            .lock()
+            .get(subject)
+            .is_some_and(|device| device.id == id)
+    }
+
     /// Resolve only server-assigned device IDs. Names, capabilities and IPs
     /// are not proof of device identity. An unlisted caller gets no peers.
     pub(crate) fn task_peers(

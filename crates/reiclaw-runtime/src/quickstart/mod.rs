@@ -394,8 +394,6 @@ pub struct QuickstartState {
     pub channels: Vec<String>,
     #[serde(default)]
     pub unassigned_channels: Vec<String>,
-    /// `<storage_type>.<alias>` refs.
-    pub storage: Vec<String>,
     pub model_provider_types: Vec<QuickstartTypeOption>,
     pub channel_types: Vec<QuickstartTypeOption>,
     /// Risk presets from `presets::RISK_PRESETS`.
@@ -478,7 +476,6 @@ pub fn snapshot_state(cfg: &Config) -> QuickstartState {
             .into_iter()
             .filter(|ch| cfg.agent_for_channel(ch).is_none())
             .collect(),
-        storage: collect_aliased_refs(&cfg.storage),
         model_provider_types,
         channel_types,
         risk_presets: presets::RISK_PRESETS,
@@ -540,7 +537,7 @@ fn canonical_quickstart_channel_ref(reference: &str) -> Option<String> {
 
 /// Walk the serialised form of `value` and yield `<type>.<alias>` refs
 /// for every `HashMap<String, _>`-shaped subsection. Schema-driven —
-/// adding a new channel or storage slot in the schema lights up here
+/// adding a new channel slot in the schema lights up here
 /// for free, no code change required.
 fn collect_aliased_refs<T: serde::Serialize>(value: &T) -> Vec<String> {
     let mut out = Vec::new();
@@ -1147,91 +1144,51 @@ fn apply_memory(
     errors: &mut Vec<QuickstartError>,
     ctx: Option<&RunCtx>,
 ) -> Option<String> {
-    match choice {
-        SelectorChoice::Existing(reference) => {
-            let (family, alias) = match split_ref(reference) {
-                Some(parts) => parts,
-                None => {
-                    errors.push(QuickstartError::for_surface(
-                        ctx,
-                        QuickstartStep::Memory,
-                        "",
-                        format!("`{reference}` is not a `<type>.<alias>` reference"),
-                        format!("`{reference}` is not a `<type>.<alias>` reference"),
-                    ));
-                    return None;
-                }
-            };
-            if !storage_has_ref(config, reference) {
-                let path = format!("storage.{family}.{alias}");
-                errors.push(QuickstartError::for_surface(
-                    ctx,
-                    QuickstartStep::Memory,
-                    "",
-                    format!("no `{path}` configured"),
-                    format!("no `{path}` configured"),
-                ));
-                return None;
-            }
-            if let Err(err) = config.set_prop_persistent("memory.backend", reference) {
-                errors.push(QuickstartError::new(
-                    QuickstartStep::Memory,
-                    "backend",
-                    err.to_string(),
-                ));
-                return None;
-            }
-            Some(reference.clone())
-        }
-        SelectorChoice::Fresh(kind) => {
-            let kind_name = serde_json::to_value(kind)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_else(|| format!("{kind:?}").to_lowercase());
-            if matches!(kind, MemoryChoice::MemoryCore) && !reiclaw_memory::MEMORYCORE_COMPILED {
-                errors.push(QuickstartError::for_surface(
-                    ctx,
-                    QuickstartStep::Memory,
-                    "backend",
-                    "memory backend 'memorycore' requires a build with `memory-core` enabled"
-                        .to_string(),
-                    "memory backend 'memorycore' requires a build with `memory-core` enabled"
-                        .to_string(),
-                ));
-                return None;
-            }
-            if matches!(kind, MemoryChoice::None | MemoryChoice::MemoryCore) {
-                if let Err(err) = config.set_prop_persistent("memory.backend", &kind_name) {
-                    errors.push(QuickstartError::new(
-                        QuickstartStep::Memory,
-                        "backend",
-                        err.to_string(),
-                    ));
-                    return None;
-                }
-                return Some(kind_name);
-            }
-            let backend_ref = format!("{kind_name}.{kind_name}");
-            let parent_path = format!("storage.{kind_name}");
-            if let Err(err) = config.create_map_key(&parent_path, &kind_name) {
-                errors.push(QuickstartError::new(
-                    QuickstartStep::Memory,
-                    "",
-                    err.to_string(),
-                ));
-                return None;
-            }
-            if let Err(err) = config.set_prop_persistent("memory.backend", &backend_ref) {
-                errors.push(QuickstartError::new(
-                    QuickstartStep::Memory,
-                    "backend",
-                    err.to_string(),
-                ));
-                return None;
-            }
-            Some(backend_ref)
-        }
+    let SelectorChoice::Fresh(kind) = choice else {
+        errors.push(QuickstartError::for_surface(
+            ctx,
+            QuickstartStep::Memory,
+            "backend",
+            "choose a built-in memory backend".to_string(),
+            "choose a built-in memory backend".to_string(),
+        ));
+        return None;
+    };
+    if matches!(kind, MemoryChoice::MemoryCore) && !reiclaw_memory::MEMORYCORE_COMPILED {
+        errors.push(QuickstartError::for_surface(
+            ctx,
+            QuickstartStep::Memory,
+            "backend",
+            "memory backend 'memorycore' requires a build with `memory-core` enabled".to_string(),
+            "memory backend 'memorycore' requires a build with `memory-core` enabled".to_string(),
+        ));
+        return None;
     }
+    let backend = match kind {
+        MemoryChoice::MemoryCore => "memorycore",
+        MemoryChoice::Markdown => "markdown",
+        MemoryChoice::None => "none",
+        MemoryChoice::Sqlite
+        | MemoryChoice::Postgres
+        | MemoryChoice::Qdrant
+        | MemoryChoice::Lucid => {
+            errors.push(QuickstartError::new(
+                QuickstartStep::Memory,
+                "backend",
+                "choose a built-in memory backend",
+            ));
+            return None;
+        }
+    };
+    if let Err(err) = config.set_prop_persistent("memory.backend", backend) {
+        errors.push(QuickstartError::new(
+            QuickstartStep::Memory,
+            "backend",
+            err.to_string(),
+        ));
+        return None;
+    }
+    Some(backend.to_string())
 }
 
 // ── Channels ───────────────────────────────────────────────────────
@@ -1802,12 +1759,6 @@ fn section_has_alias(config: &Config, prefix: &str, family: &str, alias: &str) -
         }
     }
     false
-}
-
-fn storage_has_ref(config: &Config, reference: &str) -> bool {
-    collect_aliased_refs(&config.storage)
-        .iter()
-        .any(|configured| configured == reference)
 }
 
 pub async fn model_catalog(

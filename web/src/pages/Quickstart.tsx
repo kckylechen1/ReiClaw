@@ -14,20 +14,16 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
-  getAgentOptions,
-  getCatalog,
-  getCatalogModels,
-  getSectionPicker,
+  getMapKeys,
+  listProps,
   reloadDaemon,
   UnauthorizedError,
-  type AgentOptionsResponse,
-  type CatalogProvider,
-  type PickerItem,
 } from '@/lib/api';
 import { Button } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import {
   applyQuickstartConfig,
+  extractProviderRefsFromProps,
   formatQuickstartError,
   isProviderLocal,
   resolveProviderRef,
@@ -39,10 +35,24 @@ import {
   validateSafetyStep,
   waitForGatewayHealth,
   type ApplyStage,
+  type CatalogProvider,
   type FieldErrors,
   type QuickstartDraft,
   type QuickstartStepIndex,
 } from '@/lib/quickstart';
+
+interface PickerItem {
+  key: string;
+  label: string;
+  description?: string;
+}
+
+interface AgentOptionsSummary {
+  model_providers: string[];
+  risk_profiles: string[];
+  runtime_profiles: string[];
+  agents: string[];
+}
 
 interface FeaturedProviderCard {
   name: string;
@@ -72,11 +82,26 @@ const FEATURED_PROVIDERS: readonly FeaturedProviderCard[] = [
   },
 ];
 
-const FALLBACK_MEMORY_ITEMS: PickerItem[] = [
+const SUGGESTED_MODELS: Record<string, readonly string[]> = {
+  openai: ['gpt-4o', 'gpt-4.1', 'o3-mini'],
+  anthropic: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+  ollama: ['llama3.2:latest', 'qwen2.5:latest', 'deepseek-r1:latest'],
+};
+
+const BUILTIN_CATALOG: readonly CatalogProvider[] = FEATURED_PROVIDERS.map(
+  ({ name, label, local }) => ({ name, label, local }),
+);
+
+const BUILTIN_MEMORY_ITEMS: PickerItem[] = [
   {
     key: 'markdown',
     label: 'Markdown',
     description: 'Human-readable local markdown files with no external database.',
+  },
+  {
+    key: 'memorycore',
+    label: 'MemoryCore',
+    description: 'Portable local memory kernel with structured recall and companion memory.',
   },
   {
     key: 'none',
@@ -126,14 +151,11 @@ export default function Quickstart() {
   // Gateway discovery data
   const [loadingInit, setLoadingInit] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
-  const [catalog, setCatalog] = useState<CatalogProvider[]>([]);
-  const [agentOptions, setAgentOptions] = useState<AgentOptionsResponse | null>(null);
-  const [memoryItems, setMemoryItems] = useState<PickerItem[]>(FALLBACK_MEMORY_ITEMS);
+  const catalog = BUILTIN_CATALOG;
+  const [agentOptions, setAgentOptions] = useState<AgentOptionsSummary | null>(null);
+  const memoryItems = BUILTIN_MEMORY_ITEMS;
 
-  // Live model catalog for selected provider
-  const [models, setModels] = useState<string[]>([]);
-  const [modelsLive, setModelsLive] = useState(false);
-  const [loadingModels, setLoadingModels] = useState(false);
+  // Curated model suggestions for selected provider
   const [customModelMode, setCustomModelMode] = useState(false);
 
   // UI state (secrets stay strictly in memory, never in storage or URL)
@@ -150,32 +172,30 @@ export default function Quickstart() {
     setLoadingInit(true);
     setInitError(null);
     try {
-      const [catalogResp, optionsResp, memoryResp] = await Promise.all([
-        getCatalog(),
-        getAgentOptions(),
-        getSectionPicker('memory').catch(() => ({
-          section: 'memory',
-          items: FALLBACK_MEMORY_ITEMS,
-          help: '',
-        })),
+      const [agentsRes, risksRes, runtimesRes, providersRes] = await Promise.all([
+        getMapKeys('agents'),
+        getMapKeys('risk_profiles'),
+        getMapKeys('runtime_profiles'),
+        listProps('providers.models'),
       ]);
 
-      const providers = catalogResp.providers ?? [];
-      const memItems =
-        memoryResp.items && memoryResp.items.length > 0
-          ? memoryResp.items
-          : FALLBACK_MEMORY_ITEMS;
+      const optionsResp: AgentOptionsSummary = {
+        agents: agentsRes.keys ?? [],
+        risk_profiles: risksRes.keys ?? [],
+        runtime_profiles: runtimesRes.keys ?? [],
+        model_providers: extractProviderRefsFromProps(providersRes.entries ?? []),
+      };
 
-      setCatalog(providers);
       setAgentOptions(optionsResp);
-      setMemoryItems(memItems);
 
       setDraft((prev) => {
         const hasExistingProviders = optionsResp.model_providers.length > 0;
         const hasExistingRisks = optionsResp.risk_profiles.length > 0;
-        const defaultMemory = memItems[0]?.key ?? 'markdown';
+        const defaultMemory = BUILTIN_MEMORY_ITEMS[0]?.key ?? 'markdown';
+        const defaultModel = SUGGESTED_MODELS[prev.providerType]?.[0] ?? '';
         return {
           ...prev,
+          model: prev.model || defaultModel,
           existingProvider:
             prev.existingProvider || optionsResp.model_providers[0] || '',
           providerMode:
@@ -188,7 +208,7 @@ export default function Quickstart() {
             hasExistingRisks && prev.riskMode === 'existing'
               ? 'existing'
               : prev.riskMode,
-          memoryBackend: memItems.some((m) => m.key === prev.memoryBackend)
+          memoryBackend: BUILTIN_MEMORY_ITEMS.some((m) => m.key === prev.memoryBackend)
             ? prev.memoryBackend
             : defaultMemory,
         };
@@ -208,40 +228,24 @@ export default function Quickstart() {
     void loadInitialData();
   }, [loadInitialData]);
 
-  // Fetch live models whenever the selected provider type changes in Create New mode
+  const models = useMemo(
+    () => (draft.providerMode === 'create' ? [...(SUGGESTED_MODELS[draft.providerType] ?? [])] : []),
+    [draft.providerMode, draft.providerType],
+  );
+
+  // Sync default suggested model whenever providerType changes in Create New mode
   useEffect(() => {
     if (draft.providerMode !== 'create' || !draft.providerType) return;
-    let cancelled = false;
-    setLoadingModels(true);
     setCustomModelMode(false);
-
-    getCatalogModels(draft.providerType)
-      .then((resp) => {
-        if (cancelled) return;
-        const list = resp.models ?? [];
-        setModels(list);
-        setModelsLive(Boolean(resp.live));
-        setDraft((prev) => {
-          if (prev.providerType !== draft.providerType) return prev;
-          const firstModel = list[0];
-          if (firstModel && !list.includes(prev.model)) {
-            return { ...prev, model: firstModel };
-          }
-          return prev;
-        });
-      })
-      .catch((err) => {
-        if (cancelled || err instanceof UnauthorizedError) return;
-        setModels([]);
-        setModelsLive(false);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingModels(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    const list = SUGGESTED_MODELS[draft.providerType] ?? [];
+    setDraft((prev) => {
+      if (prev.providerType !== draft.providerType) return prev;
+      const firstModel = list[0];
+      if (firstModel && !list.includes(prev.model)) {
+        return { ...prev, model: firstModel };
+      }
+      return prev;
+    });
   }, [draft.providerMode, draft.providerType]);
 
   // Move focus to the step heading when advancing/retreating for keyboard users
@@ -262,21 +266,7 @@ export default function Quickstart() {
     [draft.providerType, catalog],
   );
 
-  const featuredCards = useMemo(() => {
-    return FEATURED_PROVIDERS.map((card) => {
-      const match = catalog.find((c) => c.name === card.name);
-      return {
-        ...card,
-        label: match?.display_name || card.label,
-        local: match ? match.local : card.local,
-      };
-    });
-  }, [catalog]);
-
-  const extraCatalogProviders = useMemo(() => {
-    const featuredNames = new Set(FEATURED_PROVIDERS.map((p) => p.name));
-    return catalog.filter((p) => !featuredNames.has(p.name));
-  }, [catalog]);
+  const featuredCards = FEATURED_PROVIDERS;
 
   const updateField = <K extends keyof QuickstartDraft>(
     field: K,
@@ -647,39 +637,6 @@ export default function Quickstart() {
                           })}
                         </div>
 
-                        {extraCatalogProviders.length > 0 && (
-                          <div className="space-y-1.5">
-                            <label
-                              htmlFor="qs-other-provider"
-                              className="block text-xs font-medium text-pc-text-muted"
-                            >
-                              {t('quickstart.other_provider.label')}
-                            </label>
-                            <select
-                              id="qs-other-provider"
-                              value={
-                                extraCatalogProviders.some((p) => p.name === draft.providerType)
-                                  ? draft.providerType
-                                  : ''
-                              }
-                              onChange={(e) => {
-                                if (e.target.value) {
-                                  updateField('providerType', e.target.value);
-                                  updateField('model', '');
-                                }
-                              }}
-                              className="input-electric w-full px-3.5 py-2 text-sm"
-                            >
-                              <option value="">{t('quickstart.other_provider.placeholder')}</option>
-                              {extraCatalogProviders.map((p) => (
-                                <option key={p.name} value={p.name}>
-                                  {p.display_name} ({p.name})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-
                         {errors.providerType && (
                           <p role="alert" className="text-xs text-status-error">
                             {errors.providerType}
@@ -796,12 +753,7 @@ export default function Quickstart() {
                               >
                                 {t('quickstart.model.label')}
                               </label>
-                              {loadingModels ? (
-                                <span className="font-mono text-[11px] text-pc-text-muted flex items-center gap-1">
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                  {t('quickstart.model.loading')}
-                                </span>
-                              ) : modelsLive && models.length > 0 ? (
+                              {models.length > 0 && !customModelMode ? (
                                 <span className="font-mono text-[11px] text-pc-text-secondary">
                                   {t('quickstart.model.live_badge')}
                                 </span>

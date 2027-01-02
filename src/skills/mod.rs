@@ -2,7 +2,7 @@
 pub use reiclaw_runtime::skills::*;
 
 use anyhow::{Context, Result};
-use reiclaw_runtime::skills::{ScaffoldOptions, SkillFrontmatter, SkillsService};
+use reiclaw_runtime::skills::SkillsService;
 use std::path::{Path, PathBuf};
 
 pub mod audit {
@@ -78,7 +78,7 @@ pub async fn handle_command(
             if total == 0 {
                 println!("No skills installed.");
                 println!();
-                println!("  Create one: rei skills add my-skill --bundle <alias>");
+                println!("  Install one: rei skills install <path> --bundle <alias>");
                 println!("  Or install: rei skills install <source>");
             } else {
                 println!("Installed skills ({count}):", count = total);
@@ -240,9 +240,7 @@ pub async fn handle_command(
                 let target = service
                     .resolve_ref(&name, Some(b))
                     .map_err(anyhow::Error::msg)?;
-                service
-                    .remove_skill(&target, reiclaw_runtime::skills::RemoveMode::Archive)
-                    .map_err(anyhow::Error::msg)?;
+                service.remove_skill(&target).map_err(anyhow::Error::msg)?;
                 println!(
                     "  {status} Skill '{name}' removed from bundle '{b}' (archived under shared/skills/_deleted/)."
                 );
@@ -259,9 +257,7 @@ pub async fn handle_command(
                         let target = service
                             .resolve_ref(&name, Some(alias))
                             .map_err(anyhow::Error::msg)?;
-                        service
-                            .remove_skill(&target, reiclaw_runtime::skills::RemoveMode::Archive)
-                            .map_err(anyhow::Error::msg)?;
+                        service.remove_skill(&target).map_err(anyhow::Error::msg)?;
                         println!(
                             "  {status} Skill '{name}' removed from bundle '{alias}' (archived under shared/skills/_deleted/)."
                         );
@@ -291,31 +287,6 @@ pub async fn handle_command(
                 }
             }
             Ok(())
-        }
-        crate::SkillCommands::Add {
-            name,
-            bundle,
-            description,
-            license,
-            author,
-            version,
-            category,
-            no_scaffold,
-            edit,
-        } => handle_add(
-            config,
-            name,
-            bundle,
-            description,
-            license,
-            author,
-            version,
-            category,
-            no_scaffold,
-            edit,
-        ),
-        crate::SkillCommands::Edit { name, bundle, file } => {
-            handle_edit(config, name, bundle, file)
         }
         crate::SkillCommands::Bundle { bundle_command } => match bundle_command {
             crate::SkillBundleCommands::List => handle_bundle_list(config),
@@ -364,7 +335,7 @@ fn resolve_install_location(
         anyhow::bail!("agent '{a}' is not configured");
     }
 
-    // 1. An explicit bundle wins outright (mirrors `skills add`/`edit`).
+    // 1. An explicit bundle wins outright.
     if let Some(alias) = bundle {
         if !config.skill_bundles.contains_key(alias) {
             anyhow::bail!("skill bundle '{alias}' is not configured");
@@ -494,100 +465,6 @@ fn print_skill(skill: &Skill) {
     if !skill.tags.is_empty() {
         println!("    Tags:  {tags}", tags = skill.tags.join(", "));
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn handle_add(
-    config: &crate::config::Config,
-    name: String,
-    bundle: Option<String>,
-    description: Option<String>,
-    license: Option<String>,
-    author: Option<String>,
-    version: Option<String>,
-    category: Option<String>,
-    no_scaffold: bool,
-    edit: bool,
-) -> Result<()> {
-    let install_root = config.install_root_dir();
-    let service = SkillsService::new(config, install_root);
-    let target = service
-        .resolve_ref(&name, bundle.as_deref())
-        .context("failed to resolve bundle target for skill add")?;
-
-    let description = prompt_for_description(description)?;
-    let frontmatter = SkillFrontmatter {
-        name: target.name().to_string(),
-        description,
-        license,
-        author,
-        version: Some(version.unwrap_or_else(|| "0.1.0".to_string())),
-        category,
-        // Scaffold creates a tagless skill; tags (including the `slash` opt-in
-        // slash commands) are managed in the dashboard skills editor.
-        tags: Vec::new(),
-        // Slash options are authored in the dashboard editor, not at scaffold time.
-        slash_options: Vec::new(),
-    };
-
-    let skill_dir = service.scaffold_skill(
-        &target,
-        frontmatter,
-        ScaffoldOptions {
-            create_optional_subdirs: !no_scaffold,
-            body: String::new(),
-        },
-    )?;
-
-    println!(
-        "Scaffolded skill {target} at {dir}",
-        dir = skill_dir.display(),
-        target = target
-    );
-
-    if edit {
-        open_in_editor(
-            &skill_dir.join(reiclaw_runtime::skills::constants::SKILL_MANIFEST_FILENAME),
-        )?;
-    }
-    Ok(())
-}
-
-fn handle_edit(
-    config: &crate::config::Config,
-    name: String,
-    bundle: Option<String>,
-    file: Option<String>,
-) -> Result<()> {
-    let install_root = config.install_root_dir();
-    let service = SkillsService::new(config, install_root);
-    let target = service.resolve_ref(&name, bundle.as_deref())?;
-
-    let summary = service
-        .list_skills(Some(target.bundle()))?
-        .into_iter()
-        .find(|s| s.r#ref.name() == target.name())
-        .ok_or_else(|| {
-            ::reiclaw_log::record!(
-                WARN,
-                ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Reject)
-                    .with_outcome(::reiclaw_log::EventOutcome::Failure)
-                    .with_attrs(::serde_json::json!({"skill_ref": target.to_string()})),
-                "skill show: target ref not found"
-            );
-            anyhow::Error::msg(format!("skill '{target}' not found"))
-        })?;
-
-    let path = match file {
-        Some(rel) => summary.directory.join(rel),
-        None => summary
-            .directory
-            .join(reiclaw_runtime::skills::constants::SKILL_MANIFEST_FILENAME),
-    };
-    if !path.exists() {
-        anyhow::bail!("file not found: {}", path.display());
-    }
-    open_in_editor(&path)
 }
 
 /// Create a skill bundle: insert the config entry, set a custom directory if
@@ -862,65 +739,6 @@ fn handle_bundle_show(config: &crate::config::Config, alias: String) -> Result<(
         }
     }
     Ok(())
-}
-
-fn prompt_for_description(description: Option<String>) -> Result<String> {
-    if let Some(d) = description
-        && !d.trim().is_empty()
-    {
-        return Ok(d);
-    }
-    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        let prompt: String = dialoguer::Input::new()
-            .with_prompt("Skill description (what it does, when to use it)")
-            .interact_text()?;
-        if prompt.trim().is_empty() {
-            anyhow::bail!("description must not be empty");
-        }
-        Ok(prompt)
-    } else {
-        anyhow::bail!("--description is required when stdin is not a TTY");
-    }
-}
-
-fn open_in_editor(path: &std::path::Path) -> Result<()> {
-    let Some(editor) = editor_from_env_or_path() else {
-        anyhow::bail!("no editor found; set VISUAL or EDITOR");
-    };
-    let status = std::process::Command::new(&editor).arg(path).status()?;
-    if !status.success() {
-        anyhow::bail!("{editor} exited with non-zero status");
-    }
-    Ok(())
-}
-
-fn editor_from_env_or_path() -> Option<String> {
-    std::env::var("VISUAL")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            std::env::var("EDITOR")
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        })
-        .or_else(|| {
-            fallback_editors()
-                .iter()
-                .copied()
-                .find(|candidate| executable_on_path(candidate))
-                .map(str::to_string)
-        })
-}
-
-fn executable_on_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| dir.join(name).is_file())
-}
-
-fn fallback_editors() -> &'static [&'static str] {
-    &["nano", "vi", "vim", "editor"]
 }
 
 #[cfg(test)]

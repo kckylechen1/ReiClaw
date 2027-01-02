@@ -11,6 +11,46 @@ const OWNER_TOKEN: &str = "synthetic-paired-owner-token";
 const SESSION: &str = "device-session";
 const LIMIT: Duration = Duration::from_secs(15);
 
+#[test]
+fn device_history_loads_only_the_recent_tail_without_owner_checkpoints() {
+    use reiclaw_infra::{session_backend::SessionBackend, session_sqlite::SqliteSessionBackend};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let backend = SqliteSessionBackend::new(tmp.path()).unwrap();
+    let key = "gw_device-session";
+    for id in 1..=205 {
+        backend
+            .append(
+                key,
+                &reiclaw_providers::ChatMessage::user(format!("message {id}")),
+            )
+            .unwrap();
+    }
+    backend
+        .stage_checkpoint(key, 204, "owner checkpoint")
+        .unwrap();
+    backend.promote_staged_checkpoint(key).unwrap().unwrap();
+    backend
+        .stage_checkpoint(key, 205, "staged owner checkpoint")
+        .unwrap();
+    let owner = load_ws_session_window(&backend, key, false).unwrap();
+    assert_eq!(owner.active_checkpoint.unwrap().digest, "owner checkpoint");
+    assert_eq!(
+        owner.staged_checkpoint.unwrap().digest,
+        "staged owner checkpoint"
+    );
+    assert_eq!(owner.delta_messages.len(), 1);
+
+    let device = load_ws_session_window(&backend, key, true).unwrap();
+    assert!(device.active_checkpoint.is_none());
+    assert!(device.staged_checkpoint.is_none());
+    assert_eq!(device.delta_messages.len(), 200);
+    for ((id, row), expected) in device.delta_messages.iter().zip(6..=205) {
+        assert_eq!(*id, expected);
+        assert_eq!(row.message.content, format!("message {expected}"));
+    }
+}
+
 /// Real transport client for adversarial frames that the typed client cannot express.
 /// All I/O is bounded; credentials are synthetic and endpoints are loopback-only.
 pub(super) struct DeviceWire(tokio::net::TcpStream);
@@ -21,6 +61,10 @@ impl DeviceWire {
     }
 
     async fn upgrade_path(address: std::net::SocketAddr, path: &str, token: &str) -> (u16, Self) {
+        Self::upgrade_with_headers(address, path, token, "").await
+    }
+
+    async fn upgrade_with_headers(address: std::net::SocketAddr, path: &str, token: &str, headers: &str) -> (u16, Self) {
         let mut stream = tokio::time::timeout(LIMIT, tokio::net::TcpStream::connect(address))
             .await
             .unwrap()
@@ -31,7 +75,7 @@ impl DeviceWire {
             "reiclaw.v1"
         };
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer {token}\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer {token}\r\n{headers}\r\n"
         );
         tokio::time::timeout(LIMIT, stream.write_all(request.as_bytes()))
             .await
@@ -1594,4 +1638,8 @@ async fn device_profile_reload_revokes_the_old_agent_snapshot() {
     client.send(json!({"type":"message", "id":"after", "content":"must not use old policy"})).await;
     client.denied().await;
     assert_eq!(fixture.seen.lock().len(), 1);
+}
+
+mod activity_tests {
+    include!("activity_tests.rs");
 }

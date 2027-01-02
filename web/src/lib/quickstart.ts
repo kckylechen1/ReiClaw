@@ -3,11 +3,45 @@ import {
   patchConfig,
   putPersonalityFile,
   reloadDaemon,
-  selectSectionItem,
-  type CatalogProvider,
   type PatchOp,
 } from './api';
-import { isLocalModelProviderName } from './modelProviders';
+
+export interface CatalogProvider {
+  name: string;
+  label?: string;
+  local: boolean;
+}
+
+const LOCAL_MODEL_PROVIDERS = new Set([
+  'ollama',
+  'llama_cpp',
+  'lm_studio',
+  'vllm',
+  'sglang',
+  'tachi',
+  'local',
+]);
+
+export function isLocalModelProviderName(name: string): boolean {
+  return LOCAL_MODEL_PROVIDERS.has(name.trim().toLowerCase());
+}
+
+/**
+ * Extract sorted unique `<family>.<alias>` refs from `GET /api/config/list?prefix=providers.models`.
+ */
+export function extractProviderRefsFromProps(
+  entries: ReadonlyArray<{ path: string }>,
+): string[] {
+  const refs = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.path.startsWith('providers.models.')) continue;
+    const parts = entry.path.slice('providers.models.'.length).split('.');
+    if (parts.length >= 2 && parts[0] && parts[1]) {
+      refs.add(`${parts[0]}.${parts[1]}`);
+    }
+  }
+  return Array.from(refs).sort();
+}
 
 export type QuickstartStepIndex = 0 | 1 | 2 | 3;
 
@@ -97,7 +131,6 @@ export interface QuickstartDraft {
 export type FieldErrors = Record<string, string>;
 
 export interface ApplyQuickstartDeps {
-  selectSectionItem: typeof selectSectionItem;
   patchConfig: typeof patchConfig;
   putPersonalityFile: typeof putPersonalityFile;
   reloadDaemon: typeof reloadDaemon;
@@ -293,7 +326,6 @@ export async function waitForGatewayHealth(timeoutMs = 30_000): Promise<void> {
 }
 
 const defaultDeps: ApplyQuickstartDeps = {
-  selectSectionItem,
   patchConfig,
   putPersonalityFile,
   reloadDaemon,
@@ -332,7 +364,6 @@ export async function applyQuickstartConfig(
     onStage?.('provider');
     const providerType = draft.providerType.trim();
     const providerAlias = draft.providerAlias.trim();
-    await deps.selectSectionItem('providers.models', providerType, providerAlias);
 
     const providerPrefix = `providers.models.${providerType}.${providerAlias}`;
     const providerOps: PatchOp[] = [
@@ -362,7 +393,6 @@ export async function applyQuickstartConfig(
     if (!preset) {
       throw new Error(`Unknown risk preset "${draft.riskPreset}".`);
     }
-    await deps.selectSectionItem('risk_profiles', preset.key);
     const riskOps: PatchOp[] = Object.entries(preset.patchFields).map(
       ([field, value]) => ({
         op: 'replace',
@@ -374,16 +404,23 @@ export async function applyQuickstartConfig(
   }
 
   if (runtimeChoice.needsCreate) {
-    await deps.selectSectionItem('runtime_profiles', runtimeChoice.alias);
+    await deps.patchConfig([
+      {
+        op: 'replace',
+        path: `runtime_profiles.${runtimeChoice.alias}.agentic`,
+        value: true,
+      },
+    ]);
   }
 
   // 3. Memory backend
   onStage?.('memory');
-  await deps.selectSectionItem('memory', memoryBackend);
+  await deps.patchConfig([
+    { op: 'replace', path: 'memory.backend', value: memoryBackend },
+  ]);
 
   // 4. Agent alias + bindings
   onStage?.('agent');
-  await deps.selectSectionItem('agents', agentAlias);
   await deps.patchConfig([
     { op: 'replace', path: `agents.${agentAlias}.enabled`, value: true },
     { op: 'replace', path: `agents.${agentAlias}.model_provider`, value: providerRef },

@@ -115,7 +115,6 @@ if [[ "$DOCS_ONLY" -eq 0 ]]; then
     (
       cd web
       run npm ci
-      run npm run test:permissions
       run npm run test:review
       run npm run test:chat
       run npm run test:monitor

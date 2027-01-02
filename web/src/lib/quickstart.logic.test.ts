@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import type { CatalogProvider, PatchOp } from './api';
-import type { QuickstartDraft } from './quickstart';
+import type { PatchOp } from './api';
+import type { CatalogProvider, QuickstartDraft } from './quickstart';
 
 // api.ts reads window.location at module initialization time (basePath.ts).
 if (typeof globalThis.window === 'undefined') {
@@ -11,6 +11,7 @@ if (typeof globalThis.window === 'undefined') {
 
 const {
   applyQuickstartConfig,
+  extractProviderRefsFromProps,
   resolveRuntimeAlias,
   validateAlias,
   validateIdentityStep,
@@ -19,9 +20,9 @@ const {
 } = await import('./quickstart');
 
 const CATALOG: CatalogProvider[] = [
-  { name: 'openai', display_name: 'OpenAI', local: false, aliases: [] },
-  { name: 'anthropic', display_name: 'Anthropic', local: false, aliases: [] },
-  { name: 'ollama', display_name: 'Ollama', local: true, aliases: [] },
+  { name: 'openai', label: 'OpenAI', local: false },
+  { name: 'anthropic', label: 'Anthropic', local: false },
+  { name: 'ollama', label: 'Ollama', local: true },
 ];
 
 function makeDraft(overrides: Partial<QuickstartDraft> = {}): QuickstartDraft {
@@ -122,6 +123,17 @@ assert.deepEqual(resolveRuntimeAlias(makeDraft(), CATALOG, ['custom_rt']), {
   needsCreate: false,
 });
 
+// 5b. Provider ref extraction from listProps('providers.models')
+assert.deepEqual(
+  extractProviderRefsFromProps([
+    { path: 'providers.models.openai.default.model' },
+    { path: 'providers.models.openai.default.api_key' },
+    { path: 'providers.models.anthropic.work.model' },
+    { path: 'agents.personal.enabled' },
+  ]),
+  ['anthropic.work', 'openai.default'],
+);
+
 // 6. Full apply orchestration (new provider + system prompt + reload)
 async function testFullApply() {
   const calls: string[] = [];
@@ -135,10 +147,6 @@ async function testFullApply() {
       existingRiskProfiles: [],
       existingRuntimeProfiles: [],
       deps: {
-        selectSectionItem: async (section, key, alias) => {
-          calls.push(`select:${section}:${key}${alias ? `:${alias}` : ''}`);
-          return { fields_prefix: `${section}.${key}`, created: true };
-        },
         patchConfig: async (ops) => {
           calls.push(`patch:${ops.length}`);
           patches.push(ops);
@@ -151,7 +159,6 @@ async function testFullApply() {
         },
         reloadDaemon: async () => {
           calls.push('reload');
-          return { success: true, message: 'ok' };
         },
         waitForHealth: async () => {
           calls.push('health');
@@ -165,13 +172,10 @@ async function testFullApply() {
   assert.equal(result.riskProfile, 'balanced');
   assert.equal(result.runtimeProfile, 'unbounded');
   assert.deepEqual(calls, [
-    'select:providers.models:openai:default',
     'patch:2',
-    'select:risk_profiles:balanced',
     'patch:6',
-    'select:runtime_profiles:unbounded',
-    'select:memory:markdown',
-    'select:agents:personal',
+    'patch:1',
+    'patch:1',
     'patch:4',
     'personality:SOUL.md:personal',
     'reload',
@@ -182,6 +186,12 @@ async function testFullApply() {
     { op: 'replace', path: 'providers.models.openai.default.api_key', value: 'sk-test-1234' },
   ]);
   assert.deepEqual(patches[2], [
+    { op: 'replace', path: 'runtime_profiles.unbounded.agentic', value: true },
+  ]);
+  assert.deepEqual(patches[3], [
+    { op: 'replace', path: 'memory.backend', value: 'markdown' },
+  ]);
+  assert.deepEqual(patches[4], [
     { op: 'replace', path: 'agents.personal.enabled', value: true },
     { op: 'replace', path: 'agents.personal.model_provider', value: 'openai.default' },
     { op: 'replace', path: 'agents.personal.risk_profile', value: 'balanced' },
@@ -209,10 +219,6 @@ async function testExistingProviderApply() {
       existingRiskProfiles: ['balanced'],
       existingRuntimeProfiles: ['unbounded'],
       deps: {
-        selectSectionItem: async (section, key, alias) => {
-          calls.push(`select:${section}:${key}${alias ? `:${alias}` : ''}`);
-          return { fields_prefix: `${section}.${key}`, created: true };
-        },
         patchConfig: async (ops) => {
           calls.push(`patch:${ops.map((o) => o.path).join(',')}`);
           return { saved: true, results: [], warnings: [] };
@@ -222,7 +228,6 @@ async function testExistingProviderApply() {
         },
         reloadDaemon: async () => {
           calls.push('reload');
-          return { success: true, message: 'ok' };
         },
         waitForHealth: async () => {
           calls.push('health');
@@ -232,8 +237,7 @@ async function testExistingProviderApply() {
   );
 
   assert.deepEqual(calls, [
-    'select:memory:markdown',
-    'select:agents:second',
+    'patch:memory.backend',
     'patch:agents.second.enabled,agents.second.model_provider,agents.second.risk_profile,agents.second.runtime_profile',
     'reload',
     'health',

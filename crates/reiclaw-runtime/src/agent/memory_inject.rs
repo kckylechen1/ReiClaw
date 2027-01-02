@@ -1246,26 +1246,18 @@ mod tests {
         assert_eq!(observer.recalls.lock().as_slice(), &[(3, true)]);
     }
 
-    /// Injection-path smoke for the retrieval decorator: when the turn's
-    /// memory handle is pipeline-wrapped (as `create_memory_for_agent` now
-    /// builds it), each renderer recall reaches the scoped backend and the
-    /// rendered block remains unchanged.
     #[tokio::test]
-    async fn recall_routes_through_retrieval_pipeline_decorator() {
-        let fixture = std::sync::Arc::new(FixtureMemory::with(vec![entry(
+    async fn every_render_recalls_from_the_backend() {
+        let fixture = FixtureMemory::with(vec![entry(
             "fact",
             "server is prod-3",
             MemoryCategory::Core,
             Some(0.9),
-        )]));
-        let pipeline = reiclaw_memory::RetrievalPipeline::new(
-            fixture.clone() as std::sync::Arc<dyn Memory>,
-            reiclaw_memory::RetrievalConfig::default(),
-        );
+        )]);
         let observer = RecordingObserver::default();
 
         let first = render_memory_context(
-            &pipeline,
+            &fixture,
             &observer,
             "which server",
             &[],
@@ -1280,7 +1272,7 @@ mod tests {
         )
         .await;
         let second = render_memory_context(
-            &pipeline,
+            &fixture,
             &observer,
             "which server",
             &[],
@@ -1303,7 +1295,7 @@ mod tests {
         assert_eq!(
             fixture.recalls.load(std::sync::atomic::Ordering::SeqCst),
             2,
-            "each render must reach the backend through the decorator"
+            "each render must reach the backend"
         );
         assert_eq!(
             observer.recalls.lock().as_slice(),

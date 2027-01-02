@@ -1,7 +1,7 @@
 // Keep config and Configurable-generated paths compatible with the shared API owner.
 pub use reiclaw_api::config_metadata::{
-    ChannelInfo, ConfigTab, CredentialSurfaceClass, IntegrationDescriptor, NestedOptionEntry,
-    PropFieldSpec, PropKind, SecretFieldInfo,
+    ChannelInfo, ConfigTab, CredentialSurfaceClass, IntegrationDescriptor, PropFieldSpec, PropKind,
+    SecretFieldInfo,
 };
 
 /// The trait for describing a channel
@@ -29,8 +29,6 @@ pub fn is_unset_display_value(value: &str) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum AliasSource {
     ModelProviders,
-    TtsProviders,
-    TranscriptionProviders,
     Channels,
     RiskProfiles,
     RuntimeProfiles,
@@ -46,8 +44,6 @@ impl AliasSource {
     pub const fn section_path(self) -> &'static str {
         match self {
             Self::ModelProviders => "providers.models",
-            Self::TtsProviders => "providers.tts",
-            Self::TranscriptionProviders => "providers.transcription",
             Self::Channels => "channels",
             Self::RiskProfiles => "risk_profiles",
             Self::RuntimeProfiles => "runtime_profiles",
@@ -61,13 +57,7 @@ impl AliasSource {
 
     #[must_use]
     pub const fn is_two_tier(self) -> bool {
-        matches!(
-            self,
-            Self::ModelProviders
-                | Self::TtsProviders
-                | Self::TranscriptionProviders
-                | Self::Channels
-        )
+        matches!(self, Self::ModelProviders | Self::Channels)
     }
 }
 
@@ -124,14 +114,6 @@ impl HasPropKind for crate::providers::ModelProviderRef {
 }
 impl HasPropKind for Vec<crate::providers::ModelProviderRef> {
     const PROP_KIND: PropKind = PropKind::StringArray;
-}
-impl HasPropKind for crate::providers::TtsProviderRef {
-    const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::TtsProviders);
-}
-impl HasPropKind for crate::providers::TranscriptionProviderRef {
-    const PROP_KIND: PropKind = PropKind::AliasRef;
-    const ALIAS_SOURCE: Option<AliasSource> = Some(AliasSource::TranscriptionProviders);
 }
 impl HasPropKind for crate::providers::ChannelRef {
     const PROP_KIND: PropKind = PropKind::AliasRef;
@@ -253,7 +235,7 @@ pub struct PropFieldInfo {
     /// when the field has no doc comment. Onboard uses this as human-readable
     /// prompt text instead of the raw kebab-case field name.
     pub description: &'static str,
-    /// Whether this field's value is derived from a secret (`#[derived_from_secret]`).
+    /// Whether the shared field specification marks a value derived from a secret.
     /// Subject to the same write-only / no-readback rules as `#[secret]`.
     /// Reserved for future schema additions; currently no fields are derived.
     pub derived_from_secret: bool,
@@ -264,9 +246,7 @@ pub struct PropFieldInfo {
     pub tab: ConfigTab,
     /// Alias namespace for `PropKind::AliasRef` fields; `None` otherwise.
     pub alias_source: Option<AliasSource>,
-    /// Whether this field is marked `#[multiline]`, a hint that surfaces
-    /// should render a multi-line text area (e.g. a PEM key body) rather
-    /// than a single-line input.
+    /// Compatibility hint for manually constructed field metadata.
     pub multiline: bool,
 }
 
@@ -299,39 +279,6 @@ impl std::fmt::Debug for PropFieldInfo {
     }
 }
 
-pub trait MaskSecrets {
-    fn mask_secrets(&mut self);
-    fn restore_secrets_from(&mut self, current: &Self);
-}
-
-impl<T: MaskSecrets> MaskSecrets for std::collections::HashMap<String, T> {
-    fn mask_secrets(&mut self) {
-        for v in self.values_mut() {
-            v.mask_secrets();
-        }
-    }
-    fn restore_secrets_from(&mut self, current: &Self) {
-        for (k, v) in self.iter_mut() {
-            if let Some(cur) = current.get(k) {
-                v.restore_secrets_from(cur);
-            }
-        }
-    }
-}
-
-impl<T: MaskSecrets> MaskSecrets for Vec<T> {
-    fn mask_secrets(&mut self) {
-        for v in self.iter_mut() {
-            v.mask_secrets();
-        }
-    }
-    fn restore_secrets_from(&mut self, current: &Self) {
-        for (v, cur) in self.iter_mut().zip(current.iter()) {
-            v.restore_secrets_from(cur);
-        }
-    }
-}
-
 pub const MASKED_SECRET: &str = "***MASKED***";
 
 pub fn is_masked_secret(value: &str) -> bool {
@@ -339,15 +286,6 @@ pub fn is_masked_secret(value: &str) -> bool {
 }
 
 pub trait SecretField {
-    /// Replace each non-empty inner string with [`MASKED_SECRET`].
-    fn mask(&mut self);
-
-    /// Restore inner strings that currently equal [`MASKED_SECRET`] from the
-    /// matching position in `current`. The dashboard write path relies on this
-    /// so re-posting an already-displayed masked value doesn't overwrite the
-    /// real secret in config.
-    fn restore_from(&mut self, current: &Self);
-
     /// Encrypt every non-empty, not-already-encrypted inner string.
     fn encrypt_in_place(
         &mut self,
@@ -383,18 +321,6 @@ pub trait SecretField {
 }
 
 impl SecretField for String {
-    fn mask(&mut self) {
-        if !self.is_empty() {
-            *self = MASKED_SECRET.to_string();
-        }
-    }
-
-    fn restore_from(&mut self, current: &Self) {
-        if is_masked_secret(self) {
-            self.clone_from(current);
-        }
-    }
-
     fn encrypt_in_place(
         &mut self,
         store: &crate::security::SecretStore,
@@ -455,18 +381,6 @@ impl SecretField for String {
 }
 
 impl SecretField for Option<String> {
-    fn mask(&mut self) {
-        if let Some(inner) = self {
-            inner.mask();
-        }
-    }
-
-    fn restore_from(&mut self, current: &Self) {
-        if let (Some(inner), Some(cur)) = (self.as_mut(), current.as_ref()) {
-            inner.restore_from(cur);
-        }
-    }
-
     fn encrypt_in_place(
         &mut self,
         store: &crate::security::SecretStore,
@@ -516,21 +430,6 @@ impl SecretField for Option<String> {
 }
 
 impl SecretField for std::path::PathBuf {
-    fn mask(&mut self) {
-        let mut s = self.to_string_lossy().into_owned();
-        if !s.is_empty() {
-            s.mask();
-            *self = std::path::PathBuf::from(s);
-        }
-    }
-
-    fn restore_from(&mut self, current: &Self) {
-        let mut s = self.to_string_lossy().into_owned();
-        let cur = current.to_string_lossy().into_owned();
-        s.restore_from(&cur);
-        *self = std::path::PathBuf::from(s);
-    }
-
     fn encrypt_in_place(
         &mut self,
         store: &crate::security::SecretStore,
@@ -585,18 +484,6 @@ impl SecretField for std::path::PathBuf {
 }
 
 impl SecretField for Option<std::path::PathBuf> {
-    fn mask(&mut self) {
-        if let Some(inner) = self {
-            inner.mask();
-        }
-    }
-
-    fn restore_from(&mut self, current: &Self) {
-        if let (Some(inner), Some(cur)) = (self.as_mut(), current.as_ref()) {
-            inner.restore_from(cur);
-        }
-    }
-
     fn encrypt_in_place(
         &mut self,
         store: &crate::security::SecretStore,
@@ -646,18 +533,6 @@ impl SecretField for Option<std::path::PathBuf> {
 }
 
 impl SecretField for Vec<String> {
-    fn mask(&mut self) {
-        for element in self.iter_mut() {
-            element.mask();
-        }
-    }
-
-    fn restore_from(&mut self, current: &Self) {
-        for (element, cur) in self.iter_mut().zip(current.iter()) {
-            element.restore_from(cur);
-        }
-    }
-
     fn encrypt_in_place(
         &mut self,
         store: &crate::security::SecretStore,
@@ -716,20 +591,6 @@ impl SecretField for Vec<String> {
 }
 
 impl SecretField for std::collections::HashMap<String, String> {
-    fn mask(&mut self) {
-        for value in self.values_mut() {
-            value.mask();
-        }
-    }
-
-    fn restore_from(&mut self, current: &Self) {
-        for (key, value) in self.iter_mut() {
-            if let Some(cur) = current.get(key) {
-                value.restore_from(cur);
-            }
-        }
-    }
-
     fn encrypt_in_place(
         &mut self,
         store: &crate::security::SecretStore,
@@ -787,18 +648,6 @@ impl SecretField for std::collections::HashMap<String, String> {
 }
 
 impl SecretField for Option<std::collections::HashMap<String, String>> {
-    fn mask(&mut self) {
-        if let Some(inner) = self {
-            inner.mask();
-        }
-    }
-
-    fn restore_from(&mut self, current: &Self) {
-        if let (Some(inner), Some(cur)) = (self.as_mut(), current.as_ref()) {
-            inner.restore_from(cur);
-        }
-    }
-
     fn encrypt_in_place(
         &mut self,
         store: &crate::security::SecretStore,
@@ -888,72 +737,9 @@ pub struct MapKeySection {
     pub resource_key: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ConfigFieldEntry {
-    pub path: String,
-    pub category: String,
-    pub kind: PropKind,
-    pub type_hint: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<serde_json::Value>,
-    pub populated: bool,
-    pub is_secret: bool,
-    #[serde(default)]
-    pub is_env_overridden: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub enum_variants: Vec<String>,
-    pub description: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub section: Option<String>,
-    /// Tab grouping. `ConfigTab::None` = no tab grouping (flat display).
-    #[serde(default, skip_serializing_if = "ConfigTab::is_none")]
-    pub tab: ConfigTab,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alias_source: Option<AliasSource>,
-    /// Surface hint from `#[multiline]`: render a multi-line text area
-    /// instead of a single-line input.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub multiline: bool,
-}
-
-impl ConfigFieldEntry {
-    /// Convert a [`PropFieldInfo`] (server-side introspection) into its wire
-    /// representation. Secrets are masked (value omitted). The caller supplies
-    /// `is_env_overridden` from `Config::prop_is_env_overridden`.
-    pub fn from_prop_field(info: PropFieldInfo, is_env_overridden: bool) -> Self {
-        let populated = info.display_value != crate::traits::UNSET_DISPLAY;
-        let is_sensitive = info.is_secret || info.derived_from_secret;
-        let value = if is_sensitive {
-            None
-        } else {
-            Some(serde_json::Value::String(info.display_value))
-        };
-        let enum_variants = info.enum_variants.map(|f| f()).unwrap_or_default();
-        let section = crate::sections::Section::from_key(info.name.split('.').next().unwrap_or(""))
-            .map(|s| s.as_str().to_string());
-
-        Self {
-            path: info.name,
-            category: info.category.to_string(),
-            kind: info.kind,
-            type_hint: info.type_hint.to_string(),
-            value,
-            populated,
-            is_secret: is_sensitive,
-            is_env_overridden,
-            enum_variants,
-            description: info.description.to_string(),
-            section,
-            tab: info.tab,
-            alias_source: info.alias_source,
-            multiline: info.multiline,
-        }
-    }
-}
-
 #[cfg(test)]
 mod secret_field_tests {
-    use super::{MASKED_SECRET, SecretField};
+    use super::SecretField;
     use crate::security::SecretStore;
     use std::collections::HashMap;
     use tempfile::TempDir;
@@ -998,22 +784,11 @@ mod secret_field_tests {
     }
 
     #[test]
-    fn string_mask_and_restore() {
-        let mut s = String::from("Bearer xyz");
-        let cur = String::from("Bearer xyz");
-        s.mask();
-        assert_eq!(s, MASKED_SECRET);
-        s.restore_from(&cur);
-        assert_eq!(s, "Bearer xyz");
-    }
-
-    #[test]
     fn option_string_none_is_noop() {
         let (_tmp, store) = store();
         let mut v: Option<String> = None;
         v.encrypt_in_place(&store, "test.o").unwrap();
         v.decrypt_in_place(&store, "test.o").unwrap();
-        v.mask();
         assert_eq!(v, None);
         assert!(!v.is_set());
     }
@@ -1064,29 +839,11 @@ mod secret_field_tests {
     }
 
     #[test]
-    fn hashmap_string_string_mask_and_restore() {
-        let mut h: HashMap<String, String> =
-            HashMap::from([("Authorization".into(), "Bearer xyz".into())]);
-        let cur = h.clone();
-        h.mask();
-        assert_eq!(
-            h.get("Authorization").map(String::as_str),
-            Some(MASKED_SECRET)
-        );
-        h.restore_from(&cur);
-        assert_eq!(
-            h.get("Authorization").map(String::as_str),
-            Some("Bearer xyz")
-        );
-    }
-
-    #[test]
     fn option_hashmap_none_is_noop() {
         let (_tmp, store) = store();
         let mut v: Option<HashMap<String, String>> = None;
         v.encrypt_in_place(&store, "test.oh").unwrap();
         v.decrypt_in_place(&store, "test.oh").unwrap();
-        v.mask();
         assert!(v.is_none());
         assert!(!v.is_set());
     }
@@ -1171,15 +928,10 @@ mod resource_key_tests {
 
     #[test]
     fn cost_rate_sections_are_resource_keyed() {
-        for path in [
-            "cost.rates.tools",
-            "cost.rates.providers.models.openai",
-            "cost.rates.providers.tts.openai",
-            "cost.rates.providers.transcription.openai",
-        ] {
+        for path in ["cost.rates.tools", "cost.rates.providers.models.openai"] {
             assert!(
                 resource_key_of(path),
-                "`{path}` prices a resource id (model/voice/tool name), \
+                "`{path}` prices a resource id (model/tool name), \
                  so its map key must be marked #[resource_key]"
             );
         }

@@ -8,7 +8,7 @@ const { createRoot, jiti } = require('./dom-harness.cjs')();
 globalThis.Event = window.Event;
 
 const Quickstart = jiti('../src/pages/Quickstart.tsx').default;
-const AgentsList = jiti('../src/pages/AgentsList.tsx').default;
+const AgentChat = jiti('../src/pages/AgentChat.tsx').default;
 
 let root;
 afterEach(() => act(async () => {
@@ -49,54 +49,25 @@ function makeMockFetch({
     if (parsed.pathname === '/health') {
       return reply({ status: 'ok' });
     }
-    if (parsed.pathname.endsWith('/api/config/catalog')) {
-      return reply({
-        providers: [
-          { name: 'openai', display_name: 'OpenAI', local: false, aliases: [] },
-          { name: 'anthropic', display_name: 'Anthropic', local: false, aliases: [] },
-          { name: 'ollama', display_name: 'Ollama', local: true, aliases: [] },
-        ],
-      });
+    if (parsed.pathname.endsWith('/api/config/map-keys')) {
+      const targetPath = parsed.searchParams.get('path');
+      if (targetPath === 'agents') return reply({ path: 'agents', keys: existingAgents });
+      if (targetPath === 'risk_profiles') return reply({ path: 'risk_profiles', keys: existingRiskProfiles });
+      if (targetPath === 'runtime_profiles') return reply({ path: 'runtime_profiles', keys: existingRuntimeProfiles });
+      return reply({ path: targetPath || '', keys: [] });
     }
-    if (parsed.pathname.endsWith('/api/config/catalog/models')) {
-      const provider = parsed.searchParams.get('provider');
-      const models =
-        provider === 'ollama'
-          ? ['llama3.2:latest', 'qwen2.5-coder:14b']
-          : provider === 'anthropic'
-            ? ['claude-3-7-sonnet-latest']
-            : ['gpt-4o', 'gpt-4o-mini'];
-      return reply({
-        model_provider: provider,
-        models,
-        local: provider === 'ollama',
-        live: true,
-      });
-    }
-    if (parsed.pathname.endsWith('/api/config/agent-options')) {
-      return reply({
-        channels: [],
-        channel_types: [],
-        model_providers: existingProviders,
-        risk_profiles: existingRiskProfiles,
-        runtime_profiles: existingRuntimeProfiles,
-        skill_bundles: [],
-        mcp_bundles: [],
-        agents: existingAgents,
-      });
-    }
-    if (parsed.pathname.endsWith('/api/config/sections/memory')) {
-      return reply({
-        section: 'memory',
-        help: '',
-        items: [
-          { key: 'markdown', label: 'Markdown' },
-          { key: 'none', label: 'None' },
-        ],
-      });
-    }
-    if (parsed.pathname.includes('/api/config/sections/') && method === 'POST') {
-      return reply({ fields_prefix: 'ok', created: true });
+    if (parsed.pathname.endsWith('/api/config/list')) {
+      const prefix = parsed.searchParams.get('prefix');
+      if (prefix === 'providers.models') {
+        return reply({
+          entries: existingProviders.map((ref) => ({
+            path: `providers.models.${ref}.model`,
+            value: 'gpt-4o',
+            populated: true,
+          })),
+        });
+      }
+      return reply({ entries: [] });
     }
     if (parsed.pathname.endsWith('/api/config') && method === 'PATCH') {
       return reply({ saved: true, results: [], warnings: [] });
@@ -106,9 +77,6 @@ function makeMockFetch({
         return reply({ code: 'reload_failed', message: 'reload blocked' }, 403);
       }
       return reply({ success: true, message: 'reloading' });
-    }
-    if (parsed.pathname.endsWith('/api/config/map-keys')) {
-      return reply({ path: 'agents', keys: [] });
     }
     return reply({});
   };
@@ -130,7 +98,7 @@ async function flush(ms = 30) {
   await act(async () => new Promise((r) => setTimeout(r, ms)));
 }
 
-test('AgentsList empty state exposes Start Quickstart link to /quickstart alongside config link', async () => {
+test('AgentChat empty state exposes Start Quickstart link to /quickstart', async () => {
   const { fn } = makeMockFetch();
   globalThis.fetch = window.fetch = fn;
 
@@ -140,8 +108,12 @@ test('AgentsList empty state exposes Start Quickstart link to /quickstart alongs
     root.render(
       React.createElement(
         MemoryRouter,
-        { initialEntries: ['/agents'] },
-        React.createElement(AgentsList),
+        { initialEntries: ['/agent'] },
+        React.createElement(
+          Routes,
+          null,
+          React.createElement(Route, { path: '/agent', element: React.createElement(AgentChat) }),
+        ),
       ),
     );
   });
@@ -154,10 +126,6 @@ test('AgentsList empty state exposes Start Quickstart link to /quickstart alongs
   assert.ok(
     links.some((l) => l.href === '/quickstart' && /Start Quickstart/i.test(l.text)),
     `Expected /quickstart CTA link, got: ${JSON.stringify(links)}`,
-  );
-  assert.ok(
-    links.some((l) => l.href === '/config/agents'),
-    'Expected manual /config/agents link alongside Quickstart',
   );
 });
 
@@ -302,9 +270,13 @@ test('Quickstart supports Use Existing provider mode without re-entering credent
   await flush(700);
 
   assert.equal(host.querySelector('[data-testid="agent-chat-landed"]')?.textContent, 'Chat:helper');
-  // Must NOT have called providers.models creation
+  // Must NOT have patched providers.models when reusing an existing provider
+  const patchedPaths = requests
+    .filter((r) => r.pathname.endsWith('/api/config') && r.method === 'PATCH')
+    .flatMap((r) => (Array.isArray(r.body) ? r.body.map((op) => op.path) : []));
   assert.ok(
-    !requests.some((r) => r.pathname.includes('/api/config/sections/providers.models')),
+    !patchedPaths.some((p) => p.startsWith('providers.models.')),
+    `Expected no providers.models patches, got: ${JSON.stringify(patchedPaths)}`,
   );
 });
 
