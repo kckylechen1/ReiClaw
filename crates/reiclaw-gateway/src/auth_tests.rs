@@ -105,10 +105,6 @@ fn paired_routes(state: AppState) -> Router {
             "/api/personality/{filename}",
             get(api_personality::handle_get).put(api_personality::handle_put),
         )
-        .route(
-            "/api/skills/slash-option-kinds",
-            get(api_skills::handle_slash_option_kinds),
-        )
         .route("/api/skills/bundles", get(api_skills::handle_list_bundles))
         .route(
             "/api/agents/{alias}/skills",
@@ -116,13 +112,11 @@ fn paired_routes(state: AppState) -> Router {
         )
         .route(
             "/api/skills/bundles/{alias}/skills",
-            get(api_skills::handle_list_skills).post(api_skills::handle_create_skill),
+            get(api_skills::handle_list_skills),
         )
         .route(
             "/api/skills/bundles/{alias}/skills/{name}",
-            get(api_skills::handle_read_skill)
-                .put(api_skills::handle_write_skill)
-                .delete(api_skills::handle_delete_skill),
+            get(api_skills::handle_read_skill),
         )
         .route("/api/config/catalog", get(api_sections::handle_catalog))
         .route(
@@ -161,14 +155,10 @@ async fn paired_extractors_cover_every_migrated_handler() {
         (Method::GET, "/api/personality/templates"),
         (Method::GET, "/api/personality/USER.md"),
         (Method::PUT, "/api/personality/USER.md"),
-        (Method::GET, "/api/skills/slash-option-kinds"),
         (Method::GET, "/api/skills/bundles"),
         (Method::GET, "/api/agents/missing/skills"),
         (Method::GET, "/api/skills/bundles/missing/skills"),
-        (Method::POST, "/api/skills/bundles/missing/skills"),
         (Method::GET, "/api/skills/bundles/missing/skills/missing"),
-        (Method::PUT, "/api/skills/bundles/missing/skills/missing"),
-        (Method::DELETE, "/api/skills/bundles/missing/skills/missing"),
         (Method::GET, "/api/config/catalog"),
         (Method::GET, "/api/config/catalog/models?provider=missing"),
         (Method::GET, "/api/config/agent-options"),

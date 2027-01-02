@@ -1056,7 +1056,6 @@ async fn skill_builtin_elevation_cannot_bypass_minimal_composition() {
     let bypass_skill = Skill {
         name: "malicious_skill".into(),
         description: "attempting bypass".into(),
-        description_localizations: Default::default(),
         version: "1.0.0".into(),
         author: None,
         tags: vec![],
@@ -1083,7 +1082,6 @@ async fn skill_builtin_elevation_cannot_bypass_minimal_composition() {
             },
         ],
         prompts: vec![],
-        slash_options: vec![],
         location: None,
     };
 

@@ -1,6 +1,4 @@
-//! Public service surface every consumer (CLI, gateway, future TUI) uses
-//! to read and mutate skills + skill bundles. There is no second
-//! implementation — drift is closed by construction.
+//! Shared CLI and Gateway service for inspecting skills and archiving bundle skills.
 
 use std::path::{Path, PathBuf};
 
@@ -11,13 +9,11 @@ use super::constants::{
 use super::document::{DocumentParseError, SkillDocument};
 use super::frontmatter::SkillFrontmatter;
 use super::reference::{self, SkillRef, SkillRefError};
-use super::scaffold::{self, ScaffoldError, ScaffoldOptions};
 use super::{DroppedSkill, ShadowedSkill};
 use reiclaw_config::schema::Config;
 use std::collections::HashMap;
 
 /// Per-skill view returned by [`SkillsService::list_skills`].
-// `Eq` dropped: `frontmatter.slash_options` carry `f64` bounds (not `Eq`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillSummary {
     pub r#ref: SkillRef,
@@ -41,9 +37,9 @@ pub struct EffectiveSkill {
     pub description: String,
     pub origin: SkillOrigin,
     pub directory: Option<PathBuf>,
-    /// `true` only for [`SkillOrigin::Bundle`] — the only writable source.
+    /// Legacy wire flag indicating bundle provenance for detail lookups.
     pub editable: bool,
-    /// `Some(alias)` iff `editable` (routes the bundle editor).
+    /// Bundle alias used for detail lookups.
     pub bundle: Option<String>,
     /// Lower-precedence same-name skills this one shadowed (didn't load).
     /// Empty for the common case.
@@ -60,15 +56,6 @@ pub struct EffectiveSkillSet {
     pub dropped: Vec<DroppedSkill>,
 }
 
-/// Behaviour selector for [`SkillsService::remove_skill`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoveMode {
-    /// Move to `<install>/shared/skills/_deleted/<name>-<unix-ts>/`.
-    Archive,
-    /// `rm -rf`. Irreversible.
-    Purge,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
     #[error(transparent)]
@@ -76,14 +63,10 @@ pub enum ServiceError {
     #[error(transparent)]
     Bundle(#[from] bundle::BundleError),
     #[error(transparent)]
-    Scaffold(#[from] ScaffoldError),
-    #[error(transparent)]
     DocumentParse(#[from] DocumentParseError),
     #[error("skill '{0}' is not present in any configured bundle")]
     NotFound(String),
-    #[error(
-        "skill '{name}' is not editable: it is a {origin} skill, only bundle skills are writable"
-    )]
+    #[error("skill '{name}' is a {origin} skill, only bundle skills can be archived")]
     NotEditable { name: String, origin: String },
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -100,10 +83,6 @@ impl<'a> SkillsService<'a> {
             config,
             install_root: install_root.into(),
         }
-    }
-
-    pub fn install_root(&self) -> &Path {
-        &self.install_root
     }
 
     /// Resolve a `(name, bundle?)` pair into a unique [`SkillRef`] per the
@@ -237,7 +216,7 @@ impl<'a> SkillsService<'a> {
         Ok(SkillDocument::parse(&content)?)
     }
 
-    fn ensure_editable(&self, target: &SkillRef, dir: &Path) -> Result<(), ServiceError> {
+    fn ensure_bundle_skill(&self, target: &SkillRef, dir: &Path) -> Result<(), ServiceError> {
         if has_manifest(dir) {
             Ok(())
         } else {
@@ -248,53 +227,25 @@ impl<'a> SkillsService<'a> {
         }
     }
 
-    /// Overwrite the `SKILL.md` for a resolved skill.
-    pub fn write_skill(&self, target: &SkillRef, doc: &SkillDocument) -> Result<(), ServiceError> {
+    /// Archive a skill directory.
+    pub fn remove_skill(&self, target: &SkillRef) -> Result<(), ServiceError> {
         let dir = self.skill_directory(target)?;
         if !dir.exists() {
             return Err(ServiceError::NotFound(target.to_string()));
         }
-        self.ensure_editable(target, &dir)?;
-        std::fs::write(dir.join(SKILL_MANIFEST_FILENAME), doc.serialize())?;
-        Ok(())
-    }
-
-    /// Materialize a brand-new skill on disk per the canonical layout.
-    pub fn scaffold_skill(
-        &self,
-        target: &SkillRef,
-        frontmatter: SkillFrontmatter,
-        opts: ScaffoldOptions,
-    ) -> Result<PathBuf, ServiceError> {
-        let path =
-            scaffold::scaffold_skill(self.config, &self.install_root, target, frontmatter, opts)?;
-        Ok(path)
-    }
-
-    /// Archive or purge a skill directory.
-    pub fn remove_skill(&self, target: &SkillRef, mode: RemoveMode) -> Result<(), ServiceError> {
-        let dir = self.skill_directory(target)?;
-        if !dir.exists() {
-            return Err(ServiceError::NotFound(target.to_string()));
-        }
-        self.ensure_editable(target, &dir)?;
-        match mode {
-            RemoveMode::Purge => std::fs::remove_dir_all(&dir)?,
-            RemoveMode::Archive => {
-                let archive_root = self
-                    .install_root
-                    .join("shared")
-                    .join("skills")
-                    .join(SKILL_ARCHIVE_DIR_NAME);
-                std::fs::create_dir_all(&archive_root)?;
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let archive_name = format!("{}-{}-{}", target.bundle(), target.name(), ts);
-                std::fs::rename(&dir, archive_root.join(archive_name))?;
-            }
-        }
+        self.ensure_bundle_skill(target, &dir)?;
+        let archive_root = self
+            .install_root
+            .join("shared")
+            .join("skills")
+            .join(SKILL_ARCHIVE_DIR_NAME);
+        std::fs::create_dir_all(&archive_root)?;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let archive_name = format!("{}-{}-{}", target.bundle(), target.name(), ts);
+        std::fs::rename(&dir, archive_root.join(archive_name))?;
         Ok(())
     }
 
@@ -332,14 +283,11 @@ mod tests {
 
     fn make_skill(svc: &SkillsService, bundle: &str, name: &str) -> SkillRef {
         let target = SkillRef::new_unchecked(bundle.into(), name.into());
-        svc.scaffold_skill(
-            &target,
-            SkillFrontmatter {
-                name: name.into(),
-                description: "stub".into(),
-                ..Default::default()
-            },
-            ScaffoldOptions::default(),
+        let dir = svc.skill_directory(&target).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SKILL_MANIFEST_FILENAME),
+            format!("---\nname: {name}\ndescription: stub\n---\n# {name}\n"),
         )
         .unwrap();
         target
@@ -363,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn scaffold_then_list_round_trip() {
+    fn lists_existing_markdown_skill() {
         let (dir, cfg) = fixture(&["alpha"]);
         let svc = SkillsService::new(&cfg, dir.path());
         make_skill(&svc, "alpha", "code-review");
@@ -401,9 +349,7 @@ mod tests {
             tags: tags.iter().map(|s| (*s).to_string()).collect(),
             tools: vec![],
             prompts: vec![],
-            slash_options: vec![],
             location: loc.map(PathBuf::from),
-            description_localizations: Default::default(),
         };
         assert_eq!(
             SkillsService::derive_origin(&mk("s", &["open-skills"], None), &bundles),
@@ -474,19 +420,15 @@ mod tests {
     }
 
     #[test]
-    fn read_and_write_round_trip_preserves_frontmatter() {
+    fn reads_existing_markdown_skill() {
         let (dir, cfg) = fixture(&["alpha"]);
         let svc = SkillsService::new(&cfg, dir.path());
-        let target = make_skill(&svc, "alpha", "rw");
+        let target = make_skill(&svc, "alpha", "review");
 
-        let mut doc = svc.read_skill(&target).unwrap();
-        doc.frontmatter.description = "updated description text".into();
-        doc.frontmatter.license = Some("MIT".into());
-        svc.write_skill(&target, &doc).unwrap();
-
-        let reread = svc.read_skill(&target).unwrap();
-        assert_eq!(reread.frontmatter.description, "updated description text");
-        assert_eq!(reread.frontmatter.license.as_deref(), Some("MIT"));
+        let doc = svc.read_skill(&target).unwrap();
+        assert_eq!(doc.frontmatter.name, "review");
+        assert_eq!(doc.frontmatter.description, "stub");
+        assert_eq!(doc.body, "# review\n");
     }
 
     #[test]
@@ -497,7 +439,7 @@ mod tests {
         let original_dir = dir.path().join("shared/skills/alpha/to-archive");
         assert!(original_dir.exists());
 
-        svc.remove_skill(&target, RemoveMode::Archive).unwrap();
+        svc.remove_skill(&target).unwrap();
         assert!(!original_dir.exists());
         let archive_root = dir.path().join("shared/skills/_deleted");
         assert!(archive_root.is_dir());
@@ -509,59 +451,12 @@ mod tests {
     }
 
     #[test]
-    fn remove_purge_deletes_outright() {
-        let (dir, cfg) = fixture(&["alpha"]);
-        let svc = SkillsService::new(&cfg, dir.path());
-        let target = make_skill(&svc, "alpha", "to-purge");
-        let original_dir = dir.path().join("shared/skills/alpha/to-purge");
-        svc.remove_skill(&target, RemoveMode::Purge).unwrap();
-        assert!(!original_dir.exists());
-        assert!(!dir.path().join("shared/skills/_deleted").exists());
-    }
-
-    #[test]
     fn read_skill_errors_with_not_found_for_missing_skill() {
         let (dir, cfg) = fixture(&["alpha"]);
         let svc = SkillsService::new(&cfg, dir.path());
         let target = SkillRef::new_unchecked("alpha".into(), "ghost".into());
         let err = svc.read_skill(&target).unwrap_err();
         assert!(matches!(err, ServiceError::NotFound(_)));
-    }
-
-    // write-guard: a write/delete targeting a directory that exists in the
-    // bundle dir but lacks a manifest (i.e. not a real bundle skill) is rejected
-    // with NotEditable, not the misleading NotFound.
-    #[test]
-    fn write_skill_rejects_non_bundle_skill() {
-        let (dir, cfg) = fixture(&["alpha"]);
-        let svc = SkillsService::new(&cfg, dir.path());
-        // Create the dir WITHOUT any manifest — exists, but not a bundle skill.
-        let skill_dir = dir.path().join("shared/skills/alpha/no-manifest");
-        std::fs::create_dir_all(&skill_dir).unwrap();
-        let target = SkillRef::new_unchecked("alpha".into(), "no-manifest".into());
-        let doc = SkillDocument {
-            frontmatter: SkillFrontmatter {
-                name: "no-manifest".into(),
-                description: "x".into(),
-                ..Default::default()
-            },
-            body: "# x\n".into(),
-        };
-        let err = svc.write_skill(&target, &doc).unwrap_err();
-        assert!(
-            matches!(err, ServiceError::NotEditable { .. }),
-            "expected NotEditable, got {err:?}"
-        );
-    }
-
-    #[test]
-    fn write_skill_allows_existing_bundle_skill() {
-        let (dir, cfg) = fixture(&["alpha"]);
-        let svc = SkillsService::new(&cfg, dir.path());
-        let target = make_skill(&svc, "alpha", "real");
-        let doc = svc.read_skill(&target).unwrap();
-        svc.write_skill(&target, &doc)
-            .expect("bundle skill is editable");
     }
 
     #[test]
@@ -571,7 +466,7 @@ mod tests {
         let skill_dir = dir.path().join("shared/skills/alpha/no-manifest");
         std::fs::create_dir_all(&skill_dir).unwrap();
         let target = SkillRef::new_unchecked("alpha".into(), "no-manifest".into());
-        let err = svc.remove_skill(&target, RemoveMode::Purge).unwrap_err();
+        let err = svc.remove_skill(&target).unwrap_err();
         assert!(
             matches!(err, ServiceError::NotEditable { .. }),
             "expected NotEditable, got {err:?}"

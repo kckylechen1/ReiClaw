@@ -1448,18 +1448,12 @@ pub async fn run_gateway(
         )
         .route("/api/skills/bundles", get(api_skills::handle_list_bundles))
         .route(
-            "/api/skills/slash-option-kinds",
-            get(api_skills::handle_slash_option_kinds),
-        )
-        .route(
             "/api/skills/bundles/{alias}/skills",
-            get(api_skills::handle_list_skills).post(api_skills::handle_create_skill),
+            get(api_skills::handle_list_skills),
         )
         .route(
             "/api/skills/bundles/{alias}/skills/{name}",
-            get(api_skills::handle_read_skill)
-                .put(api_skills::handle_write_skill)
-                .delete(api_skills::handle_delete_skill),
+            get(api_skills::handle_read_skill),
         )
         .route("/api/tools", get(api::handle_api_tools))
         .route("/api/cron", get(api::handle_api_cron_list))

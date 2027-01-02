@@ -46,7 +46,6 @@ fn changes_settings(method: &Method, route: &str) -> bool {
         || route.starts_with("config/")
         || route.starts_with("devices/{id}/")
         || route.starts_with("personality/")
-        || route.starts_with("skills/")
 }
 
 pub(crate) async fn require_owner(
@@ -104,7 +103,6 @@ mod tests {
             (Method::PATCH, "/api/config"),
             (Method::POST, "/api/config/sections/{section}/items/{key}"),
             (Method::PUT, "/api/personality/{filename}"),
-            (Method::DELETE, "/api/skills/bundles/{alias}/skills/{name}"),
             (Method::PATCH, "/api/cron/settings"),
             (Method::POST, "/api/pairing/initiate"),
             (Method::DELETE, "/api/devices/{id}"),
