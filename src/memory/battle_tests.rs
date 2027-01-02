@@ -636,38 +636,6 @@ mod tests {
         assert!(enforcer.check_category_limit(999_999).is_ok());
     }
 
-    #[test]
-    fn policy_custom_category_retention() {
-        let mut retention = std::collections::HashMap::new();
-        retention.insert("core".into(), 365);
-        retention.insert("daily".into(), 14);
-        retention.insert("my_custom".into(), 7);
-
-        let policy = MemoryPolicyConfig {
-            retention_days_by_category: retention,
-            ..Default::default()
-        };
-        let enforcer = PolicyEnforcer::new(&policy);
-
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Core, 30),
-            365,
-        );
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Daily, 30),
-            14,
-        );
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Custom("my_custom".into()), 30),
-            7,
-        );
-        // Unknown category falls back to default
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Custom("unknown".into()), 30),
-            30,
-        );
-    }
-
     // ═══════════════════════════════════════════════════════════════
     // Cross-phase integration tests
     // ═══════════════════════════════════════════════════════════════

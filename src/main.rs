@@ -1157,13 +1157,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
     // bootstrap read could not see, so refresh the runtime global from
     // the fully-loaded config; live-env application stays restart-only.
     config::set_runtime_proxy_config(config.proxy.clone());
-    // Must follow the trace sink init above, or the record has no destination.
-    // The daemon reload arm calls the same helper against its reloaded config.
-    #[cfg(feature = "agent-runtime")]
-    warn_verifiable_intent_withheld(&config);
-    #[cfg(feature = "agent-runtime")]
-    warn_withheld_operator_tools(&config);
-
     #[cfg(not(feature = "agent-runtime"))]
     {
         // Kernel-only mode: minimal CLI agent without channels/tools/gateway
@@ -1755,13 +1748,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
                             &current_config.observability,
                             &current_config.data_dir,
                         );
-                        // A reload applies config the process has not seen, so an
-                        // operator who just enabled the section learns why the tool
-                        // is still absent without having to restart.
-                        #[cfg(feature = "agent-runtime")]
-                        warn_verifiable_intent_withheld(&current_config);
-                        #[cfg(feature = "agent-runtime")]
-                        warn_withheld_operator_tools(&current_config);
                         if let Some(handle) = degraded_nag.take() {
                             handle.abort();
                         }
@@ -2220,45 +2206,6 @@ fi"#
 
     writer.flush()?;
     Ok(())
-}
-
-/// Tell the operator that `vi_verify` is withheld from the model-visible
-/// registry while no credential chain verifier exists.
-///
-/// Called once per config application: at process config load, and again when
-/// the daemon reload arm re-reads config from disk. Registry assembly is the
-/// wrong home for it, because that runs on ordinary gateway requests and on
-/// nested SOP and delegation rebuilds. Each call site must sit after its
-/// `runtime_trace::init_from_config`, or the record has no sink.
-#[cfg(feature = "agent-runtime")]
-fn warn_verifiable_intent_withheld(config: &Config) {
-    if !config.verifiable_intent.enabled {
-        return;
-    }
-    ::reiclaw_log::record!(
-        WARN,
-        ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
-            .with_outcome(::reiclaw_log::EventOutcome::Unknown),
-        "verifiable_intent: vi_verify is not registered as a model-callable tool because no credential chain verifier exists yet (see #9328)"
-    );
-}
-
-/// Operator/admin tools retired from the model-visible registry: sections
-/// that used to enable them as model tools stay parseable, so an operator
-/// whose config still enables one learns where the capability went. Same
-/// lifecycle as `warn_verifiable_intent_withheld` — process startup and
-/// daemon reload, deliberately not registry assembly (which runs per
-/// gateway request and per nested rebuild).
-#[cfg(feature = "agent-runtime")]
-fn warn_withheld_operator_tools(config: &Config) {
-    if config.security_ops.enabled {
-        ::reiclaw_log::record!(
-            WARN,
-            ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
-                .with_outcome(::reiclaw_log::EventOutcome::Unknown),
-            "security_ops: the security_ops model tool is retired and has no replacement surface; the diagnostics module is unreachable while enabled stays true. Unset security_ops.enabled to silence this notice"
-        );
-    }
 }
 
 #[cfg(feature = "agent-runtime")]

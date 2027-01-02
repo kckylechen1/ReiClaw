@@ -3425,7 +3425,9 @@ mod tests {
         config.agents.insert(
             "triage".to_string(),
             reiclaw_config::schema::AliasedAgentConfig {
-                classifier_provider: "openai.default".into(),
+                advisor: Some(reiclaw_config::advisor::AdvisorTarget::Model(
+                    "openai.default".into(),
+                )),
                 ..Default::default()
             },
         );
@@ -3451,7 +3453,7 @@ mod tests {
         assert_eq!(json["key"], "default");
         let cfg = state.config.read();
         assert!(cfg.providers.models.find("openai", "default").is_none());
-        assert!(cfg.agents["triage"].classifier_provider.is_empty());
+        assert!(cfg.agents["triage"].advisor.is_none());
         assert!(
             cfg.providers
                 .models
@@ -3516,10 +3518,6 @@ mod tests {
                 ..Default::default()
             },
         );
-        config
-            .escalation
-            .alert_channels
-            .push("telegram.main".to_string());
         config.save().await.unwrap();
 
         let state = test_state(config);
@@ -3548,7 +3546,6 @@ mod tests {
                 .any(|k| k == "main")
         );
         assert!(cfg.agents["ops"].channels.is_empty());
-        assert!(cfg.escalation.alert_channels.is_empty());
         drop(cfg);
         let written = std::fs::read_to_string(tmp.path().join("config.toml")).unwrap();
         assert!(!written.contains("telegram.main"));

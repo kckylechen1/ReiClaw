@@ -21,10 +21,9 @@ pub use schema::{
     McpConfig, McpServerConfig, McpTransport, MemoryConfig, MemoryPolicyConfig, ModelRouteConfig,
     MultimodalConfig, NodesConfig, ObservabilityConfig, OtpConfig, OtpMethod, PacingConfig,
     ProxyConfig, ProxyScope, QueryClassificationConfig, ReliabilityConfig, RiskProfileConfig,
-    RuntimeConfig, SandboxBackend, SandboxConfig, SchedulerConfig, SearchMode, SecretsConfig,
-    SecurityConfig, SecurityOpsConfig, ShellToolConfig, SkillsConfig, SkillsPromptInjectionMode,
-    StorageConfig, StreamMode, TelegramConfig, ToolFilterGroup, ToolFilterGroupMode,
-    VerifiableIntentConfig, WebFetchConfig, WebSearchConfig, WebhookConfig,
+    RuntimeConfig, SandboxBackend, SandboxConfig, SchedulerConfig, SecretsConfig, SecurityConfig,
+    ShellToolConfig, SkillsConfig, SkillsPromptInjectionMode, StreamMode, TelegramConfig,
+    ToolFilterGroup, ToolFilterGroupMode, WebFetchConfig, WebSearchConfig, WebhookConfig,
     read_persisted_proxy_for_boot,
 };
 

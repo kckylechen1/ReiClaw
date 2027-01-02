@@ -289,24 +289,12 @@ sections! {
                 Agents reference one via `agents.<alias>.runtime_profile`.",
     },
 
-    // Tier 3 — Storage. memory.backend points at a storage.<type>.<alias>
-    // instance, so storage must exist first.
-    Storage => {
-        key:   "storage",
-        shape: TypedFamilyMap,
-        group: Storage,
-        help:  "MemoryCore is the default embedded memory engine for single-node \
-                installs (file-based, zero-config, no extra services). Pick \
-                Markdown for human-readable files. Aliased markdown instances \
-                under `[storage.markdown.<alias>]` are referenced via \
-                `memory.backend`.",
-    },
     Memory => {
         key:   "memory",
         shape: BackendPicker,
         group: Foundation,
         help:  "Persistent memory backend. MemoryCore is the default; pick `markdown` \
-                or `none` to change or disable memory without editing `[storage.*]`.",
+                or `none` to change or disable memory.",
     },
 
     // Tier 4 — Capabilities. Bundles that agents reference via
@@ -472,7 +460,6 @@ pub fn section_has_signal(cfg: &crate::schema::Config, section: Section) -> bool
         | Section::RiskProfiles
         | Section::RuntimeProfiles
         | Section::PeerGroups
-        | Section::Storage
         | Section::Cron
         | Section::Mcp
         | Section::McpBundles
@@ -518,7 +505,6 @@ mod tests {
                 "runtime_profiles",
                 Section::RuntimeProfiles,
             ),
-            ("storage", "storage", Section::Storage),
             ("cron", "cron", Section::Cron),
             ("mcp", "mcp", Section::Mcp),
         ];
@@ -608,12 +594,6 @@ mod tests {
                 "{upstream:?} must precede Agents (Agent references it through an alias field)",
             );
         }
-
-        // Storage precedes Memory (memory.backend = "<storage_type>.<alias>").
-        assert!(
-            idx(Section::Storage) < idx(Section::Memory),
-            "Storage must precede Memory (memory.backend points at a storage instance)",
-        );
 
         // Topology references agents.
         for downstream in [Section::PeerGroups, Section::Cron] {
@@ -708,7 +688,6 @@ mod tests {
         assert_eq!(section_group_for_key("mcp.servers"), SectionGroup::Tools);
         assert_eq!(section_group_for_key("mcp_bundles"), SectionGroup::Tools);
         assert_eq!(section_group_for_key("cron"), SectionGroup::Agent);
-        assert_eq!(section_group_for_key("storage"), SectionGroup::Storage);
         // Kebab spelling resolves like snake.
         assert_eq!(
             section_group_for_key("peer-groups"),
@@ -746,39 +725,21 @@ mod tests {
         // runtime, never user-edited, so intentionally ungrouped.
         const HIDDEN: &[&str] = &["schema_version"];
 
-        const UNGROUPED: &[&str] = &["escalation"];
-
         let violations: Vec<&String> = roots
             .iter()
-            .filter(|r| !HIDDEN.contains(&r.as_str()) && !UNGROUPED.contains(&r.as_str()))
+            .filter(|r| !HIDDEN.contains(&r.as_str()))
             .filter(|r| section_group_for_key(r) == SectionGroup::Other)
             .collect();
         assert!(
             violations.is_empty(),
             "these surfaced config roots resolve to SectionGroup::Other — add a \
-             `#[group = \"...\"]` to each in schema.rs (or, if intentionally \
-             uncurated, to the UNGROUPED allowlist): {violations:?}",
+             `#[group = \"...\"]` to each in schema.rs: {violations:?}",
         );
-
-        // Keep the allowlist from rotting: each entry must still be a
-        // surfaced root and still ungrouped.
-        for u in UNGROUPED {
-            assert!(
-                roots.contains(*u),
-                "UNGROUPED lists `{u}` but it is no longer a surfaced root — remove it",
-            );
-            assert_eq!(
-                section_group_for_key(u),
-                SectionGroup::Other,
-                "`{u}` now resolves to a real group — remove it from UNGROUPED",
-            );
-        }
     }
 
     #[test]
     fn migrated_hand_list_roots_keep_their_groups() {
         let expected = [
-            ("verifiable_intent", SectionGroup::Agent),
             ("shell_tool", SectionGroup::Tools),
             ("observability", SectionGroup::Operations),
             ("gateway", SectionGroup::Network),
@@ -791,29 +752,5 @@ mod tests {
                 "`{key}` should resolve to {group:?} via its #[group] attribute",
             );
         }
-    }
-
-    #[test]
-    fn storage_help_steers_to_memorycore_default() {
-        let help = section_help("storage").to_lowercase();
-        let memorycore_pos = help
-            .find("memorycore")
-            .expect("storage help must mention MemoryCore by name");
-        assert!(
-            help.contains("default") || help.contains("safe") || help.contains("recommend"),
-            "storage help must signal MemoryCore is the default/safe/recommended choice; got: {help}",
-        );
-        let other = "markdown";
-        let other_pos = help.find(other).unwrap_or_else(|| {
-            panic!(
-                "storage help must still name `{other}` so operators know the alternatives \
-                 exist; got: {help}",
-            )
-        });
-        assert!(
-            memorycore_pos < other_pos,
-            "MemoryCore (at {memorycore_pos}) must be mentioned before `{other}` (at {other_pos}) so \
-             the default recommendation lands first",
-        );
     }
 }

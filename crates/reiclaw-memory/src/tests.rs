@@ -609,16 +609,9 @@ fn factory_retired_backends_fail_explicitly_never_fall_back() {
             backend: backend.into(),
             ..MemoryConfig::default()
         };
-        let error = create_memory_with_storage_and_routes(
-            &cfg,
-            &[],
-            ActiveStorage::None,
-            tmp.path(),
-            None,
-            None,
-        )
-        .err()
-        .unwrap_or_else(|| panic!("memory.backend = {backend:?} must fail"));
+        let error = create_memory_with_routes(&cfg, &[], tmp.path(), None, None)
+            .err()
+            .unwrap_or_else(|| panic!("memory.backend = {backend:?} must fail"));
         let message = error.to_string();
         assert!(
             message.contains("was removed") && message.contains("memory.backend"),
@@ -1248,84 +1241,6 @@ async fn create_memory_for_agent_keeps_cross_handle_reads_coherent() {
     assert_eq!(fresh.len(), 3, "the original handle must see both writers");
 }
 
-/// The reserved `"fts"` / `"vector"` stage names do not enable caching, so
-/// recall stays coherent across handles exactly like the default.
-#[tokio::test]
-async fn factory_reserved_stages_do_not_cache() {
-    let tmp = TempDir::new().unwrap();
-    let mut config = agent_config(&tmp);
-    config.memory.retrieval_stages = vec!["fts".to_string(), "vector".to_string()];
-
-    let handle_a = create_memory_for_agent(&config, "ops", None).await.unwrap();
-    let handle_b = create_memory_for_agent(&config, "ops", None).await.unwrap();
-
-    handle_a
-        .store("k1", "first fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    assert_eq!(
-        handle_a
-            .recall("fact", 10, None, None, None)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-
-    handle_b
-        .store("k2", "second fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    let after = handle_a.recall("fact", 10, None, None, None).await.unwrap();
-    assert_eq!(
-        after.len(),
-        2,
-        "reserved stages must not cache; a sibling write stays visible"
-    );
-}
-
-/// A legacy cache setting must not hide writes made through another handle.
-#[tokio::test]
-async fn factory_legacy_cache_setting_keeps_reads_coherent() {
-    let tmp = TempDir::new().unwrap();
-    let mut config = agent_config(&tmp);
-    config.memory.retrieval_stages = vec!["cache".to_string()];
-
-    let handle = create_memory_for_agent(&config, "ops", None).await.unwrap();
-    handle
-        .store("k1", "first fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    assert_eq!(
-        handle
-            .recall("fact", 10, None, None, None)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-
-    handle
-        .store("k2", "second fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    let after = handle.recall("fact", 10, None, None, None).await.unwrap();
-    assert_eq!(after.len(), 2, "a handle must see its own writes");
-    let sibling = create_memory_for_agent(&config, "ops", None).await.unwrap();
-    sibling
-        .store("k3", "third fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    assert_eq!(
-        handle
-            .recall("fact", 10, None, None, None)
-            .await
-            .unwrap()
-            .len(),
-        3
-    );
-}
-
 #[cfg(feature = "memorycore")]
 #[tokio::test]
 async fn tachi_factory_wraps_scanned_and_audited() {
@@ -1888,114 +1803,107 @@ mod memorycore_recall {
         use reiclaw_config::schema::{
             AliasedAgentConfig, Config, MemoryConfig, MemoryPolicyConfig,
         };
-        for legacy_cache_setting in [false, true] {
-            let tmp = tempfile::TempDir::new().unwrap();
-            let mut config = Config {
-                data_dir: tmp.path().to_path_buf(),
-                memory: MemoryConfig {
-                    backend: "memorycore".into(),
-                    embedding_provider: "none".into(),
-                    hygiene_enabled: false,
-                    audit_enabled: true,
-                    retrieval_stages: if legacy_cache_setting {
-                        vec!["cache".into()]
-                    } else {
-                        vec![]
-                    },
-                    policy: MemoryPolicyConfig {
-                        redact_on_write: true,
-                        redact_categories: vec!["email".into()],
-                        ..Default::default()
-                    },
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut config = Config {
+            data_dir: tmp.path().to_path_buf(),
+            memory: MemoryConfig {
+                backend: "memorycore".into(),
+                embedding_provider: "none".into(),
+                hygiene_enabled: false,
+                audit_enabled: true,
+                policy: MemoryPolicyConfig {
+                    redact_on_write: true,
+                    redact_categories: vec!["email".into()],
                     ..Default::default()
                 },
                 ..Default::default()
-            };
-            for alias in ["alpha", "foreign"] {
-                config
-                    .agents
-                    .insert(alias.into(), AliasedAgentConfig::default());
-            }
-            let alpha = crate::create_memory_for_agent(&config, "alpha", None)
-                .await
-                .unwrap();
-            let foreign = crate::create_memory_for_agent(&config, "foreign", None)
-                .await
-                .unwrap();
-            let alpha_id = alpha.ensure_agent_uuid("alpha").await.unwrap();
-            let foreign_id = foreign.ensure_agent_uuid("foreign").await.unwrap();
+            },
+            ..Default::default()
+        };
+        for alias in ["alpha", "foreign"] {
+            config
+                .agents
+                .insert(alias.into(), AliasedAgentConfig::default());
+        }
+        let alpha = crate::create_memory_for_agent(&config, "alpha", None)
+            .await
+            .unwrap();
+        let foreign = crate::create_memory_for_agent(&config, "foreign", None)
+            .await
+            .unwrap();
+        let alpha_id = alpha.ensure_agent_uuid("alpha").await.unwrap();
+        let foreign_id = foreign.ensure_agent_uuid("foreign").await.unwrap();
+        alpha
+            .store_with_options_and_agent(
+                "decision",
+                "Contact alice@example.com about staged rollout",
+                MemoryCategory::Core,
+                None,
+                typed_options(),
+                Some(&alpha_id),
+            )
+            .await
+            .unwrap();
+        let row = alpha.get("decision").await.unwrap().unwrap();
+        assert_eq!(row.agent_id.as_deref(), Some(alpha_id.as_str()));
+        assert_eq!(row.kind, typed_options().kind);
+        assert!(row.pinned);
+        assert_eq!(row.tenant_id.as_deref(), Some("tenant-a"));
+        assert!(!row.content.contains("alice@example.com"));
+        assert!(row.content.contains("[REDACTED:email]"));
+        assert!(
             alpha
                 .store_with_options_and_agent(
-                    "decision",
-                    "Contact alice@example.com about staged rollout",
+                    "foreign-write",
+                    "refused",
                     MemoryCategory::Core,
                     None,
                     typed_options(),
+                    Some(&foreign_id),
+                )
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("foreign agent_id")
+        );
+        assert!(
+            alpha
+                .store_with_options_and_agent(
+                    "soul::identity",
+                    "refused",
+                    MemoryCategory::Core,
+                    None,
+                    StoreOptions {
+                        namespace: Some("soul".into()),
+                        ..typed_options()
+                    },
                     Some(&alpha_id),
                 )
                 .await
-                .unwrap();
-            let row = alpha.get("decision").await.unwrap().unwrap();
-            assert_eq!(row.agent_id.as_deref(), Some(alpha_id.as_str()));
-            assert_eq!(row.kind, typed_options().kind);
-            assert!(row.pinned);
-            assert_eq!(row.tenant_id.as_deref(), Some("tenant-a"));
-            assert!(!row.content.contains("alice@example.com"));
-            assert!(row.content.contains("[REDACTED:email]"));
-            assert!(
-                alpha
-                    .store_with_options_and_agent(
-                        "foreign-write",
-                        "refused",
-                        MemoryCategory::Core,
-                        None,
-                        typed_options(),
-                        Some(&foreign_id),
-                    )
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("foreign agent_id")
-            );
-            assert!(
-                alpha
-                    .store_with_options_and_agent(
-                        "soul::identity",
-                        "refused",
-                        MemoryCategory::Core,
-                        None,
-                        StoreOptions {
-                            namespace: Some("soul".into()),
-                            ..typed_options()
-                        },
-                        Some(&alpha_id),
-                    )
-                    .await
-                    .is_err()
-            );
-            foreign
-                .store("foreign-row", "foreign fact", MemoryCategory::Core, None)
-                .await
-                .unwrap();
-            let hits = alpha
-                .recall_for_agents_with_filter(
-                    &[&alpha_id, &foreign_id],
-                    "",
-                    10,
-                    None,
-                    None,
-                    None,
-                    20,
-                    Some(Arc::new(|_| true)),
-                )
-                .await
-                .unwrap();
-            assert!(!hits.is_empty());
-            assert!(
-                hits.iter()
-                    .all(|row| row.agent_id.as_deref() == Some(alpha_id.as_str()))
-            );
-            assert!(foreign.get("foreign-write").await.unwrap().is_none());
-        }
+                .is_err()
+        );
+        foreign
+            .store("foreign-row", "foreign fact", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let hits = alpha
+            .recall_for_agents_with_filter(
+                &[&alpha_id, &foreign_id],
+                "",
+                10,
+                None,
+                None,
+                None,
+                20,
+                Some(Arc::new(|_| true)),
+            )
+            .await
+            .unwrap();
+        assert!(!hits.is_empty());
+        assert!(
+            hits.iter()
+                .all(|row| row.agent_id.as_deref() == Some(alpha_id.as_str()))
+        );
+        assert!(foreign.get("foreign-write").await.unwrap().is_none());
     }
 }

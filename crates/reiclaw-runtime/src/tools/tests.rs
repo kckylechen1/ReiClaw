@@ -998,12 +998,10 @@ fn retired_operator_tools_absent_from_every_assembly_path() {
     // elevation resolves targets against), whatever re-admits them:
     //
     // - absent `composition` (resolves as full),
-    // - explicit `composition = "full"`,
-    // - config sections explicitly enabling the retired tools.
+    // - explicit `composition = "full"`.
     fn assembled(
         tmp: &TempDir,
         composition: Option<reiclaw_config::composition::Composition>,
-        enable_retired_sections: bool,
     ) -> (Vec<String>, Vec<String>) {
         let security = Arc::new(SecurityPolicy::default());
         let mem: Arc<dyn Memory> = Arc::from(
@@ -1019,9 +1017,6 @@ fn retired_operator_tools_absent_from_every_assembly_path() {
         );
         let mut cfg = test_config(tmp);
         cfg.composition = composition;
-        if enable_retired_sections {
-            cfg.security_ops.enabled = true;
-        }
         let result = all_tools(
             Arc::new(cfg.clone()),
             &security,
@@ -1045,17 +1040,15 @@ fn retired_operator_tools_absent_from_every_assembly_path() {
         )
     }
 
-    for (label, composition, enable) in [
-        ("absent composition", None, false),
+    for (label, composition) in [
+        ("absent composition", None),
         (
             "explicit full composition",
             Some(reiclaw_config::composition::Composition::Full),
-            false,
         ),
-        ("enabled retired sections, absent composition", None, true),
     ] {
         let tmp = TempDir::new().unwrap();
-        let (tools, arcs) = assembled(&tmp, composition, enable);
+        let (tools, arcs) = assembled(&tmp, composition);
         for retired in RETIRED_OPERATOR_TOOL_NAMES {
             assert!(
                 !tools.iter().any(|n| n == retired),
@@ -1178,7 +1171,7 @@ fn all_tools_omits_read_skill_for_full_agent_override_over_global_compact() {
 /// credential. Until a chain verifier exists the tool must not reach the model
 /// even when an operator opts in.
 #[test]
-fn vi_verify_is_not_registered_even_when_verifiable_intent_is_enabled() {
+fn vi_verify_is_not_registered_without_a_chain_verifier() {
     let tmp = TempDir::new().unwrap();
     let security = Arc::new(SecurityPolicy::default());
     let mem_cfg = MemoryConfig {
@@ -1188,9 +1181,7 @@ fn vi_verify_is_not_registered_even_when_verifiable_intent_is_enabled() {
     let mem: Arc<dyn Memory> =
         Arc::from(reiclaw_memory::create_memory(&mem_cfg, tmp.path(), None).unwrap());
 
-    let mut cfg = test_config(&tmp);
-    cfg.verifiable_intent.enabled = true;
-
+    let cfg = test_config(&tmp);
     let tools = all_tools(
         Arc::new(cfg.clone()),
         &security,

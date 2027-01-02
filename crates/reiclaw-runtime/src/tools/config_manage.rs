@@ -139,11 +139,8 @@ fn operational(path: &str) -> bool {
     let parts: Vec<_> = path.split('.').collect();
     matches!(
         parts.as_slice(),
-        [
-            "agents",
-            _,
-            "model_provider" | "summary_provider" | "classifier_provider",
-        ] | ["skills", "prompt_injection_mode"]
+        ["agents", _, "model_provider",]
+            | ["skills", "prompt_injection_mode"]
             | ["tachi", "poll_secs"]
             | ["pacing", _]
             | [
@@ -161,17 +158,13 @@ fn operational(path: &str) -> bool {
                     | "hygiene_enabled"
                     | "consolidation_extract_facts"
                     | "embedding_dimensions"
-                    | "embedding_cache_size"
                     | "vector_weight"
                     | "keyword_weight"
-                    | "search_mode"
                     | "min_relevance_score"
-                    | "chunk_max_tokens"
                     | "response_cache_enabled"
                     | "response_cache_ttl_minutes"
                     | "response_cache_max_entries"
                     | "response_cache_hot_entries"
-                    | "retrieval_stages"
                     | "candidate_multiplier"
                     | "rerank_enabled"
                     | "rerank_threshold"
@@ -179,7 +172,6 @@ fn operational(path: &str) -> bool {
                     | "mmr_lambda"
                     | "importance_weight"
                     | "recency_weight"
-                    | "fts_early_return_score"
                     | "conflict_threshold"
                     | "dedup_jaccard_threshold",
             ]

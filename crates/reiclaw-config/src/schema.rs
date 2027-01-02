@@ -25,10 +25,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+pub use crate::validate::validate_temperature;
 #[cfg(test)]
 use crate::validate::{MCP_MAX_TOOL_TIMEOUT_SECS, validate_mcp_config};
 use crate::validate::{SUPPORTED_PROXY_SERVICE_KEYS, SUPPORTED_PROXY_SERVICE_SELECTORS};
-pub use crate::validate::{validate_memory_semantics, validate_temperature};
 
 // Keep the existing event source when behavior moves to sibling modules.
 pub(crate) const CONFIG_SCHEMA_LOG_TARGET: &str = module_path!();
@@ -167,12 +167,6 @@ pub struct Config {
     #[group = "Operations"]
     pub security: SecurityConfig,
 
-    /// Managed cybersecurity service configuration (`[security_ops]`).
-    #[serde(default)]
-    #[nested]
-    #[group = "Operations"]
-    pub security_ops: SecurityOpsConfig,
-
     /// Runtime adapter configuration (`[runtime]`). Controls native vs Docker execution.
     #[serde(default)]
     #[nested]
@@ -239,11 +233,6 @@ pub struct Config {
     #[serde(default)]
     #[nested]
     pub memory: MemoryConfig,
-
-    /// Persistent storage model_provider configuration (`[storage]`).
-    #[serde(default)]
-    #[nested]
-    pub storage: StorageConfig,
 
     /// Gateway server configuration: host, port, pairing, rate limits (`[gateway]`).
     #[serde(default)]
@@ -405,15 +394,6 @@ pub struct Config {
     #[nested]
     pub onboard_state: OnboardStateConfig,
 
-    /// Verifiable Intent (VI) credential issuance and constraint checking
-    /// (`[verifiable_intent]`). No credential chain verifier exists yet, so the
-    /// `vi_verify` tool is not registered for the model and this section does not
-    /// currently enable verification of anything.
-    #[serde(default)]
-    #[nested]
-    #[group = "Agent"]
-    pub verifiable_intent: VerifiableIntentConfig,
-
     /// Parse-only tombstone: any explicit `sop` value rejects configuration.
     /// The retired approval and guard settings must never become current authority.
     #[serde(
@@ -429,11 +409,6 @@ pub struct Config {
     #[nested]
     #[group = "Tools"]
     pub shell_tool: ShellToolConfig,
-
-    /// Escalation routing configuration (`[escalation]`).
-    #[serde(default)]
-    #[nested]
-    pub escalation: EscalationConfig,
 }
 
 /// Multi-client workspace isolation configuration.
@@ -674,9 +649,7 @@ pub struct ResolvedRuntime {
     pub max_system_prompt_chars: usize,
     pub thinking: crate::scattered_types::ThinkingConfig,
     pub history_pruning: crate::scattered_types::HistoryPrunerConfig,
-    pub eval: crate::scattered_types::EvalConfig,
     pub auto_classify: Option<crate::scattered_types::AutoClassifyConfig>,
-    pub context_compression: crate::scattered_types::ContextCompressionConfig,
     pub max_tool_result_chars: usize,
     pub keep_tool_context_turns: usize,
     pub tool_receipts: ToolReceiptsConfig,
@@ -713,9 +686,7 @@ impl Default for ResolvedRuntime {
             max_system_prompt_chars: default_max_system_prompt_chars(),
             thinking: crate::scattered_types::ThinkingConfig::default(),
             history_pruning: crate::scattered_types::HistoryPrunerConfig::default(),
-            eval: crate::scattered_types::EvalConfig::default(),
             auto_classify: None,
-            context_compression: crate::scattered_types::ContextCompressionConfig::default(),
             max_tool_result_chars: default_max_tool_result_chars(),
             keep_tool_context_turns: default_keep_tool_context_turns(),
             tool_receipts: ToolReceiptsConfig::default(),
@@ -804,52 +775,6 @@ pub struct AliasedAgentConfig {
     #[tab(Cron)]
     #[serde(default)]
     pub cron_jobs: Vec<String>,
-
-    /// Optional override for the per-message LLM reply-intent classifier
-    /// (`classify_channel_reply_intent` in zeroclaw-channels). When non-empty,
-    /// the channel orchestrator routes the "should this message be replied to?"
-    /// classification call to `[providers.models.<type>.<alias>]` referenced
-    /// here, instead of reusing the main agent's `model_provider`.
-    ///
-    /// Source of truth for api_key / uri / model / temperature etc. is the
-    /// referenced `[providers.models.<type>.<alias>]` entry. This field is
-    /// a reference only (NEVER a copy), per AGENTS.md SINGLE SOURCE OF TRUTH.
-    ///
-    /// Empty (`Default`) = inherit the main agent's resolved provider+model
-    /// (preserves pre-PR behavior; backward compatible).
-    ///
-    /// Use case: classification is a cheap REPLY/NO_REPLY decision, doesn't
-    /// need a high-end model. Point this at a fast/free small model
-    /// (e.g. `kimi-k2.5`, `qwen-turbo`) while `model_provider` stays on the
-    /// expensive answering model (e.g. `qwen3.6-plus`).
-    ///
-    /// Note: TOML table names cannot contain `.`, so alias `kimi-k2.5`
-    /// must be written as `[providers.models.openai.kimi-k2-5]`. The
-    /// underlying `model = "kimi-k2.5"` string can still contain dots.
-    ///
-    /// ACP channels (IDE-direct) always reply and skip the classifier
-    /// entirely, so this field has no effect on ACP traffic.
-    #[tab(Providers)]
-    #[serde(default)]
-    pub classifier_provider: crate::providers::ModelProviderRef,
-
-    /// Per-agent reply-intent precheck controls. The classifier call reads
-    /// this block at message time; model/provider selection stays on
-    /// `classifier_provider` so there is only one routing source of truth.
-    #[tab(Channels)]
-    #[serde(default)]
-    #[nested]
-    pub precheck: crate::scattered_types::ChannelPrecheckConfig,
-
-    /// Per-agent override for the context-compression summarizer provider, as
-    /// a `providers.models.<type>.<alias>` reference. Empty (Default) = inherit
-    /// the runtime profile's `context_compression.summary_provider`, else the
-    /// agent's own resolved provider+model. Reference only, never a copy;
-    /// resolved by [`Config::effective_summary_provider`]. Validated in
-    /// `Config::validate()`.
-    #[tab(Providers)]
-    #[serde(default)]
-    pub summary_provider: crate::providers::ModelProviderRef,
 
     /// Stronger model this agent may consult when a question is hard, as a
     /// typed target: `"model:<type>.<alias>"` names a configured
@@ -951,9 +876,6 @@ impl Default for AliasedAgentConfig {
             mcp_bundles: Vec::new(),
             acp_enable_mcp: false,
             cron_jobs: Vec::new(),
-            classifier_provider: crate::providers::ModelProviderRef::default(),
-            precheck: crate::scattered_types::ChannelPrecheckConfig::default(),
-            summary_provider: crate::providers::ModelProviderRef::default(),
             advisor: None,
             advisor_max_calls_per_turn: None,
             scout: false,
@@ -1202,29 +1124,6 @@ impl Config {
         self.runtime_profiles.get(profile_alias)
     }
 
-    /// Effective context-compression summarizer provider for an agent:
-    /// agent-level `summary_provider` override → the runtime profile's
-    /// `context_compression.summary_provider` → `None` (the caller then reuses
-    /// the agent's own provider+model, optionally via the deprecated
-    /// `summary_model` swap). Unlike the inert agent-inline tunables below, the
-    /// agent-level override IS consulted — it's an explicit per-agent choice,
-    /// mirroring `classifier_provider`'s "empty = inherit" semantics.
-    #[must_use]
-    pub fn effective_summary_provider(
-        &self,
-        agent_alias: &str,
-    ) -> Option<crate::providers::ModelProviderRef> {
-        if let Some(a) = self.agents.get(agent_alias)
-            && !a.summary_provider.trim().is_empty()
-        {
-            return Some(a.summary_provider.clone());
-        }
-        self.runtime_profile_for_agent(agent_alias)
-            .map(|p| &p.context_compression.summary_provider)
-            .filter(|r| !r.trim().is_empty())
-            .cloned()
-    }
-
     // ── Effective per-agent runtime tunables ──────────────────────────
     //
     // Runtime tunables live on `[runtime_profiles.<profile>]`, referenced by an
@@ -1418,9 +1317,7 @@ impl Config {
             resolved.strict_tool_parsing = profile.strict_tool_parsing;
             resolved.thinking = profile.thinking.clone();
             resolved.history_pruning = profile.history_pruning.clone();
-            resolved.eval = profile.eval.clone();
             resolved.auto_classify = profile.auto_classify.clone();
-            resolved.context_compression = profile.context_compression.clone();
             resolved.tool_receipts = profile.tool_receipts.clone();
             resolved.tool_filter_groups = profile.tool_filter_groups.clone();
         }
@@ -1715,55 +1612,6 @@ impl Config {
                     .map(|(alias, _)| alias.as_str())
                     .min()
             })
-    }
-
-    /// Resolve the active storage backend for the memory subsystem.
-    ///
-    /// `MemoryConfig.backend` is a dotted reference (`<backend>.<alias>`) into
-    /// `Config.storage.<backend>.<alias>`. Bare backend names are interpreted
-    /// as `<backend>.default` for back-compat.
-    ///
-    /// Returns `ActiveStorage::None` when no backend is configured, when the
-    /// backend is `"none"`, or when the dotted alias does not resolve to a
-    /// configured entry.
-    pub fn resolve_active_storage(&self) -> ActiveStorage<'_> {
-        let backend = self.memory.backend.trim();
-        if backend.is_empty() || backend.eq_ignore_ascii_case("none") {
-            return ActiveStorage::None;
-        }
-        let (kind, alias) = backend.split_once('.').unwrap_or((backend, "default"));
-        match kind {
-            "markdown" => self
-                .storage
-                .markdown
-                .get(alias)
-                .map(ActiveStorage::Markdown)
-                .unwrap_or(ActiveStorage::None),
-            _ => ActiveStorage::None,
-        }
-    }
-}
-
-/// Resolved storage backend variant.
-///
-/// Returned from [`Config::resolve_active_storage`]. Each variant carries a
-/// borrow of the typed config from the corresponding `Config.storage` map.
-#[derive(Debug, Clone, Copy)]
-pub enum ActiveStorage<'a> {
-    /// No storage configured (`memory.backend = "none"`, `"memorycore"`, or unresolved alias).
-    None,
-    /// Markdown directory storage instance.
-    Markdown(&'a MarkdownStorageConfig),
-}
-
-impl ActiveStorage<'_> {
-    /// Backend type name (`"markdown"`, etc.); `"none"` for unconfigured.
-    #[must_use]
-    pub fn kind(&self) -> &'static str {
-        match self {
-            ActiveStorage::None => "none",
-            ActiveStorage::Markdown(_) => "markdown",
-        }
     }
 }
 
@@ -2070,47 +1918,6 @@ impl Default for McpConfig {
             enabled: default_mcp_enabled(),
             deferred_loading: default_deferred_loading(),
             servers: Vec::new(),
-        }
-    }
-}
-
-/// Verifiable Intent (VI) credential issuance and constraint checking
-/// (`[verifiable_intent]` section).
-///
-/// ZeroClaw implements issuance, crypto, types and constraint checking, but not
-/// a credential chain verifier. Until one exists the `vi_verify` tool is
-/// withheld from the model-visible registry, so neither key below enables
-/// verification of a credential. The library paths are unaffected.
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "verifiable_intent"]
-pub struct VerifiableIntentConfig {
-    /// Opt in to the VI section (default: false).
-    ///
-    /// While the tool is withheld this does not enable credential verification
-    /// on commerce tool calls. It currently causes a warning naming that gap,
-    /// emitted once per config application: at process startup, and again when
-    /// a daemon reload re-reads config from disk.
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// Intended strictness mode for constraint evaluation.
-    ///
-    /// Accepts `"strict"` or `"permissive"`, and defaults to `"strict"`. No
-    /// production code reads it while the tool is withheld.
-    #[serde(default = "default_vi_strictness")]
-    pub strictness: String,
-}
-
-fn default_vi_strictness() -> String {
-    "strict".to_owned()
-}
-
-impl Default for VerifiableIntentConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            strictness: default_vi_strictness(),
         }
     }
 }
@@ -3432,26 +3239,6 @@ impl Default for ShellToolConfig {
     }
 }
 
-// ── Escalation routing ───────────────────────────────────────────
-
-/// Escalation routing configuration (`[escalation]` section).
-///
-/// Controls which channels receive alert notifications when
-/// `escalate_to_human` is called with high or critical urgency.
-/// Channels are identified by name (e.g. `"telegram"`, `"slack"`).
-/// Alerts are sent best-effort and do not block the escalation.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "escalation"]
-pub struct EscalationConfig {
-    /// Channel names to alert on high/critical escalations (default: empty).
-    ///
-    /// Each name must match a configured channel. Unrecognised names are
-    /// logged at WARN level and skipped.
-    #[serde(default)]
-    pub alert_channels: Vec<String>,
-}
-
 // ── Web search ───────────────────────────────────────────────────
 
 /// Web search tool configuration (`[web_search]` section).
@@ -3685,63 +3472,14 @@ fn service_selector_matches(selector: &str, service_key: &str) -> bool {
 
 // ── Memory ───────────────────────────────────────────────────
 
-/// Persistent storage configuration (`[storage]` section).
+/// Memory backend, embeddings, hybrid search, and response cache settings (`[memory]`).
 ///
-/// Storage is a two-tier alias-keyed map: `[storage.<backend>.<alias>]`,
-/// parallel to `[providers.models.<type>.<alias>]`. Each backend has its own typed
-/// config struct. `MemoryConfig.backend` carries a dotted reference (`"markdown.notes"`)
-/// that resolves to one of these entries via [`Config::resolve_active_storage`], or
-/// selects `"memorycore"` (the embedded kernel) / `"none"`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "storage"]
-pub struct StorageConfig {
-    /// Markdown storage instances (`[storage.markdown.<alias>]`).
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    #[nested]
-    pub markdown: HashMap<String, MarkdownStorageConfig>,
-}
-
-/// Markdown directory storage (`[storage.markdown.<alias>]`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "storage_markdown"]
-#[serde(default)]
-pub struct MarkdownStorageConfig {
-    /// Optional override for the markdown root directory.
-    /// When unset, defaults to `<workspace_dir>/memory/`.
-    pub directory: Option<String>,
-}
-
-/// Search strategy for memory recall.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, reiclaw_macros::ConfigEnum)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SearchMode {
-    /// Pure keyword search (FTS5 BM25)
-    Bm25,
-    /// Pure vector/semantic search
-    Embedding,
-    /// Weighted combination of keyword + vector (default)
-    #[default]
-    Hybrid,
-}
-
-/// Memory backend configuration (`[memory]` section).
-///
-/// Controls conversation memory storage, embeddings, hybrid search, and response
-/// caching. Backend-specific settings live under `[storage.<backend>.<alias>]`
-/// when applicable; this section selects which backend or storage instance to use
-/// via `backend`.
 #[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
 #[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
 #[prefix = "memory"]
 #[allow(clippy::struct_excessive_bools)]
 pub struct MemoryConfig {
-    /// Active memory backend or dotted storage reference: `<backend>[.<alias>]`
-    /// (e.g. `"memorycore"`, `"markdown.notes"`). Resolves through
-    /// `Config.storage.<backend>.<alias>` for configured storage backends, or
-    /// selects a built-in backend (`"memorycore"`, `"markdown"`, `"none"`).
+    /// Active built-in memory backend: `memorycore`, `markdown`, or `none`.
     #[serde(default = "default_memory_backend")]
     pub backend: String,
     /// Auto-save what *you* tell ZeroClaw into memory as conversation history — the agent's own replies are not saved. Turn off if you want memory to only hold things you explicitly record via the memory tool.
@@ -3762,53 +3500,32 @@ pub struct MemoryConfig {
     /// Delete archived files permanently after this many days. Set high if you need long-term history; set low for privacy / disk-space reasons.
     #[serde(default = "default_purge_after_days")]
     pub purge_after_days: u32,
-    /// Delete conversation rows older than this many days (when enforced by the active backend). Age is measured by `updated_at` (last write time). 0 = keep forever.
-    #[serde(default = "default_conversation_retention_days")]
-    pub conversation_retention_days: u32,
-    /// Delete daily memory rows older than this many days from the store. Age is measured by `updated_at` (last write time). 0 = keep forever.
-    #[serde(default = "default_zero_retention")]
-    pub daily_retention_days: u32,
-    /// Delete core memory rows older than this many days from the store. Age is measured by `created_at` (first-write time). Neither recall nor ordinary rewrites refresh `created_at` on upsert, so core retention is an absolute age limit from first write. Set this to a generously large window for durable core memories, or keep 0 = keep forever.
-    #[serde(default = "default_zero_retention")]
-    pub core_retention_days: u32,
     /// Source of embedding vectors for semantic search. `none` = keyword-only retrieval (no API calls, no vector cost); `openai` = OpenAI's embedding API; `custom:URL` = any OpenAI-compatible embedding endpoint (LiteLLM, local gateway, etc.).
     #[serde(default = "default_embedding_provider")]
     pub embedding_provider: String,
-    /// Embedding model identifier — must match a model your chosen embedding model_provider serves (e.g. `text-embedding-3-small` for OpenAI). Changing this invalidates existing embeddings: the change is detected at startup and stale vectors are cleared automatically; run `rei memory reindex` to re-embed (or set `auto_reindex_on_identity_change`).
+    /// Embedding model identifier — must match a model your chosen embedding model_provider serves (e.g. `text-embedding-3-small` for OpenAI). Changing this invalidates existing embeddings: the change is detected at startup and stale vectors are cleared automatically; run `rei memory reindex` to re-embed.
     #[serde(default = "default_embedding_model")]
     pub embedding_model: String,
     /// Vector width produced by the embedding model — must match the model's native dimension or vectors won't store correctly. Look up the number on the model_provider's model page.
     #[serde(default = "default_embedding_dims")]
     pub embedding_dimensions: usize,
-    /// Automatically re-embed all memories in the background when a change of embedding provider/model/dimensions is detected at startup (after the stale vectors have been cleared). Costs one embedding API call per memory, so it's off by default — leave it off for large stores and run `rei memory reindex` explicitly instead.
-    #[serde(default)]
-    pub auto_reindex_on_identity_change: bool,
     /// Optional API key for the embedding endpoint. When set, embedding calls use this key instead of inheriting one from the seed model provider — decoupling embeddings from the chat model. Use it when the chat model runs on a provider that carries no usable embedding credential (e.g. an OAuth-only provider) while embeddings keep hitting an `openai`/`custom:` endpoint with their own key. Leave unset to inherit the seed provider's key (backward-compatible default).
     #[secret]
     #[credential_class = "encrypted_secret"]
     #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedding_api_key: Option<String>,
-    /// How heavily vector (semantic) similarity counts when `search_mode = hybrid`. Raise toward 1.0 to favor meaning-based matches; lower it to lean on keyword overlap instead.
+    /// How heavily vector (semantic) similarity counts. Raise toward 1.0 to favor meaning-based matches; lower it to lean on keyword overlap instead.
     #[serde(default = "default_vector_weight")]
     pub vector_weight: f64,
-    /// How heavily BM25 (keyword) overlap counts when `search_mode = hybrid`. Raise toward 1.0 for exact-term matching; lower it when paraphrases should still score well.
+    /// How heavily BM25 (keyword) overlap counts. Raise toward 1.0 for exact-term matching; lower it when paraphrases should still score well.
     #[serde(default = "default_keyword_weight")]
     pub keyword_weight: f64,
-    /// How memories are retrieved: `bm25` = keyword-only (no embeddings, cheapest); `embedding` = vector similarity only (needs an embedding model_provider); `hybrid` = blended keyword + vector score using the weights above (most robust).
-    #[serde(default)]
-    pub search_mode: SearchMode,
     /// Minimum hybrid score (0.0–1.0) for a memory to be included in context.
     /// Memories scoring below this threshold are dropped to prevent irrelevant
     /// context from bleeding into conversations. Default: 0.4
     #[serde(default = "default_min_relevance_score")]
     pub min_relevance_score: f64,
-    /// Max embedding cache entries before LRU eviction
-    #[serde(default = "default_cache_size")]
-    pub embedding_cache_size: usize,
-    /// Max tokens per chunk for document splitting
-    #[serde(default = "default_chunk_size")]
-    pub chunk_max_tokens: usize,
 
     // ── Response Cache (saves tokens on repeated prompts) ──────
     /// Enable LLM response caching to avoid paying for duplicate prompts
@@ -3825,14 +3542,6 @@ pub struct MemoryConfig {
     pub response_cache_hot_entries: usize,
 
     // ── Retrieval Pipeline ─────────────────────────────────────
-    /// Retrieval stages for per-agent recall. Only `"cache"` is active: it
-    /// enables an in-process, per-handle hot cache over recall results and is
-    /// omitted from the default so recall stays coherent across handles.
-    /// `"fts"` and `"vector"` are reserved for when the backend exposes
-    /// distinct FTS and vector operations; recall is a single hybrid backend
-    /// call today, so those names have no effect (kept for forward compat).
-    #[serde(default = "default_retrieval_stages")]
-    pub retrieval_stages: Vec<String>,
     /// Candidate pool multiplier over the final recall limit before blend/rerank trimming.
     /// Values must be in 1..=20; runtime also enforces a bounded candidate pool.
     #[serde(default = "default_candidate_multiplier")]
@@ -3858,16 +3567,6 @@ pub struct MemoryConfig {
     /// Recency weight used by the recall blend.
     #[serde(default = "default_recency_weight")]
     pub recency_weight: f64,
-    /// Reserved (0.0-1.0): the FTS score above which recall would skip the
-    /// vector stage. Inert until the backend exposes distinct FTS and vector
-    /// operations; recall is a single hybrid call today, so this has no effect.
-    #[serde(default = "default_fts_early_return_score")]
-    pub fts_early_return_score: f64,
-
-    // ── Namespace Isolation ─────────────────────────────────────
-    /// Default namespace for memory entries.
-    #[serde(default = "default_namespace")]
-    pub default_namespace: String,
 
     // ── Conflict Resolution ─────────────────────────────────────
     /// Cosine similarity threshold for conflict detection (0.0–1.0).
@@ -3885,26 +3584,6 @@ pub struct MemoryConfig {
     /// Action to take when a duplicate is detected.
     #[serde(default)]
     pub dedup_action: MemoryDedupAction,
-
-    // ── Memory Budget / Pinning ────────────────────────────────
-    /// Maximum Core rows before budget compaction. 0 = unbounded.
-    #[serde(default)]
-    pub core_max_rows: u64,
-    /// Maximum Core bytes before budget compaction. 0 = unbounded.
-    #[serde(default)]
-    pub core_max_bytes: u64,
-    /// Maximum Daily rows before budget compaction. 0 = unbounded.
-    #[serde(default)]
-    pub daily_max_rows: u64,
-    /// Eviction ordering for budget compaction.
-    #[serde(default)]
-    pub evict_order: MemoryEvictOrder,
-    /// Namespaces protected from budget eviction.
-    #[serde(default)]
-    pub pin_namespaces: Vec<String>,
-    /// Pin entries at or above this importance. >1.0 means disabled.
-    #[serde(default = "default_pin_min_importance")]
-    pub pin_min_importance: f64,
 
     // ── Audit Trail ─────────────────────────────────────────────
     /// Enable audit logging of memory operations.
@@ -3924,9 +3603,6 @@ pub struct MemoryConfig {
     #[serde(default)]
     #[nested]
     pub types: MemoryTypesConfig,
-    // Backend-specific config fields (e.g. markdown directory) live on
-    // `[storage.<backend>.<alias>]`. When a storage alias is configured,
-    // runtime looks up the typed config via `Config::resolve_active_storage`.
 }
 
 /// Typed memory configuration (`[memory.types]` section).
@@ -3955,9 +3631,6 @@ pub struct MemoryPolicyConfig {
     /// Maximum entries per category (0 = unlimited).
     #[serde(default)]
     pub max_entries_per_category: usize,
-    /// Retention days by category (overrides global). Keys: "core", "daily", "conversation".
-    #[serde(default)]
-    pub retention_days_by_category: std::collections::HashMap<String, u32>,
     /// Namespaces that are read-only (writes are rejected).
     #[serde(default)]
     pub read_only_namespaces: Vec<String>,
@@ -3984,7 +3657,6 @@ impl Default for MemoryPolicyConfig {
         Self {
             max_entries_per_namespace: 0,
             max_entries_per_category: 0,
-            retention_days_by_category: std::collections::HashMap::new(),
             read_only_namespaces: Vec::new(),
             threat_scan: default_memory_threat_scan(),
             threat_scan_load_time: true,
@@ -4010,12 +3682,6 @@ fn default_memory_redact_categories() -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn default_retrieval_stages() -> Vec<String> {
-    // No "cache": the hot cache is opt-in so activating the retrieval decorator
-    // does not change default per-agent recall. "fts"/"vector" are reserved and
-    // inert (recall is a single hybrid backend call today).
-    vec!["fts".into(), "vector".into()]
-}
 pub(crate) fn default_rerank_threshold() -> usize {
     5
 }
@@ -4038,13 +3704,7 @@ fn default_importance_weight() -> f64 {
 fn default_recency_weight() -> f64 {
     0.1
 }
-pub(crate) fn default_fts_early_return_score() -> f64 {
-    0.85
-}
 
-fn default_namespace() -> String {
-    "default".into()
-}
 fn default_conflict_threshold() -> f64 {
     0.85
 }
@@ -4053,9 +3713,6 @@ fn default_conflict_supersede_enabled() -> bool {
 }
 fn default_dedup_jaccard_threshold() -> f64 {
     0.80
-}
-fn default_pin_min_importance() -> f64 {
-    1.01
 }
 
 /// Write-time duplicate handling policy for memory entries.
@@ -4070,20 +3727,6 @@ pub enum MemoryDedupAction {
     Reject,
     /// Merge an incoming near-duplicate into a survivor.
     Merge,
-}
-
-/// Memory budget eviction order.
-#[derive(
-    Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum MemoryEvictOrder {
-    /// Evict the lowest-value rows first.
-    #[default]
-    Value,
-    /// Evict the oldest rows first.
-    Oldest,
 }
 
 fn default_audit_retention_days() -> u32 {
@@ -4105,12 +3748,6 @@ fn default_archive_after_days() -> u32 {
 fn default_purge_after_days() -> u32 {
     30
 }
-fn default_conversation_retention_days() -> u32 {
-    30
-}
-fn default_zero_retention() -> u32 {
-    0
-}
 fn default_embedding_model() -> String {
     "text-embedding-3-small".into()
 }
@@ -4125,12 +3762,6 @@ fn default_keyword_weight() -> f64 {
 }
 fn default_min_relevance_score() -> f64 {
     0.4
-}
-fn default_cache_size() -> usize {
-    10_000
-}
-fn default_chunk_size() -> usize {
-    512
 }
 fn default_response_cache_ttl() -> u32 {
     60
@@ -4152,26 +3783,18 @@ impl Default for MemoryConfig {
             consolidation_extract_facts: false,
             archive_after_days: default_archive_after_days(),
             purge_after_days: default_purge_after_days(),
-            conversation_retention_days: default_conversation_retention_days(),
-            daily_retention_days: default_zero_retention(),
-            core_retention_days: default_zero_retention(),
             embedding_provider: default_embedding_provider(),
             embedding_model: default_embedding_model(),
             embedding_dimensions: default_embedding_dims(),
-            auto_reindex_on_identity_change: false,
             embedding_api_key: None,
             vector_weight: default_vector_weight(),
             keyword_weight: default_keyword_weight(),
-            search_mode: SearchMode::default(),
             min_relevance_score: default_min_relevance_score(),
-            embedding_cache_size: default_cache_size(),
-            chunk_max_tokens: default_chunk_size(),
             response_cache_enabled: false,
             response_cache_ttl_minutes: default_response_cache_ttl(),
             response_cache_max_entries: default_response_cache_max(),
             response_cache_hot_entries: default_response_cache_hot_entries(),
 
-            retrieval_stages: default_retrieval_stages(),
             candidate_multiplier: default_candidate_multiplier(),
             rerank_enabled: false,
             rerank_threshold: default_rerank_threshold(),
@@ -4179,19 +3802,11 @@ impl Default for MemoryConfig {
             mmr_lambda: default_mmr_lambda(),
             importance_weight: default_importance_weight(),
             recency_weight: default_recency_weight(),
-            fts_early_return_score: default_fts_early_return_score(),
-            default_namespace: default_namespace(),
             conflict_threshold: default_conflict_threshold(),
             conflict_supersede_enabled: default_conflict_supersede_enabled(),
             dedup_on_write: false,
             dedup_jaccard_threshold: default_dedup_jaccard_threshold(),
             dedup_action: MemoryDedupAction::default(),
-            core_max_rows: 0,
-            core_max_bytes: 0,
-            daily_max_rows: 0,
-            evict_order: MemoryEvictOrder::default(),
-            pin_namespaces: Vec::new(),
-            pin_min_importance: default_pin_min_importance(),
             audit_enabled: false,
             audit_retention_days: default_audit_retention_days(),
             policy: MemoryPolicyConfig::default(),
@@ -4828,11 +4443,7 @@ pub struct RuntimeProfileConfig {
     #[nested]
     pub history_pruning: crate::scattered_types::HistoryPrunerConfig,
     #[nested]
-    pub eval: crate::scattered_types::EvalConfig,
-    #[nested]
     pub auto_classify: Option<crate::scattered_types::AutoClassifyConfig>,
-    #[nested]
-    pub context_compression: crate::scattered_types::ContextCompressionConfig,
     #[nested]
     pub tool_receipts: ToolReceiptsConfig,
     pub tool_filter_groups: Vec<ToolFilterGroup>,
@@ -4860,9 +4471,7 @@ impl Default for RuntimeProfileConfig {
             strict_tool_parsing: false,
             thinking: crate::scattered_types::ThinkingConfig::default(),
             history_pruning: crate::scattered_types::HistoryPrunerConfig::default(),
-            eval: crate::scattered_types::EvalConfig::default(),
             auto_classify: None,
-            context_compression: crate::scattered_types::ContextCompressionConfig::default(),
             tool_receipts: ToolReceiptsConfig::default(),
             tool_filter_groups: Vec::new(),
         }
@@ -6422,71 +6031,6 @@ impl Default for AuditConfig {
     }
 }
 
-// ── Security ops config ─────────────────────────────────────────
-
-/// Managed Cybersecurity Service (MCSS) dashboard agent configuration (`[security_ops]`).
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "security_ops"]
-pub struct SecurityOpsConfig {
-    /// Enable security operations support. This no longer registers a
-    /// model-callable tool: the diagnostics module stays compiled but is
-    /// unreachable from every assembly path, and no operator surface
-    /// exists for it. The flag is kept parseable so existing config files
-    /// load unchanged; the daemon notes the withheld section at startup.
-    #[serde(default)]
-    pub enabled: bool,
-    /// Directory containing incident response playbook definitions (JSON).
-    #[serde(default = "default_playbooks_dir")]
-    pub playbooks_dir: String,
-    /// Automatically triage incoming alerts without user prompt.
-    #[serde(default)]
-    pub auto_triage: bool,
-    /// Require human approval before executing playbook actions.
-    #[serde(default = "default_require_approval")]
-    pub require_approval_for_actions: bool,
-    /// Maximum severity level that can be auto-remediated without approval.
-    /// One of: "low", "medium", "high", "critical". Default: "low".
-    #[serde(default = "default_max_auto_severity")]
-    pub max_auto_severity: String,
-    /// Directory for generated security reports.
-    #[serde(default = "default_report_output_dir")]
-    pub report_output_dir: String,
-    /// Optional SIEM webhook URL for alert ingestion.
-    #[serde(default)]
-    pub siem_integration: Option<String>,
-}
-
-fn default_playbooks_dir() -> String {
-    default_path_under_config_dir("playbooks")
-}
-
-fn default_require_approval() -> bool {
-    true
-}
-
-fn default_max_auto_severity() -> String {
-    "low".into()
-}
-
-fn default_report_output_dir() -> String {
-    default_path_under_config_dir("security-reports")
-}
-
-impl Default for SecurityOpsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            playbooks_dir: default_playbooks_dir(),
-            auto_triage: false,
-            require_approval_for_actions: true,
-            max_auto_severity: default_max_auto_severity(),
-            report_output_dir: default_report_output_dir(),
-            siem_integration: None,
-        }
-    }
-}
-
 // ── Config impl ──────────────────────────────────────────────────
 
 impl Default for Config {
@@ -6517,7 +6061,6 @@ impl Default for Config {
             embedding_routes: Vec::new(),
             observability: ObservabilityConfig::default(),
             security: SecurityConfig::default(),
-            security_ops: SecurityOpsConfig::default(),
             runtime: RuntimeConfig::default(),
             reliability: ReliabilityConfig::default(),
             scheduler: SchedulerConfig::default(),
@@ -6527,7 +6070,6 @@ impl Default for Config {
             cron: HashMap::new(),
             channels: ChannelsConfig::default(),
             memory: MemoryConfig::default(),
-            storage: StorageConfig::default(),
             gateway: GatewayConfig::default(),
             secrets: SecretsConfig::default(),
             http_request: HttpRequestConfig::default(),
@@ -6551,10 +6093,8 @@ impl Default for Config {
             tachi: crate::tachi::TachiConfig::default(),
             nodes: NodesConfig::default(),
             onboard_state: OnboardStateConfig::default(),
-            verifiable_intent: VerifiableIntentConfig::default(),
             sop: HashMap::new(),
             shell_tool: ShellToolConfig::default(),
-            escalation: EscalationConfig::default(),
         }
     }
 }

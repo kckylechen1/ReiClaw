@@ -1,7 +1,7 @@
 //! Tachi / memcore light-sleep governance (feature `tachi`).
 //!
 //! Driven from the memory factory hygiene cadence
-//! ([`crate::create_memory_with_storage_and_routes`]) and from
+//! ([`crate::create_memory_with_routes`]) and from
 //! [`Memory::run_light_sleep_governance`](reiclaw_api::memory_traits::Memory::run_light_sleep_governance)
 //! on a live [`crate::MemoryCore`] handle. Uses memcore public APIs only —
 //! no direct SQL into the kernel schema, and no second DB open on production
@@ -290,10 +290,10 @@ fn is_better_survivor(a: &MemoryEntry, b: &MemoryEntry) -> bool {
 #[cfg(all(test, feature = "memorycore"))]
 mod tests {
     use super::*;
-    use crate::create_memory_with_storage_and_routes;
+    use crate::create_memory_with_routes;
     use crate::memorycore::MemoryCore;
     use crate::traits::{Memory, MemoryCategory, StoreOptions};
-    use reiclaw_config::schema::{ActiveStorage, MemoryConfig};
+    use reiclaw_config::schema::MemoryConfig;
     use std::sync::Arc;
     use tempfile::TempDir;
 
@@ -377,15 +377,7 @@ mod tests {
                     );
                 }
             }
-            let _memory = create_memory_with_storage_and_routes(
-                &config,
-                &[],
-                ActiveStorage::None,
-                tmp.path(),
-                None,
-                None,
-            )
-            .unwrap();
+            let _memory = create_memory_with_routes(&config, &[], tmp.path(), None, None).unwrap();
             let mem = MemoryCore::new("memorycore", tmp.path()).unwrap();
             let store = mem.store_handle().lock();
             let archived = ["cadence-a", "cadence-b"]
@@ -400,7 +392,7 @@ mod tests {
     }
 
     /// Exercises the factory hygiene-cadence wiring in
-    /// `create_memory_with_storage_and_routes` (not `run_memorycore_governance` alone).
+    /// `create_memory_with_routes` (not `run_memorycore_governance` alone).
     /// Deleting the `run_light_sleep_governance` one-liner there turns this RED.
     #[test]
     fn near_dup_merge_collapses_transitive_raw_chain_via_factory_hygiene() {
@@ -441,15 +433,8 @@ mod tests {
 
         // Live cadence entry point — factory constructs MemoryCore and runs
         // light-sleep when hygiene is due (no state file => due).
-        let _mem = create_memory_with_storage_and_routes(
-            &tachi_config(),
-            &[],
-            ActiveStorage::None,
-            tmp.path(),
-            None,
-            None,
-        )
-        .expect("factory tachi");
+        let _mem = create_memory_with_routes(&tachi_config(), &[], tmp.path(), None, None)
+            .expect("factory tachi");
 
         let mem = MemoryCore::new("memorycore", tmp.path()).unwrap();
         let store = mem.store_handle().lock();

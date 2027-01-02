@@ -299,8 +299,6 @@ fn check_model_provider_env<'a>(tail: &'a str, value: &str) -> Result<std::borro
                 | "default_model_provider"
                 | "default_provider"
                 | "vision_model_provider"
-                | "classifier_provider"
-                | "summary_provider"
         )
     ) {
         reject_retired_model_provider(value)?;
@@ -1106,6 +1104,72 @@ mod tests {
                 "{kind}: {error:#}"
             );
             assert!(!format!("{error:#}").contains("private-test-value"));
+        }
+    }
+
+    #[tokio::test]
+    async fn w4a_tombstones_ignore_legacy_env_overrides() {
+        let _guard = super::env_test_lock().await;
+        let cases = [
+            (
+                "REI_storage__markdown__notes__directory",
+                "storage",
+                "unused_kernel_config_removed",
+            ),
+            (
+                "REI_storage__sqlite__default__path",
+                "storage.sqlite",
+                "memory_backend_removed",
+            ),
+            (
+                "REI_memory__search_mode",
+                "memory.search_mode",
+                "unused_memory_setting_removed",
+            ),
+            (
+                "REI_memory__policy__retention_days_by_category__core",
+                "memory.policy.retention_days_by_category",
+                "unused_memory_setting_removed",
+            ),
+            (
+                "REI_runtime_profiles__work__context_compression__summary_provider",
+                "runtime_profiles.work.context_compression",
+                "unused_kernel_config_removed",
+            ),
+            (
+                "REI_runtime_profiles__work__history_pruning__keep_recent",
+                "runtime_profiles.work.history_pruning.keep_recent",
+                "unused_kernel_config_removed",
+            ),
+            (
+                "REI_agents__owner__classifier_provider",
+                "agents.owner.classifier_provider",
+                "unused_kernel_config_removed",
+            ),
+        ];
+        let _values: Vec<_> = cases
+            .iter()
+            .map(|(key, _, _)| EnvVarGuard::set(key, "xai.old"))
+            .collect();
+
+        let mut config = Config::default();
+        let applied = apply_env_overrides_matching(&mut config, |tail| {
+            cases
+                .iter()
+                .any(|(key, _, _)| key.strip_prefix(PREFIX) == Some(tail))
+        })
+        .expect("retired overrides should warn");
+        assert!(applied.paths.is_empty());
+        assert_eq!(applied.tombstone_warnings.len(), cases.len());
+        for (_, path, code) in cases {
+            assert!(
+                applied
+                    .tombstone_warnings
+                    .iter()
+                    .any(|warning| { warning.path == path && warning.code == code }),
+                "missing warning for {path}: {:?}",
+                applied.tombstone_warnings
+            );
         }
     }
 
