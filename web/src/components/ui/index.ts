@@ -15,3 +15,5 @@ export type { PageHeaderProps } from './PageHeader';
 
 export { ConfirmDialog } from './ConfirmDialog';
 export type { ConfirmDialogProps } from './ConfirmDialog';
+export { ErrorState } from './ErrorState';
+export type { ErrorStateProps, ErrorStateVariant } from './ErrorState';

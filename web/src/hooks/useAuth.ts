@@ -30,8 +30,10 @@ export interface AuthState {
   requiresPairing: boolean;
   /** True while the initial auth check is in progress. */
   loading: boolean;
-  /** A separate client must verify pairing is enabled before using its token. */
+  /** Error message when the gateway cannot be reached or rejects the client. */
   connectionError: string | null;
+  /** Re-run the initial gateway health check after a connection error. */
+  retryConnection: () => void;
   /** Pair with the agent using a pairing code. Stores the token on success. */
   pair: (code: string) => Promise<void>;
   /** Clear the stored token and sign out. */
@@ -54,8 +56,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [requiresPairing, setRequiresPairing] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(standaloneClient || !checkAuth());
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
 
-  // On mount: check if server requires pairing at all
+  // On mount (and when retrying): check if server is reachable and requires pairing
   useEffect(() => {
     if (!standaloneClient && checkAuth()) return;
     if (standaloneClient && window.location.protocol !== 'https:') {
@@ -64,9 +67,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
       return;
     }
     let cancelled = false;
+    setLoading(true);
+    setConnectionError(null);
     getPublicHealth()
       .then((health) => {
         if (cancelled) return;
+        setConnectionError(null);
         if (standaloneClient && health.require_pairing !== true) {
           setConnectionError('Enable pairing on the gateway before connecting this device.');
         } else if (health.require_pairing === false) {
@@ -75,8 +81,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
         }
       })
       .catch(() => {
-        if (!cancelled && standaloneClient) {
-          setConnectionError('Cannot reach the gateway. Check your private connection.');
+        if (!cancelled) {
+          setConnectionError(
+            standaloneClient
+              ? 'Cannot reach the gateway. Check your private connection.'
+              : 'Cannot reach the ReiClaw gateway. Check that the daemon is running and try again.',
+          );
         }
       })
       .finally(() => {
@@ -85,6 +95,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return () => {
       cancelled = true;
     };
+  }, [retryNonce]);
+
+  const retryConnection = useCallback((): void => {
+    setRetryNonce((n) => n + 1);
   }, []);
 
   // Keep state in sync if localStorage is changed in another tab
@@ -120,6 +134,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     requiresPairing,
     loading,
     connectionError,
+    retryConnection,
     pair,
     logout,
   };

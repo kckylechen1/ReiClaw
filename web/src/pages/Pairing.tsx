@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Smartphone, Trash2, X } from 'lucide-react';
+import { Smartphone, Trash2 } from 'lucide-react';
 import { getAdminPairCode } from '@/lib/api';
 import { basePath } from '@/lib/basePath';
 import { OwnerKeyRequiredError, ownerFetch } from '@/lib/ownerKey';
-import { Button, Card, ConfirmDialog, PageHeader } from '@/components/ui';
+import { Button, Card, ConfirmDialog, ErrorState, PageHeader } from '@/components/ui';
 import { t } from '@/lib/i18n';
 
 interface Device {
@@ -19,8 +19,10 @@ export default function Pairing() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   // The device queued for revocation; non-null opens the confirm dialog.
   const [pendingRevoke, setPendingRevoke] = useState<Device | null>(null);
   // True when /api/devices returned 401/403 — this browser isn't paired, so
@@ -30,6 +32,8 @@ export default function Pairing() {
   const token = localStorage.getItem('reiclaw_token') || '';
 
   const fetchDevices = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetch(`${basePath}/api/devices`, {
         cache: 'no-store',
@@ -41,6 +45,8 @@ export default function Pairing() {
         setDevices(rows.sort((a, b) => Number(b.id === data.current_device_id) - Number(a.id === data.current_device_id)));
         setCurrentId(data.current_device_id ?? null);
         setUnauthorized(false);
+        setHasLoaded(true);
+        setLoadError(null);
       } else if (res.status === 401 || res.status === 403) {
         // require_pairing is on and this browser isn't paired (no/invalid
         // token), so the gateway rejects the listing. Distinguish this from a
@@ -48,11 +54,13 @@ export default function Pairing() {
         // when really we just can't see them.
         setUnauthorized(true);
         setDevices([]);
+        setHasLoaded(true);
+        setLoadError(null);
       } else {
-        setError(t('pairing.load_error'));
+        setLoadError(t('pairing.load_error'));
       }
-    } catch (err) {
-      setError(t('pairing.load_error'));
+    } catch {
+      setLoadError(t('pairing.load_error'));
     } finally {
       setLoading(false);
     }
@@ -74,6 +82,7 @@ export default function Pairing() {
   useEffect(() => { fetchDevices(); }, [fetchDevices]);
 
   const handleInitiatePairing = async () => {
+    setActionError(null);
     try {
       const res = await ownerFetch(`${basePath}/api/pairing/initiate`, {
         method: 'POST',
@@ -83,14 +92,15 @@ export default function Pairing() {
         const data = await res.json();
         setPairingCode(data.pairing_code);
       } else {
-        setError(t('pairing.generate_error'));
+        setActionError(t('pairing.generate_error'));
       }
     } catch (err) {
-      setError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.generate_error'));
+      setActionError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.generate_error'));
     }
   };
 
   const handleRevokeDevice = async (deviceId: string) => {
+    setActionError(null);
     try {
       const res = await ownerFetch(`${basePath}/api/devices/${deviceId}`, {
         method: 'DELETE',
@@ -99,16 +109,16 @@ export default function Pairing() {
       if (res.ok) {
         setDevices(devices.filter(d => d.id !== deviceId));
       } else {
-        setError(t('pairing.revoke_error'));
+        setActionError(t('pairing.revoke_error'));
       }
     } catch (err) {
-      setError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.revoke_error'));
+      setActionError(err instanceof OwnerKeyRequiredError ? err.message : t('pairing.revoke_error'));
     } finally {
       setPendingRevoke(null);
     }
   };
 
-  if (loading) {
+  if (loading && !hasLoaded) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="h-8 w-8 border-2 rounded-full animate-spin border-pc-border border-t-pc-accent" />
@@ -128,18 +138,24 @@ export default function Pairing() {
         }
       />
 
-      {error && (
-        <Card className="flex items-start gap-2 text-sm border-status-error/25 bg-status-error/10 text-status-error">
-          <span className="flex-1">{error}</span>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            className="flex-shrink-0 text-status-error/70 hover:text-status-error transition-colors"
-            aria-label={t('pairing.dismiss')}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </Card>
+      {actionError && (
+        <ErrorState
+          variant="banner"
+          message={actionError}
+          onDismiss={() => setActionError(null)}
+          dismissLabel={t('pairing.dismiss')}
+        />
+      )}
+
+      {loadError && hasLoaded && (
+        <ErrorState
+          variant="banner"
+          message={loadError}
+          onRetry={fetchDevices}
+          retrying={loading}
+          onDismiss={() => setLoadError(null)}
+          dismissLabel={t('pairing.dismiss')}
+        />
       )}
 
       {pairingCode && (
@@ -158,7 +174,7 @@ export default function Pairing() {
         <div className="px-5 py-4 border-b border-pc-border">
           <h3 className="text-sm font-semibold text-pc-text">
             {t('pairing.paired_devices')}
-            {unauthorized ? '' : ` (${devices.length})`}
+            {unauthorized || (loadError && !hasLoaded) ? '' : ` (${devices.length})`}
           </h3>
         </div>
         {unauthorized ? (
@@ -169,6 +185,15 @@ export default function Pairing() {
             <p className="mt-1">
               {t('pairing.unpaired_hint')}
             </p>
+          </div>
+        ) : loadError && !hasLoaded ? (
+          <div className="p-6">
+            <ErrorState
+              variant="panel"
+              message={loadError}
+              onRetry={fetchDevices}
+              retrying={loading}
+            />
           </div>
         ) : devices.length === 0 ? (
           <div className="p-8 text-center text-sm text-pc-text-muted">

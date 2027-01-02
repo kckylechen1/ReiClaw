@@ -7,7 +7,9 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
+import { AlertTriangle, Home, RefreshCw, RotateCcw } from "lucide-react";
 import OwnerKeyDialog from "./components/OwnerKeyDialog";
+import { ErrorState } from "./components/ui";
 import { ThemeProvider, loadLocale, saveLocale } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
 import { basePath, standaloneClient } from "./lib/basePath";
@@ -32,25 +34,32 @@ export const useLocaleContext = () => useContext(LocaleContext);
 // instead of a black screen
 // ---------------------------------------------------------------------------
 
+interface ErrorBoundaryProps {
+  children: ReactNode;
+  level?: "root" | "route";
+}
+
 interface ErrorBoundaryState {
   error: Error | null;
+  componentStack: string | null;
 }
 
 export class ErrorBoundary extends Component<
-  { children: ReactNode },
+  ErrorBoundaryProps,
   ErrorBoundaryState
 > {
-  constructor(props: { children: ReactNode }) {
+  constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { error: null };
+    this.state = { error: null, componentStack: null };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("[ReiClaw] Render error:", error, info.componentStack);
+    this.setState({ componentStack: info.componentStack ?? null });
     // Stale-chunk recovery: when Vite rebuilds, the loaded index.html
     // still references the previous chunk hashes. A dynamic import for
     // a lazy route then 404s with "error loading dynamically imported
@@ -68,42 +77,96 @@ export class ErrorBoundary extends Component<
 
   render() {
     if (this.state.error) {
+      const isRoot = this.props.level === "root";
+      const details = [
+        this.state.error.message,
+        this.state.error.stack,
+        this.state.componentStack,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
       return (
-        <div className="p-6">
+        <div
+          role="alert"
+          className={
+            isRoot
+              ? "min-h-dvh flex items-center justify-center p-6 bg-pc-base text-pc-text"
+              : "p-6"
+          }
+        >
           <div
-            className="card p-6 w-full max-w-lg"
+            className="card p-6 w-full max-w-lg mx-auto"
             style={{ borderColor: "var(--color-status-error-alpha-30)" }}
           >
-            <h2
-              className="text-lg font-semibold mb-2"
-              style={{ color: "var(--color-status-error)" }}
-            >
-              Something went wrong
-            </h2>
-            <p
-              className="text-sm mb-4"
-              style={{ color: "var(--pc-text-muted)" }}
-            >
-              A render error occurred. Check the browser console for details.
-            </p>
-            <pre
-              className="text-xs rounded-lg p-3 overflow-x-auto whitespace-pre-wrap break-all font-mono"
-              style={{
-                background: "var(--pc-bg-base)",
-                color: "var(--color-status-error)",
-              }}
-            >
-              {this.state.error.message}
-            </pre>
-            <button
-              onClick={() => {
-                sessionStorage.removeItem("reiclaw-chunk-reloaded");
-                this.setState({ error: null });
-              }}
-              className="btn-electric mt-6 px-4 py-2 text-sm font-medium"
-            >
-              Try again
-            </button>
+            <div className="flex items-start gap-3 mb-4">
+              <div
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-status-error/30 text-status-error"
+                style={{ background: "var(--color-status-error-alpha-08)" }}
+              >
+                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-pc-text">
+                  {isRoot
+                    ? "ReiClaw ran into an unexpected problem"
+                    : "This view ran into a problem"}
+                </h2>
+                <p className="text-sm mt-1 text-pc-text-secondary">
+                  Your gateway and agents are still running. You can try
+                  rendering this view again, reload the page, or return to the
+                  Dashboard.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 mt-5">
+              <button
+                type="button"
+                onClick={() => {
+                  sessionStorage.removeItem("reiclaw-chunk-reloaded");
+                  this.setState({ error: null, componentStack: null });
+                }}
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[var(--radius-md)] text-sm font-medium bg-pc-accent text-[#0b1220] hover:bg-pc-accent-light transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Try again
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[var(--radius-md)] text-sm font-medium border border-pc-border text-pc-text-secondary hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                Reload page
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sessionStorage.removeItem("reiclaw-chunk-reloaded");
+                  window.location.assign(`${basePath}/`);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[var(--radius-md)] text-sm font-medium border border-pc-border text-pc-text-secondary hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base cursor-pointer"
+              >
+                <Home className="h-4 w-4" aria-hidden="true" />
+                Go to Dashboard
+              </button>
+            </div>
+
+            <details className="mt-5 border-t border-pc-border pt-3 text-xs text-pc-text-muted">
+              <summary className="cursor-pointer select-none font-medium text-pc-text-secondary hover:text-pc-text">
+                Technical details
+              </summary>
+              <pre
+                className="mt-2 text-xs rounded-lg p-3 overflow-x-auto max-h-48 whitespace-pre-wrap break-all font-mono"
+                style={{
+                  background: "var(--pc-bg-base)",
+                  color: "var(--color-status-error)",
+                }}
+              >
+                {details}
+              </pre>
+            </details>
           </div>
         </div>
       );
@@ -232,7 +295,15 @@ function PairingDialog({
 }
 
 function AppContent() {
-  const { isAuthenticated, requiresPairing, loading, connectionError, pair, logout } = useAuth();
+  const {
+    isAuthenticated,
+    requiresPairing,
+    loading,
+    connectionError,
+    retryConnection,
+    pair,
+    logout,
+  } = useAuth();
   const [locale, setLocaleState] = useState(loadLocale);
   setLocale(locale);
 
@@ -272,12 +343,22 @@ function AppContent() {
 
   if (connectionError) {
     return (
-      <div className="min-h-dvh grid place-content-center gap-4 p-6 text-center">
-        <h1 className="text-xl font-semibold">ReiClaw</h1>
-        <p role="alert">{connectionError}</p>
-        <button className="btn-electric py-3" onClick={() => window.location.reload()}>
-          Try again
-        </button>
+      <div
+        className="min-h-dvh flex items-center justify-center px-4 py-10"
+        style={{ background: "var(--pc-bg-base)" }}
+      >
+        <div className="w-full max-w-md space-y-4">
+          <div className="text-center">
+            <h1 className="text-xl font-semibold text-pc-text">ReiClaw</h1>
+          </div>
+          <ErrorState
+            variant="panel"
+            title="Cannot connect to gateway"
+            message={connectionError}
+            onRetry={retryConnection}
+            retryLabel="Retry"
+          />
+        </div>
       </div>
     );
   }
@@ -296,10 +377,12 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <ThemeProvider>
-        <AppContent />
-      </ThemeProvider>
-    </AuthProvider>
+    <ErrorBoundary level="root">
+      <AuthProvider>
+        <ThemeProvider>
+          <AppContent />
+        </ThemeProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
