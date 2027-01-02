@@ -36,6 +36,38 @@ struct CountingSessionBackend {
     alias_pause: Option<AliasPauseGate>,
 }
 
+#[tokio::test]
+async fn session_messages_reads_legacy_and_paged_history_off_the_runtime_thread() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sqlite = Arc::new(SqliteSessionBackend::new(tmp.path()).unwrap());
+    sqlite
+        .append("gw_history", &ChatMessage::user("saved"))
+        .unwrap();
+    let counting = Arc::new(CountingSessionBackend::new(
+        sqlite,
+        std::thread::current().id(),
+    ));
+    let mut state = crate::api::test_state(Default::default());
+    state.session_backend = Some(counting.clone());
+
+    for uri in [
+        "/api/sessions/history/messages",
+        "/api/sessions/history/messages?limit=1",
+    ] {
+        counting.reset();
+        let response = crate::api::handle_api_session_messages(
+            axum::extract::State(state.clone()),
+            axum::http::HeaderMap::new(),
+            axum::extract::Path("history".into()),
+            uri.parse().unwrap(),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(counting.counts(), (1, 0, 0));
+    }
+}
+
 impl CountingSessionBackend {
     fn new(inner: Arc<dyn SessionBackend>, runtime_thread: ThreadId) -> Self {
         Self {
@@ -93,6 +125,18 @@ impl SessionBackend for CountingSessionBackend {
         self.record_blocking_check();
         self.load_calls.fetch_add(1, Ordering::SeqCst);
         self.inner.load_with_timestamps(session_key)
+    }
+
+    fn load_recent_messages(
+        &self,
+        session_key: &str,
+        before_id: Option<i64>,
+        limit: usize,
+    ) -> std::io::Result<Vec<(i64, TimestampedMessage)>> {
+        self.record_blocking_check();
+        self.load_calls.fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .load_recent_messages(session_key, before_id, limit)
     }
 
     fn load_session_window(

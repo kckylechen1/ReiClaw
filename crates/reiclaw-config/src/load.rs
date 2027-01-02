@@ -489,7 +489,7 @@ impl Config {
     /// Return top-level TOML keys in `raw_toml` that Config does not recognise.
     ///
     /// Keys present in `Config::default()` serialization pass immediately, and
-    /// so do retired root fields, which their tombstone warning reports
+    /// so do retired root fields and tables, which their tombstone warnings report
     /// instead. Remaining keys are probed: the key is deserialized in isolation and
     /// the result compared to the default — a changed output means serde
     /// consumed it (covers `Option<T>` fields and `#[serde(alias)]` names).
@@ -508,6 +508,10 @@ impl Config {
         raw.keys()
             .filter(|key| {
                 if defaults.contains_key(key.as_str())
+                    || (raw[key.as_str()].is_table()
+                        && crate::validation_warnings::RETIRED_CONFIG_SURFACES
+                            .iter()
+                            .any(|(path, _)| path == key))
                     || crate::validation_warnings::RETIRED_CONFIG_FIELDS
                         .iter()
                         .any(|(path, _)| path == key)
@@ -528,12 +532,7 @@ impl Config {
             .collect()
     }
 
-    /// Return `<kind>.<family>` entries under `[providers]` in `raw_toml`
-    /// whose family is not a known typed slot (kinds: models, tts,
-    /// transcription). Serde silently drops these sections at deserialize
-    /// time, so a typo'd family (`[providers.models.antropic.x]`) or one
-    /// from a newer binary vanishes on reload: the alias "works" in the
-    /// session that created it, then disappears after restart.
+    /// Report unknown model families before deserialization discards them.
     pub fn unknown_provider_families(raw_toml: &str) -> Vec<String> {
         let raw: toml::Table = match raw_toml.parse() {
             Ok(t) => t,
@@ -542,27 +541,15 @@ impl Config {
         let Some(kinds) = raw.get("providers").and_then(toml::Value::as_table) else {
             return Vec::new();
         };
-        let kind_slots: &[(&str, &[&str])] = &[
-            ("models", crate::providers::ModelProviders::slot_names()),
-            ("tts", crate::providers::TtsProviders::slot_names()),
-            (
-                "transcription",
-                crate::providers::TranscriptionProviders::slot_names(),
-            ),
-        ];
-        let mut out = Vec::new();
-        for (kind, slots) in kind_slots {
-            let Some(families) = kinds.get(*kind).and_then(toml::Value::as_table) else {
-                continue;
-            };
-            out.extend(
-                families
-                    .keys()
-                    .filter(|k| !slots.contains(&k.as_str()))
-                    .map(|k| format!("{kind}.{k}")),
-            );
-        }
-        out
+        let Some(families) = kinds.get("models").and_then(toml::Value::as_table) else {
+            return Vec::new();
+        };
+        let slots = crate::providers::ModelProviders::slot_names();
+        families
+            .keys()
+            .filter(|key| !slots.contains(&key.as_str()))
+            .map(|key| format!("models.{key}"))
+            .collect()
     }
 
     /// Return extra-nested model-provider alias tables that look like a
@@ -844,12 +831,8 @@ impl Config {
             // on reload while agents.*.model_provider still references it.
             for entry in Self::unknown_provider_families(&contents) {
                 let (kind, family) = entry.split_once('.').unwrap_or(("models", entry.as_str()));
-                let reference = if kind == "models" {
-                    "any agents.*.model_provider referencing them will fail to resolve; \
-                     run `rei providers` for valid family names"
-                } else {
-                    "references to its aliases will fail to resolve"
-                };
+                let reference = "any agents.*.model_provider referencing them will fail to resolve. \
+                     Run `rei providers` for valid family names";
                 ::reiclaw_log::record!(
                     WARN,
                     ::reiclaw_log::Event::new(

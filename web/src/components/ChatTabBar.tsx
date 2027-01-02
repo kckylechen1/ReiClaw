@@ -83,9 +83,7 @@ export function ChatTabBar({
     }
   }
 
-  // Enumerate configured agents when the picker opens. Aliases come straight
-  // from the config map key `agents` — the same source the Dashboard and
-  // agents list use — so the picker never drifts from real configuration.
+  // Fetch current aliases when the picker opens.
   function openPicker() {
     setPickerOpen((v) => !v);
     if (pickerOpen) return;

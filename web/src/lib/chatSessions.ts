@@ -1,3 +1,4 @@
+import { createContext } from 'react';
 import type { Session } from '@/types/api';
 import { storageKey } from '@/lib/chatHistoryStorage';
 import { deleteSession } from '@/lib/api';
@@ -8,6 +9,8 @@ import { forgetSession, rememberSession } from '@/lib/ws';
 const deleting = new Set<string>();
 export const isDeletingChat = (id: string) => deleting.has(id);
 export const CHAT_DELETED = 'reiclaw-chat-deleted';
+// Composer drafts survive navigation within the paired shell, never a reload.
+export const ChatDrafts = createContext(new Map<string, string>());
 export const draftKey = (agent: string, id: string) => `agent-chat.${agent}.${id}`;
 
 // The sessions endpoint includes other devices, channels and agents. Only
@@ -25,7 +28,7 @@ export function isLocalChat(session: Session, agent: string, activeId: string): 
   }
 }
 
-// Also used by Dashboard. A different route or tab may own the same chat
+// A different route or tab may own the same chat
 // by the time DELETE returns. Never erase a newer choice for this alias.
 export async function deleteChat(agent: string, id: string) {
   if (deleting.has(id)) throw new Error('Already deleting this conversation.');

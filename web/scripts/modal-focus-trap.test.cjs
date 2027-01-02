@@ -205,7 +205,7 @@ test('SettingsModal: initial focus, visible-only Tab wrap, Escape bubbling, back
   }
 });
 
-test('CommandPalette: deferred input focus, Tab wrap, Escape, backdrop click, arrow/Enter nav, and focus restore', async () => {
+test('CommandPalette: input focus, Tab wrap, Escape, backdrop click, arrow/Enter nav, and focus restore', async () => {
   const { host, trigger, root, cleanup } = mountWithTrigger();
   let open = true;
   let closes = 0;
@@ -228,6 +228,7 @@ test('CommandPalette: deferred input focus, Tab wrap, Escape, backdrop click, ar
             closes += 1;
             open = false;
           },
+          onOpenSettings: () => {},
         }),
       ),
     );
@@ -288,7 +289,7 @@ test('CommandPalette: deferred input focus, Tab wrap, Escape, backdrop click, ar
     await render();
     assert.equal(document.activeElement, trigger);
 
-    // Reopen, move down to second destination (/agents), press Enter -> navigates & closes.
+    // Reopen, move down to second destination (/review), press Enter -> navigates & closes.
     open = true;
     await render();
     await flush();
@@ -301,7 +302,7 @@ test('CommandPalette: deferred input focus, Tab wrap, Escape, backdrop click, ar
     });
     assert.equal(closes, 3);
     await render();
-    assert.equal(currentPath, '/agents');
+    assert.equal(currentPath, '/review');
     assert.equal(document.activeElement, trigger);
   } finally {
     await cleanup();

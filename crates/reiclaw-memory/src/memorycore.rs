@@ -17,12 +17,10 @@
 //! # Known limitations
 //!
 //! - `reindex` is not implemented (trait default).
-//! - Embedding-identity reconciliation (`auto_reindex_on_identity_change`) is
-//!   sqlite-specific and not mirrored here.
 //! - Snapshot / auto-hydrate are not wired for this backend.
 //! - Light-sleep governance (near-dup / promote / stale archive) runs on the
 //!   live store handle via [`Memory::run_light_sleep_governance`], invoked from
-//!   the factory hygiene cadence in [`crate::create_memory_with_storage_and_routes`]
+//!   the factory hygiene cadence in [`crate::create_memory_with_routes`]
 //!   (and from `DefaultMemoryStrategy::run_governance`).
 //! - Optional LLM enrichment (summary/keywords/entities) runs via
 //!   [`Memory::run_llm_enrichment`] with a per-call provider from
@@ -39,6 +37,7 @@ use crate::point_scope::PointScope;
 use anyhow::Context;
 use async_trait::async_trait;
 use parking_lot::{Mutex, RwLock};
+use portable_kernel::store::open::stable_physical_db_identity_at_path;
 use portable_kernel::{DbOpenContext, HybridWeights, MemoryStore, SearchOptions};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -82,6 +81,7 @@ pub struct MemoryCore {
     alias: String,
     db_path: PathBuf,
     store: Arc<Mutex<MemoryStore>>,
+    recall_rw: Arc<Mutex<Option<RecallConnection>>>,
     embedder: Arc<RwLock<Arc<dyn EmbeddingProvider>>>,
     vector_weight: f32,
     keyword_weight: f32,
@@ -89,6 +89,11 @@ pub struct MemoryCore {
     list_page_size: usize,
     /// Upper bound for growing prefix scans (overridable in tests).
     max_list_grow: usize,
+}
+
+struct RecallConnection {
+    conn: rusqlite::Connection,
+    db_identity: String,
 }
 
 impl MemoryCore {
@@ -159,6 +164,7 @@ impl MemoryCore {
             alias: alias.to_string(),
             db_path,
             store: Arc::new(Mutex::new(store)),
+            recall_rw: Arc::new(Mutex::new(None)),
             embedder: Arc::new(RwLock::new(embedder)),
             vector_weight,
             keyword_weight,
@@ -1074,8 +1080,7 @@ impl MemoryCore {
 
         let query = &query[..query.floor_char_boundary(MAX_QUERY_BYTES)];
         let query_vec = self.compute_embedding(query).await;
-        let store = self.store.clone();
-        let db_path = self.db_path.clone();
+        let memory = self.clone();
         let query_c = query.to_string();
         let weights = self.hybrid_weights();
         let path_prefix_c = Some(prefix);
@@ -1087,12 +1092,13 @@ impl MemoryCore {
             allowed_agents.map(|agents| agents.iter().map(|agent| (*agent).to_owned()).collect());
 
         let results = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<MemoryEntry>> {
-            let store = store.lock();
+            let store = memory.store.lock();
+            // The initial cap also sizes the kernel's candidate channels. In
+            // particular, FTS fallbacks use the cap to detect saturation.
             let total_rows = usize::try_from(
                 store
-                    .stats(false)
-                    .map_err(|e| anyhow::Error::msg(format!("tachi stats failed: {e}")))?
-                    .total,
+                    .memory_count(false)
+                    .map_err(|e| anyhow::Error::msg(format!("tachi memory count failed: {e}")))?,
             )
             .unwrap_or(usize::MAX);
             if total_rows == 0 {
@@ -1155,12 +1161,16 @@ impl MemoryCore {
 
                 if survived.len() >= limit || raw_len < fetch_k || fetch_k >= total_rows {
                     if !survived_access.is_empty() {
-                        Self::record_surviving_search_access(
+                        let identity = Self::verified_db_identity(
                             &store,
-                            &db_path,
-                            &query_c,
-                            &survived_access,
-                        )?;
+                            &memory.db_path,
+                            "search access update",
+                        )
+                        .map(str::to_owned);
+                        // Never hold the store mutex while waiting for the
+                        // cached connection or its SQLite write transaction.
+                        drop(store);
+                        memory.update_search_access(identity, &query_c, &survived_access)?;
                     }
                     return Ok(survived);
                 }
@@ -1173,21 +1183,55 @@ impl MemoryCore {
         Ok(results)
     }
 
-    fn open_verified_rw_connection(
-        store: &MemoryStore,
+    fn verified_db_identity<'a>(
+        store: &'a MemoryStore,
         db_path: &Path,
         operation: &str,
-    ) -> anyhow::Result<rusqlite::Connection> {
+    ) -> anyhow::Result<&'a str> {
         store
             .verify_opened_physical_db_identity(db_path)
             .map_err(|e| {
                 anyhow::Error::msg(format!("tachi {operation} identity check failed: {e}"))
             })?;
+        store
+            .opened_physical_db_identity()
+            .with_context(|| format!("tachi {operation} store has no physical database identity"))
+    }
+
+    fn verify_aux_db_path(db_path: &Path, identity: &str, operation: &str) -> anyhow::Result<()> {
+        let current = stable_physical_db_identity_at_path(db_path)
+            .with_context(|| format!("tachi {operation} identity check failed"))?;
+        anyhow::ensure!(
+            current.as_deref() == Some(identity),
+            "tachi {operation} identity check failed: database path identity changed after open"
+        );
+        Ok(())
+    }
+
+    fn open_verified_rw_connection(
+        db_path: &Path,
+        identity: &str,
+        operation: &str,
+    ) -> anyhow::Result<rusqlite::Connection> {
         let conn = rusqlite::Connection::open_with_flags(
             db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .with_context(|| format!("failed to open tachi db for {operation}"))?;
+        // SQLite may resolve symlinks when opening. Check both names and, on
+        // Unix, whether the VFS still sees the inode it opened at its own path.
+        let opened_path = conn
+            .path()
+            .context("auxiliary SQLite database has no path")?;
+        Self::verify_aux_db_path(Path::new(opened_path), identity, operation)?;
+        #[cfg(unix)]
+        {
+            let mut moved = -1;
+            conn.file_control(Some("main"), rusqlite::FileControl::HasMoved(&mut moved))
+                .with_context(|| format!("tachi {operation} open file identity check failed"))?;
+            anyhow::ensure!(moved == 0, "tachi {operation} database moved during open");
+        }
+        Self::verify_aux_db_path(db_path, identity, operation)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .with_context(|| format!("failed to set busy_timeout for {operation}"))?;
         // Register the kernel's trigger predicate function in its unprivileged
@@ -1204,6 +1248,61 @@ impl MemoryCore {
         Ok(conn)
     }
 
+    fn update_search_access(
+        &self,
+        identity: anyhow::Result<String>,
+        query: &str,
+        survived: &[(String, bool)],
+    ) -> anyhow::Result<()> {
+        const OPERATION: &str = "search access update";
+        let mut cache = self.recall_rw.lock();
+        let identity = match identity.and_then(|identity| {
+            Self::verify_aux_db_path(&self.db_path, &identity, OPERATION)?;
+            Ok(identity)
+        }) {
+            Ok(identity) => identity,
+            Err(error) => {
+                *cache = None;
+                return Err(error);
+            }
+        };
+        if cache
+            .as_ref()
+            .is_some_and(|cached| cached.db_identity != identity)
+        {
+            *cache = None;
+        }
+        if cache.is_none() {
+            let conn = Self::open_verified_rw_connection(&self.db_path, &identity, OPERATION)?;
+            conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;")
+                .context("failed to configure tachi search access connection")?;
+            *cache = Some(RecallConnection {
+                conn,
+                db_identity: identity,
+            });
+        }
+        let cached = cache
+            .as_mut()
+            .context("search access connection is missing")?;
+        let tx = cached
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .context("failed to begin tachi search access transaction")?;
+        // BEGIN can wait behind other writers. Recheck the path before
+        // touching any rows, even when the cached connection was already open.
+        if let Err(error) = Self::verify_aux_db_path(&self.db_path, &cached.db_identity, OPERATION)
+        {
+            drop(tx);
+            *cache = None;
+            return Err(error);
+        }
+        let promote_legacy =
+            !portable_kernel::recall_config::RecallConfig::get().use_provenance_recency;
+        Self::record_surviving_search_access(&tx, query, survived, promote_legacy)?;
+        tx.commit()
+            .context("failed to commit tachi search access transaction")
+    }
+
     fn fnv1a_query_hash(query: &str) -> String {
         let mut hash: u32 = 2_166_136_261;
         for byte in query.bytes() {
@@ -1214,16 +1313,11 @@ impl MemoryCore {
     }
 
     fn record_surviving_search_access(
-        store: &MemoryStore,
-        db_path: &Path,
+        tx: &rusqlite::Transaction<'_>,
         query: &str,
         survived: &[(String, bool)],
+        promote_legacy: bool,
     ) -> anyhow::Result<()> {
-        let mut conn = Self::open_verified_rw_connection(store, db_path, "search access update")?;
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .context("failed to begin tachi search access transaction")?;
-
         let mut seen = HashSet::with_capacity(survived.len());
         let mut ordered_ids = Vec::with_capacity(survived.len());
         let mut fts_ids = HashSet::with_capacity(survived.len());
@@ -1239,7 +1333,9 @@ impl MemoryCore {
         let mut existing_ids = Vec::with_capacity(ordered_ids.len());
         {
             let mut select_stmt = tx
-                .prepare("SELECT path, category FROM memories WHERE id = ?1 AND archived = 0")
+                .prepare_cached(
+                    "SELECT path, category FROM memories WHERE id = ?1 AND archived = 0",
+                )
                 .context("failed to prepare tachi search access lookup")?;
             for id in ordered_ids {
                 anyhow::ensure!(
@@ -1273,71 +1369,66 @@ impl MemoryCore {
         }
 
         if existing_ids.is_empty() {
-            tx.commit()
-                .context("failed to commit empty tachi search access transaction")?;
             return Ok(());
         }
 
         let now_utc = Self::format_utc_millis(jiff::Timestamp::now());
         let query_hash = Self::fnv1a_query_hash(query);
-        let promote_legacy =
-            !portable_kernel::recall_config::RecallConfig::get().use_provenance_recency;
 
         for id in existing_ids {
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE memories \
                  SET scored_count = scored_count + 1, \
                      access_count = access_count + 1, \
                      last_access = ?1 \
                  WHERE id = ?2 AND archived = 0",
-                rusqlite::params![now_utc, id],
             )
+            .and_then(|mut stmt| stmt.execute(rusqlite::params![now_utc, id]))
             .with_context(|| format!("tachi search access update failed on '{id}'"))?;
 
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO access_history (memory_id, accessed_at, query_hash) VALUES (?1, ?2, ?3)",
-                rusqlite::params![id, now_utc, query_hash],
             )
+            .and_then(|mut stmt| stmt.execute(rusqlite::params![id, now_utc, query_hash]))
             .with_context(|| format!("tachi access_history insert failed on '{id}'"))?;
 
             if fts_ids.contains(id) {
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE memories SET recall_count = recall_count + 1 WHERE id = ?1 AND archived = 0",
-                    rusqlite::params![id],
                 )
+                .and_then(|mut stmt| stmt.execute([id]))
                 .with_context(|| format!("tachi recall_count update failed on '{id}'"))?;
             }
 
             if !query_hash.is_empty() {
                 let seen_count: i64 = tx
-                    .query_row(
+                    .prepare_cached(
                         "SELECT COUNT(*) FROM access_history WHERE memory_id = ?1 AND query_hash = ?2",
-                        rusqlite::params![id, query_hash],
-                        |r| r.get(0),
                     )
+                    .and_then(|mut stmt| {
+                        stmt.query_row(rusqlite::params![id, query_hash], |r| r.get(0))
+                    })
                     .with_context(|| format!("tachi query_diversity count failed on '{id}'"))?;
                 if seen_count == 1 {
-                    tx.execute(
+                    tx.prepare_cached(
                         "UPDATE memories SET query_diversity = query_diversity + 1 WHERE id = ?1 AND archived = 0",
-                        rusqlite::params![id],
                     )
+                    .and_then(|mut stmt| stmt.execute([id]))
                     .with_context(|| format!("tachi query_diversity update failed on '{id}'"))?;
                 }
             }
 
             if promote_legacy {
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE memories SET tier = 'consolidated' \
                      WHERE id = ?1 AND archived = 0 AND tier = 'raw' \
                        AND recall_count >= 3 AND query_diversity >= 3",
-                    rusqlite::params![id],
                 )
+                .and_then(|mut stmt| stmt.execute([id]))
                 .with_context(|| format!("tachi tier promotion update failed on '{id}'"))?;
             }
         }
 
-        tx.commit()
-            .context("failed to commit tachi search access transaction")?;
         Ok(())
     }
 
@@ -2053,7 +2144,8 @@ impl Memory for MemoryCore {
             // while holding the store mutex. `MemoryStore::update_with_revision` and
             // `upsert` run `scrub_think_tags` on `text`/`summary`, which would trim
             // whitespace or strip literal `<think>` blocks on migrated historical rows.
-            let mut conn = Self::open_verified_rw_connection(&store, &db_path, "supersede")?;
+            let identity = Self::verified_db_identity(&store, &db_path, "supersede")?;
+            let mut conn = Self::open_verified_rw_connection(&db_path, identity, "supersede")?;
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .context("failed to begin tachi supersede transaction")?;
@@ -3107,6 +3199,140 @@ mod tests {
         assert_eq!(fetched.agent_alias.as_deref(), Some("agent-alpha"));
         assert_eq!(fetched.agent_id.as_deref(), Some("agent-alpha"));
         assert_eq!(mem.stats().await.unwrap().pinned_rows, 1);
+    }
+
+    #[tokio::test]
+    async fn repeated_recall_reuses_connection_and_records_access() {
+        let (_tmp, mem) = temp_tachi();
+        mem.store(
+            "cache-test",
+            "sapphire zircon peridot",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        let id = mem.get("cache-test").await.unwrap().unwrap().id;
+        assert!(mem.recall_rw.lock().is_none());
+        let first = mem.recall("sapphire", 1, None, None, None).await.unwrap();
+        assert_eq!(first[0].id, id);
+
+        {
+            let cache = mem.recall_rw.lock();
+            let conn = &cache.as_ref().unwrap().conn;
+            conn.execute_batch("CREATE TEMP TABLE recall_connection_marker (value INTEGER)")
+                .unwrap();
+            for pragma in ["synchronous", "temp_store"] {
+                let value: i64 = conn.pragma_query_value(None, pragma, |r| r.get(0)).unwrap();
+                assert_eq!(value, if pragma == "synchronous" { 1 } else { 2 });
+            }
+        }
+
+        let clone = mem.clone();
+        for query in ["sapphire", "zircon", "peridot"] {
+            let hits = clone.recall(query, 1, None, None, None).await.unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].id, id);
+        }
+        let row = mem.store.lock().get(&id).unwrap().unwrap();
+        assert_eq!(row.access_count, 4);
+        assert_eq!(row.scored_count, 4);
+        assert_eq!(row.recall_count, 4);
+        assert_eq!(row.query_diversity, 3);
+        let uses_provenance =
+            portable_kernel::recall_config::RecallConfig::get().use_provenance_recency;
+        assert_eq!(
+            row.tier,
+            if uses_provenance {
+                "raw"
+            } else {
+                "consolidated"
+            }
+        );
+
+        let mut cache = mem.recall_rw.lock();
+        let conn = &mut cache.as_mut().unwrap().conn;
+        conn.execute("INSERT INTO recall_connection_marker VALUES (1)", [])
+            .unwrap();
+        let history: (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COUNT(DISTINCT query_hash) FROM access_history WHERE memory_id = ?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(history, (4, 3));
+        if uses_provenance {
+            // The portable configuration defaults to provenance recency.
+            // Exercise legacy promotion explicitly on the same writer.
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
+            MemoryCore::record_surviving_search_access(
+                &tx,
+                "sapphire",
+                &[(id.clone(), true)],
+                true,
+            )
+            .unwrap();
+            tx.commit().unwrap();
+            let tier: String = conn
+                .query_row("SELECT tier FROM memories WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(tier, "consolidated");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recall_invalidates_cached_connection_after_database_path_swap() {
+        let (tmp, mem) = temp_tachi();
+        mem.store("cache-test", "sapphire", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let id = mem.get("cache-test").await.unwrap().unwrap().id;
+        assert_eq!(
+            mem.recall("sapphire", 1, None, None, None)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(mem.recall_rw.lock().is_some());
+
+        let detached = tmp.path().join("detached.db");
+        let other = tmp.path().join("other.db");
+        let replacement = rusqlite::Connection::open(&other).unwrap();
+        std::fs::rename(&mem.db_path, &detached).unwrap();
+        std::os::unix::fs::symlink(&other, &mem.db_path).unwrap();
+        let error = mem
+            .recall("sapphire", 1, None, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("identity check failed"),
+            "{error:#}"
+        );
+        assert!(mem.recall_rw.lock().is_none());
+        std::fs::remove_file(&mem.db_path).unwrap();
+        std::fs::rename(&detached, &mem.db_path).unwrap();
+
+        assert_eq!(mem.store.lock().get(&id).unwrap().unwrap().access_count, 1);
+        let changed: i64 = replacement
+            .query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(changed, 0);
+        assert_eq!(
+            mem.recall("sapphire", 1, None, None, None)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(mem.recall_rw.lock().is_some());
+        assert_eq!(mem.store.lock().get(&id).unwrap().unwrap().access_count, 2);
     }
 
     #[tokio::test]

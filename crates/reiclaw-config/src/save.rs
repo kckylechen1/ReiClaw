@@ -424,38 +424,6 @@ impl Config {
         Ok(())
     }
 
-    pub fn set_secret_persistent(&mut self, name: &str, value: String) -> Result<()> {
-        if let Some(expected) = self.tracked_prop_identities.get(name)
-            && self.encode_prop_snapshot_key(None, name).as_deref()
-                != Some(expected.encoded_key.as_str())
-        {
-            anyhow::bail!(
-                "Refusing to mutate `{name}`: secret path rebound from `{}` \
-                 after a map/list key change",
-                expected.encoded_key
-            );
-        }
-        let prior_had_sibling = self
-            .tracked_prop_identities
-            .get(name)
-            .map(|id| id.had_sibling_entry);
-        self.set_secret(name, value)?;
-        self.explicit_prop_dirty_paths.insert(name.to_string());
-        self.dirty_paths.insert(name.to_string());
-        if let Some(enc) = self.encode_prop_snapshot_key(None, name) {
-            let had_sibling_entry =
-                prior_had_sibling.unwrap_or_else(|| self.has_live_entry_at_raw_path(name));
-            self.tracked_prop_identities.insert(
-                name.to_string(),
-                TrackedPropIdentity {
-                    encoded_key: enc,
-                    had_sibling_entry,
-                },
-            );
-        }
-        Ok(())
-    }
-
     async fn resolve_config_path_for_save(&self) -> Result<PathBuf> {
         if self
             .config_path
@@ -1777,7 +1745,7 @@ fn apply_dirty_path(
     // Resolve each segment against the in-memory table: struct fields
     // serialize as snake_case (so `input-per-mtok` → `input_per_mtok`), but
     // HashMap keys are preserved verbatim and may legitimately carry hyphens
-    // (`claude-opus-4-7`, `tts-1-hd`) or dots (`X-My.Header`).
+    // (`claude-opus-4-7`, `gpt-5`) or dots (`X-My.Header`).
     let segments = resolve_dirty_table_segments(Some(full_table), Some(root), dotted);
     let segs: Vec<&str> = segments.iter().map(String::as_str).collect();
     write_or_delete_leaf(root, full_table, default_table, &segs);
