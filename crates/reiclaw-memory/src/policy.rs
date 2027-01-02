@@ -71,17 +71,6 @@ impl PolicyEnforcer {
     pub fn category_limit_enabled(&self) -> bool {
         self.config.max_entries_per_category > 0
     }
-
-    /// Get the retention days for a specific category, falling back to the
-    /// provided default if no per-category override exists.
-    pub fn retention_days_for_category(&self, category: &MemoryCategory, default_days: u32) -> u32 {
-        let key = category.to_string();
-        self.config
-            .retention_days_by_category
-            .get(&key)
-            .copied()
-            .unwrap_or(default_days)
-    }
 }
 
 /// Policy violation errors.
@@ -111,7 +100,6 @@ impl std::error::Error for PolicyViolation {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn empty_policy() -> MemoryPolicyConfig {
         MemoryPolicyConfig::default()
@@ -175,32 +163,6 @@ mod tests {
 
         assert!(enforcer.check_category_limit(25).is_ok());
         assert!(enforcer.check_category_limit(50).is_err());
-    }
-
-    #[test]
-    fn per_category_retention_overrides_default() {
-        let mut retention = HashMap::new();
-        retention.insert("core".into(), 365);
-        retention.insert("conversation".into(), 7);
-
-        let policy = MemoryPolicyConfig {
-            retention_days_by_category: retention,
-            ..empty_policy()
-        };
-        let enforcer = PolicyEnforcer::new(&policy);
-
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Core, 30),
-            365
-        );
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Conversation, 30),
-            7
-        );
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Daily, 30),
-            30
-        );
     }
 
     #[test]

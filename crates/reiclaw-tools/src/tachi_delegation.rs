@@ -8,6 +8,7 @@ use crate::tachi_staff::{
     TachiStaffClient, TachiStaffError, submission_id_for_request,
 };
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use reiclaw_api::delegation_control::DelegationOperation;
 use reiclaw_api::delegation_request::{
     DELEGATION_ORIGIN_CONTEXT, DELEGATION_SOURCE_FILTER, DELEGATION_TASK_PEERS,
@@ -20,7 +21,7 @@ use reiclaw_policy::ToolOperation;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,6 +76,23 @@ pub fn tools(
 pub struct TachiDelegation {
     agent_alias: String,
     resolve: DelegationResolver,
+    staff: Mutex<Option<(TachiConfig, Arc<TachiStaffClient>)>>,
+    storage: Mutex<Option<CachedBackend>>,
+}
+
+struct CachedBackend {
+    root: PathBuf,
+    #[cfg(unix)]
+    file_id: (u64, u64),
+    db: Arc<SqliteSessionBackend>,
+}
+
+// SqliteSessionBackend::database_path is private to reiclaw-infra.
+#[cfg(unix)]
+fn database_id(root: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let file = root.join("sessions/sessions.db").metadata()?;
+    Ok((file.dev(), file.ino()))
 }
 
 impl TachiDelegation {
@@ -88,7 +106,53 @@ impl TachiDelegation {
         Arc::new(Self {
             agent_alias: agent_alias.to_string(),
             resolve: Arc::new(resolve),
+            staff: Mutex::new(None),
+            storage: Mutex::new(None),
         })
+    }
+
+    fn client(&self, config: &TachiConfig) -> Result<Arc<TachiStaffClient>, TachiStaffError> {
+        let mut cached = self.staff.lock();
+        if let Some((previous, client)) = &*cached
+            && previous == config
+        {
+            return Ok(client.clone());
+        }
+        // A disabled or invalid reload must also retire the previous session.
+        *cached = None;
+        let client = Arc::new(
+            TachiStaffClient::from_config(config, &self.agent_alias)?
+                .with_request_guard(current_grant),
+        );
+        *cached = Some((config.clone(), client.clone()));
+        Ok(client)
+    }
+
+    // Only called on the blocking pool. Serialize first opens, never DB queries.
+    fn backend(&self, data_dir: &Path) -> anyhow::Result<Arc<SqliteSessionBackend>> {
+        let mut cached = self.storage.lock();
+        if let Some(entry) = &*cached
+            && data_dir.canonicalize().as_ref().ok() == Some(&entry.root)
+        {
+            #[cfg(unix)]
+            let current = database_id(&entry.root).ok() == Some(entry.file_id);
+            #[cfg(not(unix))]
+            let current = entry.root.join("sessions/sessions.db").try_exists()?;
+            if current {
+                return Ok(entry.db.clone());
+            }
+        }
+        *cached = None;
+        // new also creates a missing data directory on first use.
+        let db = Arc::new(SqliteSessionBackend::new(data_dir)?);
+        let root = data_dir.canonicalize()?;
+        *cached = Some(CachedBackend {
+            #[cfg(unix)]
+            file_id: database_id(&root)?,
+            root,
+            db: db.clone(),
+        });
+        Ok(db)
     }
 
     /// The edge facade enters the exact same implementation as model tools.
@@ -119,7 +183,7 @@ impl TachiDelegation {
         .await
     }
 
-    async fn recent(&self, args: Value) -> anyhow::Result<ToolResult> {
+    async fn recent(self: &Arc<Self>, args: Value) -> anyhow::Result<ToolResult> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -140,14 +204,16 @@ impl TachiDelegation {
             Ok(value) => value,
             Err(detail) => return Ok(resolver_failure(&detail)),
         };
-        if let Err(error) = TachiStaffClient::from_config(&tachi, &self.agent_alias) {
+        if let Err(error) = self.client(&tachi) {
             return Ok(staff_failure(error));
         }
         let route = route_fingerprint(&tachi, &self.agent_alias);
-        let agent = self.agent_alias.clone();
+        let service = self.clone();
         let limit = usize::from(args.limit);
         let rows = tokio::task::spawn_blocking(move || {
-            SqliteSessionBackend::new(&data_dir)?.recent_delegation_bindings(&agent, limit + 1)
+            service
+                .backend(&data_dir)?
+                .recent_delegation_bindings(&service.agent_alias, limit + 1)
         })
         .await?;
         let rows = match rows {
@@ -173,7 +239,7 @@ impl TachiDelegation {
     /// The device List permission covers the whole agent. A chat turn may
     /// discover only its operator's task handles and live, named device grants.
     async fn operator_recent(
-        &self,
+        self: &Arc<Self>,
         args: Value,
         data_dir: PathBuf,
         route: String,
@@ -214,14 +280,14 @@ impl TachiDelegation {
         }
         let peers = task_peers();
         let rows = {
-            let alias = self.agent_alias.clone();
+            let service = self.clone();
             let current = origin.clone();
             let allowed = peers.clone();
             let root = data_dir.clone();
             let fingerprint = route.clone();
             tokio::task::spawn_blocking(move || {
-                SqliteSessionBackend::new(&root)?.recent_operator_tasks(
-                    &alias,
+                service.backend(&root)?.recent_operator_tasks(
+                    &service.agent_alias,
                     &current,
                     &fingerprint,
                     &allowed,
@@ -424,6 +490,16 @@ pub fn route_fingerprint(tachi: &reiclaw_config::tachi::TachiConfig, agent_alias
 
 type TaskGrant = Arc<dyn Fn() -> bool + Send + Sync>;
 
+// The HTTP writer outlives individual calls. Resolve the grant from the
+// future being polled, including after waiting for another session user.
+tokio::task_local! {
+    static REQUEST_GRANT: TaskGrant;
+}
+
+fn current_grant() -> bool {
+    REQUEST_GRANT.try_with(|grant| grant()).unwrap_or(false)
+}
+
 /// Resolve the durable claim around each read. The returned grant also
 /// rechecks live device and session authority before every HTTP request,
 /// including bootstrap and subsequent polls during a watch.
@@ -552,7 +628,7 @@ impl Tool for TachiDelegationTool {
             Ok(value) => value,
             Err(detail) => return Ok(resolver_failure(&detail)),
         };
-        let client = match TachiStaffClient::from_config(&tachi, &self.service.agent_alias) {
+        let client = match self.service.client(&tachi) {
             Ok(client) => client,
             Err(error) => return Ok(staff_failure(error)),
         };
@@ -636,10 +712,9 @@ impl Tool for TachiDelegationTool {
                 };
             outbound_task = Some(prepared);
         }
-        let db = match tokio::task::spawn_blocking(move || SqliteSessionBackend::new(&data_dir))
-            .await?
-        {
-            Ok(db) => Arc::new(db),
+        let service = self.service.clone();
+        let db = match tokio::task::spawn_blocking(move || service.backend(&data_dir)).await? {
+            Ok(db) => db,
             Err(error) => return Ok(failure("storage_error", &error.to_string())),
         };
         if let Some(start) = start {
@@ -658,6 +733,18 @@ impl Tool for TachiDelegationTool {
                         "The originating session is no longer authorized.",
                     ));
                 }
+            };
+            let grant: TaskGrant = {
+                let alias = scope.clone();
+                let source = origin.clone();
+                Arc::new(move || {
+                    source.is_none()
+                        || DELEGATION_ORIGIN_CONTEXT
+                            .try_with(|resolve| resolve(&alias))
+                            .ok()
+                            .flatten()
+                            == source
+                })
             };
             let outbound_task = outbound_task.unwrap_or_else(|| start.task.clone());
             let digest =
@@ -694,8 +781,9 @@ impl Tool for TachiDelegationTool {
                 Ok(DelegationRequestClaim::Existing { dispatch_id: None }) => {
                     if client.has_project_binding() {
                         let submission_id = submission_id_for_request(&scope, &request_id);
-                        if let Ok(SubmissionRecovery::Bound { dispatch_id }) =
-                            client.recover_submission(&submission_id).await
+                        if let Ok(SubmissionRecovery::Bound { dispatch_id }) = REQUEST_GRANT
+                            .scope(grant, client.recover_submission(&submission_id))
+                            .await
                         {
                             let (db_bind, s, r, d, route, disp) = (
                                 db.clone(),
@@ -732,13 +820,7 @@ impl Tool for TachiDelegationTool {
             }
             // Claim acquisition awaited a blocking transaction. Revocation in
             // that interval is still provably unsent and may release this claim.
-            if origin.is_some()
-                && DELEGATION_ORIGIN_CONTEXT
-                    .try_with(|resolve| resolve(&self.service.agent_alias))
-                    .ok()
-                    .flatten()
-                    != origin
-            {
+            if !grant() {
                 let released = tokio::task::spawn_blocking(move || {
                     db.release_unsent_delegation_request(
                         &scope,
@@ -764,8 +846,16 @@ impl Tool for TachiDelegationTool {
                     .has_project_binding()
                     .then(|| submission_id_for_request(&scope, &request_id)),
             };
-            let receipt = match client
-                .start(&start.harness, &outbound_task, start.staffing_reason, &refs)
+            let receipt = match REQUEST_GRANT
+                .scope(
+                    grant,
+                    client.start_fresh(
+                        &start.harness,
+                        &outbound_task,
+                        start.staffing_reason,
+                        &refs,
+                    ),
+                )
                 .await
             {
                 Ok(receipt) => receipt,
@@ -827,7 +917,6 @@ impl Tool for TachiDelegationTool {
         let Some(grant) = task_grant(&db, &scope, &request_id, &binding, self.action).await? else {
             return Ok(missing());
         };
-        let client = client.with_request_guard(move || grant());
         if binding.route_digest.as_deref() != Some(route_digest.as_str()) {
             return Ok(failure(
                 "route_conflict",
@@ -840,8 +929,9 @@ impl Tool for TachiDelegationTool {
                 let mut recovered = None;
                 if client.has_project_binding() {
                     let submission_id = submission_id_for_request(&scope, &request_id);
-                    if let Ok(SubmissionRecovery::Bound { dispatch_id }) =
-                        client.recover_submission(&submission_id).await
+                    if let Ok(SubmissionRecovery::Bound { dispatch_id }) = REQUEST_GRANT
+                        .scope(grant.clone(), client.recover_submission(&submission_id))
+                        .await
                     {
                         let (db_bind, s, r, d, route, disp) = (
                             db.clone(),
@@ -874,30 +964,38 @@ impl Tool for TachiDelegationTool {
         };
         let dispatch_id = recovered_dispatch_id.as_str();
         let output = match self.action {
-            DelegationAction::Status => client.status(dispatch_id).await.map(|status| {
-                let mut output = json!({"request_id":request_id,"status":status});
-                if let Some((key, value)) =
-                    correction::observe(db.clone(), &scope, &request_id, &route_digest, &status)
-                {
-                    output[key] = value;
+            DelegationAction::Status => REQUEST_GRANT
+                .scope(grant, client.status(dispatch_id))
+                .await
+                .map(|status| {
+                    let mut output = json!({"request_id":request_id,"status":status});
+                    if let Some((key, value)) =
+                        correction::observe(db.clone(), &scope, &request_id, &route_digest, &status)
+                    {
+                        output[key] = value;
+                    }
+                    output
+                }),
+            DelegationAction::Result => {
+                match REQUEST_GRANT.scope(grant, client.result(dispatch_id)).await {
+                    Ok(mut result) => {
+                        result.body = result
+                            .body
+                            .map(|body| reiclaw_providers::scrub_secret_patterns(&body));
+                        Ok(
+                            json!({"request_id":request_id,"result":result,"trust":"untrusted_external_report","accepted_by_body":false}),
+                        )
+                    }
+                    Err(error) => Err(error),
                 }
-                output
-            }),
-            DelegationAction::Result => match client.result(dispatch_id).await {
-                Ok(mut result) => {
-                    result.body = result
-                        .body
-                        .map(|body| reiclaw_providers::scrub_secret_patterns(&body));
-                    Ok(
-                        json!({"request_id":request_id,"result":result,"trust":"untrusted_external_report","accepted_by_body":false}),
-                    )
-                }
-                Err(error) => Err(error),
-            },
+            }
             DelegationAction::Cancel => {
                 let cancel: CancelArgs = serde_json::from_value(args)?;
-                client
-                    .cancel(dispatch_id, cancel.expected_status_revision)
+                REQUEST_GRANT
+                    .scope(
+                        grant,
+                        client.cancel(dispatch_id, cancel.expected_status_revision),
+                    )
                     .await
                     .map(|receipt| {
                         json!({
@@ -909,8 +1007,14 @@ impl Tool for TachiDelegationTool {
             }
             DelegationAction::Watch => {
                 let watch: WatchArgs = serde_json::from_value(args)?;
-                client
-                    .wait_until_terminal(dispatch_id, Duration::from_secs(watch.max_wait_secs))
+                REQUEST_GRANT
+                    .scope(
+                        grant,
+                        client.wait_until_terminal(
+                            dispatch_id,
+                            Duration::from_secs(watch.max_wait_secs),
+                        ),
+                    )
                     .await
                     .map(|status| {
                         json!({
@@ -1276,6 +1380,78 @@ pub fn prepare_outbound_task_with_brief(
     }
     let scrubbed = reiclaw_providers::scrub_secret_patterns(raw_brief);
     format_redacted_task_with_brief(task, Some(&scrubbed))
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    fn service() -> Arc<TachiDelegation> {
+        TachiDelegation::new("home", |_, _| unreachable!())
+    }
+
+    #[test]
+    fn client_matches_full_config_and_retires_on_disable() -> anyhow::Result<()> {
+        let service = service();
+        let mut config = TachiConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let initial = service.client(&config)?;
+        assert!(Arc::ptr_eq(&initial, &service.client(&config)?));
+        config.poll_secs += 1;
+        let changed = service.client(&config)?;
+        assert!(!Arc::ptr_eq(&initial, &changed));
+        assert_eq!(changed.poll_interval().as_secs(), config.poll_secs);
+        config.enabled = false;
+        assert!(service.client(&config).is_err());
+        config.enabled = true;
+        assert!(!Arc::ptr_eq(&changed, &service.client(&config)?));
+        Ok(())
+    }
+
+    #[test]
+    fn backend_reuses_canonical_root_and_reopens_on_move() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("first");
+        let service = service();
+        let initial = service.backend(&root)?;
+        assert!(Arc::ptr_eq(&initial, &service.backend(&root.join("."))?));
+        let other = service.backend(&tmp.path().join("second"))?;
+        assert!(!Arc::ptr_eq(&initial, &other));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backend_does_not_follow_an_old_inode_after_directory_replacement() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("data");
+        let service = service();
+        let old = service.backend(&root)?;
+        old.claim_delegation_request("home", "req", "digest", "route")?;
+        std::fs::rename(&root, tmp.path().join("old"))?;
+        drop(SqliteSessionBackend::new(&root)?);
+        let fresh = service.backend(&root)?;
+        assert!(!Arc::ptr_eq(&old, &fresh));
+        assert!(fresh.read_delegation_request("home", "req")?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn writer_uses_only_the_current_calls_grant() {
+        assert!(!current_grant());
+        let (allowed, denied) = tokio::join!(
+            REQUEST_GRANT.scope(Arc::new(|| true), async {
+                tokio::task::yield_now().await;
+                current_grant()
+            }),
+            REQUEST_GRANT.scope(Arc::new(|| false), async { current_grant() }),
+        );
+        assert!(allowed);
+        assert!(!denied);
+        assert!(!current_grant());
+    }
 }
 
 #[cfg(test)]

@@ -170,8 +170,6 @@ fn ensure_map_key_materializes_typed_provider_entries() {
     use crate::config::schema::Config;
     for (path, value) in [
         ("providers.models.openai.default.model", "gpt-4o"),
-        ("providers.tts.openai.default.voice", "alloy"),
-        ("providers.transcription.openai.default.model", "whisper-1"),
         ("channels.telegram.default.bot_token", "tok"),
     ] {
         let mut config = Config::default();
@@ -793,76 +791,6 @@ fn config_set_materializes_missing_typed_provider_alias() {
             .find("openai", "default")
             .and_then(|provider| provider.api_key.as_deref()),
         Some("sk-test-placeholder")
-    );
-}
-
-#[test]
-#[cfg(feature = "agent-runtime")]
-fn config_set_materializes_missing_tts_provider_alias() {
-    let mut config = Config::default();
-    let path = "providers.tts.openai.alloy.voice";
-
-    assert!(
-        config
-            .providers
-            .tts
-            .iter_entries()
-            .all(|(family, alias, _)| !(family == "openai" && alias == "alloy")),
-        "fresh config should not already contain the requested tts alias"
-    );
-
-    let created = commands::config::ensure_map_key_for_prop_path(&mut config, path)
-        .expect("known typed tts provider path should be materialized");
-
-    assert!(created, "missing tts alias should be created");
-    config
-        .set_prop_persistent(path, "alloy")
-        .expect("materialized tts path should be writable");
-    assert!(
-        config
-            .providers
-            .tts
-            .iter_entries()
-            .any(|(family, alias, _)| family == "openai" && alias == "alloy"),
-        "tts alias should resolve after materialization"
-    );
-}
-
-#[test]
-#[cfg(feature = "agent-runtime")]
-fn config_set_materializes_missing_transcription_provider_alias() {
-    let mut config = Config::default();
-    let raw = "providers.transcription.groq.fast.model";
-
-    assert!(
-        config
-            .providers
-            .transcription
-            .iter_aliases()
-            .all(|(family, alias)| !(family == "groq" && alias == "fast")),
-        "fresh config should not already contain the requested transcription alias"
-    );
-
-    // Mirror the CLI `config set` path exactly: resolve, materialize the
-    // map key, then re-resolve so the now-present alias field is found.
-    let known: Vec<String> = config.prop_paths();
-    let mut path = reiclaw_config::helpers::resolve_field_path(&known, raw);
-    let created = commands::config::ensure_map_key_for_prop_path(&mut config, &path)
-        .expect("known typed transcription provider path should be materialized");
-    assert!(created, "missing transcription alias should be created");
-    let known: Vec<String> = config.prop_paths();
-    path = reiclaw_config::helpers::resolve_field_path(&known, &path);
-
-    config
-        .set_prop_persistent(&path, "whisper-large-v3")
-        .expect("materialized transcription path should be writable");
-    assert!(
-        config
-            .providers
-            .transcription
-            .iter_aliases()
-            .any(|(family, alias)| family == "groq" && alias == "fast"),
-        "transcription alias should resolve after materialization"
     );
 }
 

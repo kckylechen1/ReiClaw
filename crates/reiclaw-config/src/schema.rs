@@ -25,10 +25,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+pub use crate::validate::validate_temperature;
 #[cfg(test)]
 use crate::validate::{MCP_MAX_TOOL_TIMEOUT_SECS, validate_mcp_config};
 use crate::validate::{SUPPORTED_PROXY_SERVICE_KEYS, SUPPORTED_PROXY_SERVICE_SELECTORS};
-pub use crate::validate::{validate_memory_semantics, validate_temperature};
 
 // Keep the existing event source when behavior moves to sibling modules.
 pub(crate) const CONFIG_SCHEMA_LOG_TARGET: &str = module_path!();
@@ -80,8 +80,7 @@ pub struct Config {
     /// from leaf property edits on shorter sibling keys (`fast` -> `api_key`).
     #[serde(skip)]
     pub dirty_map_entries: std::collections::HashSet<String>,
-    /// Dotted prop-paths explicitly edited via `set_prop_persistent` or
-    /// `set_secret_persistent` since the last persist.
+    /// Dotted prop-paths explicitly edited via `set_prop_persistent` since the last persist.
     #[serde(skip)]
     pub explicit_prop_dirty_paths: std::collections::HashSet<String>,
     /// Canonical encoded snapshot key (`encode_prop_snapshot_key`) bound when a
@@ -135,12 +134,7 @@ pub struct Config {
     )]
     pub schema_version: u32,
 
-    /// All configured provider profiles, grouped by category under a
-    /// single `[providers]` root. Categories today: `models`, `tts`,
-    /// `transcription`. Shape: `[providers.<category>.<type>.<alias>]`,
-    /// e.g. `[providers.models.openai.default]`,
-    /// `[providers.tts.openai.default]`,
-    /// `[providers.transcription.groq.default]`.
+    /// Model provider profiles keyed by family and alias, e.g. `[providers.models.openai.default]`.
     #[serde(default)]
     #[nested]
     pub providers: crate::providers::Providers,
@@ -172,12 +166,6 @@ pub struct Config {
     #[nested]
     #[group = "Operations"]
     pub security: SecurityConfig,
-
-    /// Managed cybersecurity service configuration (`[security_ops]`).
-    #[serde(default)]
-    #[nested]
-    #[group = "Operations"]
-    pub security_ops: SecurityOpsConfig,
 
     /// Runtime adapter configuration (`[runtime]`). Controls native vs Docker execution.
     #[serde(default)]
@@ -245,11 +233,6 @@ pub struct Config {
     #[serde(default)]
     #[nested]
     pub memory: MemoryConfig,
-
-    /// Persistent storage model_provider configuration (`[storage]`).
-    #[serde(default)]
-    #[nested]
-    pub storage: StorageConfig,
 
     /// Gateway server configuration: host, port, pairing, rate limits (`[gateway]`).
     #[serde(default)]
@@ -387,18 +370,6 @@ pub struct Config {
     #[group = "Agent"]
     pub hooks: HooksConfig,
 
-    /// Voice transcription configuration (Whisper API via Groq).
-    #[serde(default)]
-    #[nested]
-    #[group = "Tools"]
-    pub transcription: TranscriptionConfig,
-
-    /// Text-to-Speech configuration (`[tts]`).
-    #[serde(default)]
-    #[nested]
-    #[group = "Tools"]
-    pub tts: TtsConfig,
-
     /// External MCP server connections (`[mcp]`).
     #[serde(default, alias = "mcpServers")]
     #[nested]
@@ -423,15 +394,6 @@ pub struct Config {
     #[nested]
     pub onboard_state: OnboardStateConfig,
 
-    /// Verifiable Intent (VI) credential issuance and constraint checking
-    /// (`[verifiable_intent]`). No credential chain verifier exists yet, so the
-    /// `vi_verify` tool is not registered for the model and this section does not
-    /// currently enable verification of anything.
-    #[serde(default)]
-    #[nested]
-    #[group = "Agent"]
-    pub verifiable_intent: VerifiableIntentConfig,
-
     /// Parse-only tombstone: any explicit `sop` value rejects configuration.
     /// The retired approval and guard settings must never become current authority.
     #[serde(
@@ -447,11 +409,6 @@ pub struct Config {
     #[nested]
     #[group = "Tools"]
     pub shell_tool: ShellToolConfig,
-
-    /// Escalation routing configuration (`[escalation]`).
-    #[serde(default)]
-    #[nested]
-    pub escalation: EscalationConfig,
 }
 
 /// Multi-client workspace isolation configuration.
@@ -692,9 +649,7 @@ pub struct ResolvedRuntime {
     pub max_system_prompt_chars: usize,
     pub thinking: crate::scattered_types::ThinkingConfig,
     pub history_pruning: crate::scattered_types::HistoryPrunerConfig,
-    pub eval: crate::scattered_types::EvalConfig,
     pub auto_classify: Option<crate::scattered_types::AutoClassifyConfig>,
-    pub context_compression: crate::scattered_types::ContextCompressionConfig,
     pub max_tool_result_chars: usize,
     pub keep_tool_context_turns: usize,
     pub tool_receipts: ToolReceiptsConfig,
@@ -731,9 +686,7 @@ impl Default for ResolvedRuntime {
             max_system_prompt_chars: default_max_system_prompt_chars(),
             thinking: crate::scattered_types::ThinkingConfig::default(),
             history_pruning: crate::scattered_types::HistoryPrunerConfig::default(),
-            eval: crate::scattered_types::EvalConfig::default(),
             auto_classify: None,
-            context_compression: crate::scattered_types::ContextCompressionConfig::default(),
             max_tool_result_chars: default_max_tool_result_chars(),
             keep_tool_context_turns: default_keep_tool_context_turns(),
             tool_receipts: ToolReceiptsConfig::default(),
@@ -822,69 +775,6 @@ pub struct AliasedAgentConfig {
     #[tab(Cron)]
     #[serde(default)]
     pub cron_jobs: Vec<String>,
-    /// TTS provider as a dotted alias reference (`<type>.<alias>`,
-    /// e.g. `"openai.<alias>"`). Resolves through `tts_providers.<type>.<alias>`.
-    /// Empty = no TTS for this agent (there is no global default-provider concept;
-    /// every agent that wants TTS sets its own `tts_provider`).
-    #[tab(Providers)]
-    #[serde(default)]
-    pub tts_provider: crate::providers::TtsProviderRef,
-    /// Transcription / STT provider as a dotted alias reference
-    /// (`<type>.<alias>`, e.g. `"groq.<alias>"`). Resolves through
-    /// `transcription_providers.<type>.<alias>`. Empty = agent has no
-    /// transcription preference; channels that ingest voice still need a
-    /// resolved provider (there is no global default), so an inbound voice
-    /// flow into an agent with empty `transcription_provider` errors loudly
-    /// at the channel boundary.
-    #[tab(Providers)]
-    #[serde(default)]
-    pub transcription_provider: crate::providers::TranscriptionProviderRef,
-
-    /// Optional override for the per-message LLM reply-intent classifier
-    /// (`classify_channel_reply_intent` in zeroclaw-channels). When non-empty,
-    /// the channel orchestrator routes the "should this message be replied to?"
-    /// classification call to `[providers.models.<type>.<alias>]` referenced
-    /// here, instead of reusing the main agent's `model_provider`.
-    ///
-    /// Source of truth for api_key / uri / model / temperature etc. is the
-    /// referenced `[providers.models.<type>.<alias>]` entry. This field is
-    /// a reference only (NEVER a copy), per AGENTS.md SINGLE SOURCE OF TRUTH.
-    ///
-    /// Empty (`Default`) = inherit the main agent's resolved provider+model
-    /// (preserves pre-PR behavior; backward compatible).
-    ///
-    /// Use case: classification is a cheap REPLY/NO_REPLY decision, doesn't
-    /// need a high-end model. Point this at a fast/free small model
-    /// (e.g. `kimi-k2.5`, `qwen-turbo`) while `model_provider` stays on the
-    /// expensive answering model (e.g. `qwen3.6-plus`).
-    ///
-    /// Note: TOML table names cannot contain `.`, so alias `kimi-k2.5`
-    /// must be written as `[providers.models.openai.kimi-k2-5]`. The
-    /// underlying `model = "kimi-k2.5"` string can still contain dots.
-    ///
-    /// ACP channels (IDE-direct) always reply and skip the classifier
-    /// entirely, so this field has no effect on ACP traffic.
-    #[tab(Providers)]
-    #[serde(default)]
-    pub classifier_provider: crate::providers::ModelProviderRef,
-
-    /// Per-agent reply-intent precheck controls. The classifier call reads
-    /// this block at message time; model/provider selection stays on
-    /// `classifier_provider` so there is only one routing source of truth.
-    #[tab(Channels)]
-    #[serde(default)]
-    #[nested]
-    pub precheck: crate::scattered_types::ChannelPrecheckConfig,
-
-    /// Per-agent override for the context-compression summarizer provider, as
-    /// a `providers.models.<type>.<alias>` reference. Empty (Default) = inherit
-    /// the runtime profile's `context_compression.summary_provider`, else the
-    /// agent's own resolved provider+model. Reference only, never a copy;
-    /// resolved by [`Config::effective_summary_provider`]. Validated in
-    /// `Config::validate()`.
-    #[tab(Providers)]
-    #[serde(default)]
-    pub summary_provider: crate::providers::ModelProviderRef,
 
     /// Stronger model this agent may consult when a question is hard, as a
     /// typed target: `"model:<type>.<alias>"` names a configured
@@ -986,11 +876,6 @@ impl Default for AliasedAgentConfig {
             mcp_bundles: Vec::new(),
             acp_enable_mcp: false,
             cron_jobs: Vec::new(),
-            tts_provider: crate::providers::TtsProviderRef::default(),
-            transcription_provider: crate::providers::TranscriptionProviderRef::default(),
-            classifier_provider: crate::providers::ModelProviderRef::default(),
-            precheck: crate::scattered_types::ChannelPrecheckConfig::default(),
-            summary_provider: crate::providers::ModelProviderRef::default(),
             advisor: None,
             advisor_max_calls_per_turn: None,
             scout: false,
@@ -1038,18 +923,6 @@ impl Config {
                 .models
                 .iter_entries()
                 .map(|(kind, alias, _)| format!("{kind}.{alias}"))
-                .collect(),
-            AliasSource::TtsProviders => self
-                .providers
-                .tts
-                .iter_entries()
-                .map(|(kind, alias, _)| format!("{kind}.{alias}"))
-                .collect(),
-            AliasSource::TranscriptionProviders => self
-                .providers
-                .transcription
-                .iter_aliases()
-                .map(|(kind, alias)| format!("{kind}.{alias}"))
                 .collect(),
             AliasSource::Channels => self
                 .channels
@@ -1251,29 +1124,6 @@ impl Config {
         self.runtime_profiles.get(profile_alias)
     }
 
-    /// Effective context-compression summarizer provider for an agent:
-    /// agent-level `summary_provider` override → the runtime profile's
-    /// `context_compression.summary_provider` → `None` (the caller then reuses
-    /// the agent's own provider+model, optionally via the deprecated
-    /// `summary_model` swap). Unlike the inert agent-inline tunables below, the
-    /// agent-level override IS consulted — it's an explicit per-agent choice,
-    /// mirroring `classifier_provider`'s "empty = inherit" semantics.
-    #[must_use]
-    pub fn effective_summary_provider(
-        &self,
-        agent_alias: &str,
-    ) -> Option<crate::providers::ModelProviderRef> {
-        if let Some(a) = self.agents.get(agent_alias)
-            && !a.summary_provider.trim().is_empty()
-        {
-            return Some(a.summary_provider.clone());
-        }
-        self.runtime_profile_for_agent(agent_alias)
-            .map(|p| &p.context_compression.summary_provider)
-            .filter(|r| !r.trim().is_empty())
-            .cloned()
-    }
-
     // ── Effective per-agent runtime tunables ──────────────────────────
     //
     // Runtime tunables live on `[runtime_profiles.<profile>]`, referenced by an
@@ -1467,9 +1317,7 @@ impl Config {
             resolved.strict_tool_parsing = profile.strict_tool_parsing;
             resolved.thinking = profile.thinking.clone();
             resolved.history_pruning = profile.history_pruning.clone();
-            resolved.eval = profile.eval.clone();
             resolved.auto_classify = profile.auto_classify.clone();
-            resolved.context_compression = profile.context_compression.clone();
             resolved.tool_receipts = profile.tool_receipts.clone();
             resolved.tool_filter_groups = profile.tool_filter_groups.clone();
         }
@@ -1751,12 +1599,6 @@ impl Config {
     /// synthesized `"default"` agent, otherwise fall back to the
     /// lexicographically-smallest enabled alias. Returns `None` only
     /// when no enabled agent is configured.
-    ///
-    /// Used by per-agent infrastructure (TtsManager, TranscriptionManager)
-    /// to pick which agent's `tts_provider` / `transcription_provider`
-    /// drives the manager's resolved alias. Until the per-channel
-    /// dispatch refactor lands, the orchestrator runs in single-agent
-    /// mode, so all manager instances share the same resolved agent.
     #[must_use]
     pub fn resolved_runtime_agent_alias(&self) -> Option<&str> {
         self.agents
@@ -1770,55 +1612,6 @@ impl Config {
                     .map(|(alias, _)| alias.as_str())
                     .min()
             })
-    }
-
-    /// Resolve the active storage backend for the memory subsystem.
-    ///
-    /// `MemoryConfig.backend` is a dotted reference (`<backend>.<alias>`) into
-    /// `Config.storage.<backend>.<alias>`. Bare backend names are interpreted
-    /// as `<backend>.default` for back-compat.
-    ///
-    /// Returns `ActiveStorage::None` when no backend is configured, when the
-    /// backend is `"none"`, or when the dotted alias does not resolve to a
-    /// configured entry.
-    pub fn resolve_active_storage(&self) -> ActiveStorage<'_> {
-        let backend = self.memory.backend.trim();
-        if backend.is_empty() || backend.eq_ignore_ascii_case("none") {
-            return ActiveStorage::None;
-        }
-        let (kind, alias) = backend.split_once('.').unwrap_or((backend, "default"));
-        match kind {
-            "markdown" => self
-                .storage
-                .markdown
-                .get(alias)
-                .map(ActiveStorage::Markdown)
-                .unwrap_or(ActiveStorage::None),
-            _ => ActiveStorage::None,
-        }
-    }
-}
-
-/// Resolved storage backend variant.
-///
-/// Returned from [`Config::resolve_active_storage`]. Each variant carries a
-/// borrow of the typed config from the corresponding `Config.storage` map.
-#[derive(Debug, Clone, Copy)]
-pub enum ActiveStorage<'a> {
-    /// No storage configured (`memory.backend = "none"`, `"memorycore"`, or unresolved alias).
-    None,
-    /// Markdown directory storage instance.
-    Markdown(&'a MarkdownStorageConfig),
-}
-
-impl ActiveStorage<'_> {
-    /// Backend type name (`"markdown"`, etc.); `"none"` for unconfigured.
-    #[must_use]
-    pub fn kind(&self) -> &'static str {
-        match self {
-            ActiveStorage::None => "none",
-            ActiveStorage::Markdown(_) => "markdown",
-        }
     }
 }
 
@@ -1932,117 +1725,6 @@ where
 {
     let raw = serde_json::Value::deserialize(deserializer)?;
     Ok(T::deserialize(raw).unwrap_or_default())
-}
-
-// ── Transcription ────────────────────────────────────────────────
-
-fn default_transcription_api_url() -> String {
-    "https://api.groq.com/openai/v1/audio/transcriptions".into()
-}
-
-fn default_transcription_model() -> String {
-    "whisper-large-v3-turbo".into()
-}
-
-fn default_transcription_max_duration_secs() -> u64 {
-    120
-}
-
-fn default_openai_stt_model() -> String {
-    "whisper-1".into()
-}
-
-fn default_deepgram_stt_model() -> String {
-    "nova-2".into()
-}
-
-fn default_google_stt_language_code() -> String {
-    "en-US".into()
-}
-
-/// Voice transcription configuration with multi-provider support.
-///
-/// The top-level `api_url`, `model`, and `api_key` fields remain for backward
-/// compatibility with existing Groq-based configurations.
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "transcription"]
-pub struct TranscriptionConfig {
-    /// Enable voice transcription for channels that support it.
-    #[serde(default)]
-    pub enabled: bool,
-    /// API key used for transcription requests (Groq transcription provider).
-    ///
-    /// Use the schema-mirror env grammar (`REI_transcription__api_key=...`)
-    /// for runtime env injection. Legacy `GROQ_API_KEY` constructor fallback was
-    /// removed in v0.8.0.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub api_key: Option<String>,
-    /// Whisper API endpoint URL (Groq transcription provider).
-    #[serde(default = "default_transcription_api_url")]
-    pub api_url: String,
-    /// Whisper model name (Groq transcription provider).
-    #[serde(default = "default_transcription_model")]
-    pub model: String,
-    /// Optional language hint (ISO-639-1, e.g. "en", "ru") for Groq transcription provider.
-    #[serde(default)]
-    pub language: Option<String>,
-    /// Optional initial prompt to bias transcription toward expected vocabulary
-    /// (proper nouns, technical terms, etc.). Sent as the `prompt` field in the
-    /// Whisper API request.
-    #[serde(default)]
-    pub initial_prompt: Option<String>,
-    /// Optional global audio size upper bound in bytes, enforced before
-    /// dispatching to any transcription provider. Provider-specific caps still
-    /// apply.
-    #[serde(default)]
-    pub max_audio_bytes: Option<usize>,
-    /// Maximum voice duration in seconds (messages longer than this are skipped).
-    #[serde(default = "default_transcription_max_duration_secs")]
-    pub max_duration_secs: u64,
-    /// OpenAI Whisper STT model_provider configuration.
-    #[serde(default)]
-    #[nested]
-    pub openai: Option<OpenAiSttConfig>,
-    /// Deepgram STT model_provider configuration.
-    #[serde(default)]
-    #[nested]
-    pub deepgram: Option<DeepgramSttConfig>,
-    /// AssemblyAI STT model_provider configuration.
-    #[serde(default)]
-    #[nested]
-    pub assemblyai: Option<AssemblyAiSttConfig>,
-    /// Google Cloud Speech-to-Text model_provider configuration.
-    #[serde(default)]
-    #[nested]
-    pub google: Option<GoogleSttConfig>,
-    /// Local/self-hosted Whisper-compatible STT model_provider.
-    #[serde(default)]
-    #[nested]
-    pub local_whisper: Option<LocalWhisperConfig>,
-}
-
-impl Default for TranscriptionConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            api_key: None,
-            api_url: default_transcription_api_url(),
-            model: default_transcription_model(),
-            language: None,
-            initial_prompt: None,
-            max_audio_bytes: None,
-            max_duration_secs: default_transcription_max_duration_secs(),
-            openai: None,
-            deepgram: None,
-            assemblyai: None,
-            google: None,
-            local_whisper: None,
-        }
-    }
 }
 
 // ── MCP ─────────────────────────────────────────────────────────
@@ -2240,47 +1922,6 @@ impl Default for McpConfig {
     }
 }
 
-/// Verifiable Intent (VI) credential issuance and constraint checking
-/// (`[verifiable_intent]` section).
-///
-/// ZeroClaw implements issuance, crypto, types and constraint checking, but not
-/// a credential chain verifier. Until one exists the `vi_verify` tool is
-/// withheld from the model-visible registry, so neither key below enables
-/// verification of a credential. The library paths are unaffected.
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "verifiable_intent"]
-pub struct VerifiableIntentConfig {
-    /// Opt in to the VI section (default: false).
-    ///
-    /// While the tool is withheld this does not enable credential verification
-    /// on commerce tool calls. It currently causes a warning naming that gap,
-    /// emitted once per config application: at process startup, and again when
-    /// a daemon reload re-reads config from disk.
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// Intended strictness mode for constraint evaluation.
-    ///
-    /// Accepts `"strict"` or `"permissive"`, and defaults to `"strict"`. No
-    /// production code reads it while the tool is withheld.
-    #[serde(default = "default_vi_strictness")]
-    pub strictness: String,
-}
-
-fn default_vi_strictness() -> String {
-    "strict".to_owned()
-}
-
-impl Default for VerifiableIntentConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            strictness: default_vi_strictness(),
-        }
-    }
-}
-
 // ── Nodes (Dynamic Node Discovery) ───────────────────────────────
 
 fn default_mdns_announce_interval_secs() -> u64 {
@@ -2375,485 +2016,6 @@ impl Default for NodesConfig {
     }
 }
 
-// ── TTS (Text-to-Speech) ─────────────────────────────────────────
-
-fn default_tts_voice() -> String {
-    "alloy".into()
-}
-
-fn default_tts_format() -> String {
-    "mp3".into()
-}
-
-fn default_tts_max_text_length() -> usize {
-    4096
-}
-
-/// Text-to-Speech subsystem configuration (`[tts]`).
-///
-/// Per-instance TTS configs live under `[tts_providers.<type>.<alias>]`
-/// (parallel to `providers.models`). What remains here are the global
-/// runtime knobs that apply to every model_provider invocation.
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "tts"]
-pub struct TtsConfig {
-    /// Enable TTS synthesis.
-    #[serde(default)]
-    pub enabled: bool,
-    /// Default voice ID passed to the selected tts provider.
-    #[serde(default = "default_tts_voice")]
-    pub default_voice: String,
-    /// Default audio output format (`"mp3"`, `"opus"`, `"wav"`).
-    #[serde(default = "default_tts_format")]
-    pub default_format: String,
-    /// Maximum input text length in characters (default 4096).
-    #[serde(default = "default_tts_max_text_length")]
-    pub max_text_length: usize,
-}
-
-impl Default for TtsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            default_voice: default_tts_voice(),
-            default_format: default_tts_format(),
-            max_text_length: default_tts_max_text_length(),
-        }
-    }
-}
-
-/// Per-instance TTS model_provider configuration (`[tts_providers.<type>.<alias>]`).
-///
-/// Mirrors `ModelProviderConfig` in shape — one struct holds the union of
-/// fields across backends. Only the fields relevant to the selected backend
-/// (determined by the outer `<type>` map key) are read at runtime; others
-/// are quietly ignored.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "tts_provider"]
-#[serde(default)]
-pub struct TtsProviderConfig {
-    /// API key (openai, elevenlabs, google).
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub api_key: Option<String>,
-    /// Model name. OpenAI uses this for `tts-1`/`tts-1-hd`; elevenlabs uses
-    /// it as the model_id (e.g. `eleven_monolingual_v1`).
-    pub model: Option<String>,
-    /// Voice override for this instance. When empty, falls back to
-    /// `[tts].default_voice`.
-    pub voice: Option<String>,
-    /// Playback speed multiplier (openai only; default `1.0`).
-    pub speed: Option<f64>,
-    /// Voice stability for elevenlabs (0.0-1.0; default `0.5`).
-    pub stability: Option<f64>,
-    /// Similarity boost for elevenlabs (0.0-1.0; default `0.5`).
-    pub similarity_boost: Option<f64>,
-    /// Language code for google (e.g. `en-US`).
-    pub language_code: Option<String>,
-    /// Path to backend binary (edge-tts subprocess; piper local server).
-    pub binary_path: Option<String>,
-    /// Audio response format sent to the TTS backend (e.g. `"opus"`, `"mp3"`,
-    /// `"wav"`). Defaults to `"opus"` for the OpenAI family. Override to
-    /// `"wav"` for Orpheus-class models (e.g. `canopylabs/orpheus-v1-english`
-    /// on Groq) or `"mp3"` for broader compatibility.
-    pub response_format: Option<String>,
-    /// Endpoint URI for HTTP-based backends. Overrides the family default
-    /// when pointing at a compatible third-party API (Groq, Azure, self-hosted
-    /// proxies). Set to the **full** URL — there is no separate path-suffix
-    /// field. Renamed from `api_url` for parity with `ModelProviderConfig.uri`.
-    #[serde(alias = "api_url")]
-    pub uri: Option<String>,
-}
-
-// ── TTS endpoint trait + per-family typed configs ──────────────────────────
-//
-// Mirrors the model provider typed-family pattern. Each TTS family carries
-// its own typed config (composing TtsProviderConfig as the shared base via
-// `#[serde(flatten)]`) and a single-variant `*TtsEndpoint` enum impl'ing
-// `TtsEndpoint`. Edge and Piper skip the base — they're subprocess / local
-// runtimes with no shared `api_key` / `voice` defaults.
-
-/// One trait per family-endpoint enum. Returns the URI for the chosen
-/// variant. Mirrors `ModelEndpoint` for parity across model and TTS.
-pub trait TtsEndpoint {
-    fn uri(&self) -> &'static str;
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum OpenAITtsEndpoint {
-    #[default]
-    Default,
-}
-impl TtsEndpoint for OpenAITtsEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://api.openai.com/v1/audio/speech",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.tts.openai"]
-pub struct OpenAITtsProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TtsProviderConfig,
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum ElevenLabsTtsEndpoint {
-    #[default]
-    Default,
-}
-impl TtsEndpoint for ElevenLabsTtsEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://api.elevenlabs.io/v1/text-to-speech",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.tts.elevenlabs"]
-pub struct ElevenLabsTtsProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TtsProviderConfig,
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum GoogleTtsEndpoint {
-    #[default]
-    Default,
-}
-impl TtsEndpoint for GoogleTtsEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://texttospeech.googleapis.com/v1/text:synthesize",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.tts.google"]
-pub struct GoogleTtsProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TtsProviderConfig,
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum EdgeTtsEndpoint {
-    /// Subprocess — no remote endpoint. Sentinel for trait conformity.
-    #[default]
-    LocalSubprocess,
-}
-impl TtsEndpoint for EdgeTtsEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::LocalSubprocess => "subprocess://edge-tts",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.tts.edge"]
-pub struct EdgeTtsProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TtsProviderConfig,
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum PiperTtsEndpoint {
-    #[default]
-    LocalDefault,
-}
-impl TtsEndpoint for PiperTtsEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::LocalDefault => "http://127.0.0.1:5000/v1/audio/speech",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.tts.piper"]
-pub struct PiperTtsProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TtsProviderConfig,
-}
-
-// ── Transcription providers (typed-family split, mirrors models/tts) ────
-//
-// Six family slots: `groq`, `openai`, `deepgram`, `assemblyai`, `google`,
-// `local_whisper`. Each is a `HashMap<String, *TranscriptionProviderConfig>`
-// keyed by operator-chosen alias. The shared `TranscriptionProviderConfig`
-// base carries `api_key` + `language` since every cloud STT family takes
-// both; `local_whisper` skips the base because it's a self-hosted endpoint
-// with its own auth token, not a vendor API key.
-
-/// Shared base for cloud transcription providers. Each cloud family
-/// composes this via `#[serde(flatten)] base: TranscriptionProviderConfig`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.transcription"]
-pub struct TranscriptionProviderConfig {
-    /// API key for the transcription provider.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub api_key: Option<String>,
-    /// Optional language hint passed to the provider (ISO-639-1 like `"en"` /
-    /// `"ru"`, or BCP-47 like `"en-US"` for Google). Most providers auto-detect
-    /// when this is unset.
-    #[serde(default)]
-    pub language: Option<String>,
-    /// Whisper-style initial prompt to bias the model toward expected
-    /// vocabulary (proper nouns, technical terms). Provider-specific support;
-    /// silently ignored where not applicable.
-    #[serde(default)]
-    pub initial_prompt: Option<String>,
-}
-
-/// Trait that every transcription endpoint enum implements. Mirrors
-/// `ModelEndpoint` / `TtsEndpoint` for parity.
-pub trait TranscriptionEndpoint {
-    fn uri(&self) -> &'static str;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum GroqTranscriptionEndpoint {
-    #[default]
-    Default,
-}
-impl TranscriptionEndpoint for GroqTranscriptionEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://api.groq.com/openai/v1/audio/transcriptions",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.transcription.groq"]
-pub struct GroqTranscriptionProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TranscriptionProviderConfig,
-    /// Whisper model name (default: `"whisper-large-v3-turbo"`).
-    #[serde(default)]
-    pub model: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum OpenAiTranscriptionEndpoint {
-    #[default]
-    Default,
-}
-impl TranscriptionEndpoint for OpenAiTranscriptionEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://api.openai.com/v1/audio/transcriptions",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.transcription.openai"]
-pub struct OpenAiTranscriptionProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TranscriptionProviderConfig,
-    /// Whisper model name (default: `"whisper-1"`).
-    #[serde(default)]
-    pub model: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum DeepgramTranscriptionEndpoint {
-    #[default]
-    Default,
-}
-impl TranscriptionEndpoint for DeepgramTranscriptionEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://api.deepgram.com/v1/listen",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.transcription.deepgram"]
-pub struct DeepgramTranscriptionProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TranscriptionProviderConfig,
-    /// Deepgram model name (default: `"nova-2"`).
-    #[serde(default)]
-    pub model: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum AssemblyAiTranscriptionEndpoint {
-    #[default]
-    Default,
-}
-impl TranscriptionEndpoint for AssemblyAiTranscriptionEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://api.assemblyai.com/v2/transcript",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.transcription.assemblyai"]
-pub struct AssemblyAiTranscriptionProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TranscriptionProviderConfig,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum GoogleTranscriptionEndpoint {
-    #[default]
-    Default,
-}
-impl TranscriptionEndpoint for GoogleTranscriptionEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::Default => "https://speech.googleapis.com/v1/speech:recognize",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.transcription.google"]
-pub struct GoogleTranscriptionProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: TranscriptionProviderConfig,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum LocalWhisperTranscriptionEndpoint {
-    /// Self-hosted endpoint — no remote URL. Sentinel for trait conformity.
-    /// The actual URL lives on `LocalWhisperTranscriptionProviderConfig.uri`.
-    #[default]
-    SelfHosted,
-}
-impl TranscriptionEndpoint for LocalWhisperTranscriptionEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::SelfHosted => "self-hosted",
-        }
-    }
-}
-
-/// Local / self-hosted Whisper-compatible transcription endpoint. Skips the
-/// shared `TranscriptionProviderConfig` base because it uses a bearer-token
-/// scheme and a per-instance URL rather than a vendor API key.
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.transcription.local_whisper"]
-pub struct LocalWhisperTranscriptionProviderConfig {
-    /// Endpoint URL, e.g. `"http://10.10.0.1:8001/v1/transcribe"`.
-    pub uri: String,
-    /// Bearer token for endpoint authentication. Omit for unauthenticated
-    /// local endpoints.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub bearer_token: Option<String>,
-    /// Optional language hint (passed through to the local endpoint).
-    #[serde(default)]
-    pub language: Option<String>,
-    /// Maximum audio file size in bytes accepted by this endpoint.
-    /// Defaults to 25 MB to match the cloud cap; raise as needed.
-    #[serde(default = "default_local_whisper_max_audio_bytes")]
-    pub max_audio_bytes: usize,
-    /// Request timeout in seconds.
-    #[serde(default = "default_local_whisper_timeout_secs")]
-    pub timeout_secs: u64,
-}
-
-// `#[derive(Default)]` would leave `max_audio_bytes = 0` and `timeout_secs = 0`
-// (Rust's `usize`/`u64` defaults), even though those fields have serde defaults
-// pointing at `default_local_whisper_max_audio_bytes` /
-// `default_local_whisper_timeout_secs`. `#[serde(default = ...)]` only fires for
-// *deserialization* — Rust's `Default::default()` bypasses it.
-//
-// Without this manual impl, the `Configurable` macro-generated
-// `create_map_key(...)` path inserts `LocalWhisperTranscriptionProviderConfig::default()`
-// for any newly scaffolded `[providers.transcription.local_whisper.<alias>]`
-// entry. The `Configurable` macro exposes `HashMap<String, T>` sections through
-// `map_key_sections()` / `create_map_key()`, and the generated create path
-// inserts `<T as Default>::default()` for new map entries — leaving
-// `max_audio_bytes = 0`, `timeout_secs = 0`. `LocalWhisperProvider::from_typed_config`
-// bridges those fields into `LocalWhisperProvider::from_config`, which still
-// rejects zero for both fields. Defaults here mirror `LocalWhisperConfig` so
-// scaffolded entries load without operator intervention.
-impl Default for LocalWhisperTranscriptionProviderConfig {
-    fn default() -> Self {
-        Self {
-            uri: String::new(),
-            bearer_token: None,
-            language: None,
-            max_audio_bytes: default_local_whisper_max_audio_bytes(),
-            timeout_secs: default_local_whisper_timeout_secs(),
-        }
-    }
-}
-
 /// Determines when a `ToolFilterGroup` is active.
 #[derive(
     Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, reiclaw_macros::ConfigEnum,
@@ -2909,125 +2071,6 @@ pub struct ToolFilterGroup {
     /// Ignored when `mode = "always"`.
     #[serde(default)]
     pub keywords: Vec<String>,
-}
-
-/// OpenAI Whisper STT model_provider configuration (`[transcription.openai]`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "transcription.openai"]
-pub struct OpenAiSttConfig {
-    /// OpenAI API key for Whisper transcription.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub api_key: Option<String>,
-    /// Whisper model name (default: "whisper-1").
-    #[serde(default = "default_openai_stt_model")]
-    pub model: String,
-}
-
-/// Deepgram STT model_provider configuration (`[transcription.deepgram]`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "transcription.deepgram"]
-pub struct DeepgramSttConfig {
-    /// Deepgram API key.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub api_key: Option<String>,
-    /// Deepgram model name (default: "nova-2").
-    #[serde(default = "default_deepgram_stt_model")]
-    pub model: String,
-}
-
-/// AssemblyAI STT model_provider configuration (`[transcription.assemblyai]`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "transcription.assemblyai"]
-pub struct AssemblyAiSttConfig {
-    /// AssemblyAI API key.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub api_key: Option<String>,
-}
-
-/// Google Cloud Speech-to-Text model_provider configuration (`[transcription.google]`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "transcription.google"]
-pub struct GoogleSttConfig {
-    /// Google Cloud API key.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub api_key: Option<String>,
-    /// BCP-47 language code (default: "en-US").
-    #[serde(default = "default_google_stt_language_code")]
-    pub language_code: String,
-}
-
-/// Local/self-hosted Whisper-compatible STT endpoint (`[transcription.local_whisper]`).
-///
-/// Configures a self-hosted STT endpoint. Can be on localhost, a private network host, or any reachable URL.
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "transcription.local_whisper"]
-pub struct LocalWhisperConfig {
-    /// HTTP or HTTPS endpoint URL, e.g. `"http://10.10.0.1:8001/v1/transcribe"`.
-    pub url: String,
-    /// Bearer token for endpoint authentication.
-    /// Omit for unauthenticated local endpoints.
-    #[serde(default)]
-    #[secret]
-    #[credential_class = "encrypted_secret"]
-    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
-    pub bearer_token: Option<String>,
-    /// Maximum audio file size in bytes accepted by this endpoint.
-    /// Defaults to 25 MB — matching the cloud API cap for a safe out-of-the-box
-    /// experience. Self-hosted endpoints can accept much larger files; raise this
-    /// as needed, but note that each transcription call clones the audio buffer
-    /// into a multipart payload, so peak memory per request is ~2× this value.
-    #[serde(default = "default_local_whisper_max_audio_bytes")]
-    pub max_audio_bytes: usize,
-    /// Request timeout in seconds. Defaults to 300 (large files on local GPU).
-    #[serde(default = "default_local_whisper_timeout_secs")]
-    pub timeout_secs: u64,
-}
-
-fn default_local_whisper_max_audio_bytes() -> usize {
-    25 * 1024 * 1024
-}
-
-fn default_local_whisper_timeout_secs() -> u64 {
-    300
-}
-
-// `#[derive(Default)]` would leave `max_audio_bytes = 0` and `timeout_secs = 0`
-// (Rust's `usize`/`u64` defaults), even though those fields have serde defaults
-// pointing at the helpers above. `#[serde(default = ...)]` only fires for
-// *deserialization* — Rust's `Default::default()` bypasses it. Without this
-// manual impl, `Config::init_defaults` materializes
-// `transcription.local_whisper = Some(LocalWhisperConfig { max_audio_bytes: 0,
-// timeout_secs: 0, .. })`; `LocalWhisperProvider::from_config` then rejects it
-// at load (`max_audio_bytes must be greater than zero`), the failure poisons
-// the parent `[transcription]` block's deserialization, and the daemon logs
-// `dropped_config: transcription` while running with `transcription.enabled =
-// false` regardless of operator intent.
-impl Default for LocalWhisperConfig {
-    fn default() -> Self {
-        Self {
-            url: String::new(),
-            bearer_token: None,
-            max_audio_bytes: default_local_whisper_max_audio_bytes(),
-            timeout_secs: default_local_whisper_timeout_secs(),
-        }
-    }
 }
 
 /// HMAC tool execution receipt configuration, per agent
@@ -3376,12 +2419,6 @@ pub struct CostConfig {
     /// output_per_mtok = 75.0
     /// cached_input_per_mtok = 1.5
     ///
-    /// [cost.rates.providers.tts.openai."tts-1-hd"]
-    /// per_mchar = 30.0
-    ///
-    /// [cost.rates.providers.transcription.openai.whisper-1]
-    /// per_minute = 0.006
-    ///
     /// [cost.rates.tools.web_search]
     /// per_call = 0.005
     /// ```
@@ -3453,7 +2490,7 @@ fn default_track_per_agent() -> bool {
 #[prefix = "cost.rates"]
 pub struct CostRatesConfig {
     /// `[cost.rates.providers.*]` — rates for everything under
-    /// `[providers.*]` (models, TTS, transcription, …).
+    /// `[providers.models]`.
     #[serde(default)]
     #[nested]
     pub providers: ProviderCostRates,
@@ -3472,22 +2509,6 @@ impl CostRatesConfig {
     #[must_use]
     pub fn model_rates(&self, provider_type: &str, model: &str) -> Option<&ModelCostRates> {
         self.providers.models.get(provider_type, model)
-    }
-
-    /// Lookup TTS rates by `(provider_type, voice)`.
-    #[must_use]
-    pub fn tts_rates(&self, provider_type: &str, voice: &str) -> Option<&TtsCostRates> {
-        self.providers.tts.get(provider_type, voice)
-    }
-
-    /// Lookup transcription rates by `(provider_type, model)`.
-    #[must_use]
-    pub fn transcription_rates(
-        &self,
-        provider_type: &str,
-        model: &str,
-    ) -> Option<&TranscriptionCostRates> {
-        self.providers.transcription.get(provider_type, model)
     }
 
     /// Lookup tool per-call rate by registered name.
@@ -3512,21 +2533,13 @@ pub struct ProviderCostRates {
     #[serde(default)]
     #[nested]
     pub models: crate::providers::ModelCostRatesByProvider,
-    /// `[cost.rates.providers.tts.<type>.<voice>]`.
-    #[serde(default)]
-    #[nested]
-    pub tts: crate::providers::TtsCostRatesByProvider,
-    /// `[cost.rates.providers.transcription.<type>.<model>]`.
-    #[serde(default)]
-    #[nested]
-    pub transcription: crate::providers::TranscriptionCostRatesByProvider,
 }
 
 /// The provider families that carry `[cost.rates.providers.*]` rate sheets, as
 /// the trailing segment shared by their `[providers.<category>]` section. One
 /// entry per `#[nested]` field on `ProviderCostRates`; this list is the registry
 /// the TUI and web surfaces resolve cost tabs from, never a per-surface literal.
-pub const PROVIDER_COST_CATEGORIES: [&str; 3] = ["models", "tts", "transcription"];
+pub const PROVIDER_COST_CATEGORIES: [&str; 1] = ["models"];
 
 /// Cost-rate category for a `providers.<category>` section key, or `None` for
 /// sections that carry no rate sheets. Resolves against
@@ -3557,26 +2570,6 @@ pub struct ModelCostRates {
     /// providers that don't charge separately for prompt cache hits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input_per_mtok: Option<f64>,
-}
-
-/// Rates for a TTS model, in USD per 1M characters.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "cost.rates.providers.tts"]
-pub struct TtsCostRates {
-    /// Characters synthesised (USD per 1M).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub per_mchar: Option<f64>,
-}
-
-/// Rates for a transcription model, in USD per minute of audio.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "cost.rates.providers.transcription"]
-pub struct TranscriptionCostRates {
-    /// Audio transcribed (USD per minute).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub per_minute: Option<f64>,
 }
 
 /// Rates for a tool that hits a paid external API. Keyed in
@@ -4246,26 +3239,6 @@ impl Default for ShellToolConfig {
     }
 }
 
-// ── Escalation routing ───────────────────────────────────────────
-
-/// Escalation routing configuration (`[escalation]` section).
-///
-/// Controls which channels receive alert notifications when
-/// `escalate_to_human` is called with high or critical urgency.
-/// Channels are identified by name (e.g. `"telegram"`, `"slack"`).
-/// Alerts are sent best-effort and do not block the escalation.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "escalation"]
-pub struct EscalationConfig {
-    /// Channel names to alert on high/critical escalations (default: empty).
-    ///
-    /// Each name must match a configured channel. Unrecognised names are
-    /// logged at WARN level and skipped.
-    #[serde(default)]
-    pub alert_channels: Vec<String>,
-}
-
 // ── Web search ───────────────────────────────────────────────────
 
 /// Web search tool configuration (`[web_search]` section).
@@ -4499,63 +3472,14 @@ fn service_selector_matches(selector: &str, service_key: &str) -> bool {
 
 // ── Memory ───────────────────────────────────────────────────
 
-/// Persistent storage configuration (`[storage]` section).
+/// Memory backend, embeddings, hybrid search, and response cache settings (`[memory]`).
 ///
-/// Storage is a two-tier alias-keyed map: `[storage.<backend>.<alias>]`,
-/// parallel to `[providers.models.<type>.<alias>]`. Each backend has its own typed
-/// config struct. `MemoryConfig.backend` carries a dotted reference (`"markdown.notes"`)
-/// that resolves to one of these entries via [`Config::resolve_active_storage`], or
-/// selects `"memorycore"` (the embedded kernel) / `"none"`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "storage"]
-pub struct StorageConfig {
-    /// Markdown storage instances (`[storage.markdown.<alias>]`).
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    #[nested]
-    pub markdown: HashMap<String, MarkdownStorageConfig>,
-}
-
-/// Markdown directory storage (`[storage.markdown.<alias>]`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "storage_markdown"]
-#[serde(default)]
-pub struct MarkdownStorageConfig {
-    /// Optional override for the markdown root directory.
-    /// When unset, defaults to `<workspace_dir>/memory/`.
-    pub directory: Option<String>,
-}
-
-/// Search strategy for memory recall.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, reiclaw_macros::ConfigEnum)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SearchMode {
-    /// Pure keyword search (FTS5 BM25)
-    Bm25,
-    /// Pure vector/semantic search
-    Embedding,
-    /// Weighted combination of keyword + vector (default)
-    #[default]
-    Hybrid,
-}
-
-/// Memory backend configuration (`[memory]` section).
-///
-/// Controls conversation memory storage, embeddings, hybrid search, and response
-/// caching. Backend-specific settings live under `[storage.<backend>.<alias>]`
-/// when applicable; this section selects which backend or storage instance to use
-/// via `backend`.
 #[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
 #[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
 #[prefix = "memory"]
 #[allow(clippy::struct_excessive_bools)]
 pub struct MemoryConfig {
-    /// Active memory backend or dotted storage reference: `<backend>[.<alias>]`
-    /// (e.g. `"memorycore"`, `"markdown.notes"`). Resolves through
-    /// `Config.storage.<backend>.<alias>` for configured storage backends, or
-    /// selects a built-in backend (`"memorycore"`, `"markdown"`, `"none"`).
+    /// Active built-in memory backend: `memorycore`, `markdown`, or `none`.
     #[serde(default = "default_memory_backend")]
     pub backend: String,
     /// Auto-save what *you* tell ZeroClaw into memory as conversation history — the agent's own replies are not saved. Turn off if you want memory to only hold things you explicitly record via the memory tool.
@@ -4576,53 +3500,32 @@ pub struct MemoryConfig {
     /// Delete archived files permanently after this many days. Set high if you need long-term history; set low for privacy / disk-space reasons.
     #[serde(default = "default_purge_after_days")]
     pub purge_after_days: u32,
-    /// Delete conversation rows older than this many days (when enforced by the active backend). Age is measured by `updated_at` (last write time). 0 = keep forever.
-    #[serde(default = "default_conversation_retention_days")]
-    pub conversation_retention_days: u32,
-    /// Delete daily memory rows older than this many days from the store. Age is measured by `updated_at` (last write time). 0 = keep forever.
-    #[serde(default = "default_zero_retention")]
-    pub daily_retention_days: u32,
-    /// Delete core memory rows older than this many days from the store. Age is measured by `created_at` (first-write time). Neither recall nor ordinary rewrites refresh `created_at` on upsert, so core retention is an absolute age limit from first write. Set this to a generously large window for durable core memories, or keep 0 = keep forever.
-    #[serde(default = "default_zero_retention")]
-    pub core_retention_days: u32,
     /// Source of embedding vectors for semantic search. `none` = keyword-only retrieval (no API calls, no vector cost); `openai` = OpenAI's embedding API; `custom:URL` = any OpenAI-compatible embedding endpoint (LiteLLM, local gateway, etc.).
     #[serde(default = "default_embedding_provider")]
     pub embedding_provider: String,
-    /// Embedding model identifier — must match a model your chosen embedding model_provider serves (e.g. `text-embedding-3-small` for OpenAI). Changing this invalidates existing embeddings: the change is detected at startup and stale vectors are cleared automatically; run `rei memory reindex` to re-embed (or set `auto_reindex_on_identity_change`).
+    /// Embedding model identifier — must match a model your chosen embedding model_provider serves (e.g. `text-embedding-3-small` for OpenAI). Changing this invalidates existing embeddings: the change is detected at startup and stale vectors are cleared automatically; run `rei memory reindex` to re-embed.
     #[serde(default = "default_embedding_model")]
     pub embedding_model: String,
     /// Vector width produced by the embedding model — must match the model's native dimension or vectors won't store correctly. Look up the number on the model_provider's model page.
     #[serde(default = "default_embedding_dims")]
     pub embedding_dimensions: usize,
-    /// Automatically re-embed all memories in the background when a change of embedding provider/model/dimensions is detected at startup (after the stale vectors have been cleared). Costs one embedding API call per memory, so it's off by default — leave it off for large stores and run `rei memory reindex` explicitly instead.
-    #[serde(default)]
-    pub auto_reindex_on_identity_change: bool,
     /// Optional API key for the embedding endpoint. When set, embedding calls use this key instead of inheriting one from the seed model provider — decoupling embeddings from the chat model. Use it when the chat model runs on a provider that carries no usable embedding credential (e.g. an OAuth-only provider) while embeddings keep hitting an `openai`/`custom:` endpoint with their own key. Leave unset to inherit the seed provider's key (backward-compatible default).
     #[secret]
     #[credential_class = "encrypted_secret"]
     #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedding_api_key: Option<String>,
-    /// How heavily vector (semantic) similarity counts when `search_mode = hybrid`. Raise toward 1.0 to favor meaning-based matches; lower it to lean on keyword overlap instead.
+    /// How heavily vector (semantic) similarity counts. Raise toward 1.0 to favor meaning-based matches; lower it to lean on keyword overlap instead.
     #[serde(default = "default_vector_weight")]
     pub vector_weight: f64,
-    /// How heavily BM25 (keyword) overlap counts when `search_mode = hybrid`. Raise toward 1.0 for exact-term matching; lower it when paraphrases should still score well.
+    /// How heavily BM25 (keyword) overlap counts. Raise toward 1.0 for exact-term matching; lower it when paraphrases should still score well.
     #[serde(default = "default_keyword_weight")]
     pub keyword_weight: f64,
-    /// How memories are retrieved: `bm25` = keyword-only (no embeddings, cheapest); `embedding` = vector similarity only (needs an embedding model_provider); `hybrid` = blended keyword + vector score using the weights above (most robust).
-    #[serde(default)]
-    pub search_mode: SearchMode,
     /// Minimum hybrid score (0.0–1.0) for a memory to be included in context.
     /// Memories scoring below this threshold are dropped to prevent irrelevant
     /// context from bleeding into conversations. Default: 0.4
     #[serde(default = "default_min_relevance_score")]
     pub min_relevance_score: f64,
-    /// Max embedding cache entries before LRU eviction
-    #[serde(default = "default_cache_size")]
-    pub embedding_cache_size: usize,
-    /// Max tokens per chunk for document splitting
-    #[serde(default = "default_chunk_size")]
-    pub chunk_max_tokens: usize,
 
     // ── Response Cache (saves tokens on repeated prompts) ──────
     /// Enable LLM response caching to avoid paying for duplicate prompts
@@ -4639,14 +3542,6 @@ pub struct MemoryConfig {
     pub response_cache_hot_entries: usize,
 
     // ── Retrieval Pipeline ─────────────────────────────────────
-    /// Retrieval stages for per-agent recall. Only `"cache"` is active: it
-    /// enables an in-process, per-handle hot cache over recall results and is
-    /// omitted from the default so recall stays coherent across handles.
-    /// `"fts"` and `"vector"` are reserved for when the backend exposes
-    /// distinct FTS and vector operations; recall is a single hybrid backend
-    /// call today, so those names have no effect (kept for forward compat).
-    #[serde(default = "default_retrieval_stages")]
-    pub retrieval_stages: Vec<String>,
     /// Candidate pool multiplier over the final recall limit before blend/rerank trimming.
     /// Values must be in 1..=20; runtime also enforces a bounded candidate pool.
     #[serde(default = "default_candidate_multiplier")]
@@ -4672,16 +3567,6 @@ pub struct MemoryConfig {
     /// Recency weight used by the recall blend.
     #[serde(default = "default_recency_weight")]
     pub recency_weight: f64,
-    /// Reserved (0.0-1.0): the FTS score above which recall would skip the
-    /// vector stage. Inert until the backend exposes distinct FTS and vector
-    /// operations; recall is a single hybrid call today, so this has no effect.
-    #[serde(default = "default_fts_early_return_score")]
-    pub fts_early_return_score: f64,
-
-    // ── Namespace Isolation ─────────────────────────────────────
-    /// Default namespace for memory entries.
-    #[serde(default = "default_namespace")]
-    pub default_namespace: String,
 
     // ── Conflict Resolution ─────────────────────────────────────
     /// Cosine similarity threshold for conflict detection (0.0–1.0).
@@ -4699,26 +3584,6 @@ pub struct MemoryConfig {
     /// Action to take when a duplicate is detected.
     #[serde(default)]
     pub dedup_action: MemoryDedupAction,
-
-    // ── Memory Budget / Pinning ────────────────────────────────
-    /// Maximum Core rows before budget compaction. 0 = unbounded.
-    #[serde(default)]
-    pub core_max_rows: u64,
-    /// Maximum Core bytes before budget compaction. 0 = unbounded.
-    #[serde(default)]
-    pub core_max_bytes: u64,
-    /// Maximum Daily rows before budget compaction. 0 = unbounded.
-    #[serde(default)]
-    pub daily_max_rows: u64,
-    /// Eviction ordering for budget compaction.
-    #[serde(default)]
-    pub evict_order: MemoryEvictOrder,
-    /// Namespaces protected from budget eviction.
-    #[serde(default)]
-    pub pin_namespaces: Vec<String>,
-    /// Pin entries at or above this importance. >1.0 means disabled.
-    #[serde(default = "default_pin_min_importance")]
-    pub pin_min_importance: f64,
 
     // ── Audit Trail ─────────────────────────────────────────────
     /// Enable audit logging of memory operations.
@@ -4738,9 +3603,6 @@ pub struct MemoryConfig {
     #[serde(default)]
     #[nested]
     pub types: MemoryTypesConfig,
-    // Backend-specific config fields (e.g. markdown directory) live on
-    // `[storage.<backend>.<alias>]`. When a storage alias is configured,
-    // runtime looks up the typed config via `Config::resolve_active_storage`.
 }
 
 /// Typed memory configuration (`[memory.types]` section).
@@ -4769,9 +3631,6 @@ pub struct MemoryPolicyConfig {
     /// Maximum entries per category (0 = unlimited).
     #[serde(default)]
     pub max_entries_per_category: usize,
-    /// Retention days by category (overrides global). Keys: "core", "daily", "conversation".
-    #[serde(default)]
-    pub retention_days_by_category: std::collections::HashMap<String, u32>,
     /// Namespaces that are read-only (writes are rejected).
     #[serde(default)]
     pub read_only_namespaces: Vec<String>,
@@ -4798,7 +3657,6 @@ impl Default for MemoryPolicyConfig {
         Self {
             max_entries_per_namespace: 0,
             max_entries_per_category: 0,
-            retention_days_by_category: std::collections::HashMap::new(),
             read_only_namespaces: Vec::new(),
             threat_scan: default_memory_threat_scan(),
             threat_scan_load_time: true,
@@ -4824,12 +3682,6 @@ fn default_memory_redact_categories() -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn default_retrieval_stages() -> Vec<String> {
-    // No "cache": the hot cache is opt-in so activating the retrieval decorator
-    // does not change default per-agent recall. "fts"/"vector" are reserved and
-    // inert (recall is a single hybrid backend call today).
-    vec!["fts".into(), "vector".into()]
-}
 pub(crate) fn default_rerank_threshold() -> usize {
     5
 }
@@ -4852,13 +3704,7 @@ fn default_importance_weight() -> f64 {
 fn default_recency_weight() -> f64 {
     0.1
 }
-pub(crate) fn default_fts_early_return_score() -> f64 {
-    0.85
-}
 
-fn default_namespace() -> String {
-    "default".into()
-}
 fn default_conflict_threshold() -> f64 {
     0.85
 }
@@ -4867,9 +3713,6 @@ fn default_conflict_supersede_enabled() -> bool {
 }
 fn default_dedup_jaccard_threshold() -> f64 {
     0.80
-}
-fn default_pin_min_importance() -> f64 {
-    1.01
 }
 
 /// Write-time duplicate handling policy for memory entries.
@@ -4884,20 +3727,6 @@ pub enum MemoryDedupAction {
     Reject,
     /// Merge an incoming near-duplicate into a survivor.
     Merge,
-}
-
-/// Memory budget eviction order.
-#[derive(
-    Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum MemoryEvictOrder {
-    /// Evict the lowest-value rows first.
-    #[default]
-    Value,
-    /// Evict the oldest rows first.
-    Oldest,
 }
 
 fn default_audit_retention_days() -> u32 {
@@ -4919,12 +3748,6 @@ fn default_archive_after_days() -> u32 {
 fn default_purge_after_days() -> u32 {
     30
 }
-fn default_conversation_retention_days() -> u32 {
-    30
-}
-fn default_zero_retention() -> u32 {
-    0
-}
 fn default_embedding_model() -> String {
     "text-embedding-3-small".into()
 }
@@ -4939,12 +3762,6 @@ fn default_keyword_weight() -> f64 {
 }
 fn default_min_relevance_score() -> f64 {
     0.4
-}
-fn default_cache_size() -> usize {
-    10_000
-}
-fn default_chunk_size() -> usize {
-    512
 }
 fn default_response_cache_ttl() -> u32 {
     60
@@ -4966,26 +3783,18 @@ impl Default for MemoryConfig {
             consolidation_extract_facts: false,
             archive_after_days: default_archive_after_days(),
             purge_after_days: default_purge_after_days(),
-            conversation_retention_days: default_conversation_retention_days(),
-            daily_retention_days: default_zero_retention(),
-            core_retention_days: default_zero_retention(),
             embedding_provider: default_embedding_provider(),
             embedding_model: default_embedding_model(),
             embedding_dimensions: default_embedding_dims(),
-            auto_reindex_on_identity_change: false,
             embedding_api_key: None,
             vector_weight: default_vector_weight(),
             keyword_weight: default_keyword_weight(),
-            search_mode: SearchMode::default(),
             min_relevance_score: default_min_relevance_score(),
-            embedding_cache_size: default_cache_size(),
-            chunk_max_tokens: default_chunk_size(),
             response_cache_enabled: false,
             response_cache_ttl_minutes: default_response_cache_ttl(),
             response_cache_max_entries: default_response_cache_max(),
             response_cache_hot_entries: default_response_cache_hot_entries(),
 
-            retrieval_stages: default_retrieval_stages(),
             candidate_multiplier: default_candidate_multiplier(),
             rerank_enabled: false,
             rerank_threshold: default_rerank_threshold(),
@@ -4993,19 +3802,11 @@ impl Default for MemoryConfig {
             mmr_lambda: default_mmr_lambda(),
             importance_weight: default_importance_weight(),
             recency_weight: default_recency_weight(),
-            fts_early_return_score: default_fts_early_return_score(),
-            default_namespace: default_namespace(),
             conflict_threshold: default_conflict_threshold(),
             conflict_supersede_enabled: default_conflict_supersede_enabled(),
             dedup_on_write: false,
             dedup_jaccard_threshold: default_dedup_jaccard_threshold(),
             dedup_action: MemoryDedupAction::default(),
-            core_max_rows: 0,
-            core_max_bytes: 0,
-            daily_max_rows: 0,
-            evict_order: MemoryEvictOrder::default(),
-            pin_namespaces: Vec::new(),
-            pin_min_importance: default_pin_min_importance(),
             audit_enabled: false,
             audit_retention_days: default_audit_retention_days(),
             policy: MemoryPolicyConfig::default(),
@@ -5642,11 +4443,7 @@ pub struct RuntimeProfileConfig {
     #[nested]
     pub history_pruning: crate::scattered_types::HistoryPrunerConfig,
     #[nested]
-    pub eval: crate::scattered_types::EvalConfig,
-    #[nested]
     pub auto_classify: Option<crate::scattered_types::AutoClassifyConfig>,
-    #[nested]
-    pub context_compression: crate::scattered_types::ContextCompressionConfig,
     #[nested]
     pub tool_receipts: ToolReceiptsConfig,
     pub tool_filter_groups: Vec<ToolFilterGroup>,
@@ -5674,9 +4471,7 @@ impl Default for RuntimeProfileConfig {
             strict_tool_parsing: false,
             thinking: crate::scattered_types::ThinkingConfig::default(),
             history_pruning: crate::scattered_types::HistoryPrunerConfig::default(),
-            eval: crate::scattered_types::EvalConfig::default(),
             auto_classify: None,
-            context_compression: crate::scattered_types::ContextCompressionConfig::default(),
             tool_receipts: ToolReceiptsConfig::default(),
             tool_filter_groups: Vec::new(),
         }
@@ -6816,21 +5611,6 @@ impl ChannelConfig for TelegramConfig {
     }
 }
 
-/// How the Mattermost channel receives inbound messages.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, reiclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "lowercase")]
-pub enum MattermostListenMode {
-    /// Poll REST API every 3 seconds. The default — all existing configs
-    /// continue to work without changes.
-    #[default]
-    Polling,
-    /// Connect to `/api/v4/websocket` for near-real-time event delivery.
-    Websocket,
-}
-
 /// Webhook channel configuration.
 ///
 /// Receives messages via HTTP POST and sends replies to a configurable outbound URL.
@@ -7251,71 +6031,6 @@ impl Default for AuditConfig {
     }
 }
 
-// ── Security ops config ─────────────────────────────────────────
-
-/// Managed Cybersecurity Service (MCSS) dashboard agent configuration (`[security_ops]`).
-#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "security_ops"]
-pub struct SecurityOpsConfig {
-    /// Enable security operations support. This no longer registers a
-    /// model-callable tool: the diagnostics module stays compiled but is
-    /// unreachable from every assembly path, and no operator surface
-    /// exists for it. The flag is kept parseable so existing config files
-    /// load unchanged; the daemon notes the withheld section at startup.
-    #[serde(default)]
-    pub enabled: bool,
-    /// Directory containing incident response playbook definitions (JSON).
-    #[serde(default = "default_playbooks_dir")]
-    pub playbooks_dir: String,
-    /// Automatically triage incoming alerts without user prompt.
-    #[serde(default)]
-    pub auto_triage: bool,
-    /// Require human approval before executing playbook actions.
-    #[serde(default = "default_require_approval")]
-    pub require_approval_for_actions: bool,
-    /// Maximum severity level that can be auto-remediated without approval.
-    /// One of: "low", "medium", "high", "critical". Default: "low".
-    #[serde(default = "default_max_auto_severity")]
-    pub max_auto_severity: String,
-    /// Directory for generated security reports.
-    #[serde(default = "default_report_output_dir")]
-    pub report_output_dir: String,
-    /// Optional SIEM webhook URL for alert ingestion.
-    #[serde(default)]
-    pub siem_integration: Option<String>,
-}
-
-fn default_playbooks_dir() -> String {
-    default_path_under_config_dir("playbooks")
-}
-
-fn default_require_approval() -> bool {
-    true
-}
-
-fn default_max_auto_severity() -> String {
-    "low".into()
-}
-
-fn default_report_output_dir() -> String {
-    default_path_under_config_dir("security-reports")
-}
-
-impl Default for SecurityOpsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            playbooks_dir: default_playbooks_dir(),
-            auto_triage: false,
-            require_approval_for_actions: true,
-            max_auto_severity: default_max_auto_severity(),
-            report_output_dir: default_report_output_dir(),
-            siem_integration: None,
-        }
-    }
-}
-
 // ── Config impl ──────────────────────────────────────────────────
 
 impl Default for Config {
@@ -7346,7 +6061,6 @@ impl Default for Config {
             embedding_routes: Vec::new(),
             observability: ObservabilityConfig::default(),
             security: SecurityConfig::default(),
-            security_ops: SecurityOpsConfig::default(),
             runtime: RuntimeConfig::default(),
             reliability: ReliabilityConfig::default(),
             scheduler: SchedulerConfig::default(),
@@ -7356,7 +6070,6 @@ impl Default for Config {
             cron: HashMap::new(),
             channels: ChannelsConfig::default(),
             memory: MemoryConfig::default(),
-            storage: StorageConfig::default(),
             gateway: GatewayConfig::default(),
             secrets: SecretsConfig::default(),
             http_request: HttpRequestConfig::default(),
@@ -7376,16 +6089,12 @@ impl Default for Config {
             peer_groups: HashMap::new(),
             hooks: HooksConfig::default(),
             query_classification: QueryClassificationConfig::default(),
-            transcription: TranscriptionConfig::default(),
-            tts: TtsConfig::default(),
             mcp: McpConfig::default(),
             tachi: crate::tachi::TachiConfig::default(),
             nodes: NodesConfig::default(),
             onboard_state: OnboardStateConfig::default(),
-            verifiable_intent: VerifiableIntentConfig::default(),
             sop: HashMap::new(),
             shell_tool: ShellToolConfig::default(),
-            escalation: EscalationConfig::default(),
         }
     }
 }
@@ -7419,7 +6128,7 @@ impl Config {
     }
 
     /// Voice-peer usernames for `<channel_type>.<alias>` that should always
-    /// receive TTS voice replies.
+    /// receive voice replies.
     ///
     /// A `[peer_groups.<name>]` contributes when its `channel` field matches
     /// (type-wide or dotted) **and** `output_modality = "voice"`.
@@ -7501,18 +6210,8 @@ impl Config {
         out
     }
 
-    /// Collect the `IntegrationDescriptor` from every nested config that
-    /// declares one via `#[integration(...)]`. Adding a new toggleable
-    /// integration is one struct-level attribute on the new config + one
-    /// row in this method. The integrations registry consumes the result
-    /// without per-vendor branches.
+    /// The integrations registry reports Cron as active when any job is configured.
     pub fn integration_descriptors(&self) -> Vec<crate::config::IntegrationDescriptor> {
-        // so the macro emits `integration_descriptor()` on it (BrowserConfig
-        // was the exemplar; it retired with the browser tools). Cron has been flattened
-        // to `HashMap<String, CronJobDecl>` with no enable toggle, so
-        // it gets a hand-crafted descriptor whose `active` reflects
-        // whether any job is configured. Display copy lives next to
-        // the field so the registry never branches on a category name.
         vec![crate::config::IntegrationDescriptor {
             display_name: "Cron",
             description: "Scheduled tasks",

@@ -77,12 +77,8 @@ const server = http.createServer((req, res) => { const file = path.join(dist, re
             return route.continue();
         if (url.pathname === '/api/status')
             return send({ locale, version: 'synthetic', agents: [] });
-        if (url.pathname === '/api/config/agent-options')
-            return send({ agents: ['nova', 'atlas'] });
-        if (url.pathname === '/api/config/reload-status')
-            return send({ pending_reload: false });
-        if (url.pathname === '/api/config/drift')
-            return send({ drifted: [] });
+        if (url.pathname === '/api/config/map-keys' && url.searchParams.get('path') === 'agents')
+            return send({ path: 'agents', keys: ['nova', 'atlas'] });
         if (url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/soul') || url.pathname.startsWith('/api/user-model')) {
             if (req.headers().authorization === 'Bearer synthetic-paired')
                 return send({ error: 'Forbidden' }, 403);

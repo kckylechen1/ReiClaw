@@ -15,18 +15,16 @@ pub mod schema;
 pub mod traits;
 
 pub use schema::{
-    AliasedAgentConfig, AssemblyAiSttConfig, AuditConfig, BuiltinHooksConfig, ChannelsConfig,
-    ClassificationRule, Config, CostConfig, CronJobDecl, CronScheduleDecl, DeepgramSttConfig,
-    DockerRuntimeConfig, EmbeddingRouteConfig, EstopConfig, GatewayConfig, GoogleSttConfig,
-    HeartbeatConfig, HooksConfig, HttpRequestConfig, IdentityConfig, LocalWhisperConfig, McpConfig,
-    McpServerConfig, McpTransport, MemoryConfig, MemoryPolicyConfig, ModelRouteConfig,
-    MultimodalConfig, NodesConfig, ObservabilityConfig, OpenAiSttConfig, OtpConfig, OtpMethod,
-    PacingConfig, ProxyConfig, ProxyScope, QueryClassificationConfig, ReliabilityConfig,
-    RiskProfileConfig, RuntimeConfig, SandboxBackend, SandboxConfig, SchedulerConfig, SearchMode,
-    SecretsConfig, SecurityConfig, SecurityOpsConfig, ShellToolConfig, SkillsConfig,
-    SkillsPromptInjectionMode, StorageConfig, StreamMode, TelegramConfig, ToolFilterGroup,
-    ToolFilterGroupMode, TranscriptionConfig, TtsConfig, TtsProviderConfig, VerifiableIntentConfig,
-    WebFetchConfig, WebSearchConfig, WebhookConfig, read_persisted_proxy_for_boot,
+    AliasedAgentConfig, AuditConfig, BuiltinHooksConfig, ChannelsConfig, ClassificationRule,
+    Config, CostConfig, CronJobDecl, CronScheduleDecl, DockerRuntimeConfig, EmbeddingRouteConfig,
+    EstopConfig, GatewayConfig, HeartbeatConfig, HooksConfig, HttpRequestConfig, IdentityConfig,
+    McpConfig, McpServerConfig, McpTransport, MemoryConfig, MemoryPolicyConfig, ModelRouteConfig,
+    MultimodalConfig, NodesConfig, ObservabilityConfig, OtpConfig, OtpMethod, PacingConfig,
+    ProxyConfig, ProxyScope, QueryClassificationConfig, ReliabilityConfig, RiskProfileConfig,
+    RuntimeConfig, SandboxBackend, SandboxConfig, SchedulerConfig, SecretsConfig, SecurityConfig,
+    ShellToolConfig, SkillsConfig, SkillsPromptInjectionMode, StreamMode, TelegramConfig,
+    ToolFilterGroup, ToolFilterGroupMode, WebFetchConfig, WebSearchConfig, WebhookConfig,
+    read_persisted_proxy_for_boot,
 };
 
 pub use schema::{ModelProviderConfig, OpenAIModelProviderConfig};

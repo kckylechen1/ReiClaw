@@ -162,13 +162,13 @@ impl PersonalRelativePath {
                     }
                     .into());
                 }
-                TRASH_NAMESPACE => {
+                name if name.eq_ignore_ascii_case(TRASH_NAMESPACE) => {
                     return Err(PersonalFileRefusal::ReservedNamespace {
                         component: component.to_string(),
                     }
                     .into());
                 }
-                ".git" => {
+                name if name.eq_ignore_ascii_case(".git") => {
                     return Err(PersonalFileRefusal::GitMetadataPath {
                         component: component.to_string(),
                     }
@@ -292,7 +292,7 @@ impl PersonalFileOperation {
 
 /// One entry of a bounded listing. Symlinks are never reported (they are
 /// refused objects in this domain, not entries to navigate).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ListedEntry {
     /// Entry name (final component only).
     pub name: String,

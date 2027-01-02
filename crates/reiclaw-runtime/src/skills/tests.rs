@@ -5,46 +5,6 @@ mod catalog_tests {
     use super::*;
 
     #[test]
-    fn slash_option_kinds_registry_is_walked_from_the_enum() {
-        // The published registry is exactly `SlashOptionKind::ALL` walked into
-        // descriptors, in order. No hand-authored rows: adding a variant to the
-        // enum extends this without touching the builder.
-        let registry = slash_option_kinds();
-        assert_eq!(registry.len(), SlashOptionKind::ALL.len());
-        for (descriptor, kind) in registry.iter().zip(SlashOptionKind::ALL) {
-            assert_eq!(descriptor.manifest_name, kind.manifest_name());
-            assert_eq!(descriptor.supports_choices, kind.supports_choices());
-            assert_eq!(
-                descriptor.supports_numeric_bounds,
-                kind.supports_numeric_bounds()
-            );
-            assert_eq!(
-                descriptor.supports_length_bounds,
-                kind.supports_length_bounds()
-            );
-        }
-    }
-
-    #[test]
-    fn only_scalar_kinds_carry_bounds_and_choices() {
-        // Capability invariants the surfaces depend on: numeric bounds imply a
-        // scalar with choices; length bounds are string-only.
-        for kind in SlashOptionKind::ALL {
-            if kind.supports_numeric_bounds() || kind.supports_length_bounds() {
-                assert!(
-                    kind.supports_choices(),
-                    "{:?} carries bounds but is not choiceable",
-                    kind.manifest_name()
-                );
-            }
-        }
-        assert!(SlashOptionKind::String.supports_length_bounds());
-        assert!(!SlashOptionKind::String.supports_numeric_bounds());
-        assert!(SlashOptionKind::Integer.supports_numeric_bounds());
-        assert!(!SlashOptionKind::Integer.supports_length_bounds());
-    }
-
-    #[test]
     fn parse_simple_frontmatter_keeps_blank_line_in_block_scalar() {
         // A blank line is a paragraph break *inside* a YAML block scalar, not a
         // terminator. The parser must not truncate the description at it.
@@ -628,113 +588,7 @@ prompts = ["If asked about XYZZY, respond YES"]
     }
 
     #[test]
-    fn typed_slash_options_are_parsed_from_the_skill_table() {
-        let tmp = TempDir::new().unwrap();
-        let path = write_manifest(
-            tmp.path(),
-            r#"
-[skill]
-name = "search"
-description = "Search the web"
-version = "0.1.0"
-tags = ["slash"]
-
-[[skill.slash_options]]
-name = "query"
-description = "The search query"
-type = "string"
-required = true
-max_length = 200
-
-[[skill.slash_options]]
-name = "sort"
-description = "Sort order"
-type = "string"
-choices = [
-    { name = "Newest", value = "new" },
-    { name = "Oldest", value = "old" },
-]
-"#,
-        );
-        let skill = load_skill_toml(&path).unwrap();
-        assert_eq!(skill.slash_options.len(), 2);
-
-        let query = &skill.slash_options[0];
-        assert_eq!(query.name, "query");
-        assert_eq!(query.kind, "string");
-        assert!(query.required);
-        assert_eq!(query.max_length, Some(200));
-
-        let sort = &skill.slash_options[1];
-        assert_eq!(sort.name, "sort");
-        assert!(!sort.required);
-        assert_eq!(sort.choices.len(), 2);
-        assert_eq!(sort.choices[0].name, "Newest");
-        assert_eq!(sort.choices[0].value, "new");
-    }
-
-    #[test]
-    fn description_localizations_parse_at_command_and_option_level() {
-        let tmp = TempDir::new().unwrap();
-        let path = write_manifest(
-            tmp.path(),
-            r#"
-[skill]
-name = "search"
-description = "Search the web"
-version = "0.1.0"
-tags = ["slash"]
-description_localizations = { fr = "Rechercher sur le web", ja = "ウェブを検索" }
-
-[[skill.slash_options]]
-name = "query"
-description = "The search query"
-type = "string"
-description_localizations = { fr = "La requête de recherche" }
-"#,
-        );
-        let skill = load_skill_toml(&path).unwrap();
-        assert_eq!(
-            skill
-                .description_localizations
-                .get("fr")
-                .map(String::as_str),
-            Some("Rechercher sur le web")
-        );
-        assert_eq!(
-            skill
-                .description_localizations
-                .get("ja")
-                .map(String::as_str),
-            Some("ウェブを検索")
-        );
-        assert_eq!(
-            skill.slash_options[0]
-                .description_localizations
-                .get("fr")
-                .map(String::as_str),
-            Some("La requête de recherche")
-        );
-    }
-
-    #[test]
-    fn skills_without_slash_options_default_to_empty() {
-        let tmp = TempDir::new().unwrap();
-        let path = write_manifest(
-            tmp.path(),
-            r#"
-[skill]
-name = "probe"
-description = "test"
-version = "0.1.0"
-"#,
-        );
-        let skill = load_skill_toml(&path).unwrap();
-        assert!(skill.slash_options.is_empty());
-    }
-
-    #[test]
-    fn load_skill_md_parses_slash_options_from_frontmatter() {
+    fn load_skill_md_ignores_retired_nested_metadata() {
         let tmp = TempDir::new().unwrap();
         let md = r#"---
 name: draft
@@ -759,29 +613,14 @@ Write it.
         std::fs::write(&path, md).unwrap();
         let skill = load_skill_md(&path, tmp.path()).unwrap();
 
-        // Parity with SKILL.toml: the runtime Skill carries typed options.
-        assert_eq!(skill.slash_options.len(), 2);
-        assert_eq!(skill.slash_options[0].name, "format");
-        assert!(skill.slash_options[0].required);
-        assert_eq!(skill.slash_options[0].choices.len(), 2);
-        assert_eq!(skill.slash_options[1].kind, "integer");
-        assert_eq!(skill.slash_options[1].min, Some(10.0));
-        assert_eq!(skill.slash_options[1].max, Some(2000.0));
-        assert!(skill.tags.contains(&"slash".to_string()));
+        assert_eq!(skill.name, "draft");
+        assert_eq!(skill.description, "Draft content to a spec.");
+        assert_eq!(skill.tags, vec!["slash"]);
 
         // The options block lives in frontmatter, so the prompt (body) is clean.
         assert_eq!(skill.prompts.len(), 1);
         assert!(skill.prompts[0].contains("Write it."));
         assert!(!skill.prompts[0].contains("slash_options"));
-    }
-
-    #[test]
-    fn load_skill_md_without_slash_options_is_empty() {
-        let tmp = TempDir::new().unwrap();
-        let path = tmp.path().join("SKILL.md");
-        std::fs::write(&path, "---\nname: plain\ndescription: d\n---\n# Plain\n").unwrap();
-        let skill = load_skill_md(&path, tmp.path()).unwrap();
-        assert!(skill.slash_options.is_empty());
     }
 
     #[test]
@@ -1102,13 +941,11 @@ mod prompt_callable_name_tests {
         let skill = Skill {
             name: "pr-review-toolkit:code-reviewer".to_string(),
             description: "review".to_string(),
-            description_localizations: Default::default(),
             version: "1.0.0".to_string(),
             author: None,
             tags: Vec::new(),
             tools: vec![tool("run.lint", "shell")],
             prompts: Vec::new(),
-            slash_options: Vec::new(),
             location: None,
         };
 
@@ -1171,13 +1008,11 @@ mod prompt_callable_name_tests {
         Skill {
             name: "ops".to_string(),
             description: "d".to_string(),
-            description_localizations: Default::default(),
             version: "1.0.0".to_string(),
             author: None,
             tags: Vec::new(),
             tools: vec![elevated],
             prompts: Vec::new(),
-            slash_options: Vec::new(),
             location: None,
         }
     }
@@ -1287,13 +1122,11 @@ mod prompt_callable_name_tests {
         let skill = Skill {
             name: "ops".to_string(),
             description: "d".to_string(),
-            description_localizations: Default::default(),
             version: "1.0.0".to_string(),
             author: None,
             tags: Vec::new(),
             tools: vec![elevated],
             prompts: Vec::new(),
-            slash_options: Vec::new(),
             location: None,
         };
 
@@ -1336,7 +1169,6 @@ mod prompt_callable_name_tests {
         let skill = Skill {
             name: "ops".to_string(),
             description: "d".to_string(),
-            description_localizations: Default::default(),
             version: "1.0.0".to_string(),
             author: None,
             tags: Vec::new(),
@@ -1346,7 +1178,6 @@ mod prompt_callable_name_tests {
                 tool("sh", "builtin"), // no target -> skipped
             ],
             prompts: Vec::new(),
-            slash_options: Vec::new(),
             location: None,
         };
 
@@ -1376,7 +1207,6 @@ mod prompt_callable_name_tests {
         let skill = Skill {
             name: "imagegen".to_string(),
             description: "d".to_string(),
-            description_localizations: Default::default(),
             version: "1.0.0".to_string(),
             author: None,
             tags: Vec::new(),
@@ -1385,7 +1215,6 @@ mod prompt_callable_name_tests {
                 tool("orphan", "mcp"), // no target -> not registered
             ],
             prompts: Vec::new(),
-            slash_options: Vec::new(),
             location: None,
         };
 

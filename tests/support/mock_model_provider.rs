@@ -2,11 +2,9 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use reiclaw::providers::traits::{ChatMessage, TokenUsage};
-use reiclaw::providers::{ChatRequest, ChatResponse, ModelProvider, ToolCall};
+use reiclaw::providers::traits::ChatMessage;
+use reiclaw::providers::{ChatRequest, ChatResponse, ModelProvider};
 use std::sync::{Arc, Mutex};
-
-use super::trace::{LlmTrace, TraceResponse};
 
 /// Mock model_provider that returns scripted responses in FIFO order.
 pub struct MockModelProvider {
@@ -127,108 +125,5 @@ impl ::reiclaw_api::attribution::Attributable for RecordingModelProvider {
     }
     fn alias(&self) -> &str {
         "RecordingModelProvider"
-    }
-}
-
-/// ModelProvider that replays responses from an `LlmTrace` fixture.
-/// Each call to `chat()` returns the next step from the trace in FIFO order.
-/// If the agent calls the model_provider more times than there are steps, an error is returned.
-pub struct TraceLlmModelProvider {
-    steps: Mutex<Vec<TraceResponse>>,
-    trace_name: String,
-}
-
-impl TraceLlmModelProvider {
-    pub fn from_trace(trace: &LlmTrace) -> Self {
-        let mut steps = Vec::new();
-        for turn in &trace.turns {
-            for step in &turn.steps {
-                steps.push(step.response.clone());
-            }
-        }
-        Self {
-            steps: Mutex::new(steps),
-            trace_name: trace.model_name.clone(),
-        }
-    }
-}
-
-#[async_trait]
-impl ModelProvider for TraceLlmModelProvider {
-    async fn chat_with_system(
-        &self,
-        _system_prompt: Option<&str>,
-        _message: &str,
-        _model: &str,
-        _temperature: Option<f64>,
-    ) -> Result<String> {
-        Ok("fallback".into())
-    }
-
-    async fn chat(
-        &self,
-        _request: ChatRequest<'_>,
-        _model: &str,
-        _temperature: Option<f64>,
-    ) -> Result<ChatResponse> {
-        let mut guard = self.steps.lock().unwrap();
-        if guard.is_empty() {
-            anyhow::bail!(
-                "TraceLlmModelProvider({}) exhausted: no more steps in trace",
-                self.trace_name
-            );
-        }
-        let step = guard.remove(0);
-        match step {
-            TraceResponse::Text {
-                content,
-                input_tokens,
-                output_tokens,
-            } => Ok(ChatResponse {
-                text: Some(content),
-                tool_calls: vec![],
-                usage: Some(TokenUsage {
-                    input_tokens: Some(input_tokens),
-                    output_tokens: Some(output_tokens),
-                    cached_input_tokens: None,
-                }),
-                reasoning_content: None,
-            }),
-            TraceResponse::ToolCalls {
-                tool_calls,
-                input_tokens,
-                output_tokens,
-            } => {
-                let calls = tool_calls
-                    .into_iter()
-                    .map(|tc| ToolCall {
-                        id: tc.id,
-                        name: tc.name,
-                        arguments: serde_json::to_string(&tc.arguments).unwrap_or_default(),
-                        extra_content: None,
-                    })
-                    .collect();
-                Ok(ChatResponse {
-                    text: Some(String::new()),
-                    tool_calls: calls,
-                    usage: Some(TokenUsage {
-                        input_tokens: Some(input_tokens),
-                        output_tokens: Some(output_tokens),
-                        cached_input_tokens: None,
-                    }),
-                    reasoning_content: None,
-                })
-            }
-        }
-    }
-}
-impl ::reiclaw_api::attribution::Attributable for TraceLlmModelProvider {
-    fn role(&self) -> ::reiclaw_api::attribution::Role {
-        ::reiclaw_api::attribution::Role::Provider(::reiclaw_api::attribution::ProviderKind::Model(
-            ::reiclaw_api::attribution::ModelProviderKind::Custom,
-        ))
-    }
-    fn alias(&self) -> &str {
-        "TraceLlmModelProvider"
     }
 }

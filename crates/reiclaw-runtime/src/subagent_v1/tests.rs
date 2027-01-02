@@ -750,7 +750,7 @@ fn v1_child_capability_set_is_disjoint_from_a_real_parent_registry() {
             tool_name.as_str()
         );
     }
-    for name in ["ask_user", "escalate_to_human"] {
+    for name in ["ask_user", "send_message_to_peer"] {
         assert!(
             parent_names.contains(name),
             "precondition: the parent registry carries {name}"

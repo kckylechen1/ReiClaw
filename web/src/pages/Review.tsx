@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, ConfirmDialog } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { t } from '@/lib/i18n';
+import { getMapKeys } from '@/lib/api';
 import { askOwnerKey } from '@/lib/ownerKey';
 import { reflectionOutcome, validationMessage, EXEMPLAR_FIELDS, EXEMPLAR_MAX_BYTES, MAX_EXEMPLARS, exemplarBytes, exemplarProblem, exemplarsRequest, exemplarsSavable, readExemplarDraftState, readExemplars, type ExemplarField, type ToneExemplar, displayedHead, canNarrow, validNarrowScope, canReword, decisionRequest, dailyDigestUpdateRequest, actionCandidateResolveRequest, reviewFetch, loadCandidatePage, appendCandidatePage, ReviewError, anchorRequest, driftIsEmpty, readDrift, signedSteps, type Candidate, type CandidatePage, type CandidateHistory, type DailyDigest, type Decision, type Head, type Inbox, type InboxItem, type Layer, type Revision, type Soul, type SoulDrift } from '@/lib/review';
 const field = 'w-full min-h-11 rounded-md border border-pc-border bg-pc-base p-3 text-pc-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]';
@@ -417,13 +418,14 @@ export default function Review() {
         setLoading(true);
         // Resolve stale bookmarks from current options, then verify operator
         // authority with an actual owner-only read, never with token presence.
-        reviewFetch<{ agents: string[] }>('/api/config/agent-options', controller.signal)
-            .then(async options => {
+        getMapKeys('agents', path => reviewFetch(path, controller.signal)).then(async ({ keys }) => {
             if (request !== generation.current) return;
-            setAgents(options.agents);
-            if ((!agent && options.agents.length) || (agent && !options.agents.includes(agent))) {
+            // Keep the gateway's order for other aliases and prefer main on first visit.
+            const aliases = keys.includes('main') ? ['main', ...keys.filter(key => key !== 'main')] : keys;
+            setAgents(aliases);
+            if ((!agent && aliases.length) || (agent && !aliases.includes(agent))) {
                 if (agent) setNotice(t('review.agent_changed'));
-                setParams(options.agents[0] ? { agent: options.agents[0] } : {}, { replace: true });
+                setParams(aliases[0] ? { agent: aliases[0] } : {}, { replace: true });
                 return;
             }
             // Verify authority using only the selected tab's owner-only API.

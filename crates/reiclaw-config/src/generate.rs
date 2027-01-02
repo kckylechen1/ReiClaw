@@ -169,7 +169,7 @@ mod tests {
         // require live siblings along the parent chain to survive.
         for (path, _) in crate::validation_warnings::RETIRED_CONFIG_SURFACES {
             let segments: Vec<&str> = path.split('.').collect();
-            let mut doc = String::new();
+            let mut doc = String::from("live_sibling = 1\n");
             for depth in 1..=segments.len() {
                 doc.push_str(&format!(
                     "[{}]\nlive_sibling = 1\n",
@@ -180,19 +180,24 @@ mod tests {
             strip_retired_surfaces(&mut value);
             let mut table = value.as_table().unwrap();
             for (i, seg) in segments.iter().enumerate() {
-                if i == segments.len() - 1 {
+                let prefix = segments[..=i].join(".");
+                if crate::validation_warnings::RETIRED_CONFIG_SURFACES
+                    .iter()
+                    .any(|(retired, _)| *retired == prefix)
+                {
                     assert!(
                         !table.contains_key(*seg),
-                        "retired section {path} must be stripped from generated output"
+                        "retired section {prefix} must be stripped from generated output"
                     );
-                } else {
-                    table = table.get(*seg).unwrap().as_table().unwrap();
-                    assert!(
-                        table.contains_key("live_sibling"),
-                        "live sibling beside retired segment {seg} must survive"
-                    );
+                    break;
                 }
+                table = table.get(*seg).unwrap().as_table().unwrap();
+                assert!(
+                    table.contains_key("live_sibling"),
+                    "live sibling beside retired segment {seg} must survive"
+                );
             }
+            assert_eq!(value["live_sibling"].as_integer(), Some(1), "{path}");
         }
     }
 }

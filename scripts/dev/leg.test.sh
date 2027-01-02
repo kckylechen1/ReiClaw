@@ -47,7 +47,7 @@ check() {
   diff -u "$fixture/expected" "$TEST_LEG_TRACE"
 }
 
-runtime='-p reiclaw-runtime -p reiclaw-eval --features reiclaw-runtime/heavy-tests\,reiclaw-runtime/memory-core'
+runtime='-p reiclaw-runtime --features reiclaw-runtime/heavy-tests\,reiclaw-runtime/memory-core'
 landlock='-p reiclaw-runtime --features reiclaw-runtime/heavy-tests\,reiclaw-runtime/memory-core\,reiclaw-runtime/sandbox-landlock -- landlock'
 for LEG_RUNNER in test nextest; do
   prefix=test
@@ -181,7 +181,7 @@ jq '.extra_runs.runtime += [{"name":"following","features":["following"],"filter
 mv "$fixture/partition.json" dev/ci/test-partition.json
 main="nextest run --locked $runtime"
 extra="nextest run --locked $landlock"
-following='nextest run --locked -p reiclaw-runtime -p reiclaw-eval --features reiclaw-runtime/heavy-tests\,reiclaw-runtime/memory-core\,following -- following'
+following='nextest run --locked -p reiclaw-runtime --features reiclaw-runtime/heavy-tests\,reiclaw-runtime/memory-core\,following -- following'
 run bash scripts/dev/leg.sh runtime
 check 0 "$main" "$extra" "$following"
 TEST_LEG_FAIL_EVENT="$extra" run bash scripts/dev/leg.sh runtime
