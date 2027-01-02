@@ -1,6 +1,7 @@
 //! Tool subsystem for agent-callable capabilities.
 
 pub mod attribution;
+pub mod config_manage;
 pub mod cron_add;
 pub(crate) mod cron_common;
 pub mod cron_list;
@@ -59,6 +60,7 @@ pub use reiclaw_tools::wrappers::{PathGuardedTool, RateLimitedTool};
 pub use reiclaw_api::tool::{Tool, ToolOutput, ToolResult, ToolSpec};
 
 // Local tool re-exports (tools with root deps, kept in misc)
+pub use config_manage::ConfigManageTool;
 pub use cron_add::CronAddTool;
 pub use cron_list::CronListTool;
 pub use cron_remove::CronRemoveTool;
@@ -760,6 +762,20 @@ pub fn all_tools_with_runtime(
         // implementations and their private mutation protocols are retired.
     ];
 
+    if persistent_writes
+        && spawn_lineage
+            .as_ref()
+            .is_none_or(|lineage| lineage.depth() == 0)
+        && let Some(tool) = ConfigManageTool::for_install(
+            shared_root_config.clone(),
+            live_config.clone(),
+            security.clone(),
+            agent_alias,
+        )
+    {
+        tool_arcs.push(Arc::new(tool));
+    }
+
     // Gate before admission so excluded profiles never create a notes directory.
     if persistent_writes
         && reiclaw_config::composition::Composition::effective(root_config.composition)
@@ -995,7 +1011,12 @@ pub fn all_tools_with_runtime(
             .iter()
             .any(|tool| tool.name() == "task_list")
             .then_some(task_owner),
-        unfiltered_tool_arcs: tool_arcs.clone(),
+        // Config changes must go through the named tool's own approval rule.
+        unfiltered_tool_arcs: tool_arcs
+            .iter()
+            .filter(|tool| tool.name() != ConfigManageTool::NAME)
+            .cloned()
+            .collect(),
         tools: boxed_registry_from_arcs(tool_arcs),
         ask_user_handle: Some(ask_user_handle),
         escalate_handle: None,
