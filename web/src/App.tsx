@@ -8,13 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import OwnerKeyDialog from "./components/OwnerKeyDialog";
-import { ThemeProvider } from "./contexts/ThemeContext";
-
-import { loadLocale, saveLocale } from "./contexts/ThemeContext";
+import { ThemeProvider, loadLocale, saveLocale } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
-import { DraftContext, useDraftStore } from "./hooks/useDraft";
 import { basePath, standaloneClient } from "./lib/basePath";
-import { ConfigDraftProvider } from "./lib/draftStore";
 import { setLocale, t, type Locale } from "./lib/i18n";
 import { Router } from "./router/router";
 
@@ -238,7 +234,6 @@ function PairingDialog({
 function AppContent() {
   const { isAuthenticated, requiresPairing, loading, connectionError, pair, logout } = useAuth();
   const [locale, setLocaleState] = useState(loadLocale);
-  const draftStore = useDraftStore();
   setLocale(locale);
 
   const setAppLocale = (newLocale: Locale) => {
@@ -292,14 +287,10 @@ function AppContent() {
   }
 
   return (
-    <DraftContext.Provider value={draftStore}>
-      <ConfigDraftProvider>
-        <LocaleContext.Provider value={{ locale, setAppLocale }}>
-          <Router />
-          <OwnerKeyDialog />
-        </LocaleContext.Provider>
-      </ConfigDraftProvider>
-    </DraftContext.Provider>
+    <LocaleContext.Provider value={{ locale, setAppLocale }}>
+      <Router />
+      <OwnerKeyDialog />
+    </LocaleContext.Provider>
   );
 }
 

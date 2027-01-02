@@ -101,7 +101,6 @@ mod tests {
         for (method, route) in [
             (Method::PUT, "/api/config/prop"),
             (Method::PATCH, "/api/config"),
-            (Method::POST, "/api/config/sections/{section}/items/{key}"),
             (Method::PUT, "/api/personality/{filename}"),
             (Method::PATCH, "/api/cron/settings"),
             (Method::POST, "/api/pairing/initiate"),
@@ -113,7 +112,7 @@ mod tests {
         }
         for (method, route) in [
             (Method::GET, "/api/config/list"),
-            (Method::OPTIONS, "/api/config/prop"),
+            (Method::GET, "/api/config/prop"),
             (Method::POST, "/api/cron"),
             (Method::PATCH, "/api/cron/{id}"),
             (Method::POST, "/api/memory"),

@@ -93,7 +93,7 @@ fn state(require_pairing: bool) -> AppState {
 }
 
 fn paired_routes(state: AppState) -> Router {
-    use crate::{api_logs, api_personality, api_sections, api_skills, sse};
+    use crate::{api_logs, api_personality, api_skills, sse};
     Router::new()
         .route("/api/logs", get(api_logs::handle_api_logs))
         .route("/api/personality", get(api_personality::handle_index))
@@ -118,20 +118,7 @@ fn paired_routes(state: AppState) -> Router {
             "/api/skills/bundles/{alias}/skills/{name}",
             get(api_skills::handle_read_skill),
         )
-        .route("/api/config/catalog", get(api_sections::handle_catalog))
-        .route(
-            "/api/config/catalog/models",
-            get(api_sections::handle_catalog_models),
-        )
-        .route(
-            "/api/config/agent-options",
-            get(api_sections::handle_agent_options),
-        )
-        .route("/api/config/sections", get(api_sections::handle_sections))
-        .route(
-            "/api/config/sections/{section}",
-            get(api_sections::handle_section_picker),
-        )
+        .merge(crate::api_config::routes())
         .route("/api/events/history", get(sse::handle_events_history))
         .with_state(state)
 }
@@ -159,11 +146,9 @@ async fn paired_extractors_cover_every_migrated_handler() {
         (Method::GET, "/api/agents/missing/skills"),
         (Method::GET, "/api/skills/bundles/missing/skills"),
         (Method::GET, "/api/skills/bundles/missing/skills/missing"),
-        (Method::GET, "/api/config/catalog"),
-        (Method::GET, "/api/config/catalog/models?provider=missing"),
-        (Method::GET, "/api/config/agent-options"),
-        (Method::GET, "/api/config/sections"),
-        (Method::GET, "/api/config/sections/missing"),
+        (Method::GET, "/api/config/list?prefix=agents"),
+        (Method::GET, "/api/config/map-keys?path=agents"),
+        (Method::GET, "/api/config/prop?path=gateway.port"),
         (Method::GET, "/api/events/history"),
     ];
     let authenticated = paired_routes(state(true));
@@ -208,7 +193,7 @@ async fn paired_extractors_cover_every_migrated_handler() {
 }
 
 #[tokio::test]
-async fn config_method_retirement_preserves_public_options_and_paired_patch() {
+async fn config_method_retirement_removes_schema_discovery_and_preserves_paired_patch() {
     let app = crate::api_config::routes().with_state(state(true));
     assert_eq!(
         app.clone()
@@ -229,34 +214,13 @@ async fn config_method_retirement_preserves_public_options_and_paired_patch() {
         app.clone().oneshot(patch).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
-    let schema = app
-        .clone()
-        .oneshot(request(Method::OPTIONS, "/api/config", None))
-        .await
-        .unwrap();
-    assert_eq!(schema.status(), StatusCode::OK);
-    assert_eq!(schema.headers()[header::ALLOW], "PATCH, OPTIONS");
-    for (path, method, allowed) in [
-        ("/api/config", "PATCH", "PATCH, OPTIONS"),
-        (
-            "/api/config/prop?path=gateway.port",
-            "PUT",
-            "GET, PUT, OPTIONS",
-        ),
-    ] {
-        let mut preflight = request(Method::OPTIONS, path, None);
-        preflight
-            .headers_mut()
-            .insert("access-control-request-method", method.parse().unwrap());
-        let response = app.clone().oneshot(preflight).await.unwrap();
-        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{path}");
-        assert_eq!(response.headers()["access-control-allow-methods"], allowed);
-        assert!(
-            response.headers()["access-control-allow-headers"]
-                .to_str()
-                .unwrap()
-                .contains("Authorization")
-        );
+    for path in ["/api/config", "/api/config/prop?path=gateway.port"] {
+        let response = app
+            .clone()
+            .oneshot(request(Method::OPTIONS, path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{path}");
     }
 }
 

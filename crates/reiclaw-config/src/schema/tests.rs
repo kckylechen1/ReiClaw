@@ -421,10 +421,6 @@ fn retired_sop_is_absent_from_serialization_and_editable_metadata() {
             .all(|field| { field.name != "sop" && !field.name.starts_with("sop.") })
     );
     assert!(config.get_prop("sop.approval_mode").is_err());
-    assert_eq!(
-        crate::sections::section_group_for_key("sop"),
-        crate::sections::SectionGroup::Other
-    );
     #[cfg(feature = "schema-export")]
     {
         let schema = serde_json::to_value(schemars::schema_for!(Config)).unwrap();
@@ -7281,7 +7277,6 @@ async fn generated_config_types_keep_schema_descriptions() {
         BuilderSubmission, ChannelQuickStart, ModelProviderChoice, SelectorChoice,
     };
     use crate::providers::{ModelProviders, Providers};
-    use crate::sections::{Section, SectionGroup};
     use crate::validation_warnings::ValidationWarning;
 
     assert_schema_description::<AutonomyLevel>("AutonomyLevel");
@@ -7297,8 +7292,6 @@ async fn generated_config_types_keep_schema_descriptions() {
     assert_schema_description::<SelectorChoice<ModelProviderChoice>>("SelectorChoice");
     assert_schema_description::<ModelProviders>("ModelProviders");
     assert_schema_description::<Providers>("Providers");
-    assert_schema_description::<SectionGroup>("SectionGroup");
-    assert_schema_description::<Section>("Section");
     assert_schema_description::<ValidationWarning>("ValidationWarning");
 
     let map_key_schema = serde_json::to_value(schemars::schema_for!(crate::traits::MapKeySection))
@@ -8440,7 +8433,7 @@ TOKEN = "plain-other"
     }
 
     // 2. Whole-entry delete of `hint = "fast.api_key"` marks `"model_routes.fast.api_key"`
-    // dirty (`api_config.rs:handle_delete_map_key`). Neither `save_dirty()` nor `save()`
+    // dirty. Neither `save_dirty()` nor `save()`
     // may misread that whole-entry marker as a secret edit on `hint = "fast"`.
     let pre_delete_disk = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
     assert!(
@@ -9943,7 +9936,6 @@ async fn map_key_sections_discovers_per_family_provider_slots() {
 
 #[test]
 async fn create_map_key_inserts_default_mcp_server() {
-    // Round-trip: `POST /api/config/map-key?path=mcp.servers&key=github`.
     // The new entry's `name` field is initialized to the supplied key
     // by the macro's List-kind insertion logic.
     let mut config = Config::default();
@@ -10739,17 +10731,7 @@ async fn init_defaults_then_set_prop_round_trips_vec_string() {
 
 #[test]
 async fn mcp_servers_addable_via_create_map_key_and_per_entry_props() {
-    // `mcp.servers` is a `Vec<McpServerConfig>` with `#[nested]`, so the
-    // `Configurable` derive surfaces it as a List section (not an
-    // ObjectArray prop) — operators add servers via
-    // `POST /api/config/map-key?path=mcp.servers&key=<name>` and edit
-    // each server's fields via per-prop GET/PUT.
-    //
-    // This replaces the prior model where the entire Vec round-tripped
-    // through set_prop("mcp.servers", "<json-array>"). The List model
-    // matches the rest of the schema (`providers.models`, `agents`,
-    // etc.) and gives the dashboard a per-field editor instead of a
-    // monolithic JSON blob.
+    // Each nested server is addressable by name through the property API.
     let mut config = Config::default();
 
     // The List section is discoverable.
