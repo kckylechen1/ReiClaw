@@ -100,9 +100,6 @@ fn discard_until_newline<R: std::io::BufRead>(reader: &mut R) -> std::io::Result
     }
 }
 
-#[cfg(feature = "agent-runtime")]
-use std::sync::Arc;
-
 fn parse_temperature(s: &str) -> std::result::Result<f64, String> {
     let t: f64 = s
         .parse()
@@ -474,12 +471,6 @@ Examples:
     /// Show system status (full details)
     #[command(long_about = "\
 Show system status (full details).
-
-When companion memory is enabled and companion-memory.db already exists,
-this command opens that file with deny-migration and never creates a
-missing store. Opening is not a strictly read-only inspect: SQLite takes
-a WAL lock, and the probe still applies owner-only permissions (0600)
-to the database file and any existing -wal/-shm sidecars.
 
 --format exit-code exits 0 if the gateway /health probe succeeds, 1 otherwise
 (for Docker HEALTHCHECK).")]
@@ -1713,39 +1704,17 @@ async fn async_main(command: clap::Command) -> Result<()> {
             // the same across reloads — only the in-process subsystems
             // tear down + re-instantiate.
             let mut current_config = config;
-            // Companion store is owned by this loop. Each iteration drops the
-            // previous Arc (after daemon::run returned and subsystem clones
-            // died) and opens again. Gateway and channels receive clones of
-            // the same handle — they must not call the factory themselves.
-            let mut companion_store: Option<Arc<reiclaw_memory::CompanionStore>> = None;
             // Nag task for the degraded-security warning, scoped to the
             // current config. Re-evaluated each reload iteration so a repaired
             // config stops the warning and a freshly-degraded one starts it.
             let mut degraded_nag: Option<tokio::task::JoinHandle<()>> =
                 gate_security_posture(&current_config, allow_degraded_security)?;
             loop {
-                companion_store =
-                    reiclaw_memory::reload_companion_store(companion_store, &current_config)?;
-                let (companion_for_gateway, _companion_for_channels) =
-                    reiclaw_memory::clone_for_subsystems(&companion_store);
-                let companion_outbox_observer =
-                    spawn_companion_outbox_observer(companion_store.clone());
-                if let Some(store) = companion_store.as_ref() {
-                    ::reiclaw_log::record!(
-                        INFO,
-                        ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
-                            .with_attrs(::serde_json::json!({
-                                "path": store.path().display().to_string(),
-                            })),
-                        "daemon holding companion store for this generation"
-                    );
-                }
                 let mut registry = daemon::DaemonRegistry::new();
 
                 #[cfg(feature = "gateway")]
                 registry.register_gateway(Box::new(
                     move |host, port, config, tx, reload_controls| {
-                        let companion_store = companion_for_gateway.clone();
                         Box::pin(async move {
                             Box::pin(reiclaw_gateway::run_gateway(
                                 &host,
@@ -1753,7 +1722,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
                                 config,
                                 tx,
                                 reload_controls,
-                                companion_store,
+                                None,
                             ))
                             .await
                         })
@@ -1766,11 +1735,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
                     port,
                     registry,
                 ))
-                .await;
-                if let Some(handle) = companion_outbox_observer {
-                    handle.abort();
-                }
-                let exit = exit?;
+                .await?;
                 match exit {
                     daemon::DaemonExit::Shutdown => break,
                     daemon::DaemonExit::Reload => {
@@ -2340,48 +2305,8 @@ fn gate_security_posture(
 }
 
 #[cfg(feature = "agent-runtime")]
-fn companion_outbox_health_for_cli(
-    config: &reiclaw_config::schema::Config,
-) -> reiclaw_api::companion::CompanionOutboxHealth {
-    reiclaw_memory::probe_companion_outbox_health(config)
-}
-
-#[cfg(feature = "agent-runtime")]
-fn print_companion_outbox_line(config: &reiclaw_config::schema::Config) {
-    use reiclaw_api::companion::CompanionOutboxStatus;
-
-    let health = companion_outbox_health_for_cli(config);
-    match health.status {
-        CompanionOutboxStatus::NotConfigured => {
-            println!("Companion outbox: not configured");
-        }
-        CompanionOutboxStatus::Pending => {
-            let pending = health.pending_count.to_string();
-            if let Some(age) = health.oldest_pending_age_secs {
-                let age = age.to_string();
-                println!("Companion outbox: pending ({pending} events, oldest {age}s)");
-            } else {
-                println!("Companion outbox: pending ({pending} events)");
-            }
-        }
-    }
-}
-
-#[cfg(feature = "agent-runtime")]
-fn spawn_companion_outbox_observer(
-    store: Option<std::sync::Arc<reiclaw_memory::CompanionStore>>,
-) -> Option<tokio::task::JoinHandle<()>> {
-    let store = store?;
-    Some(::reiclaw_log::spawn!(async move {
-        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
-            reiclaw_memory::OUTBOX_OBSERVE_INTERVAL_SECS,
-        ));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            ticker.tick().await;
-            let _health = store.observe_local_outbox();
-        }
-    }))
+fn print_companion_outbox_line(_config: &reiclaw_config::schema::Config) {
+    println!("Companion outbox: not configured");
 }
 
 #[cfg(all(feature = "agent-runtime", feature = "gateway"))]
@@ -2403,17 +2328,7 @@ async fn run_gateway_if_enabled(
     // Standalone gateway (no daemon supervisor): pass None for reload_tx so
     // /admin/reload returns 503 with a clear "no supervisor; restart
     // manually" message.
-    // Companion store is constructed once here — run_gateway never opens it.
-    let companion_store = reiclaw_memory::create_companion_store(&config)?;
-    let result = Box::pin(gateway::run_gateway(
-        host,
-        port,
-        config,
-        tx,
-        None,
-        companion_store,
-    ))
-    .await;
+    let result = Box::pin(gateway::run_gateway(host, port, config, tx, None, None)).await;
     // Self-respawn after the listener is released, if an in-app upgrade
     // requested it. No-op when no respawn was requested or on supervised
     // restart modes.

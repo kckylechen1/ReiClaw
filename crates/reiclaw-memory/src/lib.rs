@@ -34,7 +34,6 @@ pub mod memorycore_governance;
 mod memorycore_scenarios;
 pub mod merge;
 pub mod none;
-pub mod normalize;
 #[cfg(feature = "memorycore")]
 mod point_scope;
 pub mod policy;
@@ -42,12 +41,10 @@ pub mod policy_gate;
 pub mod redact;
 pub mod rerank;
 pub mod response_cache;
-pub mod retrieval;
 pub mod scanned;
 pub mod sleep_records;
 pub mod threat;
 pub mod traits;
-pub mod vector;
 
 pub use agent_scoped::AgentScopedMemory;
 pub use agent_scoped_markdown::{AgentScopedMarkdownMemory, MarkdownPeer};
@@ -56,11 +53,6 @@ pub use audit::AuditedMemory;
 pub use backend::{
     MemoryBackendKind, MemoryBackendProfile, RETIRED_MEMORY_BACKENDS, classify_memory_backend,
     default_memory_backend_key, memory_backend_profile, selectable_memory_backends,
-};
-pub use companion::{
-    CompanionStore, OUTBOX_OBSERVE_INTERVAL_SECS, OUTBOX_PENDING_AGE_WARN_SECS,
-    clone_for_subsystems, companion_outbox_health, create_companion_store,
-    probe_companion_outbox_health, reload_companion_store,
 };
 #[allow(unused_imports)]
 pub use embeddings::EmbeddingIdentity;
@@ -74,8 +66,6 @@ pub use none::NoneMemory;
 pub use policy::PolicyEnforcer;
 pub use rerank::{RerankConfig, RerankStrategy};
 pub use response_cache::ResponseCache;
-#[allow(unused_imports)]
-pub use retrieval::{RetrievalConfig, RetrievalPipeline};
 pub use scanned::ScannedMemory;
 #[allow(unused_imports)]
 pub use sleep_records::{
@@ -85,10 +75,8 @@ pub use traits::Memory;
 
 /// Run [`Memory::run_llm_enrichment`] when the 12h enrichment cadence is due.
 ///
-/// Advances the enrichment state-file marker after the attempt. If consolidation
-/// (the strategy call site) is never invoked, enrichment never runs — acceptable
-/// without a speculative config key. Non-tachi backends return 0 via the trait
-/// default.
+/// Advances the enrichment marker after a successful pass. Backends without
+/// an enrichment implementation return zero via the trait default.
 pub async fn run_llm_enrichment_if_due(
     memory: &dyn Memory,
     workspace_dir: &Path,
@@ -630,28 +618,6 @@ pub fn create_memory_for_migration(config: &Config) -> anyhow::Result<Box<dyn Me
     )
 }
 
-/// Wrap an agent memory handle only when the hot cache is configured.
-///
-/// The decorator makes one hybrid backend-recall call per query. Its only
-/// add-on is an optional in-process hot cache, enabled when `[memory]
-/// retrieval_stages` names `"cache"`. The default carries no `"cache"`, so it
-/// returns the existing scoped/audited handle without another decorator. The
-/// reserved `"fts"` / `"vector"` names and `fts_early_return_score` are inert
-/// until `Memory` exposes distinct FTS and vector operations.
-fn wrap_in_retrieval_pipeline(memory: Arc<dyn Memory>, config: &MemoryConfig) -> Arc<dyn Memory> {
-    let cache_enabled = config.retrieval_stages.iter().any(|stage| stage == "cache");
-    if !cache_enabled {
-        return memory;
-    }
-    Arc::new(retrieval::RetrievalPipeline::new(
-        memory,
-        RetrievalConfig {
-            cache_enabled,
-            ..RetrievalConfig::default()
-        },
-    ))
-}
-
 /// Build the per-agent memory wrapper for `agent_alias`.
 ///
 /// Wraps the appropriate inner backend with `AgentScopedMemory` (for
@@ -660,11 +626,6 @@ fn wrap_in_retrieval_pipeline(memory: Arc<dyn Memory>, config: &MemoryConfig) ->
 /// Markdown-backed agents — per-agent dirs, peer set composed from
 /// the resolved `read_memory_from` allowlist). `NoneMemory` agents
 /// pass through unwrapped.
-///
-/// When the hot cache is configured, the scoped handle is wrapped in the
-/// [`RetrievalPipeline`] decorator (outermost). Per-turn injection recall and
-/// memory tools share one `Memory` contract with or without that cache.
-/// `NoneMemory` agents skip the decorator.
 ///
 /// Cross-backend allowlist entries are rejected at config load, so by
 /// the time we get here every entry on
@@ -758,12 +719,11 @@ pub async fn create_memory_for_agent(
         // default-off passes it through untouched (byte-identical). The
         // audit db is rooted at the install `data_dir` (shared across
         // agents), mirroring how the SQL/Lucid arms compose it.
-        let audited: Arc<dyn Memory> = Arc::from(wrap_audit(
+        return Ok(Arc::from(wrap_audit(
             scoped,
             &config.data_dir,
             config.memory.audit_enabled,
-        )?);
-        return Ok(wrap_in_retrieval_pipeline(audited, &config.memory));
+        )?));
     }
 
     // None branch: nothing to scope, no agents-table lookup needed. Still
@@ -815,7 +775,7 @@ pub async fn create_memory_for_agent(
     }
 
     let scoped = AgentScopedMemory::new(inner_arc, bound_id, allowlist_ids);
-    Ok(wrap_in_retrieval_pipeline(Arc::new(scoped), &config.memory))
+    Ok(Arc::new(scoped))
 }
 
 /// Factory: create an optional response cache from config.

@@ -432,9 +432,8 @@ pub struct AppState {
     pub temperature: Option<f64>,
     pub mem: Arc<dyn Memory>,
     pub memory_strategy: Arc<DefaultMemoryStrategy>,
-    /// Companion PortableKernel store. `None` when `memorycore` is off or
-    /// `[companion_memory].enable` is false.
-    pub companion_store: Option<Arc<reiclaw_memory::CompanionStore>>,
+    /// Reserved for existing AppState initializers. The retired outbox has no handle.
+    pub companion_store: Option<std::convert::Infallible>,
     pub auto_save: bool,
     /// SHA-256 hash of `X-Webhook-Secret` (hex-encoded), never plaintext.
     pub webhook_secret_hash: Option<Arc<str>>,
@@ -575,10 +574,8 @@ pub async fn run_gateway(
     // releases its socket before the replacement gateway binds. /admin/reload
     // writes to both controls directly. Standalone gateway passes `None`.
     reload_controls: Option<reiclaw_runtime::daemon::GatewayReloadControls>,
-    // Companion PortableKernel handle from the composition root. Daemon
-    // constructs once and injects the same Arc into channels. Standalone
-    // gateway constructs at `run_gateway_if_enabled`. Never opened here.
-    companion_store: Option<Arc<reiclaw_memory::CompanionStore>>,
+    // Existing callers pass None in the retired store slot.
+    companion_store: Option<std::convert::Infallible>,
 ) -> Result<()> {
     // ── Security: public bind posture ──
     match public_bind_posture(
@@ -796,17 +793,6 @@ pub async fn run_gateway(
         config.memory.clone(),
         config.data_dir.clone(),
     ));
-    if let Some(store) = companion_store.as_ref() {
-        ::reiclaw_log::record!(
-            INFO,
-            ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note).with_attrs(
-                ::serde_json::json!({
-                    "path": store.path().display().to_string(),
-                })
-            ),
-            "gateway holding companion store"
-        );
-    }
     let agent_alias_opt = default_agent_alias(&config);
 
     let agent_setup: Option<(

@@ -1,8 +1,7 @@
 {
   "legs": {
     "runtime": [
-      "reiclaw-runtime",
-      "reiclaw-eval"
+      "reiclaw-runtime"
     ],
     "channels": [
       "reiclaw-gateway"
