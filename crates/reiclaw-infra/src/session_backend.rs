@@ -139,6 +139,22 @@ pub trait SessionBackend: Send + Sync {
             .collect()
     }
 
+    /// Read up to `limit` messages in ascending ID order, taking the newest
+    /// rows strictly before `before_id` (or the newest rows overall).
+    /// IDs are persisted row IDs. Backends without this capability must not
+    /// substitute an unbounded read or synthesize a cursor.
+    fn load_recent_messages(
+        &self,
+        _session_key: &str,
+        _before_id: Option<i64>,
+        _limit: usize,
+    ) -> std::io::Result<Vec<(i64, TimestampedMessage)>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "bounded session history is unsupported",
+        ))
+    }
+
     /// Append a single message to a session.
     fn append(&self, session_key: &str, message: &ChatMessage) -> std::io::Result<()>;
 

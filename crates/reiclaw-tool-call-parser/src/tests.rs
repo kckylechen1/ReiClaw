@@ -2528,11 +2528,11 @@ fn parse_tool_call_value_handles_top_level_name() {
 #[test]
 fn parse_tool_call_value_accepts_top_level_parameters_alias() {
     let value = serde_json::json!({
-        "name": "schedule",
+        "name": "test_tool",
         "parameters": {"action": "create", "message": "test"}
     });
     let result = parse_tool_call_value(&value).expect("tool call should parse");
-    assert_eq!(result.name, "schedule");
+    assert_eq!(result.name, "test_tool");
     assert_eq!(
         result.arguments.get("action").and_then(|v| v.as_str()),
         Some("create")

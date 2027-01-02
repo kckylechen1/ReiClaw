@@ -101,8 +101,7 @@ pub struct BuilderSubmission {
     /// Runtime profile preset key from the runtime Quickstart catalogue, or the
     /// alias of an existing `runtime-profiles.<alias>`.
     pub runtime_profile: SelectorChoice<String>,
-    /// Memory step. Either a fresh [`MemoryChoice`] or the alias of
-    /// an existing `storage.<type>.<alias>` entry.
+    /// Memory step. Select a built-in backend with `SelectorChoice::Fresh`.
     pub memory: SelectorChoice<MemoryChoice>,
     /// Channels step. 0..N entries. Each is either a freshly-built
     /// [`ChannelQuickStart`] or the alias of an existing channel.

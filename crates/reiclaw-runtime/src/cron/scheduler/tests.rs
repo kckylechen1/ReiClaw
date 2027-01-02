@@ -223,13 +223,7 @@ fn cron_agent_run_security_policy_excludes_scheduler_mutation_tools_by_default()
 
     let policy = cron_agent_run_security_policy(&security, &job);
 
-    for tool in [
-        "cron_add",
-        "cron_update",
-        "cron_remove",
-        "cron_run",
-        "schedule",
-    ] {
+    for tool in ["cron_add", "cron_update", "cron_remove", "cron_run"] {
         assert!(
             !policy.is_tool_allowed(tool),
             "{tool} must be excluded from default cron agent runs"

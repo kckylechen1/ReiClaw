@@ -4,7 +4,7 @@ const React = require('react');
 const { dom, createRoot, jiti } = require('./dom-harness.cjs')();
 const Dialog = jiti('../src/components/OwnerKeyDialog.tsx').default;
 const auth = jiti('../src/lib/auth.ts');
-const { apiFetch } = jiti('../src/lib/api.ts');
+const { apiFetch, getMapKeys } = jiti('../src/lib/api.ts');
 const { reviewFetch } = jiti('../src/lib/review.ts');
 
 // jsdom has no modal support.
@@ -102,10 +102,40 @@ test('backing out changes nothing and says so', () => mounted(async () => {
 test('owner records use the key, and a stale key falls back to asking', async () => {
   auth.setOwnerKey('owner');
   assert.deepEqual(await reviewFetch('/api/review/inbox'), { saved: true });
-  await assert.rejects(reviewFetch('/api/config/agent-options'), { status: 403 });
+  await assert.rejects(getMapKeys('agents', reviewFetch), { status: 403 });
   assert.deepEqual(calls.map(call => call.token), ['owner', 'login']);
   auth.setOwnerKey('stale');
   await assert.rejects(reviewFetch('/api/review/inbox'), { status: 403 });
   assert.equal(auth.getOwnerKey(), null);
   assert.equal(auth.getToken(), 'login');
+});
+
+test('Review uses the paired login for aliases and the owner key for the main inbox', async () => {
+  const { MemoryRouter } = require('react-router-dom');
+  const { AuthProvider } = jiti('../src/hooks/useAuth.ts');
+  const Review = jiti('../src/pages/Review.tsx').default;
+  auth.setOwnerKey('owner');
+  globalThis.fetch = async (path, options) => {
+    const url = new URL(path, window.location.origin);
+    const token = new Headers(options.headers).get('Authorization');
+    calls.push({ path, token });
+    if (url.pathname === '/api/config/map-keys') return Response.json({ path: 'agents', keys: ['nova', 'main'] });
+    if (url.pathname === '/api/review/inbox') return Response.json({ items: [], next_offset: null });
+    if (url.pathname === '/api/user-model/heads') return Response.json({ heads: [] });
+    return Response.json({});
+  };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(() => root.render(React.createElement(MemoryRouter, { initialEntries: ['/review'] },
+      React.createElement(AuthProvider, null, React.createElement(Review)))));
+    assert.equal(container.querySelector('select').value, 'main');
+    assert.ok(calls.some(call => call.path === '/api/config/map-keys?path=agents'));
+    assert.ok(calls.some(call => call.path.startsWith('/api/review/inbox?') && call.path.includes('agent=main')));
+    for (const { path, token } of calls) {
+      assert.equal(token, path.startsWith('/api/config/') ? 'Bearer login' : 'Bearer owner', path);
+    }
+  } finally {
+    await act(() => root.unmount());
+  }
 });

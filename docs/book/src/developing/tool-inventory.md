@@ -40,7 +40,7 @@ product integrations.
 | Tool(s) | Why they stay |
 |---|---|
 | `memory_store`, `memory_recall`, `memory_forget`, `episode_read` | These tools share memory ownership rules. With `agents.<alias>.recall` enabled, the parent can use `episode_read` in [archive_times mode](../agents/delegation.md#recall) to read verified timestamps for the authorized chat. |
-| `cron_add`, `cron_list`, `cron_remove`, `cron_update`, `cron_run`, `cron_runs`, `schedule` | Scheduling affects autonomous execution, ownership, and run history; keep it policy-visible in core. |
+| `cron_add`, `cron_list`, `cron_remove`, `cron_update`, `cron_run`, `cron_runs` | Scheduling affects autonomous execution, ownership, and run history; keep it policy-visible in core. |
 | `reasoning_subagent` | The default Advisor has no tools. The optional `scout` mode restricts the parent's `file_read` to designated files under the parent turn's permissions and budget. The child reports findings and blockers. The parent handles user corrections and can cancel active children. |
 | `send_message_to_peer` | Retain authorized named-peer collaboration and each recipient's identity/policy. ADR-027 replaces implicit detached launching with distinct delivery, continuation, and new-work admission; peer membership is not shared memory or tool authority. Legacy `spawn_subagent` and `delegate` remain retired. |
 | `ask_user`, `escalate_to_human`, `reaction`, `poll`, `channel_room` | These are channel-bridging operator interaction primitives with late-bound channel handles and receipts. |
@@ -63,8 +63,7 @@ boundaries because they add platform, dependency, network, or UI surface area.
 | `backup`, `data_management` | Implementations and operator routes retired. | Host-managed backup and retention own the active config/data directories. Existing archives remain on disk; `[backup]` / `[data_retention]` warn and schedule no work. |
 | `memory_export`, `memory_purge` | Removed from the model surface; implementations deleted. | Retired (S9c-2): names reserved in `RETIRED_OPERATOR_TOOL_NAMES`; underlying `Memory::purge_session` and owner agent-deletion cascades through gateway/CLI APIs stay intact. |
 | `screenshot` | Captures the retained visual/UI surface. | Uses the shared filesystem and policy guards. |
-| `security_ops` | Retired from the model surface. | Default-off diagnostics with no operator surface; the module stays compiled but unreachable, and enabling the section only emits a startup/reload notice. See "Retired Operator Tools" below. |
-| `verifiable_intent` | Config-gated trust policy. **The `vi_verify` tool is temporarily withheld from the model-visible registry.** | Keep gated and first-party; intent issuance and verification affect trust policy and should stay first-party until the credential boundary is stable. No chain verifier exists yet, so `vi_verify` is not registered even when `verifiable_intent.enabled = true`; enabling the section now only emits a warning naming that gap, at process startup and again on each daemon reload. The issuance and verification library paths are unchanged. Restore registration only behind a verify-and-evaluate path that consumes a verified chain result. |
+| `vi_verify` | Withheld from the model-visible registry. | A future registration requires a credential chain verifier. The old `[verifiable_intent]` section is ignored with a tombstone warning. |
 
 ## Retired Operator Tools
 
@@ -81,7 +80,7 @@ block an MCP or plugin tool that reuses one of these names.
 | `model_routing_config` | `GET/PUT/DELETE /api/config...` (gateway config API, settings UI). Mutation actions additionally reject raw `api_key` values. |
 | `model_switch` | Explicit owner selection. The web model selector and `/model <type>.<alias>` command write `agents.<alias>.model_provider` through the gateway config API and reconnect the chat session. The agent cannot switch its own model through a tool. |
 | `proxy_config` | `PUT /api/config/proxy.*` persists the canonical `[proxy]` config; the daemon applies it at process startup (runtime global plus, for `scope = "environment"`, process env) and refreshes the runtime global on daemon reload. The `apply_env` / `clear_env` actions were deleted outright: live process-env manipulation had no consumer and restart application replaces it. |
-| `security_ops` | None (default-off diagnostics, unreachable by design). `security_ops.enabled` stays parseable; enabling it emits a startup/reload notice. |
+| `security_ops` | No model or operator surface. The old `[security_ops]` section is ignored with a tombstone warning. |
 | `backup` | Host-managed backups; the in-process engine and `/api/agents/<alias>/backup*` routes are retired. |
 | `data_management` | Host-managed retention; the in-process engine and `/api/agents/<alias>/data-retention*` routes are retired. |
 
@@ -145,8 +144,12 @@ for their request, polling and recovery contract.
 are removed from the runtime registry. Repository and file operations use the
 retained policy-controlled shell and file primitives; optional network/media
 workflows can be supplied by explicitly admitted MCP tools. `reasoning_subagent`
-remains the bounded reasoning entry point. `task_list` keeps durable commitments,
-and `schedule` retains its minimal-profile membership.
+remains the bounded reasoning entry point. `task_list` keeps durable commitments.
+
+The duplicate `schedule` tool is retired. In full composition, use `cron_add`
+to create shell or agent jobs, `cron_list` to inspect them, `cron_update` to edit,
+pause or resume them, and `cron_remove` to cancel them. Existing jobs use the
+same cron store and scheduler. The `rei cron` CLI also manages these jobs.
 
 The retired `pipeline`, `image_gen`, `file_upload`, `file_upload_bundle`, and
 `file_download` config sections produce retirement warnings and cannot register

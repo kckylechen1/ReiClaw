@@ -210,9 +210,19 @@ async fn retired_tools_stay_absent_without_removing_human_channel_tools() {
         "send_via has no turn-routing consumer and must not be offered or elevated"
     );
     assert!(names.contains(&"ask_user"));
-    assert!(names.contains(&"escalate_to_human"));
+    for retired in [
+        "escalate_to_human",
+        "sessions_list",
+        "sessions_history",
+        "sessions_send",
+        "sessions_current",
+        "screenshot",
+    ] {
+        assert!(is_retired_operator_tool_name(retired));
+        assert!(!names.contains(&retired));
+    }
     assert!(registry.ask_user_handle.is_some());
-    assert!(registry.escalate_handle.is_some());
+    assert!(registry.escalate_handle.is_none());
 }
 
 #[test]
@@ -269,8 +279,8 @@ fn shared_store_tools_open_data_dir_not_per_agent_workspace() {
 
     let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
     assert!(
-        names.iter().any(|n| n.starts_with("sessions")),
-        "session tools must register"
+        names.contains(&"session_search"),
+        "scoped session search must register"
     );
 
     // The store opens under the shared data_dir, never the per-agent
@@ -424,7 +434,6 @@ fn minimal_composition_cuts_registry_to_membership() {
         "file_edit",
         "glob_search",
         "content_search",
-        "schedule",
         "reasoning_subagent",
     ] {
         assert!(
@@ -988,12 +997,10 @@ fn retired_operator_tools_absent_from_every_assembly_path() {
     // elevation resolves targets against), whatever re-admits them:
     //
     // - absent `composition` (resolves as full),
-    // - explicit `composition = "full"`,
-    // - config sections explicitly enabling the retired tools.
+    // - explicit `composition = "full"`.
     fn assembled(
         tmp: &TempDir,
         composition: Option<reiclaw_config::composition::Composition>,
-        enable_retired_sections: bool,
     ) -> (Vec<String>, Vec<String>) {
         let security = Arc::new(SecurityPolicy::default());
         let mem: Arc<dyn Memory> = Arc::from(
@@ -1009,9 +1016,6 @@ fn retired_operator_tools_absent_from_every_assembly_path() {
         );
         let mut cfg = test_config(tmp);
         cfg.composition = composition;
-        if enable_retired_sections {
-            cfg.security_ops.enabled = true;
-        }
         let result = all_tools(
             Arc::new(cfg.clone()),
             &security,
@@ -1035,17 +1039,15 @@ fn retired_operator_tools_absent_from_every_assembly_path() {
         )
     }
 
-    for (label, composition, enable) in [
-        ("absent composition", None, false),
+    for (label, composition) in [
+        ("absent composition", None),
         (
             "explicit full composition",
             Some(reiclaw_config::composition::Composition::Full),
-            false,
         ),
-        ("enabled retired sections, absent composition", None, true),
     ] {
         let tmp = TempDir::new().unwrap();
-        let (tools, arcs) = assembled(&tmp, composition, enable);
+        let (tools, arcs) = assembled(&tmp, composition);
         for retired in RETIRED_OPERATOR_TOOL_NAMES {
             assert!(
                 !tools.iter().any(|n| n == retired),
@@ -1168,7 +1170,7 @@ fn all_tools_omits_read_skill_for_full_agent_override_over_global_compact() {
 /// credential. Until a chain verifier exists the tool must not reach the model
 /// even when an operator opts in.
 #[test]
-fn vi_verify_is_not_registered_even_when_verifiable_intent_is_enabled() {
+fn vi_verify_is_not_registered_without_a_chain_verifier() {
     let tmp = TempDir::new().unwrap();
     let security = Arc::new(SecurityPolicy::default());
     let mem_cfg = MemoryConfig {
@@ -1178,9 +1180,7 @@ fn vi_verify_is_not_registered_even_when_verifiable_intent_is_enabled() {
     let mem: Arc<dyn Memory> =
         Arc::from(reiclaw_memory::create_memory(&mem_cfg, tmp.path(), None).unwrap());
 
-    let mut cfg = test_config(&tmp);
-    cfg.verifiable_intent.enabled = true;
-
+    let cfg = test_config(&tmp);
     let tools = all_tools(
         Arc::new(cfg.clone()),
         &security,

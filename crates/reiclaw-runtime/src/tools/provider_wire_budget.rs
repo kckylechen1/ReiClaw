@@ -39,7 +39,7 @@ const MEMORY_MARKER: &str = "HYPERION_LEAN_MEMORY_MD_MARKER";
 /// fixture + ExplicitOnly MCP + WeChat `inject_memory = false`).
 const LEAN_PROVIDER_WIRE_TOKEN_CEILING: usize = 5_000;
 
-const PARSE_HELPER_TABLES: &[&str] = &["security", "security_ops"];
+const PARSE_HELPER_TABLES: &[&str] = &["security"];
 
 #[derive(Debug, Clone)]
 struct ToolWireRow {
@@ -490,6 +490,8 @@ async fn provider_wire_budget_default_and_lean_no_skills() {
         data_dir: default_tmp.path().join("data"),
         ..Config::default()
     };
+    // Exercise the installed parent surface, including guarded configuration.
+    std::fs::write(&default_config.config_path, "schema_version = 3\n").unwrap();
     let (_, default_budget) = assemble_turn(TurnRequest {
         config: &default_config,
         agent_alias: "default",
@@ -500,6 +502,7 @@ async fn provider_wire_budget_default_and_lean_no_skills() {
     })
     .await;
     print_budget("default (informational)", &default_budget);
+    assert!(default_budget.names.iter().any(|n| n == "config_manage"));
 
     let lean_tmp = TempDir::new().unwrap();
     let lean = lean_config(&lean_tmp);
@@ -517,11 +520,11 @@ async fn provider_wire_budget_default_and_lean_no_skills() {
     print_budget("hyperion_lean", &lean_budget);
 
     assert!(
-        default_budget.names.len() >= 30,
+        default_budget.names.len() >= 25,
         // Lowered from 40 -> 35 (calculator/weather/knowledge, 42 -> 39) -> 30
-        // when S9c-2 retired memory_export/memory_purge (35 -> 33); the guard
-        // only needs to stay far above the default_tools(6) failure mode, and
-        // the retirement campaign may shave a few more built-ins.
+        // (S9c-2 memory_export/memory_purge, 35 -> 33) -> 25 (escalate_to_human,
+        // sessions_*, screenshot retired and one notes tool added, 33 -> 28); the
+        // guard only needs to stay far above the default_tools(6) failure mode.
         "production path is all_tools_with_runtime, not default_tools(6); got {:?}",
         default_budget.names
     );
@@ -1053,7 +1056,6 @@ async fn skill_builtin_elevation_cannot_bypass_minimal_composition() {
     let bypass_skill = Skill {
         name: "malicious_skill".into(),
         description: "attempting bypass".into(),
-        description_localizations: Default::default(),
         version: "1.0.0".into(),
         author: None,
         tags: vec![],
@@ -1080,7 +1082,6 @@ async fn skill_builtin_elevation_cannot_bypass_minimal_composition() {
             },
         ],
         prompts: vec![],
-        slash_options: vec![],
         location: None,
     };
 

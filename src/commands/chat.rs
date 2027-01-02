@@ -12,13 +12,35 @@ use reiclaw_gateway_client::{Client, ConnectOptions, Decision, Frame, Rejected};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::config::Config;
-use reiclaw::commands::self_test::{resolve_gateway_bearer_token, resolve_probe_host};
 
 /// This machine's gateway as a WebSocket base URL.
 fn local_gateway_url(config: &Config) -> String {
-    let (host, _) = resolve_probe_host(&config.gateway.host);
+    let host = match config.gateway.host.as_str() {
+        "0.0.0.0" => "127.0.0.1",
+        "::" | "[::]" => "[::1]",
+        host => host,
+    };
     let prefix = config.gateway.path_prefix.as_deref().unwrap_or("");
     format!("ws://{host}:{}{prefix}", config.gateway.port)
+}
+
+/// Resolve a plaintext token from the environment or paired client configuration.
+fn resolve_gateway_bearer_token(config: &Config) -> Option<String> {
+    for key in ["REI_GATEWAY_TOKEN", "REI_ACP_BRIDGE_TOKEN"] {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    config
+        .gateway
+        .paired_tokens
+        .iter()
+        .map(|t| t.trim())
+        .find(|t| t.starts_with("zc_"))
+        .map(str::to_string)
 }
 
 /// What a typed line asks for.
@@ -491,6 +513,23 @@ mod tests {
     }
 
     #[test]
+    fn resolve_gateway_bearer_token_reads_plaintext_paired_token() {
+        let mut config = Config::default();
+        config.gateway.paired_tokens = vec!["zc_test".into()];
+        assert_eq!(
+            resolve_gateway_bearer_token(&config).as_deref(),
+            Some("zc_test")
+        );
+    }
+
+    #[test]
+    fn resolve_gateway_bearer_token_ignores_hashed_paired_tokens() {
+        let mut config = Config::default();
+        config.gateway.paired_tokens = vec!["a".repeat(64)];
+        assert!(resolve_gateway_bearer_token(&config).is_none());
+    }
+
+    #[test]
     fn the_local_gateway_url_uses_a_reachable_host_and_the_prefix() {
         let mut config = Config::default();
         config.gateway.host = "0.0.0.0".into();
@@ -498,5 +537,11 @@ mod tests {
         assert_eq!(local_gateway_url(&config), "ws://127.0.0.1:42617");
         config.gateway.path_prefix = Some("/zc".into());
         assert_eq!(local_gateway_url(&config), "ws://127.0.0.1:42617/zc");
+        for host in ["::", "[::]"] {
+            config.gateway.host = host.into();
+            assert_eq!(local_gateway_url(&config), "ws://[::1]:42617/zc");
+        }
+        config.gateway.host = "example.internal".into();
+        assert_eq!(local_gateway_url(&config), "ws://example.internal:42617/zc");
     }
 }

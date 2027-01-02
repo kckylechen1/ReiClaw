@@ -12,7 +12,6 @@ pub mod util;
 
 pub mod agent;
 pub mod approval;
-pub mod browse;
 pub mod cost;
 pub mod cron;
 pub mod daemon;
@@ -20,7 +19,6 @@ pub mod doctor;
 pub mod health;
 pub mod heartbeat;
 pub mod hooks;
-pub mod integrations;
 pub mod observability;
 pub mod peers;
 pub mod personal_file;

@@ -162,6 +162,14 @@ impl std::fmt::Display for UnsupportedSchemaError {
 
 impl std::error::Error for UnsupportedSchemaError {}
 
+pub(crate) fn reject_retired_runtime_kind(kind: &str) -> Result<()> {
+    anyhow::ensure!(
+        kind != "cloudflare",
+        "runtime.kind='cloudflare' is retired. Select 'native' or 'docker' explicitly."
+    );
+    Ok(())
+}
+
 /// Reject unsupported generations before parsing, recovery or persistence.
 pub fn require_current_schema(value: &toml::Value) -> Result<()> {
     if let Some(table) = value.as_table() {
@@ -171,6 +179,13 @@ pub fn require_current_schema(value: &toml::Value) -> Result<()> {
     reject_retired_channel_config(value)?;
     crate::retired_security::reject_retired_security_config(value)?;
     crate::retired_session_backend::reject_retired_session_backend_config(value)?;
+    if let Some(kind) = value
+        .get("runtime")
+        .and_then(|runtime| runtime.get("kind"))
+        .and_then(toml::Value::as_str)
+    {
+        reject_retired_runtime_kind(kind)?;
+    }
     let version = detect_version(value).map_err(|err| UnsupportedSchemaError(err.to_string()))?;
     if version != CURRENT_SCHEMA_VERSION {
         return Err(UnsupportedSchemaError(format!(
@@ -736,22 +751,31 @@ temperature = "hot"
         let raw = r#"
 schema_version = 3
 
-[providers.tts]
-edge = "oops"
+[providers.models]
+broken_family = "oops"
+
+[providers.models.openai]
+broken = "oops"
 
 [providers.models.openai.rag_bot]
 uri = "http://localhost:8000/v1"
 model = "m"
 "#;
         let load = parse_current_salvaged(raw).unwrap();
-        assert_eq!(load.dropped, vec!["providers.tts.edge"]);
+        assert_eq!(
+            load.dropped,
+            vec![
+                "providers.models.broken_family",
+                "providers.models.openai.broken"
+            ]
+        );
         assert!(
             load.config
                 .providers
                 .models
                 .find("openai", "rag_bot")
                 .is_some(),
-            "valid model alias must survive a malformed TTS family"
+            "valid model alias must survive a malformed sibling"
         );
     }
 
@@ -1072,7 +1096,7 @@ wire_api = "responses"
                     "[providers.models.\"{family}\".private_alias]\napi_key = 'private-test-key'\n"
                 ),
                 format!("[agents.owner]\nmodel_provider = '{family}.private_alias'\n"),
-                format!("[agents.owner]\nclassifier_provider = '{family}.private_alias'\n"),
+                format!("[agents.owner]\nadvisor = 'model:{family}.private_alias'\n"),
                 format!("[providers.models.openai.home]\nfallback = ['{family}.private_alias']\n"),
             ] {
                 let raw = format!("schema_version = 3\n{body}");

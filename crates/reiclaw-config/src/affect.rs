@@ -40,7 +40,6 @@ pub const INTIMATE_DENIED_TOOLS: &[&str] = &[
     "cron_update",
     "cron_run",
     "cron_runs",
-    "schedule",
     "memory_store",
     "memory_forget",
     "propose_soul_change",

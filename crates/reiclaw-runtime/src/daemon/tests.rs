@@ -325,80 +325,6 @@ async fn supervisor_backs_off_on_fast_ok_exit_loop() {
 }
 
 #[test]
-fn detects_no_supervised_channels() {
-    let config = Config::default();
-    assert!(!has_supervised_channels(&config));
-}
-
-#[test]
-fn all_disabled_channels_not_supervised() {
-    let mut config = Config::default();
-    for (alias, token) in [("clamps", "token"), ("glados", "token2")] {
-        config.channels.telegram.insert(
-            alias.to_string(),
-            reiclaw_config::schema::TelegramConfig {
-                enabled: false,
-                bot_token: token.into(),
-                ..Default::default()
-            },
-        );
-    }
-    assert!(!has_supervised_channels(&config));
-}
-
-#[test]
-fn detects_supervised_channels_present() {
-    let mut config = Config::default();
-    config.channels.telegram.insert(
-        "default".to_string(),
-        reiclaw_config::schema::TelegramConfig {
-            enabled: true,
-            bot_token: "token".into(),
-            api_base_url: reiclaw_config::schema::TELEGRAM_OFFICIAL_API_BASE_URL.to_string(),
-            stream_mode: reiclaw_config::schema::StreamMode::default(),
-            draft_update_interval_ms: 1000,
-            interrupt_on_new_message: false,
-            mention_only: false,
-            ack_reactions: None,
-            proxy_url: None,
-            approval_timeout_secs: 120,
-            excluded_tools: vec![],
-            reply_min_interval_secs: 0,
-            reply_queue_depth_max: 0,
-            debounce_ms: None,
-        },
-    );
-    assert!(has_supervised_channels(&config));
-}
-
-#[test]
-fn webhook_only_config_is_supervised() {
-    let mut config = Config::default();
-    config.channels.webhook.insert(
-        "default".to_string(),
-        reiclaw_config::schema::WebhookConfig {
-            enabled: true,
-            port: 8080,
-            listen_path: None,
-            send_url: None,
-            send_method: None,
-            auth_header: None,
-            secret: None,
-            dangerously_disable_replay_protection: false,
-            replay_window_secs: None,
-            replay_cache_capacity: None,
-            excluded_tools: vec![],
-            reply_min_interval_secs: 0,
-            reply_queue_depth_max: 0,
-            max_retries: None,
-            retry_base_delay_ms: None,
-            retry_max_delay_ms: None,
-        },
-    );
-    assert!(has_supervised_channels(&config));
-}
-
-#[test]
 fn resolve_delivery_none_when_unset() {
     let config = Config::default();
     let target = resolve_heartbeat_delivery(&config).unwrap();
@@ -921,8 +847,7 @@ async fn spawn_mock_gateway(response: Vec<u8>) -> (u16, tokio::sync::oneshot::Se
 
 #[test]
 fn gateway_probe_authority_maps_wildcards_and_brackets_ipv6() {
-    // Wildcards map to loopback (IPv4 -> 127.0.0.1, IPv6 -> [::1]) the same
-    // way the CLI self-test probe does.
+    // Wildcard binds use loopback for the local health probe.
     assert_eq!(gateway_probe_authority("0.0.0.0"), "127.0.0.1");
     assert_eq!(gateway_probe_authority("::"), "[::1]");
     assert_eq!(gateway_probe_authority("[::]"), "[::1]");

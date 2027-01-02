@@ -170,7 +170,7 @@ Use the existing scheduler, cron run records, memory/review path, and `BridgeOut
 - A healthy/no-impact check records normal run metadata and emits zero outbox messages. Verified impact names evidence and affected targets; the host persists a bounded finding/candidate and sends one deduplicated notice under existing attention rules.
 - Sentinel evidence does not itself authorize remediation. The body may act under a separately established, bounded owner workflow grant; otherwise it requests the missing approval through the existing surface. Workers receive scoped work and default to PR preparation; authorized landing follows §1.
 
-Preserve personal scheduling/reminders and the existing `schedule` behavior until a named replacement covers permissions, old jobs, and cancellation semantics. Unifying duplicate scheduler frontends is separate from retiring scheduling as a capability.
+Personal scheduling and reminders use the retained cron scheduler. See [ADR-026 §4](ADR-026-headless-rust-kernel-external-workbenches-and-complexity-budget.md#4-kernel-scope-pruning-aligning-body-capabilities-with-adr-017) for the duplicate frontend retirement and the retained job operations.
 
 ### 6. Evidence-based attention learning within existing sleep
 

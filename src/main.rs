@@ -100,9 +100,6 @@ fn discard_until_newline<R: std::io::BufRead>(reader: &mut R) -> std::io::Result
     }
 }
 
-#[cfg(feature = "agent-runtime")]
-use std::sync::Arc;
-
 fn parse_temperature(s: &str) -> std::result::Result<f64, String> {
     let t: f64 = s
         .parse()
@@ -147,13 +144,9 @@ fn print_no_command_help(cmd: clap::Command) -> Result<()> {
 
 #[cfg(feature = "agent-runtime")]
 mod alias_cli;
-#[cfg(feature = "agent-runtime")]
-mod browse;
 mod commands;
 #[cfg(feature = "agent-runtime")]
 mod gateway_helpers;
-#[cfg(feature = "agent-runtime")]
-mod integrations;
 #[cfg(feature = "agent-runtime")]
 mod security_status;
 #[cfg(feature = "agent-runtime")]
@@ -179,9 +172,8 @@ use gateway_helpers::{
 
 // Re-export so binary modules can use crate::<CommandEnum> while keeping a single source of truth.
 pub use reiclaw::{
-    AgentsCommands, BridgeCommands, ChannelCommands, CronCommands, GatewayCommands,
-    IntegrationCommands, MemoryCommands, ProvidersCommands, ServiceCommands, SkillBundleCommands,
-    SkillCommands,
+    AgentsCommands, BridgeCommands, ChannelCommands, CronCommands, GatewayCommands, MemoryCommands,
+    ProvidersCommands, ServiceCommands, SkillBundleCommands, SkillCommands,
 };
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -400,34 +392,10 @@ Examples:
     },
 
     #[command(long_about = "\
-Start the ACP server (JSON-RPC 2.0 over stdio).
-
-Launches a JSON-RPC 2.0 server on stdin/stdout for IDE and tool \
-integration. Supports session management and streaming agent \
-responses as notifications.
-
-Methods: initialize, session/new, session/prompt, session/stop.
-
-Examples:
-  rei acp                        # start ACP server
-  rei acp --max-sessions 5       # limit concurrent sessions")]
-    #[command(about = "Start the ACP server (JSON-RPC 2.0 over stdio)")]
-    Acp {
-        /// Maximum concurrent sessions (default: 10)
-        #[arg(long)]
-        max_sessions: Option<usize>,
-
-        /// Session inactivity timeout in seconds (default: 3600)
-        #[arg(long)]
-        session_timeout: Option<u64>,
-    },
-
-    #[command(long_about = "\
 Start the long-running autonomous daemon.
 
-Launches the full ReiClaw runtime: gateway server, all configured \
-channel surfaces (Telegram bridge, webhook ingress), heartbeat monitor, and \
-the cron scheduler. This is the recommended way to run ReiClaw in \
+Launches the gateway server, heartbeat monitor, and cron scheduler. \
+External channel bridges connect to the gateway separately. This is the recommended way to run ReiClaw in \
 production or as an always-on assistant.
 
 Use 'rei service install' to register the daemon as an OS \
@@ -474,12 +442,6 @@ Examples:
     /// Show system status (full details)
     #[command(long_about = "\
 Show system status (full details).
-
-When companion memory is enabled and companion-memory.db already exists,
-this command opens that file with deny-migration and never creates a
-missing store. Opening is not a strictly read-only inspect: SQLite takes
-a WAL lock, and the probe still applies owner-only permissions (0600)
-to the database file and any existing -wal/-shm sidecars.
 
 --format exit-code exits 0 if the gateway /health probe succeeds, 1 otherwise
 (for Docker HEALTHCHECK).")]
@@ -574,39 +536,10 @@ Examples:
         agents_command: AgentsCommands,
     },
 
-    /// Browse 50+ integrations
-    Integrations {
-        #[command(subcommand)]
-        integration_command: IntegrationCommands,
-    },
-
     /// Manage skills (user-defined capabilities)
     Skills {
         #[command(subcommand)]
         skill_command: SkillCommands,
-    },
-
-    /// Browse the shared workspace one directory at a time
-    #[command(long_about = "\
-List children of a directory under `<install>`/shared/. Paths are relative \
-to the shared workspace root; `..` traversal that escapes the root is \
-rejected. Used by the dashboard's skill-bundle directory picker and by \
-operators who want to inspect what's installed.
-
-Examples:
-  rei browse                  # list shared/ root
-  rei browse skills           # list shared/skills/
-  rei browse skills/coding    # list shared/skills/coding/")]
-    Browse {
-        /// Path relative to `<install>/shared/`. Empty = root.
-        #[arg(default_value = "")]
-        path: String,
-    },
-
-    #[command(hide = true)]
-    Auth {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        _legacy_args: Vec<String>,
     },
 
     #[command(long_about = "\
@@ -654,23 +587,6 @@ Property path tab completion is included automatically in `rei completions <shel
     Config {
         #[command(subcommand)]
         config_command: ConfigCommands,
-    },
-
-    /// Run diagnostic self-tests
-    #[command(long_about = "\
-Run diagnostic self-tests to verify the ReiClaw installation.
-
-By default, runs the full test suite including network checks \
-(gateway health, memory round-trip). Use --quick to skip network \
-checks for faster offline validation.
-
-Examples:
-  rei self-test             # full suite
-  rei self-test --quick     # quick checks only (no network)")]
-    SelfTest {
-        /// Run quick checks only (no network)
-        #[arg(long)]
-        quick: bool,
     },
 
     #[cfg(feature = "agent-runtime")]
@@ -1089,7 +1005,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
     }
 
     let default_floor = match &cli.command {
-        Commands::Acp { .. } | Commands::Agent { message: None, .. } => "warn",
+        Commands::Agent { message: None, .. } => "warn",
         _ => "info",
     };
 
@@ -1139,13 +1055,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
         return handle_estop_command(&config, estop_command, level, domains, tools);
     }
 
-    if matches!(&cli.command, Commands::Auth { .. }) {
-        anyhow::bail!(
-            "Provider subscription authentication is retired. {}",
-            reiclaw_config::providers::RESPONSES_MIGRATION
-        );
-    }
-
     // All other commands need config loaded first
     let mut config = Box::pin(Config::load_or_init()).await?;
     for section in config
@@ -1166,13 +1075,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
     // bootstrap read could not see, so refresh the runtime global from
     // the fully-loaded config; live-env application stays restart-only.
     config::set_runtime_proxy_config(config.proxy.clone());
-    // Must follow the trace sink init above, or the record has no destination.
-    // The daemon reload arm calls the same helper against its reloaded config.
-    #[cfg(feature = "agent-runtime")]
-    warn_verifiable_intent_withheld(&config);
-    #[cfg(feature = "agent-runtime")]
-    warn_withheld_operator_tools(&config);
-
     #[cfg(not(feature = "agent-runtime"))]
     {
         // Kernel-only mode: minimal CLI agent without channels/tools/gateway
@@ -1406,17 +1308,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
             ))
             .await
             .map(|_| ())
-        }
-
-        Commands::Acp {
-            max_sessions,
-            session_timeout,
-        } => {
-            let _ = (max_sessions, session_timeout);
-            anyhow::bail!(
-                "Legacy in-process `rei acp` has been retired; run the `rei-acp-bridge` \
-                 binary to connect ACP clients to the gateway."
-            )
         }
 
         Commands::Gateway { gateway_command } => {
@@ -1713,39 +1604,17 @@ async fn async_main(command: clap::Command) -> Result<()> {
             // the same across reloads — only the in-process subsystems
             // tear down + re-instantiate.
             let mut current_config = config;
-            // Companion store is owned by this loop. Each iteration drops the
-            // previous Arc (after daemon::run returned and subsystem clones
-            // died) and opens again. Gateway and channels receive clones of
-            // the same handle — they must not call the factory themselves.
-            let mut companion_store: Option<Arc<reiclaw_memory::CompanionStore>> = None;
             // Nag task for the degraded-security warning, scoped to the
             // current config. Re-evaluated each reload iteration so a repaired
             // config stops the warning and a freshly-degraded one starts it.
             let mut degraded_nag: Option<tokio::task::JoinHandle<()>> =
                 gate_security_posture(&current_config, allow_degraded_security)?;
             loop {
-                companion_store =
-                    reiclaw_memory::reload_companion_store(companion_store, &current_config)?;
-                let (companion_for_gateway, _companion_for_channels) =
-                    reiclaw_memory::clone_for_subsystems(&companion_store);
-                let companion_outbox_observer =
-                    spawn_companion_outbox_observer(companion_store.clone());
-                if let Some(store) = companion_store.as_ref() {
-                    ::reiclaw_log::record!(
-                        INFO,
-                        ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
-                            .with_attrs(::serde_json::json!({
-                                "path": store.path().display().to_string(),
-                            })),
-                        "daemon holding companion store for this generation"
-                    );
-                }
                 let mut registry = daemon::DaemonRegistry::new();
 
                 #[cfg(feature = "gateway")]
                 registry.register_gateway(Box::new(
                     move |host, port, config, tx, reload_controls| {
-                        let companion_store = companion_for_gateway.clone();
                         Box::pin(async move {
                             Box::pin(reiclaw_gateway::run_gateway(
                                 &host,
@@ -1753,7 +1622,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
                                 config,
                                 tx,
                                 reload_controls,
-                                companion_store,
+                                None,
                             ))
                             .await
                         })
@@ -1766,11 +1635,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
                     port,
                     registry,
                 ))
-                .await;
-                if let Some(handle) = companion_outbox_observer {
-                    handle.abort();
-                }
-                let exit = exit?;
+                .await?;
                 match exit {
                     daemon::DaemonExit::Shutdown => break,
                     daemon::DaemonExit::Reload => {
@@ -1790,13 +1655,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
                             &current_config.observability,
                             &current_config.data_dir,
                         );
-                        // A reload applies config the process has not seen, so an
-                        // operator who just enabled the section learns why the tool
-                        // is still absent without having to restart.
-                        #[cfg(feature = "agent-runtime")]
-                        warn_verifiable_intent_withheld(&current_config);
-                        #[cfg(feature = "agent-runtime")]
-                        warn_withheld_operator_tools(&current_config);
                         if let Some(handle) = degraded_nag.take() {
                             handle.abort();
                         }
@@ -1947,34 +1805,10 @@ async fn async_main(command: clap::Command) -> Result<()> {
             Box::pin(alias_cli::handle_agents(agents_command, &mut config)).await
         }
 
-        Commands::Integrations {
-            integration_command,
-        } => integrations::handle_command(integration_command, &config),
-
         Commands::Skills { skill_command } => skills::handle_command(skill_command, &config).await,
-
-        Commands::Browse { path } => browse::handle_browse(path, &config),
 
         Commands::Memory { memory_command } => {
             memory::cli::handle_command(memory_command, &config).await
-        }
-
-        Commands::Auth { .. } => {
-            unreachable!("retired provider auth is handled before config load")
-        }
-
-        Commands::SelfTest { quick } => {
-            let results = if quick {
-                reiclaw::commands::self_test::run_quick(&config).await?
-            } else {
-                reiclaw::commands::self_test::run_full(&config).await?
-            };
-            reiclaw::commands::self_test::print_results(&results);
-            let failed = results.iter().filter(|r| !r.passed).count();
-            if failed > 0 {
-                std::process::exit(1);
-            }
-            Ok(())
         }
 
         #[cfg(feature = "agent-runtime")]
@@ -2257,45 +2091,6 @@ fi"#
     Ok(())
 }
 
-/// Tell the operator that `vi_verify` is withheld from the model-visible
-/// registry while no credential chain verifier exists.
-///
-/// Called once per config application: at process config load, and again when
-/// the daemon reload arm re-reads config from disk. Registry assembly is the
-/// wrong home for it, because that runs on ordinary gateway requests and on
-/// nested SOP and delegation rebuilds. Each call site must sit after its
-/// `runtime_trace::init_from_config`, or the record has no sink.
-#[cfg(feature = "agent-runtime")]
-fn warn_verifiable_intent_withheld(config: &Config) {
-    if !config.verifiable_intent.enabled {
-        return;
-    }
-    ::reiclaw_log::record!(
-        WARN,
-        ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
-            .with_outcome(::reiclaw_log::EventOutcome::Unknown),
-        "verifiable_intent: vi_verify is not registered as a model-callable tool because no credential chain verifier exists yet (see #9328)"
-    );
-}
-
-/// Operator/admin tools retired from the model-visible registry: sections
-/// that used to enable them as model tools stay parseable, so an operator
-/// whose config still enables one learns where the capability went. Same
-/// lifecycle as `warn_verifiable_intent_withheld` — process startup and
-/// daemon reload, deliberately not registry assembly (which runs per
-/// gateway request and per nested rebuild).
-#[cfg(feature = "agent-runtime")]
-fn warn_withheld_operator_tools(config: &Config) {
-    if config.security_ops.enabled {
-        ::reiclaw_log::record!(
-            WARN,
-            ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note)
-                .with_outcome(::reiclaw_log::EventOutcome::Unknown),
-            "security_ops: the security_ops model tool is retired and has no replacement surface; the diagnostics module is unreachable while enabled stays true. Unset security_ops.enabled to silence this notice"
-        );
-    }
-}
-
 #[cfg(feature = "agent-runtime")]
 fn gate_security_posture(
     config: &reiclaw::config::Config,
@@ -2340,48 +2135,8 @@ fn gate_security_posture(
 }
 
 #[cfg(feature = "agent-runtime")]
-fn companion_outbox_health_for_cli(
-    config: &reiclaw_config::schema::Config,
-) -> reiclaw_api::companion::CompanionOutboxHealth {
-    reiclaw_memory::probe_companion_outbox_health(config)
-}
-
-#[cfg(feature = "agent-runtime")]
-fn print_companion_outbox_line(config: &reiclaw_config::schema::Config) {
-    use reiclaw_api::companion::CompanionOutboxStatus;
-
-    let health = companion_outbox_health_for_cli(config);
-    match health.status {
-        CompanionOutboxStatus::NotConfigured => {
-            println!("Companion outbox: not configured");
-        }
-        CompanionOutboxStatus::Pending => {
-            let pending = health.pending_count.to_string();
-            if let Some(age) = health.oldest_pending_age_secs {
-                let age = age.to_string();
-                println!("Companion outbox: pending ({pending} events, oldest {age}s)");
-            } else {
-                println!("Companion outbox: pending ({pending} events)");
-            }
-        }
-    }
-}
-
-#[cfg(feature = "agent-runtime")]
-fn spawn_companion_outbox_observer(
-    store: Option<std::sync::Arc<reiclaw_memory::CompanionStore>>,
-) -> Option<tokio::task::JoinHandle<()>> {
-    let store = store?;
-    Some(::reiclaw_log::spawn!(async move {
-        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
-            reiclaw_memory::OUTBOX_OBSERVE_INTERVAL_SECS,
-        ));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            ticker.tick().await;
-            let _health = store.observe_local_outbox();
-        }
-    }))
+fn print_companion_outbox_line(_config: &reiclaw_config::schema::Config) {
+    println!("Companion outbox: not configured");
 }
 
 #[cfg(all(feature = "agent-runtime", feature = "gateway"))]
@@ -2403,17 +2158,7 @@ async fn run_gateway_if_enabled(
     // Standalone gateway (no daemon supervisor): pass None for reload_tx so
     // /admin/reload returns 503 with a clear "no supervisor; restart
     // manually" message.
-    // Companion store is constructed once here — run_gateway never opens it.
-    let companion_store = reiclaw_memory::create_companion_store(&config)?;
-    let result = Box::pin(gateway::run_gateway(
-        host,
-        port,
-        config,
-        tx,
-        None,
-        companion_store,
-    ))
-    .await;
+    let result = Box::pin(gateway::run_gateway(host, port, config, tx, None, None)).await;
     // Self-respawn after the listener is released, if an in-app upgrade
     // requested it. No-op when no respawn was requested or on supervised
     // restart modes.

@@ -21,9 +21,6 @@ pub fn create_runtime(config: &RuntimeConfig) -> anyhow::Result<Box<dyn RuntimeA
             Ok(Box::new(NativeRuntime::with_shell(shell)))
         }
         RuntimeKind::Docker => Ok(Box::new(DockerRuntime::new(config.docker.clone()))),
-        RuntimeKind::Cloudflare => anyhow::bail!(
-            "runtime.kind='cloudflare' is not implemented yet. Use runtime.kind='native' for now."
-        ),
     }
 }
 
@@ -138,18 +135,6 @@ mod tests {
         let rt = create_runtime(&cfg).unwrap();
         assert_eq!(rt.name(), "docker");
         assert!(rt.has_shell_access());
-    }
-
-    #[test]
-    fn factory_cloudflare_errors() {
-        let cfg = RuntimeConfig {
-            kind: RuntimeKind::Cloudflare,
-            ..RuntimeConfig::default()
-        };
-        match create_runtime(&cfg) {
-            Err(err) => assert!(err.to_string().contains("not implemented")),
-            Ok(_) => panic!("cloudflare runtime should error"),
-        }
     }
 
     #[test]

@@ -208,11 +208,6 @@ pub async fn handle(config: &Config, format: Option<String>) -> Result<()> {
 }
 
 /// Resolve the memory backend label printed by `rei status`.
-///
-/// Runtime construction reads `config.memory.backend` directly (`memorycore`,
-/// `markdown`, `none`); `Config::resolve_active_storage` returns
-/// `ActiveStorage::None` for `memorycore` and alias-less `markdown` because only
-/// explicit `[storage.markdown.<alias>]` entries appear under `config.storage`.
 fn effective_memory_backend(config: &Config) -> &'static str {
     let backend = crate::memory::backend_kind_from_dotted(&config.memory.backend);
     if backend.is_empty() {

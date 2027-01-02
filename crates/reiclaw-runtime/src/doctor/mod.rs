@@ -996,9 +996,7 @@ fn check_config_semantics(config: &Config, items: &mut Vec<DiagItem>) {
     }
 
     // gateway.web_dist_dir: flag values that rely on shell expansion the
-    // gateway does not perform. Parallel check lives in
-    // `src/commands/self_test.rs::check_web_dist_dir`; keep the wording
-    // and predicate in sync.
+    // gateway does not perform.
     check_web_dist_dir(config, items);
 
     // Channel: at least one live surface configured. Retired transports

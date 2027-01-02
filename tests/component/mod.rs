@@ -9,7 +9,6 @@ mod estop_cli;
 mod gateway;
 mod provider_resolution;
 mod provider_schema;
-mod retired_acp_cli;
 mod security;
 mod skills_bundle_cli;
 #[cfg(feature = "agent-runtime")]

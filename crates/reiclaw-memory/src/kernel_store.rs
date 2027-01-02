@@ -18,7 +18,6 @@ pub(crate) const LEGACY_STORE_UNSUPPORTED: &str = "legacy and foreign stores are
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KernelStoreKind {
     Memory,
-    Companion,
 }
 
 impl KernelStoreKind {
@@ -27,7 +26,6 @@ impl KernelStoreKind {
     pub const fn role(self) -> &'static str {
         match self {
             Self::Memory => "reiclaw-memory",
-            Self::Companion => "reiclaw-companion",
         }
     }
 
@@ -43,7 +41,6 @@ impl KernelStoreKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::companion::CompanionStore;
     use crate::memorycore::MemoryCore;
     use portable_kernel::MemoryStore;
     use rusqlite::{Connection, OpenFlags};
@@ -51,20 +48,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use tempfile::TempDir;
 
-    fn store_path(workspace: &Path, kind: KernelStoreKind) -> PathBuf {
-        match kind {
-            KernelStoreKind::Memory => workspace.join("memory/memorycore.db"),
-            KernelStoreKind::Companion => workspace.join("companion/companion-memory.db"),
-        }
-    }
-
-    fn runtime_open(workspace: &Path, kind: KernelStoreKind) -> anyhow::Result<()> {
-        match kind {
-            KernelStoreKind::Memory => MemoryCore::new("memorycore", workspace).map(drop),
-            KernelStoreKind::Companion => {
-                CompanionStore::open_runtime(&store_path(workspace, kind)).map(drop)
-            }
-        }
+    fn store_path(workspace: &Path) -> PathBuf {
+        workspace.join("memory/memorycore.db")
     }
 
     fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -89,10 +74,12 @@ mod tests {
             .unwrap();
     }
 
-    fn assert_runtime_refuses_unchanged(workspace: &Path, kind: KernelStoreKind) {
-        let path = store_path(workspace, kind);
+    fn assert_runtime_refuses_unchanged(workspace: &Path) {
+        let path = store_path(workspace);
         let before = files(path.parent().unwrap());
-        let error = runtime_open(workspace, kind).expect_err("runtime must refuse");
+        let error = MemoryCore::new("memorycore", workspace)
+            .map(drop)
+            .expect_err("runtime must refuse");
         assert!(
             error.to_string().contains(LEGACY_STORE_UNSUPPORTED),
             "{error:#}"
@@ -102,18 +89,10 @@ mod tests {
             before,
             "runtime changed the source"
         );
-        if kind == KernelStoreKind::Companion {
-            assert!(CompanionStore::open_for_status_probe(&path).is_err());
-            assert_eq!(
-                files(path.parent().unwrap()),
-                before,
-                "status changed the source"
-            );
-        }
     }
 
     #[test]
-    fn runtime_creates_distinct_owned_portable_stores() {
+    fn runtime_creates_owned_portable_memory_store() {
         let tmp = TempDir::new().unwrap();
         let generic = MemoryCore::new("memorycore", tmp.path()).unwrap();
         assert_eq!(
@@ -124,141 +103,101 @@ mod tests {
             generic.store_handle().lock().db_label(),
             KernelStoreKind::Memory.role()
         );
-        let companion_path = store_path(tmp.path(), KernelStoreKind::Companion);
-        let companion = CompanionStore::open_runtime(&companion_path).unwrap();
-        assert_eq!(companion.store_profile(), StoreProfile::PortableKernel);
-        assert_eq!(
-            companion.with_store(|store| store.db_label().to_owned()),
-            KernelStoreKind::Companion.role()
-        );
         drop(generic);
-        drop(companion);
-
-        for kind in [KernelStoreKind::Memory, KernelStoreKind::Companion] {
-            let path = store_path(tmp.path(), kind);
-            assert_eq!(
-                portable_kernel::db::store_profile_stamp(&path).unwrap(),
-                Some(StoreProfile::PortableKernel)
-            );
-            let conn =
-                Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-            assert_eq!(
-                portable_kernel::db::store_identity::store_role_stamp(&conn)
-                    .unwrap()
-                    .as_deref(),
-                Some(kind.role())
-            );
-            for table in [
-                "audit_log",
-                "agent_known_state",
-                "llm_usage",
-                "sandbox_rules",
-                "sandbox_policies",
-                "sandbox_exec_audit",
-                "hub_capabilities",
-                "vault_entries",
-                "vault_key_health",
-                "provider_accounts",
-                "model_deployments",
-                "foundry_jobs",
-                "exec_envs",
-                "dispatch_outcomes",
-                "mirror_eval_runs",
-                "session_claims",
-                "agent_identities",
-                "identity_admissions",
-                "a2a_envelopes",
-            ] {
-                let exists: bool = conn
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
-                        [table],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
-                assert!(!exists, "{kind:?} created product table {table}");
-            }
-            drop(conn);
-            runtime_open(tmp.path(), kind).expect("matching role survives restart");
+        let path = store_path(tmp.path());
+        assert_eq!(
+            portable_kernel::db::store_profile_stamp(&path).unwrap(),
+            Some(StoreProfile::PortableKernel)
+        );
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(
+            portable_kernel::db::store_identity::store_role_stamp(&conn)
+                .unwrap()
+                .as_deref(),
+            Some(KernelStoreKind::Memory.role())
+        );
+        for table in [
+            "audit_log",
+            "agent_known_state",
+            "llm_usage",
+            "sandbox_rules",
+            "sandbox_policies",
+            "sandbox_exec_audit",
+            "hub_capabilities",
+            "vault_entries",
+            "vault_key_health",
+            "provider_accounts",
+            "model_deployments",
+            "foundry_jobs",
+            "exec_envs",
+            "dispatch_outcomes",
+            "mirror_eval_runs",
+            "session_claims",
+            "agent_identities",
+            "identity_admissions",
+            "a2a_envelopes",
+        ] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!exists, "MemoryCore created product table {table}");
         }
+        drop(conn);
+        MemoryCore::new("memorycore", tmp.path()).expect("matching role survives restart");
     }
 
     #[test]
-    fn runtime_and_explicit_upgrade_refuse_wrong_profile_role_and_unowned_stores() {
-        for kind in [KernelStoreKind::Memory, KernelStoreKind::Companion] {
-            let other = match kind {
-                KernelStoreKind::Memory => KernelStoreKind::Companion,
-                KernelStoreKind::Companion => KernelStoreKind::Memory,
-            };
-            for context in [
-                DbOpenContext::create_fresh()
-                    .with_exact_profile(StoreProfile::TachiFull)
-                    .with_exact_role(kind.role()),
-                other.context(DbOpenContext::create_fresh()),
-                DbOpenContext::create_fresh().with_exact_profile(StoreProfile::PortableKernel),
-            ] {
-                let tmp = TempDir::new().unwrap();
-                let path = store_path(tmp.path(), kind);
-                seed_store(&path, context);
-                assert_runtime_refuses_unchanged(tmp.path(), kind);
-                if kind == KernelStoreKind::Companion {
-                    let before = files(path.parent().unwrap());
-                    assert!(
-                        CompanionStore::open_for_schema_migrate(&path, "test:explicit-upgrade")
-                            .is_err()
-                    );
-                    assert_eq!(
-                        files(path.parent().unwrap()),
-                        before,
-                        "Allow must not confer an owner"
-                    );
-                }
-            }
+    fn runtime_refuses_wrong_profile_role_and_unowned_stores() {
+        for context in [
+            DbOpenContext::create_fresh()
+                .with_exact_profile(StoreProfile::TachiFull)
+                .with_exact_role(KernelStoreKind::Memory.role()),
+            DbOpenContext::create_fresh()
+                .with_exact_profile(StoreProfile::PortableKernel)
+                .with_exact_role("reiclaw-companion"),
+            DbOpenContext::create_fresh().with_exact_profile(StoreProfile::PortableKernel),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let path = store_path(tmp.path());
+            seed_store(&path, context);
+            assert_runtime_refuses_unchanged(tmp.path());
         }
     }
 
     #[test]
     fn runtime_refuses_owned_older_schema_without_upgrade() {
-        for kind in [KernelStoreKind::Memory, KernelStoreKind::Companion] {
-            let tmp = TempDir::new().unwrap();
-            let path = store_path(tmp.path(), kind);
-            seed_store(&path, kind.context(DbOpenContext::create_fresh()));
-            let conn = Connection::open(&path).unwrap();
-            conn.pragma_update(
-                None,
-                "user_version",
-                portable_kernel::db::PORTABLE_OUTPUT_STAMP - 1,
-            )
-            .unwrap();
-            drop(conn);
-            assert_runtime_refuses_unchanged(tmp.path(), kind);
-        }
+        let tmp = TempDir::new().unwrap();
+        let path = store_path(tmp.path());
+        seed_store(
+            &path,
+            KernelStoreKind::Memory.context(DbOpenContext::create_fresh()),
+        );
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(
+            None,
+            "user_version",
+            portable_kernel::db::PORTABLE_OUTPUT_STAMP - 1,
+        )
+        .unwrap();
+        drop(conn);
+        assert_runtime_refuses_unchanged(tmp.path());
     }
 
     #[test]
     fn runtime_refuses_unversioned_and_legacy_files_without_identity_adoption() {
-        for kind in [KernelStoreKind::Memory, KernelStoreKind::Companion] {
-            for version in [0, 38] {
-                let tmp = TempDir::new().unwrap();
-                let path = store_path(tmp.path(), kind);
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                let conn = Connection::open(&path).unwrap();
-                conn.execute_batch("CREATE TABLE legacy_probe(value TEXT); INSERT INTO legacy_probe VALUES ('preserved');").unwrap();
-                conn.pragma_update(None, "user_version", version).unwrap();
-                drop(conn);
-                assert_runtime_refuses_unchanged(tmp.path(), kind);
-            }
+        for version in [0, 38] {
+            let tmp = TempDir::new().unwrap();
+            let path = store_path(tmp.path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE legacy_probe(value TEXT); INSERT INTO legacy_probe VALUES ('preserved');").unwrap();
+            conn.pragma_update(None, "user_version", version).unwrap();
+            drop(conn);
+            assert_runtime_refuses_unchanged(tmp.path());
         }
-    }
-
-    #[test]
-    fn companion_upgrade_requires_nonempty_approval_before_open() {
-        let tmp = TempDir::new().unwrap();
-        let path = store_path(tmp.path(), KernelStoreKind::Companion);
-        let error = CompanionStore::open_for_schema_migrate(&path, " \n\t")
-            .err()
-            .unwrap();
-        assert!(error.to_string().contains("approved_by"));
-        assert!(!path.parent().unwrap().exists());
     }
 }
