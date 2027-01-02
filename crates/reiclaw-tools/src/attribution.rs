@@ -8,7 +8,6 @@ use reiclaw_api::tool_attribution;
 
 use crate::ask_user::AskUserTool;
 use crate::content_search::ContentSearchTool;
-use crate::escalate::EscalateToHumanTool;
 use crate::file_edit::FileEditTool;
 use crate::file_write::FileWriteTool;
 use crate::glob_search::GlobSearchTool;
@@ -18,17 +17,12 @@ use crate::memory_forget::MemoryForgetTool;
 use crate::memory_recall::MemoryRecallTool;
 use crate::memory_store::MemoryStoreTool;
 use crate::propose_soul_change::ProposeSoulChangeTool;
-use crate::screenshot::ScreenshotTool;
-use crate::sessions::{
-    SessionsCurrentTool, SessionsHistoryTool, SessionsListTool, SessionsSendTool,
-};
 use crate::tool_search::ToolSearchTool;
 use crate::web_fetch::WebFetchTool;
 use crate::web_search_tool::WebSearchTool;
 
 tool_attribution!(AskUserTool, ToolKind::Wait);
 tool_attribution!(ContentSearchTool, ToolKind::Search);
-tool_attribution!(EscalateToHumanTool, ToolKind::Wait);
 tool_attribution!(FileEditTool, ToolKind::Plugin);
 tool_attribution!(FileWriteTool, ToolKind::Plugin);
 tool_attribution!(GlobSearchTool, ToolKind::Search);
@@ -42,11 +36,6 @@ tool_attribution!(
 );
 tool_attribution!(MemoryRecallTool, ToolKind::Memory);
 tool_attribution!(MemoryStoreTool, ToolKind::Memory);
-tool_attribution!(ScreenshotTool, ToolKind::Plugin);
-tool_attribution!(SessionsCurrentTool, ToolKind::Plugin);
-tool_attribution!(SessionsHistoryTool, ToolKind::Plugin);
-tool_attribution!(SessionsListTool, ToolKind::Plugin);
-tool_attribution!(SessionsSendTool, ToolKind::Plugin);
 tool_attribution!(ToolSearchTool, ToolKind::Search);
 tool_attribution!(WebFetchTool, ToolKind::FetchUrl);
 tool_attribution!(WebSearchTool, ToolKind::Search);

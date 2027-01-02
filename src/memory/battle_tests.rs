@@ -9,7 +9,6 @@ mod tests {
     #[cfg(feature = "memory-core")]
     use crate::memory::memorycore::MemoryCore;
     use crate::memory::policy::{PolicyEnforcer, PolicyViolation};
-    use crate::memory::retrieval::{RetrievalConfig, RetrievalPipeline};
     use crate::memory::traits::{Memory, MemoryCategory, MemoryEntry};
     use std::sync::Arc;
     use tempfile::TempDir;
@@ -22,84 +21,12 @@ mod tests {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // Phase 1: Multi-stage retrieval pipeline
+    // Phase 1: MemoryCore recall
     // ═══════════════════════════════════════════════════════════════
 
     #[cfg(feature = "memory-core")]
     #[tokio::test]
-    async fn retrieval_pipeline_caches_tachi_results() {
-        let (_tmp, mem) = temp_tachi();
-        mem.store(
-            "fact1",
-            "Rust is a systems language",
-            MemoryCategory::Core,
-            None,
-        )
-        .await
-        .unwrap();
-
-        // This test exercises the hot cache, which is opt-in (off by default).
-        let pipeline = RetrievalPipeline::new(
-            Arc::new(mem),
-            RetrievalConfig {
-                cache_enabled: true,
-                ..RetrievalConfig::default()
-            },
-        );
-
-        // First call: cache miss, hits FTS
-        let r1 = pipeline
-            .recall("Rust", 10, None, None, None, None)
-            .await
-            .unwrap();
-        assert_eq!(r1.len(), 1);
-        assert_eq!(pipeline.cache_size(), 1);
-
-        // Second call — cache hit
-        let r2 = pipeline
-            .recall("Rust", 10, None, None, None, None)
-            .await
-            .unwrap();
-        assert_eq!(r2.len(), 1);
-        assert_eq!(r2[0].content, r1[0].content);
-    }
-
-    #[cfg(feature = "memory-core")]
-    #[tokio::test]
-    async fn retrieval_pipeline_invalidation_forces_fresh_results() {
-        let (_tmp, mem) = temp_tachi();
-        mem.store(
-            "k1",
-            "original content searchable",
-            MemoryCategory::Core,
-            None,
-        )
-        .await
-        .unwrap();
-
-        let mem = Arc::new(mem);
-        // This test exercises the hot cache, which is opt-in (off by default).
-        let pipeline = RetrievalPipeline::new(
-            mem.clone(),
-            RetrievalConfig {
-                cache_enabled: true,
-                ..RetrievalConfig::default()
-            },
-        );
-
-        let _ = pipeline
-            .recall("searchable", 10, None, None, None, None)
-            .await
-            .unwrap();
-        assert_eq!(pipeline.cache_size(), 1);
-
-        pipeline.invalidate_cache();
-        assert_eq!(pipeline.cache_size(), 0);
-    }
-
-    #[cfg(feature = "memory-core")]
-    #[tokio::test]
-    async fn retrieval_pipeline_respects_limit() {
+    async fn memorycore_recall_respects_limit() {
         let (_tmp, mem) = temp_tachi();
         for i in 0..20 {
             mem.store(
@@ -112,10 +39,8 @@ mod tests {
             .unwrap();
         }
 
-        let pipeline = RetrievalPipeline::new(Arc::new(mem), RetrievalConfig::default());
-
-        let results = pipeline
-            .recall("retrieval pipeline test", 3, None, None, None, None)
+        let results = mem
+            .recall("retrieval pipeline test", 3, None, None, None)
             .await
             .unwrap();
         assert!(results.len() <= 3);
@@ -123,24 +48,19 @@ mod tests {
 
     #[cfg(feature = "memory-core")]
     #[tokio::test]
-    async fn retrieval_pipeline_empty_query_works() {
+    async fn memorycore_recall_empty_query_works() {
         let (_tmp, mem) = temp_tachi();
         mem.store("k1", "some data", MemoryCategory::Core, None)
             .await
             .unwrap();
 
-        let pipeline = RetrievalPipeline::new(Arc::new(mem), RetrievalConfig::default());
-
-        let results = pipeline
-            .recall("", 10, None, None, None, None)
-            .await
-            .unwrap();
+        let results = mem.recall("", 10, None, None, None).await.unwrap();
         assert_eq!(results.len(), 1);
     }
 
     #[cfg(feature = "memory-core")]
     #[tokio::test]
-    async fn retrieval_pipeline_with_namespace_filter() {
+    async fn memorycore_recall_with_namespace_filter() {
         let (_tmp, mem) = temp_tachi();
         mem.store_with_metadata(
             "k1",
@@ -163,10 +83,8 @@ mod tests {
         .await
         .unwrap();
 
-        let pipeline = RetrievalPipeline::new(Arc::new(mem), RetrievalConfig::default());
-
-        let results = pipeline
-            .recall("data", 10, None, Some("ns1"), None, None)
+        let results = mem
+            .recall_namespaced("ns1", "data", 10, None, None, None)
             .await
             .unwrap();
         assert_eq!(results.len(), 1);
@@ -718,38 +636,6 @@ mod tests {
         assert!(enforcer.check_category_limit(999_999).is_ok());
     }
 
-    #[test]
-    fn policy_custom_category_retention() {
-        let mut retention = std::collections::HashMap::new();
-        retention.insert("core".into(), 365);
-        retention.insert("daily".into(), 14);
-        retention.insert("my_custom".into(), 7);
-
-        let policy = MemoryPolicyConfig {
-            retention_days_by_category: retention,
-            ..Default::default()
-        };
-        let enforcer = PolicyEnforcer::new(&policy);
-
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Core, 30),
-            365,
-        );
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Daily, 30),
-            14,
-        );
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Custom("my_custom".into()), 30),
-            7,
-        );
-        // Unknown category falls back to default
-        assert_eq!(
-            enforcer.retention_days_for_category(&MemoryCategory::Custom("unknown".into()), 30),
-            30,
-        );
-    }
-
     // ═══════════════════════════════════════════════════════════════
     // Cross-phase integration tests
     // ═══════════════════════════════════════════════════════════════
@@ -808,11 +694,10 @@ mod tests {
 
     #[cfg(feature = "memory-core")]
     #[tokio::test]
-    async fn pipeline_with_audited_tachi() {
+    async fn recall_with_audited_tachi() {
         let tmp = TempDir::new().unwrap();
         let tachi = MemoryCore::new("test", tmp.path()).unwrap();
         let audited = AuditedMemory::new(tachi, tmp.path()).unwrap();
-        let audited = Arc::new(audited);
 
         // Store through audited backend
         audited
@@ -820,20 +705,14 @@ mod tests {
             .await
             .unwrap();
 
-        // Create pipeline on top of audited backend
-        let pipeline = RetrievalPipeline::new(
-            audited.clone() as Arc<dyn Memory>,
-            RetrievalConfig::default(),
-        );
-
-        let results = pipeline
-            .recall("pipeline", 10, None, None, None, None)
+        let results = audited
+            .recall("pipeline", 10, None, None, None)
             .await
             .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].content, "pipeline data");
 
-        // Audit should have logged: 1 store + 1 recall (from pipeline)
+        // Audit should have logged: 1 store + 1 recall
         assert!(audited.audit_count().unwrap() >= 2);
     }
 
@@ -926,23 +805,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[tokio::test]
-    async fn deterministic_tiebreaker_in_hybrid_merge() {
-        use crate::memory::vector;
-
-        // Two results with identical scores
-        let vec_results = vec![("b".into(), 0.8_f32), ("a".into(), 0.8_f32)];
-        let merged = vector::hybrid_merge(&vec_results, &[], 1.0, 0.0, 10);
-
-        // With deterministic tiebreaker, "a" should come before "b"
-        assert_eq!(merged.len(), 2);
-        assert_eq!(
-            merged[0].id, "a",
-            "Deterministic tiebreaker should sort by id"
-        );
-        assert_eq!(merged[1].id, "b");
     }
 
     #[cfg(feature = "memory-core")]

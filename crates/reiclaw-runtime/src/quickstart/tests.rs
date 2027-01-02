@@ -124,53 +124,19 @@ fn apply_fresh_provider(
 }
 
 #[test]
-fn existing_markdown_memory_storage_ref_is_accepted() {
+fn quickstart_fresh_markdown_memory_uses_bare_backend() {
     let mut cfg = Config::default();
-    cfg.storage.markdown.insert(
-        "default".into(),
-        reiclaw_config::schema::MarkdownStorageConfig::default(),
-    );
-    let choice = SelectorChoice::Existing("markdown.default".to_string());
     let mut errors = Vec::new();
-
-    let applied = apply_memory(&mut cfg, &choice, &mut errors, None);
-
-    assert!(errors.is_empty(), "apply_memory errors: {errors:?}");
-    assert_eq!(applied.as_deref(), Some("markdown.default"));
-    assert_eq!(cfg.memory.backend, "markdown.default");
-}
-
-#[test]
-fn memory_storage_refs_from_snapshot_are_accepted() {
-    let mut cfg = Config::default();
-    cfg.storage.markdown.insert(
-        "default".into(),
-        reiclaw_config::schema::MarkdownStorageConfig::default(),
+    let applied = apply_memory(
+        &mut cfg,
+        &SelectorChoice::Fresh(MemoryChoice::Markdown),
+        &mut errors,
+        None,
     );
-    let snapshot = snapshot_state(&cfg);
 
-    assert!(
-        snapshot
-            .storage
-            .iter()
-            .any(|ref_| ref_ == "markdown.default"),
-        "snapshot should expose configured markdown storage: {:?}",
-        snapshot.storage
-    );
-    for reference in snapshot.storage {
-        let mut candidate = cfg.clone();
-        let choice = SelectorChoice::Existing(reference.clone());
-        let mut errors = Vec::new();
-
-        let applied = apply_memory(&mut candidate, &choice, &mut errors, None);
-
-        assert!(
-            errors.is_empty(),
-            "snapshot storage ref {reference:?} should apply without errors: {errors:?}"
-        );
-        assert_eq!(applied.as_deref(), Some(reference.as_str()));
-        assert_eq!(candidate.memory.backend, reference);
-    }
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(applied.as_deref(), Some("markdown"));
+    assert_eq!(cfg.memory.backend, "markdown");
 }
 
 #[test]

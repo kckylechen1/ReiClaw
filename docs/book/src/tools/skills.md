@@ -20,29 +20,11 @@ To share one set of skills across agents, point a `[skill_bundles.<alias>]` entr
 
 ## Create a Markdown skill
 
-Create a bundle, then scaffold an instruction-only skill into it:
-
-<div class="os-tabs-src">
-
-#### sh
-
-```sh
-zeroclaw skills bundle add ops
-zeroclaw skills add release-check \
-  --bundle ops \
-  --description "Check release readiness before tagging" \
-  --edit
-```
-
-</div>
-
-The `skills add` command writes `SKILL.md` under the resolved bundle directory and opens it in your editor. Replace the generated instructions with the workflow you want the agent to follow:
-
-```markdown
-# Release check
-
-Review the release notes, changelog, version tags, and migration notes before confirming that a release is ready.
-```
+Create a bundle with `rei skills bundle add ops`. Author a `SKILL.md` in your
+editor or a Tachi workbench, then put it in the bundle as
+`<install>/shared/skills/ops/release-check/SKILL.md`. If the bundle has a custom
+directory, use that directory. You can also install an existing skill
+directory with `rei skills install <path> --bundle ops`.
 
 The directory name becomes the skill name. ZeroClaw uses the first non-heading paragraph as the description when no frontmatter description is present.
 
@@ -68,26 +50,9 @@ Supported frontmatter fields are `name`, `description`, `version`, `author`, and
 
 A skill can also be a structured TOML manifest (`SKILL.toml`). The `[skill]` table requires `name` and `description`; `version` defaults to `0.1.0` when omitted; `author`, `tags`, and `prompts` are optional. Tool entries may use `kind = "shell"`, `kind = "http"`, or `kind = "script"`. Keep tool descriptions narrow and concrete so the model knows when to use them.
 
-### Slash command options and localizations
-
-A skill tagged `slash` is surfaced as a chat-channel slash command (e.g. `/search`). It may declare typed `[[skill.slash_options]]`; a skill that declares none falls back to a single required free-text input. Both the command description and each option description accept an optional `description_localizations` map keyed by locale code. Unknown or unsupported locale codes are dropped with a warning rather than failing registration, so a typo never wedges command registration.
-
-```toml
-[skill]
-name = "search"
-description = "Search the web"
-tags = ["slash"]
-# Localized command descriptions, keyed by locale code.
-description_localizations = { fr = "Rechercher sur le web", ja = "ウェブを検索" }
-
-[[skill.slash_options]]
-name = "query"
-description = "The search query"
-type = "string"
-required = true
-# Localized option descriptions, same form.
-description_localizations = { fr = "La requête de recherche" }
-```
+Remove legacy Discord fields `description_localizations` and
+`[[skill.slash_options]]` from existing TOML manifests before loading them.
+The TOML manifest parser rejects fields outside the supported schema.
 
 ## Manage installed skills
 
@@ -232,8 +197,8 @@ and `REI_skills__*` overrides report retirement warnings, including the legacy
 The retained loader reads and audits the current workspace and assigned bundle
 directories on each load. It preserves bundle inclusion rules and workspace
 precedence; script policy is still controlled by `skills.allow_scripts`. The
-existing skill API, bundle editor and scaffold commands remain available until
-the external workbench cutover.
+Gateway skill endpoints provide read-only inspection. Use an external
+workbench for authoring and the CLI for installation and removal.
 
 ## Prompt injection
 

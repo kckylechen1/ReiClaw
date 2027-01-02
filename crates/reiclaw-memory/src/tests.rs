@@ -609,20 +609,21 @@ fn factory_retired_backends_fail_explicitly_never_fall_back() {
             backend: backend.into(),
             ..MemoryConfig::default()
         };
-        let error = create_memory_with_storage_and_routes(
-            &cfg,
-            &[],
-            ActiveStorage::None,
-            tmp.path(),
-            None,
-            None,
-        )
-        .err()
-        .unwrap_or_else(|| panic!("memory.backend = {backend:?} must fail"));
+        let error = create_memory_with_routes(&cfg, &[], tmp.path(), None, None)
+            .err()
+            .unwrap_or_else(|| panic!("memory.backend = {backend:?} must fail"));
         let message = error.to_string();
         assert!(
             message.contains("was removed") && message.contains("memory.backend"),
             "{backend}: {message}"
+        );
+        let direct_error = create_memory(&cfg, tmp.path(), None)
+            .err()
+            .unwrap_or_else(|| panic!("create_memory({backend:?}) must fail"));
+        let direct_message = direct_error.to_string();
+        assert!(
+            direct_message.contains("was removed") && direct_message.contains("memory.backend"),
+            "{backend}: {direct_message}"
         );
         let lower = backend.to_ascii_lowercase();
         if lower.starts_with("sqlite") || lower.starts_with("lucid") {
@@ -632,38 +633,6 @@ fn factory_retired_backends_fail_explicitly_never_fall_back() {
             );
         }
     }
-}
-
-#[test]
-fn factory_postgres_without_storage_alias_errors() {
-    let tmp = TempDir::new().unwrap();
-    let cfg = MemoryConfig {
-        backend: "postgres.default".into(),
-        ..MemoryConfig::default()
-    };
-    let error = create_memory(&cfg, tmp.path(), None)
-        .err()
-        .expect("dotted backend references require the full Config");
-    assert!(
-        error.to_string().contains("full Config"),
-        "error should require config-aware construction: {error}"
-    );
-}
-
-#[test]
-fn factory_qdrant_without_storage_alias_errors() {
-    let tmp = TempDir::new().unwrap();
-    let cfg = MemoryConfig {
-        backend: "qdrant.default".into(),
-        ..MemoryConfig::default()
-    };
-    let error = create_memory(&cfg, tmp.path(), None)
-        .err()
-        .expect("dotted backend references require the full Config");
-    assert!(
-        error.to_string().contains("full Config"),
-        "error should require config-aware construction: {error}"
-    );
 }
 
 #[test]
@@ -1184,7 +1153,7 @@ fn resolve_embedding_config_openai_alias_with_custom_uri_resolves() {
     assert_eq!(embedder.name(), "openai");
 }
 
-// -- create_memory_for_agent x retrieval pipeline --------------
+// -- Per-agent memory recall --------------
 
 fn agent_config(tmp: &TempDir) -> reiclaw_config::schema::Config {
     use reiclaw_config::multi_agent::{AgentMemoryConfig, MemoryBackendKind as ConfigBackend};
@@ -1245,77 +1214,7 @@ async fn create_memory_for_agent_keeps_cross_handle_reads_coherent() {
         .await
         .unwrap();
     let fresh = handle_a.recall("fact", 10, None, None, None).await.unwrap();
-    assert_eq!(fresh.len(), 3, "the decorator must preserve direct recall");
-}
-
-/// The reserved `"fts"` / `"vector"` stage names do not enable caching, so
-/// recall stays coherent across handles exactly like the default.
-#[tokio::test]
-async fn factory_reserved_stages_do_not_cache() {
-    let tmp = TempDir::new().unwrap();
-    let mut config = agent_config(&tmp);
-    config.memory.retrieval_stages = vec!["fts".to_string(), "vector".to_string()];
-
-    let handle_a = create_memory_for_agent(&config, "ops", None).await.unwrap();
-    let handle_b = create_memory_for_agent(&config, "ops", None).await.unwrap();
-
-    handle_a
-        .store("k1", "first fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    assert_eq!(
-        handle_a
-            .recall("fact", 10, None, None, None)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-
-    handle_b
-        .store("k2", "second fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    let after = handle_a.recall("fact", 10, None, None, None).await.unwrap();
-    assert_eq!(
-        after.len(),
-        2,
-        "reserved stages must not cache; a sibling write stays visible"
-    );
-}
-
-/// Opting the hot cache in via `retrieval_stages = ["cache"]` keeps a
-/// handle coherent with its own writes (a mutation invalidates the cache).
-#[tokio::test]
-async fn factory_optin_cache_reflects_own_writes() {
-    let tmp = TempDir::new().unwrap();
-    let mut config = agent_config(&tmp);
-    config.memory.retrieval_stages = vec!["cache".to_string()];
-
-    let handle = create_memory_for_agent(&config, "ops", None).await.unwrap();
-    handle
-        .store("k1", "first fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    assert_eq!(
-        handle
-            .recall("fact", 10, None, None, None)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-
-    handle
-        .store("k2", "second fact", MemoryCategory::Core, None)
-        .await
-        .unwrap();
-    let after = handle.recall("fact", 10, None, None, None).await.unwrap();
-    assert_eq!(
-        after.len(),
-        2,
-        "a handle must see its own writes even with the cache on"
-    );
+    assert_eq!(fresh.len(), 3, "the original handle must see both writers");
 }
 
 #[cfg(feature = "memorycore")]
@@ -1695,4 +1594,292 @@ async fn factory_scanned_tachi_records_access_only_on_final_returned_hits() {
         after_governance.len() < records.len(),
         "governance forwarding through ScannedMemory should archive near-duplicates"
     );
+}
+
+#[cfg(feature = "memorycore")]
+mod memorycore_recall {
+    use super::*;
+    use crate::traits::StoreOptions;
+
+    /// Serialize entries so comparisons cover every field, byte for byte.
+    fn as_bytes(entries: &[MemoryEntry]) -> String {
+        serde_json::to_string(entries).expect("MemoryEntry serializes")
+    }
+
+    /// Deterministic embedder so the tachi hybrid (FTS + vector) path is
+    /// reproducible without a network.
+    struct DetEmbedding;
+
+    #[async_trait::async_trait]
+    impl crate::embeddings::EmbeddingProvider for DetEmbedding {
+        fn name(&self) -> &str {
+            "det"
+        }
+
+        fn dimensions(&self) -> usize {
+            1024
+        }
+
+        async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+            Ok(texts
+                .iter()
+                .map(|text| {
+                    let seed = text.bytes().fold(0u32, |acc, b| {
+                        acc.wrapping_mul(31).wrapping_add(u32::from(b))
+                    });
+                    let mut v: Vec<f32> = (0..8u32)
+                        .map(|i| ((seed.wrapping_add(i.wrapping_mul(7919)) % 1000) as f32) / 1000.0)
+                        .collect();
+                    v.resize(1024, 0.0);
+                    v
+                })
+                .collect())
+        }
+    }
+
+    /// A Tachi backend with several entries across sessions and namespaces,
+    /// exercising the real FTS + vector hybrid merge.
+    async fn seeded_memorycore(dir: &std::path::Path) -> Arc<MemoryCore> {
+        let mem =
+            MemoryCore::with_embedder("memorycore", dir, Arc::new(DetEmbedding), 0.7, 0.3).unwrap();
+        mem.store(
+            "deploy-target",
+            "alpha cluster serves production deploys",
+            MemoryCategory::Core,
+            Some("sess-a"),
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "deploy-runbook",
+            "the deploy runbook lives in the ops repo",
+            MemoryCategory::Core,
+            Some("sess-b"),
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "db-note",
+            "postgres database has two read replicas",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "deploy-freeze",
+            "deploy freeze every friday afternoon",
+            MemoryCategory::Core,
+            Some("sess-a"),
+        )
+        .await
+        .unwrap();
+        mem.store_with_metadata(
+            "ns-fact",
+            "namespaced deploy fact for isolation",
+            MemoryCategory::Core,
+            None,
+            Some("ns1"),
+            Some(0.8),
+        )
+        .await
+        .unwrap();
+        Arc::new(mem)
+    }
+
+    #[tokio::test]
+    async fn hybrid_recall_is_repeatable() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let backend = seeded_memorycore(tmp.path()).await;
+
+        // (query, session, since, until) combinations covering keyword,
+        // session-scoped, recent-wildcard, and time-window recalls.
+        type RecallCase<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+        let cases: &[RecallCase<'_>] = &[
+            ("deploy", None, None, None),
+            ("deploy", Some("sess-a"), None, None),
+            ("postgres replicas", None, None, None),
+            ("*", None, None, None),
+            (
+                "deploy",
+                None,
+                Some("2020-01-01T00:00:00Z"),
+                Some("2100-01-01T00:00:00Z"),
+            ),
+        ];
+
+        for (query, session, since, until) in cases {
+            let direct = backend
+                .recall(query, 10, *session, *since, *until)
+                .await
+                .unwrap();
+            let handle: &dyn Memory = backend.as_ref();
+            let repeat = handle
+                .recall(query, 10, *session, *since, *until)
+                .await
+                .unwrap();
+            assert_eq!(
+                as_bytes(&repeat),
+                as_bytes(&direct),
+                "query {query:?} session {session:?}"
+            );
+        }
+
+        // Unscoped keyword recall must actually match rows, otherwise the
+        // repeatability assertions above prove nothing.
+        let direct = backend
+            .recall("deploy", 10, None, None, None)
+            .await
+            .unwrap();
+        assert!(
+            direct.len() >= 2,
+            "fixture must produce multi-entry recalls"
+        );
+    }
+
+    #[tokio::test]
+    async fn namespaced_recall_is_repeatable() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let backend = seeded_memorycore(tmp.path()).await;
+        let handle: &dyn Memory = backend.as_ref();
+        let direct = backend
+            .recall_namespaced("ns1", "deploy fact", 10, None, None, None)
+            .await
+            .unwrap();
+        let first = handle
+            .recall_namespaced("ns1", "deploy fact", 10, None, None, None)
+            .await
+            .unwrap();
+        assert!(!direct.is_empty(), "namespaced fixture must match");
+        assert_eq!(as_bytes(&first), as_bytes(&direct));
+
+        // A repeat namespaced recall is uncached at defaults, so it is another
+        // direct backend call and must stay byte-identical.
+        let repeat = handle
+            .recall_namespaced("ns1", "deploy fact", 10, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(as_bytes(&repeat), as_bytes(&direct));
+    }
+
+    fn typed_options() -> StoreOptions {
+        StoreOptions {
+            namespace: Some("ops".into()),
+            importance: Some(0.85),
+            kind: Some(crate::traits::MemoryKind::Semantic(
+                crate::traits::SemanticSubtype::Decision,
+            )),
+            pinned: true,
+            tenant_id: Some("tenant-a".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn factory_preserves_typed_store_scan_agent_and_soul_boundaries() {
+        use reiclaw_config::schema::{
+            AliasedAgentConfig, Config, MemoryConfig, MemoryPolicyConfig,
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut config = Config {
+            data_dir: tmp.path().to_path_buf(),
+            memory: MemoryConfig {
+                backend: "memorycore".into(),
+                embedding_provider: "none".into(),
+                hygiene_enabled: false,
+                audit_enabled: true,
+                policy: MemoryPolicyConfig {
+                    redact_on_write: true,
+                    redact_categories: vec!["email".into()],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for alias in ["alpha", "foreign"] {
+            config
+                .agents
+                .insert(alias.into(), AliasedAgentConfig::default());
+        }
+        let alpha = crate::create_memory_for_agent(&config, "alpha", None)
+            .await
+            .unwrap();
+        let foreign = crate::create_memory_for_agent(&config, "foreign", None)
+            .await
+            .unwrap();
+        let alpha_id = alpha.ensure_agent_uuid("alpha").await.unwrap();
+        let foreign_id = foreign.ensure_agent_uuid("foreign").await.unwrap();
+        alpha
+            .store_with_options_and_agent(
+                "decision",
+                "Contact alice@example.com about staged rollout",
+                MemoryCategory::Core,
+                None,
+                typed_options(),
+                Some(&alpha_id),
+            )
+            .await
+            .unwrap();
+        let row = alpha.get("decision").await.unwrap().unwrap();
+        assert_eq!(row.agent_id.as_deref(), Some(alpha_id.as_str()));
+        assert_eq!(row.kind, typed_options().kind);
+        assert!(row.pinned);
+        assert_eq!(row.tenant_id.as_deref(), Some("tenant-a"));
+        assert!(!row.content.contains("alice@example.com"));
+        assert!(row.content.contains("[REDACTED:email]"));
+        assert!(
+            alpha
+                .store_with_options_and_agent(
+                    "foreign-write",
+                    "refused",
+                    MemoryCategory::Core,
+                    None,
+                    typed_options(),
+                    Some(&foreign_id),
+                )
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("foreign agent_id")
+        );
+        assert!(
+            alpha
+                .store_with_options_and_agent(
+                    "soul::identity",
+                    "refused",
+                    MemoryCategory::Core,
+                    None,
+                    StoreOptions {
+                        namespace: Some("soul".into()),
+                        ..typed_options()
+                    },
+                    Some(&alpha_id),
+                )
+                .await
+                .is_err()
+        );
+        foreign
+            .store("foreign-row", "foreign fact", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let hits = alpha
+            .recall_for_agents_with_filter(
+                &[&alpha_id, &foreign_id],
+                "",
+                10,
+                None,
+                None,
+                None,
+                20,
+                Some(Arc::new(|_| true)),
+            )
+            .await
+            .unwrap();
+        assert!(!hits.is_empty());
+        assert!(
+            hits.iter()
+                .all(|row| row.agent_id.as_deref() == Some(alpha_id.as_str()))
+        );
+        assert!(foreign.get("foreign-write").await.unwrap().is_none());
+    }
 }

@@ -4,11 +4,10 @@
 
 use crate::domain_matcher::DomainMatcher;
 use crate::schema::{
-    Config, EmbeddingRouteConfig, MAX_MEMORY_RERANK_CANDIDATE_MULTIPLIER, McpConfig, McpTransport,
-    MemoryConfig, ModelProviderConfig, ProxyConfig, ProxyScope, REPLY_MIN_INTERVAL_MAX_SECS,
-    REPLY_QUEUE_DEPTH_CEILING, SearchMode, TEMPERATURE_RANGE, TelegramConfig,
-    default_fts_early_return_score, default_otp_challenge_max_attempts, default_otp_gated_actions,
-    default_rerank_threshold, default_retrieval_stages, normalize_proxy_url_option,
+    Config, MAX_MEMORY_RERANK_CANDIDATE_MULTIPLIER, McpConfig, McpTransport, MemoryConfig,
+    ModelProviderConfig, ProxyConfig, ProxyScope, REPLY_MIN_INTERVAL_MAX_SECS,
+    REPLY_QUEUE_DEPTH_CEILING, TEMPERATURE_RANGE, TelegramConfig,
+    default_otp_challenge_max_attempts, default_otp_gated_actions, normalize_proxy_url_option,
 };
 use crate::validation_bail;
 use anyhow::{Context, Result};
@@ -112,10 +111,9 @@ pub(crate) const SUPPORTED_PROXY_SERVICE_KEYS: &[&str] = &[
     "tool.http_request",
     "tool.web_search",
     "memory.embeddings",
-    "transcription.groq",
 ];
 
-/// Service keys of retired channels and tools. Still accepted by
+/// Retired service keys and selectors. Still accepted by
 /// `ProxyConfig::validate` so a
 /// leftover `proxy.services` entry does not fail config load, but no longer
 /// advertised: nothing consumes them.
@@ -131,15 +129,12 @@ const RETIRED_PROXY_SERVICE_KEYS: &[&str] = &[
     "channel.whatsapp",
     "tool.composio",
     "tool.pushover",
-];
-
-pub(crate) const SUPPORTED_PROXY_SERVICE_SELECTORS: &[&str] = &[
-    "model_provider.*",
-    "channel.*",
-    "tool.*",
-    "memory.*",
+    "transcription.groq",
     "transcription.*",
 ];
+
+pub(crate) const SUPPORTED_PROXY_SERVICE_SELECTORS: &[&str] =
+    &["model_provider.*", "channel.*", "tool.*", "memory.*"];
 
 pub(crate) const MCP_MAX_TOOL_TIMEOUT_SECS: u64 = 600;
 
@@ -355,65 +350,6 @@ fn validate_memory_rerank_config(memory: &MemoryConfig) -> Result<()> {
     Ok(())
 }
 
-/// Surface `[memory]` knobs that the schema accepts but that have no runtime
-/// consumer yet, so an operator who sets them learns they currently have no
-/// effect instead of debugging missing behavior (same class of check as the
-/// `wire_api_not_supported_for_family` warning).
-///
-/// A PR that wires a consumer for one of these knobs must drop its check
-/// here in the same change; this list mirrors what is inert on the current
-/// tree, not what is planned.
-///
-/// Called from `Config::collect_warnings`, so each warning reaches both the
-/// CLI (via `validate()`'s tracing emission) and the gateway dashboard.
-pub fn validate_memory_semantics(
-    memory: &MemoryConfig,
-) -> Vec<crate::validation_warnings::ValidationWarning> {
-    let mut inert: Vec<(&'static str, &'static str)> = Vec::new();
-
-    // The staged retrieval pipeline (`RetrievalPipeline`) exists but is not
-    // wired into the production recall path, so its tuning knobs are inert.
-    if memory.retrieval_stages != default_retrieval_stages() {
-        inert.push((
-            "memory.retrieval_stages",
-            "the staged retrieval pipeline is not wired into the recall path yet",
-        ));
-    }
-    if (memory.fts_early_return_score - default_fts_early_return_score()).abs() > f64::EPSILON {
-        inert.push((
-            "memory.fts_early_return_score",
-            "the staged retrieval pipeline is not wired into the recall path yet",
-        ));
-    }
-
-    // The proposed rerank stage was never landed, so these knobs remain inert.
-    // `DefaultMemoryStrategy::new` logs the same fact at agent start; this
-    // config-time copy reaches `config validate` and dashboard callers too.
-    if memory.rerank_enabled {
-        inert.push((
-            "memory.rerank_enabled",
-            "the rerank stage is not yet implemented",
-        ));
-    }
-    if memory.rerank_threshold != default_rerank_threshold() {
-        inert.push((
-            "memory.rerank_threshold",
-            "the rerank stage is not yet implemented",
-        ));
-    }
-
-    inert
-        .into_iter()
-        .map(|(path, reason)| {
-            crate::validation_warnings::ValidationWarning::new(
-                "memory_config_knob_inert",
-                format!("{path} is set but {reason}; this setting currently has no effect"),
-                path,
-            )
-        })
-        .collect()
-}
-
 fn is_valid_env_var_name(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
@@ -541,312 +477,9 @@ impl Config {
         // the structured warning surface stays the single exit point.
         warnings.extend(self.retired_surface_warnings.iter().cloned());
         self.collect_fallback_warnings(&mut warnings);
-        self.collect_cross_provider_summary_model_warnings(&mut warnings);
-        self.collect_memory_semantic_search_warnings(&mut warnings);
-        // Must run after `collect_cross_provider_summary_model_warnings`: it
-        // scans `warnings` to suppress its generic inert `summary_model`
-        // warning when the more specific cross-provider diagnostic already
-        // covers the same path.
-        self.collect_context_compression_ignored_warnings(&mut warnings);
         self.collect_deprecated_otp_action_gating_warnings(&mut warnings);
-        warnings.extend(validate_memory_semantics(&self.memory));
 
         warnings
-    }
-
-    /// Surface memorycore semantic/hybrid search with no effective embedder. The
-    /// runtime treats `NoopEmbedding` as dimensions 0 and silently skips the
-    /// vector path, so derive this from the canonical memory settings instead
-    /// of storing another effective-mode field.
-    fn collect_memory_semantic_search_warnings(
-        &self,
-        warnings: &mut Vec<crate::validation_warnings::ValidationWarning>,
-    ) {
-        if !Self::memory_backend_is_memorycore(&self.memory.backend) {
-            return;
-        }
-        if !matches!(
-            &self.memory.search_mode,
-            SearchMode::Embedding | SearchMode::Hybrid
-        ) {
-            return;
-        }
-        if self.memory_has_effective_embedder() {
-            return;
-        }
-
-        let search_mode = match &self.memory.search_mode {
-            SearchMode::Bm25 => "bm25",
-            SearchMode::Embedding => "embedding",
-            SearchMode::Hybrid => "hybrid",
-        };
-        warnings.push(crate::validation_warnings::ValidationWarning::new(
-            "memory_semantic_search_without_embedder",
-            format!(
-                "memory.search_mode is {search_mode:?} on memorycore memory, but no effective \
-                 embedding provider is configured; vector search is skipped and \
-                 recall falls back to keyword-only behavior. Configure \
-                 memory.embedding_provider or a valid memory.embedding_model \
-                 hint route, or set memory.search_mode = \"bm25\"."
-            ),
-            "memory.search_mode",
-        ));
-    }
-
-    fn memory_backend_is_memorycore(backend: &str) -> bool {
-        let trimmed = backend.trim();
-        let family = trimmed
-            .split_once('.')
-            .map_or(trimmed, |(family, _)| family)
-            .trim();
-        family.eq_ignore_ascii_case("memorycore")
-    }
-
-    fn memory_has_effective_embedder(&self) -> bool {
-        let fallback = || Self::memory_embedding_settings_have_effective_embedder(&self.memory);
-        let Some(hint) = self
-            .memory
-            .embedding_model
-            .strip_prefix("hint:")
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            return fallback();
-        };
-
-        let Some(route) = self
-            .embedding_routes
-            .iter()
-            .find(|route| route.hint.trim() == hint)
-        else {
-            return fallback();
-        };
-
-        if Self::embedding_route_has_effective_embedder(route, self.memory.embedding_dimensions) {
-            return true;
-        }
-        fallback()
-    }
-
-    fn memory_embedding_settings_have_effective_embedder(memory: &MemoryConfig) -> bool {
-        let provider = memory.embedding_provider.trim();
-        !provider.is_empty()
-            && !provider.eq_ignore_ascii_case("none")
-            && memory.embedding_dimensions > 0
-    }
-
-    fn embedding_route_has_effective_embedder(
-        route: &EmbeddingRouteConfig,
-        fallback_dimensions: usize,
-    ) -> bool {
-        let provider = route.model_provider.trim();
-        let model = route.model.trim();
-        let dimensions = route.dimensions.unwrap_or(fallback_dimensions);
-        !provider.is_empty()
-            && !provider.eq_ignore_ascii_case("none")
-            && !model.is_empty()
-            && dimensions > 0
-    }
-
-    /// Surface cross-provider ambiguity in a legacy config while reporting
-    /// the current contract: context compression has no runtime consumer, so
-    /// this knob is inert like every other `context_compression` field (see
-    /// `collect_context_compression_ignored_warnings`). This diagnostic adds
-    /// config-shape detail as a more specific companion for the same line. The
-    /// deprecated
-    /// `runtime_profiles.<p>.context_compression.summary_model` is a bare
-    /// model id that names no provider of its own — it would need to be
-    /// resolved onto each consuming agent's OWN provider were the field ever
-    /// read again — so when a single profile is shared by agents resolving
-    /// to MORE THAN ONE distinct provider, that one bare id is ambiguous for
-    /// at least one of them. A `summary_provider` supplies provider identity
-    /// for this narrower diagnostic and excludes the corresponding value from
-    /// the ambiguity count; it does not make context compression functional.
-    ///
-    /// The diagnostic is offline and deterministic: no schema bump, no
-    /// network, and no model catalog. It names the profile, the affected
-    /// agents, and their differing providers, then recommends removing the
-    /// unsupported setting or waiting for an accepted compression design.
-    fn collect_cross_provider_summary_model_warnings(
-        &self,
-        warnings: &mut Vec<crate::validation_warnings::ValidationWarning>,
-    ) {
-        for (profile_alias, profile) in &self.runtime_profiles {
-            // Only the deprecated bare summary_model lacks provider identity.
-            // A profile-level summary_provider excludes this narrower
-            // ambiguity shape, but context compression remains inert.
-            if !profile
-                .context_compression
-                .summary_provider
-                .trim()
-                .is_empty()
-            {
-                continue;
-            }
-            let Some(summary_model) = profile.context_compression.summary_model.as_deref() else {
-                continue;
-            };
-            if summary_model.trim().is_empty() {
-                continue;
-            }
-
-            // Gather agents that reference this profile and have no agent-level
-            // summary_provider identity. An override excludes that agent from
-            // this ambiguity diagnostic but does not make compression
-            // functional. Resolve the provider that would be paired with the
-            // bare model if a future implementation consumed this config.
-            let mut affected: Vec<(String, String)> = Vec::new();
-            for (agent_alias, agent) in &self.agents {
-                if agent.runtime_profile.trim() != profile_alias {
-                    continue;
-                }
-                if !agent.summary_provider.trim().is_empty() {
-                    continue;
-                }
-                let provider_label = self.canonical_provider_label(agent.model_provider.trim());
-                affected.push((agent_alias.clone(), provider_label));
-            }
-
-            // Cross-provider ambiguity requires distinct providers. A
-            // same-provider bare id is still inert, but the generic
-            // context-compression warning reports that fact without this
-            // additional ambiguity detail.
-            let distinct: std::collections::BTreeSet<&str> =
-                affected.iter().map(|(_, p)| p.as_str()).collect();
-            if distinct.len() < 2 {
-                continue;
-            }
-
-            let mut agents_sorted: Vec<&(String, String)> = affected.iter().collect();
-            agents_sorted.sort_by(|a, b| a.0.cmp(&b.0));
-            let detail = agents_sorted
-                .iter()
-                .map(|(name, provider)| format!("{name} -> {provider}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-
-            warnings.push(crate::validation_warnings::ValidationWarning::new(
-                "cross_provider_summary_model",
-                format!(
-                    "runtime_profiles.{profile_alias}.context_compression.summary_model \
-                     ({summary_model:?}) is set, but context compression is not currently \
-                     implemented in the runtime; this setting has no effect. It is also a \
-                     bare model id reused by agents resolving to different providers \
-                     ({detail}), which names no provider of its own and would be ambiguous \
-                     for at least one of them if compression were read again. Remove the \
-                     unsupported context_compression setting (every context_compression \
-                     field, including summary_provider, is currently inert), or wait for a \
-                     separately accepted compression design before configuring it."
-                ),
-                format!("runtime_profiles.{profile_alias}.context_compression.summary_model"),
-            ));
-        }
-    }
-
-    /// Surface every non-default `context_compression` knob as inert: the
-    /// runtime context compressor was removed and nothing in the
-    /// workspace reads `context_compression` at runtime anymore, so the whole
-    /// struct — `enabled`, thresholds, protected counts, summarizer limits,
-    /// provider selection, tool-result retrimming — has no effect. Mirrors
-    /// `validate_memory_semantics`: one warning per non-default field, so a
-    /// user sees exactly which of their authored knobs are dead. A field
-    /// explicitly written at its default value is indistinguishable from an
-    /// omitted one post-deserialization and stays silent (same limitation as
-    /// `validate_memory_semantics`).
-    ///
-    /// Only `[runtime_profiles.<alias>.context_compression]` is checked —
-    /// `AliasedAgentConfig` (`[agents.<alias>]`) has no `context_compression`
-    /// field of its own. Current input is checked once per runtime profile.
-    fn collect_context_compression_ignored_warnings(
-        &self,
-        warnings: &mut Vec<crate::validation_warnings::ValidationWarning>,
-    ) {
-        let defaults = crate::scattered_types::ContextCompressionConfig::default();
-        for (alias, profile) in &self.runtime_profiles {
-            let cc = &profile.context_compression;
-
-            // `enabled = true` gets its own message: it is the master switch
-            // users flip expecting compression to happen at all.
-            if cc.enabled {
-                warnings.push(crate::validation_warnings::ValidationWarning::new(
-                    "context_compression_unsupported",
-                    format!(
-                        "runtime_profiles.{alias}.context_compression.enabled is set but context \
-                         compression is not currently implemented in the runtime (the compressor \
-                         was removed in #8196); this setting has no effect."
-                    ),
-                    format!("runtime_profiles.{alias}.context_compression.enabled"),
-                ));
-            }
-
-            // Every other knob: flag any value that differs from the default.
-            let mut inert: Vec<&'static str> = Vec::new();
-            if (cc.threshold_ratio - defaults.threshold_ratio).abs() > f64::EPSILON {
-                inert.push("threshold_ratio");
-            }
-            if cc.protect_first_n != defaults.protect_first_n {
-                inert.push("protect_first_n");
-            }
-            if cc.protect_last_n != defaults.protect_last_n {
-                inert.push("protect_last_n");
-            }
-            if cc.max_passes != defaults.max_passes {
-                inert.push("max_passes");
-            }
-            if cc.summary_max_chars != defaults.summary_max_chars {
-                inert.push("summary_max_chars");
-            }
-            if cc.source_max_chars != defaults.source_max_chars {
-                inert.push("source_max_chars");
-            }
-            if cc.timeout_secs != defaults.timeout_secs {
-                inert.push("timeout_secs");
-            }
-            if cc.summary_provider != defaults.summary_provider {
-                inert.push("summary_provider");
-            }
-            if cc.summary_model != defaults.summary_model {
-                // Ordering dependency: `collect_warnings()` runs
-                // `collect_cross_provider_summary_model_warnings` before this
-                // helper, so a cross-provider `summary_model` diagnostic for
-                // this same path is already in `warnings`. That diagnostic
-                // reports the same "has no effect" fact plus the specific
-                // cross-provider agents affected, so it wins and the generic
-                // inert warning is skipped to avoid printing two warnings
-                // for the same config line. All other `summary_model`
-                // shapes (single-provider, unshared) still get the inert
-                // warning; no other diagnostic covers them.
-                let summary_model_path =
-                    format!("runtime_profiles.{alias}.context_compression.summary_model");
-                if !warnings.iter().any(|w| {
-                    w.code == "cross_provider_summary_model" && w.path == summary_model_path
-                }) {
-                    inert.push("summary_model");
-                }
-            }
-            if cc.identifier_policy != defaults.identifier_policy {
-                inert.push("identifier_policy");
-            }
-            if cc.tool_result_retrim_chars != defaults.tool_result_retrim_chars {
-                inert.push("tool_result_retrim_chars");
-            }
-            if cc.tool_result_trim_exempt != defaults.tool_result_trim_exempt {
-                inert.push("tool_result_trim_exempt");
-            }
-
-            for field in inert {
-                warnings.push(crate::validation_warnings::ValidationWarning::new(
-                    "context_compression_unsupported",
-                    format!(
-                        "runtime_profiles.{alias}.context_compression.{field} is set to a \
-                         non-default value but context compression is not currently implemented \
-                         in the runtime (the compressor was removed in #8196); this setting has \
-                         no effect."
-                    ),
-                    format!("runtime_profiles.{alias}.context_compression.{field}"),
-                ));
-            }
-        }
     }
 
     /// Surface every authored `[security.otp]` action-gating knob as
@@ -861,11 +494,6 @@ impl Config {
     /// actions is owned by the Tachi approval/grant plane with Node-local
     /// enforcement, not by OTP config.
     ///
-    /// Mirrors `collect_context_compression_ignored_warnings`: one warning
-    /// per non-default field, so a user sees exactly which of their
-    /// authored knobs are dead. A field explicitly written at its default
-    /// value is indistinguishable from an omitted one post-deserialization
-    /// and stays silent (same limitation as that collector).
     fn collect_deprecated_otp_action_gating_warnings(
         &self,
         warnings: &mut Vec<crate::validation_warnings::ValidationWarning>,
@@ -903,22 +531,6 @@ impl Config {
                 format!("security.otp.challenge_max_attempts {deprecated}"),
                 "security.otp.challenge_max_attempts",
             ));
-        }
-    }
-
-    /// Canonical label for an agent's resolved model provider, used to decide
-    /// whether two agents sit on distinct providers. A non-empty ref that
-    /// resolves through `[providers.models]` collapses to its canonical
-    /// `<family>.<alias>` so equivalent spellings (bare vs dotted) compare
-    /// equal; an empty or unresolved ref keeps its raw form (empty becomes a
-    /// stable sentinel) so it still participates as a distinct bucket.
-    fn canonical_provider_label(&self, provider_ref: &str) -> String {
-        if provider_ref.is_empty() {
-            return "<agent default provider>".to_string();
-        }
-        match self.providers.models.find_by_name(provider_ref) {
-            Some((family, alias, _)) => format!("{family}.{alias}"),
-            None => provider_ref.to_string(),
         }
     }
 
@@ -1163,13 +775,6 @@ impl Config {
                 "nodes.mdns.peer_ttl_secs must be greater than nodes.mdns.announce_interval_secs"
             );
         }
-        if matches!(self.transcription.max_audio_bytes, Some(0)) {
-            validation_bail!(
-                InvalidNumericRange,
-                "transcription.max_audio_bytes",
-                "transcription.max_audio_bytes must be greater than zero"
-            );
-        }
         // Typed-memory producers are a Tachi-only slice: the enabled write
         // path stores through `store_with_options_and_agent`, and only the
         // Tachi backend persists the full typed StoreOptions surface. Any
@@ -1224,13 +829,6 @@ impl Config {
                         "agents.{alias}.accept_peer_work_from must name other configured agents",
                     );
                 }
-            }
-            if agent.precheck.timeout_secs == 0 {
-                validation_bail!(
-                    InvalidNumericRange,
-                    format!("agents.{alias}.precheck.timeout_secs"),
-                    "agents.{alias}.precheck.timeout_secs must be greater than 0"
-                );
             }
         }
         // Cards: a card carries an agent's voice, its tool grants, and its
@@ -1833,43 +1431,6 @@ impl Config {
         // Proxy (delegate to existing validation)
         self.proxy.validate()?;
 
-        // Per-profile validation: the context-compression summarizer provider
-        // ref must resolve to a configured `[providers.models.*]` alias.
-        // Empty = inherit (valid). A shared profile fails loud at config time
-        // instead of only when some agent using it compresses.
-        let mut profile_aliases: Vec<&String> = self.runtime_profiles.keys().collect();
-        profile_aliases.sort();
-        for palias in profile_aliases {
-            let value = self.runtime_profiles[palias]
-                .context_compression
-                .summary_provider
-                .trim();
-            if value.is_empty() {
-                continue;
-            }
-            match value.split_once('.') {
-                Some((ty, inner)) if !ty.is_empty() && !inner.is_empty() => {
-                    let exists = self
-                        .get_map_keys(&format!("providers.models.{ty}"))
-                        .is_some_and(|keys| keys.iter().any(|k| k == inner));
-                    if !exists {
-                        validation_bail!(
-                            DanglingReference,
-                            format!(
-                                "runtime_profiles.{palias}.context_compression.summary_provider"
-                            ),
-                            "runtime_profiles.{palias}.context_compression.summary_provider = {value:?} but providers.models.{ty}.{inner} is not configured",
-                        );
-                    }
-                }
-                _ => validation_bail!(
-                    InvalidFormat,
-                    format!("runtime_profiles.{palias}.context_compression.summary_provider"),
-                    "runtime_profiles.{palias}.context_compression.summary_provider must be dotted form `<type>.<alias>` (got {value:?})",
-                ),
-            }
-        }
-
         // Per-agent validation. Mandatory + alias-existence checks live
         // here so the gateway PATCH path returns structured per-field
         // errors and the frontend never owns this rule. Sorted iteration
@@ -1961,32 +1522,8 @@ impl Config {
                 }
             }
 
-            // Per-agent provider refs that resolve into the typed provider
-            // sections. Empty = no preference for that category (no TTS / no
-            // STT for this agent), which is valid. Non-empty values must
-            // match a configured `[providers.<category>.<type>.<alias>]`
-            // entry, fail loud with the dangling ref otherwise.
-            // there is no global default-X-provider concept — every consumer
-            // either picks a configured alias or opts out entirely.
+            // Nonempty model references must resolve to configured aliases.
             let typed_provider_refs: &[(&str, &str, &str)] = &[
-                ("providers.tts", "tts_provider", agent.tts_provider.trim()),
-                (
-                    "providers.transcription",
-                    "transcription_provider",
-                    agent.transcription_provider.trim(),
-                ),
-                // New field:
-                (
-                    "providers.models",
-                    "classifier_provider",
-                    agent.classifier_provider.trim(),
-                ),
-                // Agent-level context-compression summarizer override.
-                (
-                    "providers.models",
-                    "summary_provider",
-                    agent.summary_provider.trim(),
-                ),
                 // Advisor model target (`advisor = "model:<type>.<alias>"`);
                 // a harness target is refused just below.
                 (

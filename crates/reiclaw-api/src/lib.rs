@@ -21,7 +21,6 @@ pub mod platform;
 pub mod principal;
 pub mod review;
 pub mod runtime_traits;
-pub mod schema;
 pub mod session_keys;
 pub mod sleep_records;
 pub mod subagent_v1;
@@ -39,7 +38,7 @@ tokio::task_local! {
     pub static TOOL_CHOICE_OVERRIDE: Option<String>;
 
     /// Session key for the currently active session.
-    /// Scoped by gateway and channel turns, read by SessionsCurrentTool.
+    /// Scoped by gateway and channel turns.
     pub static TOOL_LOOP_SESSION_KEY: Option<String>;
 
     /// Canonical memory sessions from the active ToolLoop memory input.

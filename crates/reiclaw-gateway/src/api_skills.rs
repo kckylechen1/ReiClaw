@@ -7,8 +7,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use reiclaw_runtime::skills::{
-    DroppedSkill, EffectiveSkill, RemoveMode, ScaffoldOptions, ServiceError, SkillDropReason,
-    SkillFrontmatter, SkillOrigin, SkillsService, SlashOptionKindDescriptor,
+    DroppedSkill, EffectiveSkill, ServiceError, SkillDropReason, SkillFrontmatter, SkillOrigin,
+    SkillsService,
 };
 use serde::{Deserialize, Serialize};
 
@@ -105,56 +105,6 @@ pub struct SkillsReadResult {
     pub name: String,
     pub frontmatter: SkillFrontmatter,
     pub body: String,
-}
-
-// ── HTTP-specific request shapes (not shared) ───────────────────────
-
-/// Response for `GET /api/skills/slash-option-kinds`: the canonical registry,
-/// built by walking `SlashOptionKind::ALL`.
-#[derive(Debug, Serialize)]
-pub struct SlashOptionKindsResult {
-    pub kinds: Vec<SlashOptionKindDescriptor>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SkillCreateBody {
-    pub name: String,
-    pub frontmatter: SkillFrontmatter,
-    /// Initial markdown body. When empty, the service writes a default
-    /// `# <Title>` heading derived from the skill name.
-    #[serde(default)]
-    pub body: String,
-    /// Skip scaffolding the optional `scripts/`, `references/`, `assets/`
-    /// subdirs. Defaults to `false` (create them).
-    #[serde(default)]
-    pub no_scaffold: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SkillWriteBody {
-    pub frontmatter: SkillFrontmatter,
-    #[serde(default)]
-    pub body: String,
-}
-
-#[derive(Debug, Deserialize, Default)]
-pub struct DeleteQuery {
-    /// When `true`, hard-delete the skill instead of archiving. Defaults to
-    /// `false` — same as `RemoveMode::Archive`.
-    #[serde(default)]
-    pub purge: bool,
-}
-
-// ── Handlers ────────────────────────────────────────────────────────
-
-/// `GET /api/skills/slash-option-kinds` — the canonical typed-slash-option kind
-/// registry (kind list + per-kind constraint capabilities), built by walking
-/// `SlashOptionKind::ALL`. Surfaces read this instead of restating the kind set.
-pub async fn handle_slash_option_kinds(_auth: PairedAuth) -> Response {
-    Json(SlashOptionKindsResult {
-        kinds: reiclaw_runtime::skills::slash_option_kinds(),
-    })
-    .into_response()
 }
 
 /// `GET /api/skills/bundles`
@@ -275,42 +225,6 @@ fn dropped_skill_entry(d: DroppedSkill) -> DroppedSkillEntry {
     }
 }
 
-/// `POST /api/skills/bundles/:alias/skills`
-pub async fn handle_create_skill(
-    State(state): State<AppState>,
-    _auth: PairedAuth,
-    Path(alias): Path<String>,
-    Json(body): Json<SkillCreateBody>,
-) -> Response {
-    let config = state.config.read().clone();
-    let install_root = config.install_root_dir();
-    let service = SkillsService::new(&config, install_root);
-
-    let target = match service.resolve_ref(&body.name, Some(&alias)) {
-        Ok(r) => r,
-        Err(e) => return service_error_response(e),
-    };
-    match service.scaffold_skill(
-        &target,
-        body.frontmatter,
-        ScaffoldOptions {
-            create_optional_subdirs: !body.no_scaffold,
-            body: body.body,
-        },
-    ) {
-        Ok(path) => (
-            StatusCode::CREATED,
-            Json(serde_json::json!({
-                "bundle": target.bundle(),
-                "name": target.name(),
-                "directory": path.display().to_string(),
-            })),
-        )
-            .into_response(),
-        Err(e) => service_error_response(e),
-    }
-}
-
 /// `GET /api/skills/bundles/:alias/skills/:name`
 pub async fn handle_read_skill(
     State(state): State<AppState>,
@@ -337,64 +251,12 @@ pub async fn handle_read_skill(
     }
 }
 
-/// `PUT /api/skills/bundles/:alias/skills/:name`
-pub async fn handle_write_skill(
-    State(state): State<AppState>,
-    _auth: PairedAuth,
-    Path((alias, name)): Path<(String, String)>,
-    Json(body): Json<SkillWriteBody>,
-) -> Response {
-    let config = state.config.read().clone();
-    let install_root = config.install_root_dir();
-    let service = SkillsService::new(&config, install_root);
-
-    let target = match service.resolve_ref(&name, Some(&alias)) {
-        Ok(r) => r,
-        Err(e) => return service_error_response(e),
-    };
-    let doc = reiclaw_runtime::skills::SkillDocument {
-        frontmatter: body.frontmatter,
-        body: body.body,
-    };
-    match service.write_skill(&target, &doc) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => service_error_response(e),
-    }
-}
-
-/// `DELETE /api/skills/bundles/:alias/skills/:name?purge=true`
-pub async fn handle_delete_skill(
-    State(state): State<AppState>,
-    _auth: PairedAuth,
-    Path((alias, name)): Path<(String, String)>,
-    axum::extract::Query(q): axum::extract::Query<DeleteQuery>,
-) -> Response {
-    let config = state.config.read().clone();
-    let install_root = config.install_root_dir();
-    let service = SkillsService::new(&config, install_root);
-
-    let target = match service.resolve_ref(&name, Some(&alias)) {
-        Ok(r) => r,
-        Err(e) => return service_error_response(e),
-    };
-    let mode = if q.purge {
-        RemoveMode::Purge
-    } else {
-        RemoveMode::Archive
-    };
-    match service.remove_skill(&target, mode) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => service_error_response(e),
-    }
-}
-
 // ── Error mapping ───────────────────────────────────────────────────
 
 fn service_error_response(err: ServiceError) -> Response {
     let status = match &err {
         ServiceError::Ref(_) => StatusCode::BAD_REQUEST,
         ServiceError::Bundle(_) => StatusCode::BAD_REQUEST,
-        ServiceError::Scaffold(_) => StatusCode::BAD_REQUEST,
         ServiceError::DocumentParse(_) => StatusCode::UNPROCESSABLE_ENTITY,
         ServiceError::NotFound(_) => StatusCode::NOT_FOUND,
         ServiceError::NotEditable { .. } => StatusCode::FORBIDDEN,
@@ -414,16 +276,6 @@ mod tests {
     use super::*;
     use reiclaw_runtime::skills::{ShadowedSkill, SkillOrigin};
     use std::path::PathBuf;
-
-    // the write-guard error maps to 403, distinct from 404/400.
-    #[test]
-    fn not_editable_maps_to_forbidden() {
-        let resp = service_error_response(ServiceError::NotEditable {
-            name: "alpha/foo".into(),
-            origin: "non-bundle".into(),
-        });
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-    }
 
     // shadowed records ride through to the wire entry.
     #[test]

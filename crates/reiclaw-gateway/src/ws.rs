@@ -1306,6 +1306,23 @@ fn delegation_origin_resolver(
     })
 }
 
+fn load_ws_session_window(
+    backend: &dyn reiclaw_infra::session_backend::SessionBackend,
+    key: &str,
+    device_bound: bool,
+) -> std::io::Result<reiclaw_infra::session_backend::SessionWindow> {
+    if !device_bound {
+        return backend.load_session_window(key);
+    }
+    // Device sessions never inherit owner-derived checkpoints.
+    const DEVICE_HISTORY_LIMIT: usize = 200;
+    Ok(reiclaw_infra::session_backend::SessionWindow {
+        active_checkpoint: None,
+        staged_checkpoint: None,
+        delta_messages: backend.load_recent_messages(key, None, DEVICE_HISTORY_LIMIT)?,
+    })
+}
+
 /// Build the agent for a new shared conversation and wire its approval
 /// prompts to the conversation's subscribers. Also returns the history-trim
 /// event from restoring the stored messages, if restoring trimmed them.
@@ -1369,25 +1386,11 @@ async fn build_ws_session(
     // what lets ask_user/poll/escalate_to_human default to this conversation.
     agent.set_channel_name(WS_CHANNEL_KEY.to_string());
     agent.set_memory_session_id(Some(memory_session_id));
-    let device_bound = binding.is_some_and(device::Binding::device_bound);
     let stored_window = if let Some(backend) = state.session_backend.as_ref().map(Arc::clone) {
         let key = session_key.to_string();
         Some(
             tokio::task::spawn_blocking(move || {
-                if device_bound {
-                    // Device sessions never inherit owner-derived checkpoints.
-                    Ok(reiclaw_infra::session_backend::SessionWindow {
-                        active_checkpoint: None,
-                        staged_checkpoint: None,
-                        delta_messages: backend
-                            .load_with_timestamps(&key)
-                            .into_iter()
-                            .map(|message| (0, message))
-                            .collect(),
-                    })
-                } else {
-                    backend.load_session_window(&key)
-                }
+                load_ws_session_window(backend.as_ref(), &key, device_bound)
             })
             .await
             .map_err(|err| {

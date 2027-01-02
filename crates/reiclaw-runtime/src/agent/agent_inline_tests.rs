@@ -6186,7 +6186,6 @@ fn make_skill(name: &str, tool_names: &[&str]) -> crate::skills::Skill {
     crate::skills::Skill {
         name: name.to_string(),
         description: format!("{name} skill"),
-        description_localizations: Default::default(),
         version: "0.1.0".to_string(),
         author: None,
         tags: vec![],
@@ -6204,7 +6203,6 @@ fn make_skill(name: &str, tool_names: &[&str]) -> crate::skills::Skill {
             })
             .collect(),
         prompts: vec![],
-        slash_options: Vec::new(),
         location: None,
     }
 }
@@ -6317,7 +6315,6 @@ fn from_config_policy_filter_blocks_raw_target_but_keeps_scoped_wrapper() {
     let skill = Skill {
         name: "ops".to_string(),
         description: "d".to_string(),
-        description_localizations: Default::default(),
         version: "1".to_string(),
         author: None,
         tags: vec![],
@@ -6332,7 +6329,6 @@ fn from_config_policy_filter_blocks_raw_target_but_keeps_scoped_wrapper() {
             timeout_secs: None,
         }],
         prompts: vec![],
-        slash_options: Vec::new(),
         location: None,
     };
     tools::register_skill_tools_with_context(

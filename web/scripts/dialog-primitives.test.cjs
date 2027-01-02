@@ -5,7 +5,7 @@ const { MemoryRouter } = require('react-router-dom');
 const { dom, createRoot, jiti } = require('./dom-harness.cjs')();
 
 const { ModalDialog, DrawerDialog, ConfirmDialog } = jiti('../src/components/ui/index.ts');
-const AddEntityDialog = jiti('../src/components/sections/AddEntityDialog.tsx').default;
+const CommandPalette = jiti('../src/components/CommandPalette.tsx').default;
 const Sidebar = jiti('../src/components/layout/Sidebar.tsx').default;
 
 // Track showModal / close calls across tests.
@@ -19,6 +19,7 @@ dom.window.HTMLDialogElement.prototype.close = function close() {
   closeCalls += 1;
   this.open = false;
 };
+dom.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() {};
 
 const act = (fn) =>
   React.act(async () => {
@@ -238,49 +239,35 @@ test('ConfirmDialog wraps ModalDialog, focuses confirm button, and closes on can
     assert.equal(document.activeElement, trigger);
   }));
 
-test('AddEntityDialog uses native <dialog>, labels alias input, and marks errors role=alert', () =>
+test('CommandPalette uses native ModalDialog, focuses search input, and closes on cancel', () =>
   withRoot(async ({ container, root }) => {
-    const prevFetch = globalThis.fetch;
-    globalThis.fetch = async () => Response.json({ keys: ['default'] });
     let closed = 0;
-    try {
-      await act(() =>
-        root.render(
-          React.createElement(AddEntityDialog, {
-            section: { key: 'agents', label: 'Agents', shape: 'one_tier_alias_map', help: '' },
+    let openedSettings = 0;
+    await act(() =>
+      root.render(
+        React.createElement(
+          MemoryRouter,
+          null,
+          React.createElement(CommandPalette, {
+            open: true,
             onClose: () => { closed += 1; },
-            onCreated: () => {},
+            onOpenSettings: () => { openedSettings += 1; },
           }),
         ),
-      );
-      const dialog = container.querySelector('dialog');
-      assert.ok(dialog);
-      assert.equal(showModalCalls, 1);
-      const titleId = dialog.getAttribute('aria-labelledby');
-      assert.ok(titleId);
-      assert.ok(document.getElementById(titleId));
+      ),
+    );
+    const dialog = container.querySelector('dialog');
+    assert.ok(dialog, 'CommandPalette should render a native <dialog>');
+    assert.equal(showModalCalls, 1);
+    assert.ok(dialog.getAttribute('aria-label'));
 
-      const input = dialog.querySelector('input[type="text"]');
-      assert.ok(input && input.id, 'alias input should have an id');
-      const label = dialog.querySelector(`label[for="${input.id}"]`);
-      assert.ok(label, 'alias input should have an associated <label>');
+    const input = dialog.querySelector('input[type="text"]');
+    assert.ok(input, 'search input should exist');
+    assert.equal(document.activeElement, input, 'search input should receive initial focus');
+    assert.equal(openedSettings, 0);
 
-      // Enter an invalid alias to verify role="alert" on error output.
-      await act(() => {
-        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'BAD-ALIAS!');
-        input.dispatchEvent(new window.Event('input', { bubbles: true }));
-      });
-      const addBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Add');
-      await act(() => addBtn.click());
-      const alert = dialog.querySelector('[role="alert"]');
-      assert.ok(alert, 'validation error must have role="alert"');
-
-      // Escape (cancel) closes the dialog.
-      await act(() => dialog.dispatchEvent(new window.Event('cancel', { cancelable: true })));
-      assert.equal(closed, 1);
-    } finally {
-      globalThis.fetch = prevFetch;
-    }
+    await act(() => dialog.dispatchEvent(new window.Event('cancel', { cancelable: true })));
+    assert.equal(closed, 1);
   }));
 
 test('Sidebar mobile drawer opens via native DrawerDialog and closes on cancel', () =>
