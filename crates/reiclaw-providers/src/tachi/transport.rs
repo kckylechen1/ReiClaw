@@ -1,5 +1,6 @@
 //! Version 1 uses a fresh private socket for each operation. Only `invoke` can
 //! send upstream. A broken invocation may be followed by a receipt read only.
+use super::{InferenceUnavailable, ProviderNoReplay};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -40,6 +41,34 @@ pub async fn connect_private(path: &Path) -> Result<UnixStream> {
         "Unexpected Tachi socket peer owner"
     );
     Ok(socket)
+}
+
+// Never classify a failed receipt lookup after a possible send as a fresh
+// availability failure. Keep protocol, privacy and broker refusals distinct.
+fn before_send(error: anyhow::Error) -> anyhow::Error {
+    use std::io::ErrorKind;
+    if error.is::<tokio::time::error::Elapsed>()
+        || error.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                ErrorKind::NotFound
+                    | ErrorKind::ConnectionRefused
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
+                    | ErrorKind::UnexpectedEof
+            )
+        })
+    {
+        InferenceUnavailable {
+            cause: error,
+            no_replay: ProviderNoReplay("Tachi invocation was not sent".into()),
+        }
+        .into()
+    } else {
+        error
+    }
 }
 
 /// A broker refusal. The real broker deliberately groups locked, unavailable,
@@ -293,7 +322,9 @@ pub(super) async fn invoke_with_events(
         Ok::<_, anyhow::Error>((binding, admitted))
     })
     .await
-    .context("Tachi admission timed out")??;
+    .context("Tachi admission timed out")
+    .and_then(|r| r)
+    .map_err(before_send)?;
     record(&binding, None)?;
     let mut request = binding.request("invoke");
     request["call"] = call;
@@ -326,7 +357,7 @@ pub(super) async fn invoke_with_events(
             }
             Err(error) => {
                 unsent.settle()?;
-                return Err(error);
+                return Err(before_send(error));
             }
         }
     };

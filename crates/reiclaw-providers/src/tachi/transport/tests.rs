@@ -51,6 +51,36 @@ fn call() -> Value {
 }
 
 #[tokio::test]
+async fn stopped_broker_is_typed_only_before_send_and_never_replayed() {
+    let (_dir, path, listener) = broker();
+    drop(listener);
+    let binding = Binding {
+        id: "existing".into(),
+        binding: Uuid::new_v4(),
+        conversation: Uuid::new_v4(),
+        turn: Uuid::new_v4(),
+    };
+    let recovery = receipt(&path, &binding).await.unwrap_err();
+    assert!(!recovery.is::<InferenceUnavailable>());
+    let error = invoke(
+        &path,
+        binding.conversation,
+        binding.turn,
+        "fixture",
+        call(),
+        |_, _| panic!("a stopped broker cannot admit a call"),
+    )
+    .await
+    .err()
+    .unwrap();
+    let error = super::super::no_replay(error);
+    assert!(crate::traits::ProviderNoReplay::in_chain(&error));
+    let cause = &error.downcast_ref::<InferenceUnavailable>().unwrap().cause;
+    assert!(cause.is::<std::io::Error>());
+    assert!(error.to_string().contains("inference-unavailable"));
+}
+
+#[tokio::test]
 async fn recovers_completed_receipt_after_final_snapshot_without_second_invoke() {
     let (_dir, path, listener) = broker();
     let (conversation, turn) = (Uuid::new_v4(), Uuid::new_v4());

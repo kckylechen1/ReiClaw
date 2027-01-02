@@ -19,6 +19,7 @@ use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
 use tokio::sync::mpsc;
 
+pub use crate::traits::InferenceUnavailable;
 pub use transport::connect_private as connect_tachi_inference;
 
 /// Canonical endpoint, shared with the owner-invoked discovery command.
@@ -62,6 +63,9 @@ fn tools_payload(tools: &[ToolSpec]) -> Vec<Value> {
 }
 
 fn no_replay(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<InferenceUnavailable>() {
+        return error;
+    }
     ProviderNoReplay(error.to_string()).into()
 }
 
@@ -130,9 +134,10 @@ impl futures_util::Stream for LiveBrokerStream {
                 match result {
                     Err(err) => {
                         this.pending
-                            .push_back(Err(StreamError::NoReplay(ProviderNoReplay(
-                                err.to_string(),
-                            ))));
+                            .push_back(Err(match err.downcast::<InferenceUnavailable>() {
+                                Ok(unavailable) => unavailable.into(),
+                                Err(error) => ProviderNoReplay(error.to_string()).into(),
+                            }));
                     }
                     Ok(resp) => {
                         let final_text = resp.text.unwrap_or_default();
@@ -533,6 +538,33 @@ mod tests {
             },
         );
         (ctx, receipts)
+    }
+
+    #[tokio::test]
+    async fn stopped_broker_stream_preserves_unavailability_and_blocks_fallback() {
+        let (_dir, path, listener) = mock_broker();
+        drop(listener);
+        let provider = TachiProvider::with_socket(path, 128, 3000).unwrap();
+        let (ctx, receipts) = test_context();
+        let mut stream = crate::broker_turn::FOREGROUND.sync_scope(ctx, || {
+            provider.stream_chat(
+                ChatRequest {
+                    messages: &[ChatMessage::user("hi")],
+                    tools: None,
+                    thinking: None,
+                },
+                "fixture",
+                None,
+                StreamOptions::new(true),
+            )
+        });
+        let error = stream.next().await.unwrap().unwrap_err();
+        assert!(
+            matches!(&error, StreamError::InferenceUnavailable(e) if e.cause.is::<std::io::Error>())
+        );
+        assert!(ProviderNoReplay::in_chain(&error.into()));
+        assert!(stream.next().await.is_none());
+        assert!(receipts.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
