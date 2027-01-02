@@ -136,29 +136,29 @@ function loadStored(): StoredTheme {
 
 // ── Provider ─────────────────────────────────────────────────────────────────
 
-const accents: Record<AccentColor, Record<string, string>> = {
+export const accents: Record<AccentColor, Record<string, string>> = {
   cyan: {
-    '--pc-accent': '#22d3ee', '--pc-accent-light': '#67e8f9',
+    '--pc-accent': '#22d3ee', '--pc-accent-light': '#67e8f9', '--pc-accent-fg': '#030712',
     '--pc-accent-dim': 'rgba(34,211,238,0.3)', '--pc-accent-glow': 'rgba(34,211,238,0.1)', '--pc-accent-rgb': '34,211,238',
   },
   violet: {
-    '--pc-accent': '#8b5cf6', '--pc-accent-light': '#a78bfa',
+    '--pc-accent': '#8b5cf6', '--pc-accent-light': '#a78bfa', '--pc-accent-fg': '#030712',
     '--pc-accent-dim': 'rgba(139,92,246,0.3)', '--pc-accent-glow': 'rgba(139,92,246,0.1)', '--pc-accent-rgb': '139,92,246',
   },
   emerald: {
-    '--pc-accent': '#10b981', '--pc-accent-light': '#34d399',
+    '--pc-accent': '#10b981', '--pc-accent-light': '#34d399', '--pc-accent-fg': '#030712',
     '--pc-accent-dim': 'rgba(16,185,129,0.3)', '--pc-accent-glow': 'rgba(16,185,129,0.1)', '--pc-accent-rgb': '16,185,129',
   },
   amber: {
-    '--pc-accent': '#f59e0b', '--pc-accent-light': '#fbbf24',
+    '--pc-accent': '#f59e0b', '--pc-accent-light': '#fbbf24', '--pc-accent-fg': '#030712',
     '--pc-accent-dim': 'rgba(245,158,11,0.3)', '--pc-accent-glow': 'rgba(245,158,11,0.1)', '--pc-accent-rgb': '245,158,11',
   },
   rose: {
-    '--pc-accent': '#f43f5e', '--pc-accent-light': '#fb7185',
+    '--pc-accent': '#f43f5e', '--pc-accent-light': '#fb7185', '--pc-accent-fg': '#030712',
     '--pc-accent-dim': 'rgba(244,63,94,0.3)', '--pc-accent-glow': 'rgba(244,63,94,0.1)', '--pc-accent-rgb': '244,63,94',
   },
   blue: {
-    '--pc-accent': '#3b82f6', '--pc-accent-light': '#60a5fa',
+    '--pc-accent': '#3b82f6', '--pc-accent-light': '#60a5fa', '--pc-accent-fg': '#030712',
     '--pc-accent-dim': 'rgba(59,130,246,0.3)', '--pc-accent-glow': 'rgba(59,130,246,0.1)', '--pc-accent-rgb': '59,130,246',
   },
 };
@@ -168,6 +168,7 @@ function applyVars(vars: Record<string, string>) {
   for (const [k, v] of Object.entries(vars)) {
     if (k === '--color-scheme') {
       root.style.colorScheme = v as 'light' | 'dark';
+      root.dataset.scheme = v;
     } else {
       root.style.setProperty(k, v);
     }

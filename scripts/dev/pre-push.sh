@@ -118,6 +118,7 @@ if [[ "$DOCS_ONLY" -eq 0 ]]; then
       run npm run test:review
       run npm run test:chat
       run npm run test:monitor
+      run npm run test:contrast
       run npm run build
       run npm run build:client
     )

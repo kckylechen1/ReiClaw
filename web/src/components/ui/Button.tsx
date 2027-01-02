@@ -23,10 +23,9 @@ const sizes: Record<ButtonSize, string> = {
 };
 
 const variants: Record<ButtonVariant, string> = {
-  // Accent fill with a fixed dark foreground that stays legible on the
-  // light-to-mid accents this design system ships (>= AA on the Operator accents).
+  // Accent fill paired with the scheme-verified foreground token (>= 4.5:1 on all accents).
   primary:
-    'bg-pc-accent border-transparent text-[#0b1220] hover:bg-pc-accent-light ' +
+    'bg-pc-accent border-transparent text-[var(--pc-accent-fg)] hover:bg-pc-accent-light ' +
     'active:brightness-95',
   // Transparent until hovered — the calm default for secondary actions.
   // `--pc-hover` has no @theme utility, so the hover bg uses an arbitrary value.
@@ -35,7 +34,7 @@ const variants: Record<ButtonVariant, string> = {
     'hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong',
   // Tinted destructive action.
   danger:
-    'bg-status-error/10 border-status-error/25 text-status-error ' +
+    'bg-pc-status-error-bg border-[var(--pc-status-error-border)] text-pc-status-error-fg ' +
     'hover:bg-status-error/15',
 };
 

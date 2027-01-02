@@ -21,22 +21,45 @@
   --color-pc-text-faint: var(--pc-text-faint);
   --color-pc-accent: var(--pc-accent);
   --color-pc-accent-light: var(--pc-accent-light);
+  --color-pc-accent-fg: var(--pc-accent-fg);
   --color-pc-accent-dim: var(--pc-accent-dim);
   --color-pc-accent-glow: var(--pc-accent-glow);
 
-  /* Status colors (fixed across themes) */
-  --color-status-success: #00e68a;
-  --color-status-warning: #ffaa00;
-  --color-status-error: #ff4466;
-  --color-status-info: #0080ff;
+  /* Scheme-aware status colors */
+  --color-status-success: var(--pc-status-success-fg);
+  --color-status-warning: var(--pc-status-warning-fg);
+  --color-status-error: var(--pc-status-error-fg);
+  --color-status-info: var(--pc-status-info-fg);
+  --color-pc-status-success-fg: var(--pc-status-success-fg);
+  --color-pc-status-success-bg: var(--pc-status-success-bg);
+  --color-pc-status-warning-fg: var(--pc-status-warning-fg);
+  --color-pc-status-warning-bg: var(--pc-status-warning-bg);
+  --color-pc-status-error-fg: var(--pc-status-error-fg);
+  --color-pc-status-error-bg: var(--pc-status-error-bg);
+  --color-pc-status-info-fg: var(--pc-status-info-fg);
+  --color-pc-status-info-bg: var(--pc-status-info-bg);
 }
 
 :root {
-  /* Status colors for reference */
-  --color-status-success: #00e68a;
-  --color-status-warning: #ffaa00;
-  --color-status-error: #ff4466;
-  --color-status-info: #0080ff;
+  /* Scheme-aware status tokens (dark defaults) */
+  --pc-status-success-fg: #4ade80;
+  --pc-status-success-bg: rgba(34, 197, 94, 0.12);
+  --pc-status-success-border: rgba(74, 222, 128, 0.28);
+  --pc-status-warning-fg: #fbbf24;
+  --pc-status-warning-bg: rgba(245, 158, 11, 0.12);
+  --pc-status-warning-border: rgba(251, 191, 36, 0.28);
+  --pc-status-error-fg: #fda4af;
+  --pc-status-error-bg: rgba(244, 63, 94, 0.14);
+  --pc-status-error-border: rgba(253, 164, 175, 0.30);
+  --pc-status-info-fg: #93c5fd;
+  --pc-status-info-bg: rgba(59, 130, 246, 0.14);
+  --pc-status-info-border: rgba(147, 197, 253, 0.30);
+
+  /* Status color aliases for legacy consumers */
+  --color-status-success: var(--pc-status-success-fg);
+  --color-status-warning: var(--pc-status-warning-fg);
+  --color-status-error: var(--pc-status-error-fg);
+  --color-status-info: var(--pc-status-info-fg);
   /* Status color alpha helpers (for backgrounds/borders) */
   --color-status-error-alpha-08: color-mix(in srgb, var(--color-status-error) 8%, transparent);
   --color-status-error-alpha-20: color-mix(in srgb, var(--color-status-error) 20%, transparent);
@@ -67,12 +90,13 @@
   /* Text */
   --pc-text-primary: #d4d4d8;
   --pc-text-secondary: #a1a1aa;
-  --pc-text-muted: #71717a;
-  --pc-text-faint: #52525b;
+  --pc-text-muted: #97979e;
+  --pc-text-faint: #8e8e9a;
 
   /* Accent (cyan) */
   --pc-accent: #22d3ee;
   --pc-accent-light: #67e8f9;
+  --pc-accent-fg: #030712;
   --pc-accent-dim: rgba(34, 211, 238, 0.3);
   --pc-accent-glow: rgba(34, 211, 238, 0.1);
   --pc-accent-rgb: 34, 211, 238;
@@ -109,6 +133,21 @@
   --pc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, monospace;
   --pc-font-size: 15px;
   --pc-font-size-mono: 14px;
+}
+
+:root[data-scheme="light"] {
+  --pc-status-success-fg: #065f46;
+  --pc-status-success-bg: #ecfdf5;
+  --pc-status-success-border: rgba(6, 95, 70, 0.25);
+  --pc-status-warning-fg: #78350f;
+  --pc-status-warning-bg: #fffbeb;
+  --pc-status-warning-border: rgba(120, 53, 15, 0.25);
+  --pc-status-error-fg: #991b1b;
+  --pc-status-error-bg: #fef2f2;
+  --pc-status-error-border: rgba(153, 27, 27, 0.25);
+  --pc-status-info-fg: #1e40af;
+  --pc-status-info-bg: #eff6ff;
+  --pc-status-info-border: rgba(30, 64, 175, 0.25);
 }
 
 html {
@@ -362,7 +401,7 @@ code, kbd, pre {
 /* Electric button (primary action) */
 .btn-electric {
   background: var(--pc-accent);
-  color: white;
+  color: var(--pc-accent-fg);
   border: none;
   border-radius: 0.75rem;
   font-weight: 500;
@@ -412,7 +451,7 @@ code, kbd, pre {
 /* Primary action (pill) */
 .btn-primary {
   background: var(--pc-accent);
-  color: white;
+  color: var(--pc-accent-fg);
   border-radius: 1rem;
   font-weight: 600;
   font-size: 0.875rem;
@@ -477,9 +516,9 @@ code, kbd, pre {
 
 /* Danger button */
 .btn-danger {
-  background: rgba(239, 68, 68, 0.1);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.2);
+  background: var(--pc-status-error-bg);
+  color: var(--pc-status-error-fg);
+  border: 1px solid var(--pc-status-error-border);
   border-radius: 0.75rem;
   font-weight: 500;
   font-size: 0.875rem;
@@ -489,7 +528,7 @@ code, kbd, pre {
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.15);
+  background: var(--color-status-error-alpha-20);
 }
 
 .btn-danger:disabled {
@@ -510,27 +549,27 @@ code, kbd, pre {
 }
 
 .badge-success {
-  background: rgba(0, 230, 138, 0.08);
-  color: #34d399;
-  border-color: rgba(0, 230, 138, 0.2);
+  background: var(--pc-status-success-bg);
+  color: var(--pc-status-success-fg);
+  border-color: var(--pc-status-success-border);
 }
 
 .badge-warning {
-  background: rgba(255, 170, 0, 0.08);
-  color: #fbbf24;
-  border-color: rgba(255, 170, 0, 0.2);
+  background: var(--pc-status-warning-bg);
+  color: var(--pc-status-warning-fg);
+  border-color: var(--pc-status-warning-border);
 }
 
 .badge-error {
-  background: rgba(255, 68, 102, 0.08);
-  color: #f87171;
-  border-color: rgba(255, 68, 102, 0.2);
+  background: var(--pc-status-error-bg);
+  color: var(--pc-status-error-fg);
+  border-color: var(--pc-status-error-border);
 }
 
 .badge-info {
-  background: rgba(0, 128, 255, 0.08);
-  color: #60a5fa;
-  border-color: rgba(0, 128, 255, 0.2);
+  background: var(--pc-status-info-bg);
+  color: var(--pc-status-info-fg);
+  border-color: var(--pc-status-info-border);
 }
 
 /* Status dot */

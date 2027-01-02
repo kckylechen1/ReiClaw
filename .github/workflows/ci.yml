@@ -546,6 +546,10 @@ jobs:
         if: ${{ !cancelled() && needs.changes.outputs.web == 'true' }}
         working-directory: web
         run: npm run test:monitor
+      - name: Run theme contrast checks
+        if: ${{ !cancelled() && needs.changes.outputs.web == 'true' }}
+        working-directory: web
+        run: npm run test:contrast
       - name: Typecheck and build web client
         if: ${{ !cancelled() && needs.changes.outputs.web == 'true' }}
         working-directory: web

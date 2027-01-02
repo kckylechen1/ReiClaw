@@ -10,9 +10,9 @@ export interface BadgeProps {
 
 const tones: Record<BadgeTone, string> = {
   neutral: 'bg-pc-elevated text-pc-text-secondary border-pc-border',
-  ok: 'bg-status-success/10 text-status-success border-status-success/20',
-  warn: 'bg-status-warning/10 text-status-warning border-status-warning/20',
-  error: 'bg-status-error/10 text-status-error border-status-error/20',
+  ok: 'bg-pc-status-success-bg text-pc-status-success-fg border-[var(--pc-status-success-border)]',
+  warn: 'bg-pc-status-warning-bg text-pc-status-warning-fg border-[var(--pc-status-warning-border)]',
+  error: 'bg-pc-status-error-bg text-pc-status-error-fg border-[var(--pc-status-error-border)]',
 };
 
 /**
