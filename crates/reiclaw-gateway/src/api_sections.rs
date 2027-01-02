@@ -370,10 +370,6 @@ fn section_ready(cfg: &reiclaw_config::schema::Config, key: &str, completed_mark
         Some(Section::ModelProviders) => any_usable_model_provider(cfg),
         Some(Section::RiskProfiles) => !cfg.risk_profiles.is_empty(),
         Some(Section::RuntimeProfiles) => !cfg.runtime_profiles.is_empty(),
-        Some(Section::Storage) => cfg
-            .prop_paths()
-            .iter()
-            .any(|path| path.starts_with("storage.")),
         Some(Section::Memory) => completed_marker,
         Some(Section::Agents) => cfg.agents.iter().any(|(alias, agent)| {
             quickstart_agent_missing_requirements(cfg, alias, agent).is_empty()
@@ -475,9 +471,6 @@ fn picker_items_for(
         Section::Memory => PickerDispatch::Items(memory_picker(cfg)),
         Section::Channels => PickerDispatch::Items(schema_walk_picker(cfg, "channels")),
         Section::Agents => PickerDispatch::Items(agents_picker(cfg)),
-        // Storage is two-tier (`storage.<kind>.<alias>`) — same shape
-        // and walker as channels and the typed-provider families.
-        Section::Storage => PickerDispatch::Items(storage_picker(cfg)),
         // OneTierAliasMap explorer sections: pick a key from the live
         // HashMap. Generic walker covers every section whose schema is
         // `<section>.<alias>` (operator-named keys, no closed kind set).
@@ -547,34 +540,6 @@ fn model_provider_alias_usable(base: &reiclaw_config::schema::ModelProviderConfi
         .as_deref()
         .is_some_and(|model| !model.trim().is_empty())
         && reiclaw_providers::model_provider_endpoint_ready(base)
-}
-
-fn storage_picker(cfg: &reiclaw_config::schema::Config) -> Vec<PickerItem> {
-    let mut items = schema_walk_picker(cfg, "storage");
-    for item in &mut items {
-        item.description = storage_description(&item.key).map(str::to_string);
-        if item.badge.as_deref() == Some("configured") {
-            item.badge = Some("created".to_string());
-        }
-    }
-    items.sort_by_key(|item| storage_rank(&item.key));
-    items
-}
-
-fn storage_rank(key: &str) -> usize {
-    match key {
-        "markdown" => 0,
-        _ => 99,
-    }
-}
-
-fn storage_description(key: &str) -> Option<&'static str> {
-    match key {
-        "markdown" => {
-            Some("Human-readable files with simple local storage and no database service.")
-        }
-        _ => None,
-    }
 }
 
 fn memory_picker(cfg: &reiclaw_config::schema::Config) -> Vec<PickerItem> {
@@ -894,25 +859,6 @@ pub async fn handle_section_select(
                 }
             }
             (format!("{section_key}.{key}"), created)
-        }
-        Section::Storage => {
-            let created = working
-                .create_map_key(&format!("storage.{key}"), &alias)
-                .map_err(|msg| {
-                    error_response(
-                        ConfigApiError::new(
-                            ConfigApiCode::PathNotFound,
-                            format!("could not select storage `{key}` alias `{alias}`: {msg}"),
-                        )
-                        .with_path(format!("storage.{key}")),
-                    )
-                });
-            let created = match created {
-                Ok(c) => c,
-                Err(resp) => return resp,
-            };
-            mark_section_completed(&mut working, "storage");
-            (format!("storage.{key}.{alias}"), created)
         }
         Section::Memory => {
             // Set memory.backend to the picked key. Fields_prefix points at
@@ -1529,37 +1475,5 @@ mod tests {
         .await;
         assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
         assert!(!path.exists());
-    }
-
-    #[test]
-    fn storage_picker_lists_all_kinds_and_marks_created() {
-        let cfg = empty_cfg();
-        let items = storage_picker(&cfg);
-        let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
-        assert!(
-            keys.contains(&"markdown"),
-            "storage picker must list `markdown`, got: {keys:?}",
-        );
-        // Fresh config — no kind should be badged.
-        assert!(
-            items.iter().all(|i| i.badge.is_none()),
-            "fresh config: no storage kind should be marked configured",
-        );
-
-        // Create a markdown instance; the markdown row should flip to configured.
-        let mut cfg2 = empty_cfg();
-        cfg2.create_map_key("storage.markdown", "primary")
-            .expect("create_map_key(storage.markdown, primary) must succeed");
-        let items = storage_picker(&cfg2);
-        let markdown = items.iter().find(|i| i.key == "markdown").unwrap();
-        assert_eq!(
-            markdown.badge.as_deref(),
-            Some("created"),
-            "storage.markdown should be marked created after adding an alias",
-        );
-        assert!(
-            markdown.description.is_some(),
-            "storage picker should explain each backend tradeoff",
-        );
     }
 }

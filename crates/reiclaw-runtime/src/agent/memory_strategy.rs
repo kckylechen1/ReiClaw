@@ -45,7 +45,7 @@ impl DefaultMemoryStrategy {
         reiclaw_memory::hygiene::run_if_due(&self.memory_config, &self.workspace_dir)?;
         // Tachi / memcore light-sleep on the live `Memory` handle (trait
         // default is no-op). The factory hygiene cadence in
-        // `create_memory_with_storage_and_routes` is the primary live path;
+        // `create_memory_with_routes` is the primary live path;
         // this keeps the strategy surface honest without a second DB open.
         if light_sleep_due {
             self.memory.run_light_sleep_governance()?;

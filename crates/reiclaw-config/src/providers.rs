@@ -424,8 +424,6 @@ pub(crate) fn check_model_provider_prop(path: &str, value: &str) -> anyhow::Resu
         Some(
             "model_provider"
             | "vision_model_provider"
-            | "classifier_provider"
-            | "summary_provider"
             | "default_provider"
             | "default_model_provider",
         ) => reject_retired_model_provider(value),
@@ -513,23 +511,9 @@ pub fn reject_retired_model_provider_config(value: &toml::Value) -> anyhow::Resu
             check_selector(agent.get("vision_model_provider"))?;
             check_selector(agent.get("provider"))?;
             check_selector(agent.get("model_provider"))?;
-            check_selector(agent.get("classifier_provider"))?;
-            check_selector(agent.get("summary_provider"))?;
             if let Some(advisor) = agent.get("advisor").and_then(toml::Value::as_str) {
                 check_model_provider_prop("advisor", advisor)?;
             }
-        }
-    }
-    if let Some(profiles) = value
-        .get("runtime_profiles")
-        .and_then(toml::Value::as_table)
-    {
-        for profile in profiles.values() {
-            check_selector(
-                profile
-                    .get("context_compression")
-                    .and_then(|value| value.get("summary_provider")),
-            )?;
         }
     }
     if let Some(rates) = value
@@ -862,7 +846,7 @@ mod tests {
         for body in [
             "[providers.models.mistral.home]\napi_key = 'private-test-key'\n",
             "[agents.owner]\nmodel_provider = 'deepseek.home'\n",
-            "[agents.owner]\nsummary_provider = 'xai.home'\n",
+            "[agents.owner]\nadvisor = 'model:xai.home'\n",
             "[providers.models.openai.home]\nfallback = ['groq_like', 'together.home']\n",
             "[[model_routes]]\nhint = 'fast'\nmodel_provider = 'cerebras.home'\nmodel = 'm'\n",
             "[multimodal]\nvision_model_provider = 'moonshot.home'\n",

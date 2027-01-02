@@ -219,7 +219,7 @@ pub fn dirty_entry_for(refsite_path: &str) -> String {
         // providers.<cat>.<fam>.<alias>.* → the provider entry.
         Some("providers") if segs.len() >= 4 => segs[..4].join("."),
         // Scalars / whole-vector fields (heartbeat.agent,
-        // escalation.alert_channels[i], model_routes[i]…) → strip any index.
+        // model_routes[i]…) → strip any index.
         _ => refsite_path
             .split('[')
             .next()
@@ -340,21 +340,8 @@ fn advisor_model_ref_is(agent: &crate::schema::AliasedAgentConfig, target: &str)
 
 fn scrub_model_provider_refs(cfg: &mut Config, target: &str) {
     for agent in cfg.agents.values_mut() {
-        if agent.classifier_provider.trim() == target {
-            agent.classifier_provider = crate::providers::ModelProviderRef::default();
-        }
-        if agent.summary_provider.trim() == target {
-            agent.summary_provider = crate::providers::ModelProviderRef::default();
-        }
         if advisor_model_ref_is(agent, target) {
             agent.advisor = None;
-        }
-    }
-    // Profile-level context-compression summarizer ref
-    for profile in cfg.runtime_profiles.values_mut() {
-        if profile.context_compression.summary_provider.trim() == target {
-            profile.context_compression.summary_provider =
-                crate::providers::ModelProviderRef::default();
         }
     }
     for (_ty, _al, profile) in cfg.providers.models.iter_entries_mut() {
@@ -516,9 +503,6 @@ fn scrub_channel_refs(cfg: &mut Config, target: &str) {
     for agent in cfg.agents.values_mut() {
         agent.channels.retain(|ch| ch.trim() != target);
     }
-    cfg.escalation
-        .alert_channels
-        .retain(|ch| ch.trim() != target);
 }
 
 // ── rename-with-cascade─────────────────────────────────────────────
@@ -749,14 +733,6 @@ fn rewrite_model_provider_refs(
             agent.model_provider = new_target.as_str().into();
             touched = true;
         }
-        if agent.classifier_provider.trim() == old_target {
-            agent.classifier_provider = new_target.as_str().into();
-            touched = true;
-        }
-        if agent.summary_provider.trim() == old_target {
-            agent.summary_provider = new_target.as_str().into();
-            touched = true;
-        }
         if advisor_model_ref_is(agent, &old_target) {
             agent.advisor = Some(crate::advisor::AdvisorTarget::Model(
                 new_target.as_str().into(),
@@ -765,15 +741,6 @@ fn rewrite_model_provider_refs(
         }
         if touched {
             dirty.push(format!("agents.{name}"));
-        }
-    }
-    // Profile-level context-compression summarizer ref
-    for (pname, profile) in cfg.runtime_profiles.iter_mut() {
-        if profile.context_compression.summary_provider.trim() == old_target {
-            profile.context_compression.summary_provider = new_target.as_str().into();
-            dirty.push(format!(
-                "runtime_profiles.{pname}.context_compression.summary_provider"
-            ));
         }
     }
     for (ty, al, profile) in cfg.providers.models.iter_entries_mut() {
@@ -832,16 +799,6 @@ fn rewrite_channel_refs(cfg: &mut Config, channel_type: &str, old: &str, new: &s
             group.channel = new_target.as_str().into();
             dirty.push(format!("peer_groups.{gname}"));
         }
-    }
-    let mut alert_touched = false;
-    for ch in cfg.escalation.alert_channels.iter_mut() {
-        if ch.trim() == old_target {
-            *ch = new_target.clone(); // String field
-            alert_touched = true;
-        }
-    }
-    if alert_touched {
-        dirty.push("escalation.alert_channels".to_string());
     }
     dirty
 }
@@ -924,20 +881,6 @@ fn collect_provider_refs(cfg: &Config, family: &str, alias: &str, sites: &mut Ve
                 agent.model_provider.as_str(),
             ));
         }
-        if agent.classifier_provider.trim() == target {
-            sites.push(RefSite::soft(
-                format!("agents.{name}.classifier_provider"),
-                ScrubAction::ClearOptional,
-                agent.classifier_provider.as_str(),
-            ));
-        }
-        if agent.summary_provider.trim() == target {
-            sites.push(RefSite::soft(
-                format!("agents.{name}.summary_provider"),
-                ScrubAction::ClearOptional,
-                agent.summary_provider.as_str(),
-            ));
-        }
         if advisor_model_ref_is(agent, &target)
             && let Some(advisor) = &agent.advisor
         {
@@ -946,23 +889,6 @@ fn collect_provider_refs(cfg: &Config, family: &str, alias: &str, sites: &mut Ve
                 ScrubAction::ClearOptional,
                 &advisor.to_string(),
             ));
-        }
-    }
-    // Profile-level context-compression summarizer ref
-    {
-        let mut pnames: Vec<&String> = cfg.runtime_profiles.keys().collect();
-        pnames.sort();
-        for pname in pnames {
-            let sp = &cfg.runtime_profiles[pname]
-                .context_compression
-                .summary_provider;
-            if sp.trim() == target {
-                sites.push(RefSite::soft(
-                    format!("runtime_profiles.{pname}.context_compression.summary_provider"),
-                    ScrubAction::ClearOptional,
-                    sp.as_str(),
-                ));
-            }
         }
     }
     for (ty, al, profile) in cfg.providers.models.iter_entries() {
@@ -1037,18 +963,6 @@ fn collect_channel_refs(cfg: &Config, channel_type: &str, alias: &str, sites: &m
                     group.channel.as_str(),
                 ));
             }
-        }
-    }
-    // escalation.alert_channels[] — runtime WARN-skips unknown names (not
-    // load-validated, schema.rs:6841); trim defensively (the runtime tolerates
-    // padding) and drop the element.
-    for (i, ch) in cfg.escalation.alert_channels.iter().enumerate() {
-        if ch.trim() == target {
-            sites.push(RefSite::soft(
-                format!("escalation.alert_channels[{i}]"),
-                ScrubAction::DropFromVec { index: i },
-                ch.as_str(),
-            ));
         }
     }
     let type_prefix = format!("{channel_type}.");

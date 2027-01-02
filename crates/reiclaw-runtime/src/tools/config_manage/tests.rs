@@ -3,7 +3,6 @@ use tempfile::TempDir;
 
 const BASE: &str = r#"schema_version = 3
 [security]
-[security_ops]
 # Keep this note
 [pacing]
 step_timeout_secs = 30

@@ -98,9 +98,7 @@ pub use traits::{
 
 use anyhow::Context;
 use reiclaw_config::providers::ModelProviders;
-use reiclaw_config::schema::{
-    ActiveStorage, Config, EmbeddingRouteConfig, MemoryConfig, MemoryPolicyConfig,
-};
+use reiclaw_config::schema::{Config, EmbeddingRouteConfig, MemoryConfig, MemoryPolicyConfig};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -195,7 +193,7 @@ fn create_memory_with_policy(
         MemoryBackendKind::MemoryCore => {
             anyhow::bail!(
                 "memorycore backend requires embedding config; \
-                 call create_memory_with_storage_and_routes instead of create_memory_with_policy"
+                 call create_memory_with_routes instead of create_memory_with_policy"
             )
         }
         MemoryBackendKind::None => wrap_scanned_and_audit(
@@ -455,45 +453,28 @@ pub fn create_memory(
     workspace_dir: &Path,
     api_key: Option<&str>,
 ) -> anyhow::Result<Box<dyn Memory>> {
-    if config.backend.trim().contains('.') {
-        anyhow::bail!(
-            "memory backend {:?} references a storage alias; construct memory from the full Config so the selected alias is applied",
-            config.backend
-        );
-    }
-
-    create_memory_with_storage_and_routes(
-        config,
-        &[],
-        ActiveStorage::None,
-        workspace_dir,
-        api_key,
-        None,
-    )
+    create_memory_with_routes(config, &[], workspace_dir, api_key, None)
 }
 
 /// Construct memory from the canonical loaded configuration.
 ///
-/// Config-aware production paths should use this entrypoint so the selected
-/// storage alias, embedding route, and provider settings are applied together.
+/// This entry point applies the configured embedding routes and providers.
 pub fn create_memory_from_config(
     config: &Config,
     api_key: Option<&str>,
 ) -> anyhow::Result<Box<dyn Memory>> {
-    create_memory_with_storage_and_routes(
+    create_memory_with_routes(
         &config.memory,
         &config.embedding_routes,
-        config.resolve_active_storage(),
         &config.data_dir,
         api_key,
         Some(&config.providers.models),
     )
 }
 
-pub fn create_memory_with_storage_and_routes(
+pub fn create_memory_with_routes(
     config: &MemoryConfig,
     embedding_routes: &[EmbeddingRouteConfig],
-    _active_storage: ActiveStorage<'_>,
     workspace_dir: &Path,
     api_key: Option<&str>,
     providers: Option<&ModelProviders>,
@@ -583,7 +564,7 @@ pub fn create_memory_for_migration(config: &Config) -> anyhow::Result<Box<dyn Me
     // rejected so an import never stops partway through, and read-time
     // withholding is disabled so `memory list` / `get` show every stored
     // row for inspection and removal. The runtime factory
-    // (`create_memory_with_storage_and_routes`) applies the configured
+    // (`create_memory_with_routes`) applies the configured
     // `[memory.policy]`, so flagged rows remain withheld from recall
     // wherever `threat_scan_load_time` is enabled.
     let policy = MemoryPolicyConfig {
@@ -756,10 +737,9 @@ pub async fn create_memory_for_agent(
     } else {
         let mut agent_memory = config.memory.clone();
         agent_memory.backend = agent_backend_name.to_string();
-        create_memory_with_storage_and_routes(
+        create_memory_with_routes(
             &agent_memory,
             &config.embedding_routes,
-            ActiveStorage::None,
             &config.data_dir,
             api_key,
             Some(&config.providers.models),

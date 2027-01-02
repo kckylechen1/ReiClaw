@@ -676,7 +676,7 @@ async fn validate_does_not_warn_when_a_bundle_exists() {
 
 fn parse_test_config(raw: &str) -> Config {
     let mut merged = raw.trim().to_string();
-    for table in ["security", "security_ops"] {
+    for table in ["security"] {
         if has_test_table(&merged, table) {
             continue;
         }
@@ -1391,8 +1391,6 @@ async fn memory_config_default_hygiene_settings() {
     assert!(m.hygiene_enabled);
     assert_eq!(m.archive_after_days, 7);
     assert_eq!(m.purge_after_days, 30);
-    assert_eq!(m.conversation_retention_days, 30);
-    assert_eq!(m.search_mode, SearchMode::Hybrid);
 }
 
 #[test]
@@ -1430,66 +1428,6 @@ enabled = true
     let parsed = parse_test_config(toml_str);
     assert!(parsed.memory.consolidation_extract_facts);
     assert!(parsed.memory.types.enabled);
-}
-
-#[test]
-async fn search_mode_config_deserialization() {
-    let toml_str = r#"
-workspace_dir = "/tmp/workspace"
-config_path = "/tmp/config.toml"
-default_temperature = 0.7
-
-[memory]
-backend = "sqlite"
-auto_save = true
-search_mode = "bm25"
-"#;
-    let parsed = parse_test_config(toml_str);
-    assert_eq!(parsed.memory.search_mode, SearchMode::Bm25);
-
-    let toml_str_embedding = r#"
-workspace_dir = "/tmp/workspace"
-config_path = "/tmp/config.toml"
-default_temperature = 0.7
-
-[memory]
-backend = "sqlite"
-auto_save = true
-search_mode = "embedding"
-"#;
-    let parsed = parse_test_config(toml_str_embedding);
-    assert_eq!(parsed.memory.search_mode, SearchMode::Embedding);
-
-    let toml_str_hybrid = r#"
-workspace_dir = "/tmp/workspace"
-config_path = "/tmp/config.toml"
-default_temperature = 0.7
-
-[memory]
-backend = "sqlite"
-auto_save = true
-search_mode = "hybrid"
-"#;
-    let parsed = parse_test_config(toml_str_hybrid);
-    assert_eq!(parsed.memory.search_mode, SearchMode::Hybrid);
-}
-
-#[test]
-async fn search_mode_serde_roundtrip() {
-    let json_bm25 = serde_json::to_string(&SearchMode::Bm25).unwrap();
-    assert_eq!(json_bm25, "\"bm25\"");
-    let parsed: SearchMode = serde_json::from_str(&json_bm25).unwrap();
-    assert_eq!(parsed, SearchMode::Bm25);
-
-    let json_embedding = serde_json::to_string(&SearchMode::Embedding).unwrap();
-    assert_eq!(json_embedding, "\"embedding\"");
-    let parsed: SearchMode = serde_json::from_str(&json_embedding).unwrap();
-    assert_eq!(parsed, SearchMode::Embedding);
-
-    let json_hybrid = serde_json::to_string(&SearchMode::Hybrid).unwrap();
-    assert_eq!(json_hybrid, "\"hybrid\"");
-    let parsed: SearchMode = serde_json::from_str(&json_hybrid).unwrap();
-    assert_eq!(parsed, SearchMode::Hybrid);
 }
 
 #[test]
@@ -1558,7 +1496,6 @@ async fn config_toml_roundtrip() {
             m
         },
         security: SecurityConfig::default(),
-        security_ops: SecurityOpsConfig::default(),
         runtime: RuntimeConfig {
             kind: RuntimeKind::Docker,
             ..RuntimeConfig::default()
@@ -1605,7 +1542,6 @@ async fn config_toml_roundtrip() {
             session_ttl_hours: 0,
         },
         memory: MemoryConfig::default(),
-        storage: StorageConfig::default(),
         gateway: GatewayConfig::default(),
         secrets: SecretsConfig::default(),
         http_request: HttpRequestConfig::default(),
@@ -1628,10 +1564,8 @@ async fn config_toml_roundtrip() {
         tachi: crate::tachi::TachiConfig::default(),
         nodes: NodesConfig::default(),
         onboard_state: OnboardStateConfig::default(),
-        verifiable_intent: VerifiableIntentConfig::default(),
         sop: HashMap::new(),
         shell_tool: ShellToolConfig::default(),
-        escalation: EscalationConfig::default(),
         env_overridden_paths: EnvOverriddenPaths::new(),
         pre_override_snapshots: PreOverrideSnapshots::new(),
         onepassword_reference_snapshots: ExternalRefSnapshots::new(),
@@ -1708,7 +1642,6 @@ default_temperature = 0.7
     assert!(parsed.memory.hygiene_enabled);
     assert_eq!(parsed.memory.archive_after_days, 7);
     assert_eq!(parsed.memory.purge_after_days, 30);
-    assert_eq!(parsed.memory.conversation_retention_days, 30);
     // Temperature migrated onto the primary model_provider entry
     assert!(
         (parsed
@@ -1981,51 +1914,6 @@ async fn agent_config_defaults() {
     assert!(!cfg.resolved.parallel_tools);
     assert_eq!(cfg.resolved.tool_dispatcher, "auto");
     assert!(!cfg.resolved.strict_tool_parsing);
-    assert!(cfg.precheck.enabled);
-    assert_eq!(cfg.precheck.timeout_secs, 5);
-}
-
-#[test]
-async fn agent_precheck_config_parses_from_agent_block() {
-    let raw = r#"
-[agents.default]
-model_provider = "openai.default"
-risk_profile = "default"
-runtime_profile = "default"
-
-[agents.default.precheck]
-enabled = false
-timeout_secs = 12
-"#;
-    let parsed = parse_test_config(raw);
-    let agent = parsed
-        .agents
-        .get("default")
-        .expect("[agents.default] parses into agents map");
-    assert!(!agent.precheck.enabled);
-    assert_eq!(agent.precheck.timeout_secs, 12);
-}
-
-#[test]
-async fn validate_rejects_zero_agent_precheck_timeout() {
-    let raw = r#"
-[agents.default]
-model_provider = "openai.default"
-risk_profile = "default"
-runtime_profile = "default"
-
-[agents.default.precheck]
-timeout_secs = 0
-"#;
-    let parsed = parse_test_config(raw);
-    let error = parsed
-        .validate()
-        .expect_err("zero precheck timeout must be rejected");
-    assert!(
-        error
-            .to_string()
-            .contains("agents.default.precheck.timeout_secs")
-    );
 }
 
 #[test]
@@ -2337,7 +2225,6 @@ async fn config_save_and_load_tmpdir() {
         config_path: config_path.clone(),
         observability: ObservabilityConfig::default(),
         security: SecurityConfig::default(),
-        security_ops: SecurityOpsConfig::default(),
         runtime: RuntimeConfig::default(),
         reliability: ReliabilityConfig::default(),
         scheduler: SchedulerConfig::default(),
@@ -2347,7 +2234,6 @@ async fn config_save_and_load_tmpdir() {
         cron: HashMap::new(),
         channels: ChannelsConfig::default(),
         memory: MemoryConfig::default(),
-        storage: StorageConfig::default(),
         gateway: GatewayConfig::default(),
         secrets: SecretsConfig::default(),
         http_request: HttpRequestConfig::default(),
@@ -2371,10 +2257,8 @@ async fn config_save_and_load_tmpdir() {
         tachi: crate::tachi::TachiConfig::default(),
         nodes: NodesConfig::default(),
         onboard_state: OnboardStateConfig::default(),
-        verifiable_intent: VerifiableIntentConfig::default(),
         sop: HashMap::new(),
         shell_tool: ShellToolConfig::default(),
-        escalation: EscalationConfig::default(),
         env_overridden_paths: EnvOverriddenPaths::new(),
         pre_override_snapshots: PreOverrideSnapshots::new(),
         onepassword_reference_snapshots: ExternalRefSnapshots::new(),
@@ -4085,7 +3969,7 @@ port = 8080
 
 #[test]
 #[allow(clippy::large_futures)]
-async fn load_or_init_warns_for_legacy_eval_and_preserves_runtime_scorer() {
+async fn load_or_init_warns_for_retired_eval_sections() {
     let _env_guard = env_override_lock().await;
     let home = TempDir::new().unwrap();
     let workspace = home.path().join("eval-profile");
@@ -4120,10 +4004,9 @@ max_retries = 3
         .expect("legacy eval must produce a load warning");
     assert_eq!(warning.path, "eval");
     assert!(warning.message.contains("--suite"));
-    let scorer = &config.runtime_profiles["default"].eval;
-    assert!(scorer.enabled);
-    assert_eq!(scorer.min_quality_score, 0.73);
-    assert_eq!(scorer.max_retries, 3);
+    assert!(warnings.iter().any(|warning| {
+        warning.path == "runtime_profiles.*.eval" && warning.code == "unused_kernel_config_removed"
+    }));
 }
 
 #[test]
@@ -6830,6 +6713,11 @@ async fn full_config_schema_nests_required_by_transport_on_mcp_server_def() {
     assert!(
         schema_json
             .pointer("/$defs/RuntimeProfileConfig/properties/eval")
+            .is_none()
+    );
+    assert!(
+        schema_json
+            .pointer("/$defs/RuntimeProfileConfig/properties/history_pruning")
             .is_some()
     );
 
@@ -7339,10 +7227,6 @@ async fn generated_config_fields_keep_operator_descriptions() {
 
     let thinking = crate::scattered_types::ThinkingConfig::default().prop_fields();
     assert_description(&thinking, ".native_thinking", "selected level has a budget");
-
-    let compression = crate::scattered_types::ContextCompressionConfig::default().prop_fields();
-    assert_description(&compression, ".summary_provider", "<type>.<alias>");
-    assert_description(&compression, ".summary_model", "DEPRECATED bare model id");
 }
 
 #[test]
@@ -7397,7 +7281,6 @@ async fn generated_config_types_keep_schema_descriptions() {
         BuilderSubmission, ChannelQuickStart, ModelProviderChoice, SelectorChoice,
     };
     use crate::providers::{ModelProviders, Providers};
-    use crate::scattered_types::ChannelPrecheckConfig;
     use crate::sections::{Section, SectionGroup};
     use crate::validation_warnings::ValidationWarning;
 
@@ -7414,7 +7297,6 @@ async fn generated_config_types_keep_schema_descriptions() {
     assert_schema_description::<SelectorChoice<ModelProviderChoice>>("SelectorChoice");
     assert_schema_description::<ModelProviders>("ModelProviders");
     assert_schema_description::<Providers>("Providers");
-    assert_schema_description::<ChannelPrecheckConfig>("ChannelPrecheckConfig");
     assert_schema_description::<SectionGroup>("SectionGroup");
     assert_schema_description::<Section>("Section");
     assert_schema_description::<ValidationWarning>("ValidationWarning");
@@ -12146,65 +12028,6 @@ async fn validate_accepts_valid_peer_group_with_two_compatible_members() {
         .expect("two-member same-channel peer group must validate cleanly");
 }
 
-#[test]
-async fn config_validate_rejects_classifier_provider_pointing_at_missing_alias() {
-    let toml = r#"
-        [providers.models.openai.default]
-        api_key = "k"
-        model = "qwen3.6-plus"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [agents.default]
-        enabled = true
-        model_provider = "openai.default"
-        risk_profile = "default"
-        classifier_provider = "openai.does-not-exist"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let err = cfg
-        .validate()
-        .expect_err("missing alias must fail validate");
-    let msg = format!("{err:#}");
-    assert!(
-        msg.contains("classifier_provider")
-            && msg.contains("does-not-exist")
-            && msg.contains("providers.models.openai.does-not-exist is not configured"),
-        "expected DanglingReference error mentioning field + alias + section, got: {msg}"
-    );
-}
-
-// agent-level summary_provider validated like classifier_provider.
-#[tokio::test]
-async fn config_validate_rejects_agent_summary_provider_missing_alias() {
-    let toml = r#"
-        [providers.models.openai.default]
-        api_key = "k"
-        model = "qwen3.6-plus"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [agents.default]
-        enabled = true
-        model_provider = "openai.default"
-        risk_profile = "default"
-        summary_provider = "openai.does-not-exist"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let msg = format!("{:#}", cfg.validate().expect_err("missing alias must fail"));
-    assert!(
-        msg.contains("summary_provider")
-            && msg.contains("providers.models.openai.does-not-exist is not configured"),
-        "expected DanglingReference for agent summary_provider, got: {msg}"
-    );
-}
-
 // ── Advisor (#405 phase 1) ─────────────────────────────────────────
 
 fn advisor_config(agent_extra: &str) -> String {
@@ -12727,836 +12550,6 @@ async fn resolved_agent_config_carded_agent_with_no_card_bundles_gets_no_servers
     );
 }
 
-// profile-level summary_provider validated by the new profile loop.
-#[tokio::test]
-async fn config_validate_rejects_profile_summary_provider_missing_alias() {
-    let toml = r#"
-        [providers.models.openai.default]
-        api_key = "k"
-        model = "qwen3.6-plus"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.fast.context_compression]
-        summary_provider = "openai.nope"
-
-        [agents.default]
-        enabled = true
-        model_provider = "openai.default"
-        risk_profile = "default"
-        runtime_profile = "fast"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let msg = format!(
-        "{:#}",
-        cfg.validate().expect_err("missing profile alias must fail")
-    );
-    assert!(
-        msg.contains("runtime_profiles.fast.context_compression.summary_provider")
-            && msg.contains("providers.models.openai.nope is not configured"),
-        "expected DanglingReference for profile summary_provider, got: {msg}"
-    );
-}
-
-// effective_summary_provider precedence — agent → profile → None.
-#[tokio::test]
-async fn effective_summary_provider_precedence() {
-    let toml = r#"
-        [providers.models.openai.main]
-        api_key = "k"
-        model = "m-main"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-        [providers.models.openai.cheap]
-        api_key = "k"
-        model = "m-cheap"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-        [providers.models.openai.profilesum]
-        api_key = "k"
-        model = "m-profile"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.fast.context_compression]
-        summary_provider = "openai.profilesum"
-
-        [agents.a]
-        enabled = true
-        model_provider = "openai.main"
-        risk_profile = "default"
-        runtime_profile = "fast"
-        summary_provider = "openai.cheap"
-
-        [agents.b]
-        enabled = true
-        model_provider = "openai.main"
-        risk_profile = "default"
-        runtime_profile = "fast"
-
-        [agents.c]
-        enabled = true
-        model_provider = "openai.main"
-        risk_profile = "default"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    // agent override wins over the profile
-    assert_eq!(
-        cfg.effective_summary_provider("a").as_deref(),
-        Some("openai.cheap")
-    );
-    // agent empty → profile value
-    assert_eq!(
-        cfg.effective_summary_provider("b").as_deref(),
-        Some("openai.profilesum")
-    );
-    // no agent override + no runtime profile → None (caller uses agent's own)
-    assert_eq!(cfg.effective_summary_provider("c"), None);
-}
-
-// config-time diagnostic for the legacy cross-provider summary_model
-// shape. A profile sets the deprecated bare summary_model and is shared by
-// two agents on DIFFERENT providers with no summary_provider override -> the
-// diagnostic fires and names the profile + the affected agents + providers.
-#[tokio::test]
-async fn collect_warnings_flags_cross_provider_summary_model() {
-    let toml = r#"
-        [providers.models.openai.p1]
-        api_key = "k"
-        model = "m1"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-        [providers.models.openai.p2]
-        api_key = "k"
-        model = "m2"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.shared.context_compression]
-        summary_model = "haiku"
-
-        [agents.alpha]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-
-        [agents.beta]
-        enabled = true
-        model_provider = "openai.p2"
-        risk_profile = "default"
-        runtime_profile = "shared"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    let w = warnings
-        .iter()
-        .find(|w| w.code == "cross_provider_summary_model")
-        .expect("expected cross_provider_summary_model warning");
-    assert_eq!(
-        w.path,
-        "runtime_profiles.shared.context_compression.summary_model"
-    );
-    assert!(
-        w.message.contains("haiku"),
-        "message names the model: {}",
-        w.message
-    );
-    assert!(
-        w.message.contains("alpha -> openai.p1"),
-        "message names alpha + provider: {}",
-        w.message
-    );
-    assert!(
-        w.message.contains("beta -> openai.p2"),
-        "message names beta + provider: {}",
-        w.message
-    );
-}
-
-// The `cross_provider_summary_model` diagnostic must report the setting
-// as unsupported/inert like every other `context_compression` knob, not
-// as something that is actively dispatched onto per-agent providers and
-// fails at runtime — there is no runtime consumer left to dispatch
-// anything. The cross-provider detail (which agents, which providers)
-// must still be present since it is useful context for the fix, but the
-// message must not claim any runtime behavior.
-#[tokio::test]
-async fn collect_warnings_cross_provider_summary_model_reports_inert_not_dispatch() {
-    let toml = r#"
-        [providers.models.openai.p1]
-        api_key = "k"
-        model = "m1"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-        [providers.models.openai.p2]
-        api_key = "k"
-        model = "m2"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.shared.context_compression]
-        summary_model = "haiku"
-
-        [agents.alpha]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-
-        [agents.beta]
-        enabled = true
-        model_provider = "openai.p2"
-        risk_profile = "default"
-        runtime_profile = "shared"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    let w = warnings
-        .iter()
-        .find(|w| w.code == "cross_provider_summary_model")
-        .expect("expected cross_provider_summary_model warning");
-    assert!(
-        w.message.contains("not currently implemented") && w.message.contains("no effect"),
-        "message must truthfully report the setting as unsupported/inert: {}",
-        w.message
-    );
-    assert!(
-        !w.message.contains("silently fails"),
-        "message must not claim the setting silently fails at runtime: {}",
-        w.message
-    );
-    assert!(
-        !w.message.contains("dispatched"),
-        "message must not claim the setting is dispatched to a provider at runtime: {}",
-        w.message
-    );
-    // Cross-provider specificity must survive the rewrite — it is still
-    // useful detail even though the setting is inert.
-    assert!(
-        w.message.contains("alpha -> openai.p1") && w.message.contains("beta -> openai.p2"),
-        "message must keep naming the affected agents and providers: {}",
-        w.message
-    );
-    // The remediation must NOT send the operator to another inert
-    // context_compression field: this PR's per-field pass classifies a
-    // non-default `summary_provider` as unsupported/inert too, so
-    // "migrate to context_compression.summary_provider" would just produce
-    // another no-effect setting and another warning.
-    assert!(
-        !w.message
-            .contains("Migrate to context_compression.summary_provider"),
-        "remediation must not recommend migrating to the inert summary_provider: {}",
-        w.message
-    );
-    assert!(
-        w.message
-            .contains("Remove the unsupported context_compression setting"),
-        "remediation should tell the operator to remove the inert setting: {}",
-        w.message
-    );
-}
-
-// The runtime context compressor was removed; nothing reads
-// `context_compression` at runtime anymore, so an explicit
-// `enabled = true` on a named runtime profile is inert and must be
-// flagged.
-#[tokio::test]
-async fn collect_warnings_flags_context_compression_enabled_on_runtime_profile() {
-    let toml = r#"
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.fast.context_compression]
-        enabled = true
-
-        [agents.alpha]
-        enabled = true
-        risk_profile = "default"
-        runtime_profile = "fast"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    let w = warnings
-        .iter()
-        .find(|w| w.code == "context_compression_unsupported")
-        .expect("expected context_compression_unsupported warning");
-    assert_eq!(w.path, "runtime_profiles.fast.context_compression.enabled");
-    assert!(
-        w.message.contains("not currently implemented"),
-        "message explains the flag is inert: {}",
-        w.message
-    );
-}
-
-// A default config (no explicit `context_compression.enabled`) must stay
-// silent — the flag now defaults to `false`, matching the runtime, which
-// does not consult it at all.
-#[tokio::test]
-async fn collect_warnings_silent_for_context_compression_default() {
-    let toml = r#"
-        [risk_profiles.default]
-        level = "supervised"
-
-        [agents.alpha]
-        enabled = true
-        risk_profile = "default"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    assert!(
-        !warnings
-            .iter()
-            .any(|w| w.code == "context_compression_unsupported"),
-        "default config must not flag context_compression_unsupported: {warnings:?}"
-    );
-}
-
-// Every `context_compression` knob is inert, not just `enabled` — tuning
-// fields set to non-default values must each surface their own warning
-// with a per-field path, even with `enabled` left off, since the whole
-// struct is covered.
-#[tokio::test]
-async fn collect_warnings_flags_context_compression_tuning_fields() {
-    let toml = r#"
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.fast.context_compression]
-        threshold_ratio = 0.9
-        protect_first_n = 500
-
-        [agents.alpha]
-        enabled = true
-        risk_profile = "default"
-        runtime_profile = "fast"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    let paths: Vec<&str> = warnings
-        .iter()
-        .filter(|w| w.code == "context_compression_unsupported")
-        .map(|w| w.path.as_str())
-        .collect();
-    assert!(
-        paths.contains(&"runtime_profiles.fast.context_compression.threshold_ratio"),
-        "threshold_ratio must be flagged: {paths:?}"
-    );
-    assert!(
-        paths.contains(&"runtime_profiles.fast.context_compression.protect_first_n"),
-        "protect_first_n must be flagged: {paths:?}"
-    );
-    // `enabled` was not set (defaults to false) — no warning for it.
-    assert!(
-        !paths.contains(&"runtime_profiles.fast.context_compression.enabled"),
-        "unset enabled must not be flagged: {paths:?}"
-    );
-    let w = warnings
-        .iter()
-        .find(|w| w.path == "runtime_profiles.fast.context_compression.threshold_ratio")
-        .expect("threshold_ratio warning present");
-    assert!(
-        w.message.contains("non-default value"),
-        "message says the value is non-default: {}",
-        w.message
-    );
-}
-
-// A knob explicitly written at its default value is indistinguishable
-// from an omitted one post-deserialization and must stay silent — the
-// same accepted limitation as `validate_memory_semantics`.
-#[tokio::test]
-async fn collect_warnings_silent_for_context_compression_default_values_written_explicitly() {
-    let toml = r#"
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.fast.context_compression]
-        enabled = false
-        threshold_ratio = 0.50
-        protect_first_n = 3
-        tool_result_retrim_chars = 2000
-
-        [agents.alpha]
-        enabled = true
-        risk_profile = "default"
-        runtime_profile = "fast"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    assert!(
-        !warnings
-            .iter()
-            .any(|w| w.code == "context_compression_unsupported"),
-        "explicit default values must not flag context_compression_unsupported: {warnings:?}"
-    );
-}
-
-// Specific-warning-wins dedup: a bare cross-provider `summary_model`
-// already draws the more specific `cross_provider_summary_model`
-// diagnostic, which itself reports the setting as inert (same fact as
-// `context_compression_unsupported`) plus the cross-provider detail, so
-// the generic inert warning must NOT also fire for the identical path —
-// doctor/gateway print both with no dedup, and it would just be the same
-// statement twice.
-#[tokio::test]
-async fn collect_warnings_context_compression_defers_to_cross_provider_summary_model() {
-    let toml = r#"
-        [providers.models.openai.p1]
-        api_key = "k"
-        model = "m1"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-        [providers.models.openai.p2]
-        api_key = "k"
-        model = "m2"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.shared.context_compression]
-        summary_model = "haiku"
-
-        [agents.alpha]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-
-        [agents.beta]
-        enabled = true
-        model_provider = "openai.p2"
-        risk_profile = "default"
-        runtime_profile = "shared"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    let summary_model_warnings: Vec<_> = warnings
-        .iter()
-        .filter(|w| w.path == "runtime_profiles.shared.context_compression.summary_model")
-        .collect();
-    assert_eq!(
-        summary_model_warnings.len(),
-        1,
-        "exactly one warning for the summary_model path: {summary_model_warnings:?}"
-    );
-    assert_eq!(
-        summary_model_warnings[0].code, "cross_provider_summary_model",
-        "the specific cross-provider diagnostic wins for the shared path"
-    );
-}
-
-// Same-provider control: without a cross-provider diagnostic covering
-// the path, the inert warning must still fire for `summary_model` — no
-// other diagnostic covers the single-provider shape.
-#[tokio::test]
-async fn collect_warnings_context_compression_flags_same_provider_summary_model() {
-    let toml = r#"
-        [providers.models.openai.p1]
-        api_key = "k"
-        model = "m1"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.shared.context_compression]
-        summary_model = "haiku"
-
-        [agents.alpha]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-
-        [agents.beta]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    let warnings = cfg.collect_warnings();
-    let w = warnings
-        .iter()
-        .find(|w| w.path == "runtime_profiles.shared.context_compression.summary_model")
-        .expect("expected a warning for the summary_model path");
-    assert_eq!(
-        w.code, "context_compression_unsupported",
-        "single-provider summary_model gets the inert warning"
-    );
-}
-
-// exposed_skills set with no skill_bundles -> the agent card resolves no
-// skills (skills: []) silently; the diagnostic fires and names the agent.
-
-// exposed_skills set alongside at least one declared skill_bundle -> no
-// structural diagnostic (disk resolution governs whether ids actually
-// resolve; that is out of scope for this offline check).
-
-// Control: same profile + summary_model but both agents on the SAME provider
-// -> no diagnostic (deprecated-but-correct; runtime WARN still nudges).
-#[tokio::test]
-async fn collect_warnings_silent_for_same_provider_summary_model() {
-    let toml = r#"
-        [providers.models.openai.p1]
-        api_key = "k"
-        model = "m1"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.shared.context_compression]
-        summary_model = "haiku"
-
-        [agents.alpha]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-
-        [agents.beta]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    assert!(
-        !cfg.collect_warnings()
-            .iter()
-            .any(|w| w.code == "cross_provider_summary_model"),
-        "same-provider use must not warn"
-    );
-}
-
-// Control: cross-provider agents but each sets an agent-level
-// summary_provider override -> the override supersedes the bare id, so no
-// diagnostic.
-#[tokio::test]
-async fn collect_warnings_silent_when_summary_provider_override_present() {
-    let toml = r#"
-        [providers.models.openai.p1]
-        api_key = "k"
-        model = "m1"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-        [providers.models.openai.p2]
-        api_key = "k"
-        model = "m2"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-        [providers.models.openai.sum]
-        api_key = "k"
-        model = "ms"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [runtime_profiles.shared.context_compression]
-        summary_model = "haiku"
-
-        [agents.alpha]
-        enabled = true
-        model_provider = "openai.p1"
-        risk_profile = "default"
-        runtime_profile = "shared"
-        summary_provider = "openai.sum"
-
-        [agents.beta]
-        enabled = true
-        model_provider = "openai.p2"
-        risk_profile = "default"
-        runtime_profile = "shared"
-        summary_provider = "openai.sum"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    assert!(
-        !cfg.collect_warnings()
-            .iter()
-            .any(|w| w.code == "cross_provider_summary_model"),
-        "agent-level summary_provider override must suppress the warning"
-    );
-}
-
-const SEMANTIC_MEMORY_WARNING: &str = "memory_semantic_search_without_embedder";
-
-fn warnings_with_code(
-    config: &Config,
-    code: &str,
-) -> Vec<crate::validation_warnings::ValidationWarning> {
-    config
-        .collect_warnings()
-        .into_iter()
-        .filter(|warning| warning.code == code)
-        .collect()
-}
-
-fn suppress_semantic_memory_warning(config: &mut Config) {
-    config.memory.search_mode = SearchMode::Bm25;
-}
-
-#[test]
-async fn collect_warnings_flags_memorycore_hybrid_without_embedder() {
-    let config = Config::default();
-
-    let warnings = warnings_with_code(&config, SEMANTIC_MEMORY_WARNING);
-    assert_eq!(warnings.len(), 1);
-    let warning = &warnings[0];
-    assert_eq!(warning.path, "memory.search_mode");
-    assert!(
-        warning.message.contains("memorycore"),
-        "warning should name memorycore memory: {}",
-        warning.message
-    );
-    assert!(
-        warning.message.contains("keyword-only"),
-        "warning should describe the runtime degradation: {}",
-        warning.message
-    );
-}
-
-#[test]
-async fn collect_warnings_flags_memorycore_embedding_without_embedder() {
-    let mut config = Config::default();
-    config.memory.search_mode = SearchMode::Embedding;
-
-    let warnings = warnings_with_code(&config, SEMANTIC_MEMORY_WARNING);
-    assert_eq!(warnings.len(), 1);
-    assert!(
-        warnings[0].message.contains("\"embedding\""),
-        "warning should name embedding search mode: {}",
-        warnings[0].message
-    );
-}
-
-#[test]
-async fn collect_warnings_silent_for_valid_hint_embedding_route() {
-    let mut config = Config::default();
-    config.memory.embedding_model = "hint:semantic".to_string();
-    config.providers.models.openai.insert(
-        "default".to_string(),
-        OpenAIModelProviderConfig {
-            base: ModelProviderConfig {
-                api_key: Some("k".to_string()),
-                model: Some("gpt-4o".to_string()),
-                ..Default::default()
-            },
-        },
-    );
-    config.embedding_routes.push(EmbeddingRouteConfig {
-        hint: "semantic".to_string(),
-        model_provider: "openai.default".to_string(),
-        model: "text-embedding-3-small".to_string(),
-        dimensions: Some(1536),
-        api_key: None,
-    });
-    config.validate().expect("hint route should validate");
-
-    assert!(
-        warnings_with_code(&config, SEMANTIC_MEMORY_WARNING).is_empty(),
-        "valid hint route must count as an effective embedder"
-    );
-}
-
-#[test]
-async fn collect_warnings_flags_missing_hint_embedding_route() {
-    let mut config = Config::default();
-    config.memory.embedding_model = "hint:semantic".to_string();
-
-    let warnings = warnings_with_code(&config, SEMANTIC_MEMORY_WARNING);
-    assert_eq!(warnings.len(), 1);
-}
-
-#[test]
-async fn collect_warnings_flags_invalid_hint_embedding_route() {
-    let mut config = Config::default();
-    config.memory.embedding_model = "hint:semantic".to_string();
-    config.embedding_routes.push(EmbeddingRouteConfig {
-        hint: "semantic".to_string(),
-        model_provider: "none".to_string(),
-        model: "text-embedding-3-small".to_string(),
-        dimensions: Some(1536),
-        api_key: None,
-    });
-
-    let warnings = warnings_with_code(&config, SEMANTIC_MEMORY_WARNING);
-    assert_eq!(warnings.len(), 1);
-}
-
-#[test]
-async fn collect_warnings_silent_for_bm25_without_embedder() {
-    let mut config = Config::default();
-    config.memory.search_mode = SearchMode::Bm25;
-
-    assert!(warnings_with_code(&config, SEMANTIC_MEMORY_WARNING).is_empty());
-}
-
-#[test]
-async fn collect_warnings_silent_for_non_memorycore_without_embedder() {
-    let mut config = Config::default();
-    config.memory.backend = "markdown.default".to_string();
-
-    assert!(warnings_with_code(&config, SEMANTIC_MEMORY_WARNING).is_empty());
-}
-
-const INERT_MEMORY_KNOB_WARNING: &str = "memory_config_knob_inert";
-
-fn inert_knob_paths(config: &Config) -> Vec<String> {
-    warnings_with_code(config, INERT_MEMORY_KNOB_WARNING)
-        .into_iter()
-        .map(|warning| warning.path)
-        .collect()
-}
-
-#[test]
-async fn validate_memory_semantics_silent_at_defaults() {
-    let config = Config::default();
-
-    assert!(inert_knob_paths(&config).is_empty());
-}
-
-#[test]
-async fn validate_memory_semantics_warns_for_non_default_retrieval_stages() {
-    let mut config = Config::default();
-    config.memory.retrieval_stages = vec!["fts".into()];
-
-    assert_eq!(inert_knob_paths(&config), vec!["memory.retrieval_stages"]);
-}
-
-#[test]
-async fn validate_memory_semantics_warns_for_non_default_fts_early_return_score() {
-    let mut config = Config::default();
-    config.memory.fts_early_return_score = 0.5;
-
-    assert_eq!(
-        inert_knob_paths(&config),
-        vec!["memory.fts_early_return_score"]
-    );
-}
-
-#[test]
-async fn validate_memory_semantics_warns_for_rerank_enabled() {
-    let mut config = Config::default();
-    config.memory.rerank_enabled = true;
-
-    let warnings = warnings_with_code(&config, INERT_MEMORY_KNOB_WARNING);
-    assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].path, "memory.rerank_enabled");
-    assert!(
-        warnings[0].message.contains("currently has no effect"),
-        "warning should state the knob has no effect: {}",
-        warnings[0].message
-    );
-}
-
-#[test]
-async fn validate_memory_semantics_warns_for_non_default_rerank_threshold() {
-    let mut config = Config::default();
-    config.memory.rerank_threshold = 10;
-
-    assert_eq!(inert_knob_paths(&config), vec!["memory.rerank_threshold"]);
-}
-
-#[test]
-async fn validate_memory_semantics_reports_each_set_knob() {
-    let mut config = Config::default();
-    config.memory.rerank_enabled = true;
-    config.memory.rerank_threshold = 10;
-
-    assert_eq!(
-        inert_knob_paths(&config),
-        vec!["memory.rerank_enabled", "memory.rerank_threshold"]
-    );
-}
-
-#[test]
-async fn config_validate_accepts_classifier_provider_pointing_at_existing_alias() {
-    let toml = r#"
-        [providers.models.openai.default]
-        api_key = "k1"
-        model = "qwen3.6-plus"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [providers.models.openai.kimi-k2-5]
-        api_key = "k2"
-        model = "kimi-k2.5"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [agents.default]
-        enabled = true
-        model_provider = "openai.default"
-        risk_profile = "default"
-        classifier_provider = "openai.kimi-k2-5"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    cfg.validate()
-        .expect("validate must succeed for resolvable ref");
-    assert_eq!(
-        cfg.agents
-            .get("default")
-            .unwrap()
-            .classifier_provider
-            .as_str(),
-        "openai.kimi-k2-5"
-    );
-}
-
-#[test]
-async fn config_validate_accepts_empty_classifier_provider_as_inheritance_signal() {
-    // No classifier_provider field at all → must validate, must remain
-    // the empty default. This pins backward compatibility.
-    let toml = r#"
-        [providers.models.openai.default]
-        api_key = "k"
-        model = "qwen3.6-plus"
-        uri = "https://example.com/v1"
-        wire_api = "responses"
-
-        [risk_profiles.default]
-        level = "supervised"
-
-        [agents.default]
-        enabled = true
-        model_provider = "openai.default"
-        risk_profile = "default"
-    "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    cfg.validate()
-        .expect("missing classifier_provider must validate");
-    assert!(
-        cfg.agents
-            .get("default")
-            .unwrap()
-            .classifier_provider
-            .is_empty()
-    );
-}
-
 fn provider_entry_with_fallback(fallback: &[&str]) -> OpenAIModelProviderConfig {
     OpenAIModelProviderConfig {
         base: ModelProviderConfig {
@@ -13573,7 +12566,6 @@ fn provider_entry_with_fallback(fallback: &[&str]) -> OpenAIModelProviderConfig 
 #[test]
 async fn fallback_warns_on_dangling_ref() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     config.providers.models.openai.insert(
         "primary".to_string(),
         provider_entry_with_fallback(&["openai.ghost"]),
@@ -13591,7 +12583,6 @@ async fn fallback_warns_on_dangling_ref() {
 #[test]
 async fn fallback_no_warning_when_ref_resolves() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     config.providers.models.openai.insert(
         "primary".to_string(),
         provider_entry_with_fallback(&["openai.backup"]),
@@ -13608,7 +12599,6 @@ async fn fallback_no_warning_when_ref_resolves() {
 #[test]
 async fn fallback_warns_on_two_node_cycle() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     config
         .providers
         .models
@@ -13634,7 +12624,6 @@ async fn fallback_warns_on_two_node_cycle() {
 #[test]
 async fn fallback_self_reference_is_a_cycle() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     config.providers.models.openai.insert(
         "loop".to_string(),
         provider_entry_with_fallback(&["openai.loop"]),
@@ -13648,7 +12637,6 @@ async fn fallback_self_reference_is_a_cycle() {
 #[test]
 async fn fallback_empty_ref_is_skipped() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     config
         .providers
         .models
@@ -13661,7 +12649,6 @@ async fn fallback_empty_ref_is_skipped() {
 #[test]
 async fn fallback_warns_when_chain_exceeds_max_depth() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     let n = crate::providers::MAX_FALLBACK_DEPTH + 2;
     for i in 0..n {
         let next = if i + 1 < n {
@@ -13691,7 +12678,6 @@ async fn fallback_warns_when_chain_exceeds_max_depth() {
 #[test]
 async fn fallback_models_warns_on_empty_entry() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     let mut entry = provider_entry_with_fallback(&[]);
     entry.base.fallback_models = vec!["".to_string()];
     config
@@ -13708,7 +12694,6 @@ async fn fallback_models_warns_on_empty_entry() {
 #[test]
 async fn fallback_models_warns_on_duplicate_of_primary() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     let mut entry = provider_entry_with_fallback(&[]);
     entry.base.fallback_models = vec!["gpt-4o".to_string()];
     config
@@ -13725,7 +12710,6 @@ async fn fallback_models_warns_on_duplicate_of_primary() {
 #[test]
 async fn fallback_models_distinct_entries_do_not_warn() {
     let mut config = Config::default();
-    suppress_semantic_memory_warning(&mut config);
     let mut entry = provider_entry_with_fallback(&[]);
     entry.base.fallback_models = vec!["gpt-4o-mini".to_string()];
     config
@@ -14628,4 +13612,109 @@ async fn load_or_init_refuses_unsupported_versions_before_filesystem_changes() {
         assert!(!config_dir.join(".secret_key").exists());
         assert_eq!(std::fs::read_dir(&config_dir).unwrap().count(), 3);
     }
+}
+
+#[test]
+async fn w4a_tombstones_load_legacy_config_without_dropping_live_settings() {
+    let _env_guard = env_override_lock().await;
+    let workspace = TempDir::new().unwrap();
+    let _config_dir = EnvValueGuard::set("REI_CONFIG_DIR", workspace.path());
+    let _workspace = EnvValueGuard::remove("REI_WORKSPACE");
+    let _data_dir = EnvValueGuard::remove("REI_DATA_DIR");
+    fs::write(
+        workspace.path().join("config.toml"),
+        r#"schema_version = 3
+[escalation]
+alert_channels = ["telegram.old"]
+[verifiable_intent]
+enabled = true
+[security_ops]
+enabled = true
+[storage.markdown.notes]
+directory = "old-notes"
+[memory]
+backend = "markdown.notes"
+retrieval_stages = ["cache"]
+fts_early_return_score = 0.85
+search_mode = "hybrid"
+embedding_cache_size = 10000
+chunk_max_tokens = 512
+auto_reindex_on_identity_change = false
+conversation_retention_days = 30
+daily_retention_days = 0
+core_retention_days = 0
+default_namespace = "default"
+core_max_rows = 0
+core_max_bytes = 0
+daily_max_rows = 0
+evict_order = "value"
+pin_namespaces = []
+pin_min_importance = 1.01
+rerank_enabled = true
+rerank_threshold = 4
+[memory.policy.retention_days_by_category]
+core = 42
+[runtime_profiles.work.context_compression]
+summary_provider = "xai.old"
+[runtime_profiles.work.eval]
+enabled = true
+[runtime_profiles.work.history_pruning]
+enabled = true
+max_tokens = 4096
+keep_recent = 4
+collapse_tool_results = true
+[agents.owner]
+summary_provider = "xai.old"
+classifier_provider = "xai.old"
+[agents.owner.precheck]
+timeout_secs = 0
+"#,
+    )
+    .await
+    .unwrap();
+
+    let config = Box::pin(Config::load_or_init()).await.unwrap();
+    assert!(config.degraded_sections.is_empty());
+    assert!(config.degraded_security.is_empty());
+    let warnings = config.collect_warnings();
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|warning| warning.code == "unused_memory_setting_removed")
+            .count(),
+        17,
+        "{warnings:?}"
+    );
+    for path in [
+        "escalation",
+        "verifiable_intent",
+        "security_ops",
+        "storage",
+        "runtime_profiles.*.context_compression",
+        "runtime_profiles.*.eval",
+        "runtime_profiles.*.history_pruning.keep_recent",
+        "runtime_profiles.*.history_pruning.collapse_tool_results",
+        "agents.*.summary_provider",
+        "agents.*.classifier_provider",
+        "agents.*.precheck",
+    ] {
+        assert!(
+            warnings.iter().any(|warning| {
+                warning.path == path && warning.code == "unused_kernel_config_removed"
+            }),
+            "missing warning for {path}: {warnings:?}"
+        );
+    }
+    assert!(
+        warnings
+            .iter()
+            .all(|warning| !warning.path.starts_with("memory.rerank")),
+        "{warnings:?}"
+    );
+    assert_eq!(config.memory.backend, "markdown.notes");
+    assert!(config.memory.rerank_enabled);
+    assert_eq!(config.memory.rerank_threshold, 4);
+    let pruning = &config.runtime_profiles["work"].history_pruning;
+    assert!(pruning.enabled);
+    assert_eq!(pruning.max_tokens, 4096);
 }

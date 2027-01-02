@@ -42,11 +42,9 @@ const FIELDS: Record<string, Record<string, string | null>> = {
   // The backend is chosen in the picker above the form.
   memory: {
     auto_save: null,
-    search_mode: null,
     embedding_provider: null,
     embedding_model: null,
     embedding_api_key: null,
-    conversation_retention_days: null,
   },
   tasks: {
     'reminder_target.bridge': null,

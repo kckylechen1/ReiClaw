@@ -1081,7 +1081,7 @@ wire_api = "responses"
                     "[providers.models.\"{family}\".private_alias]\napi_key = 'private-test-key'\n"
                 ),
                 format!("[agents.owner]\nmodel_provider = '{family}.private_alias'\n"),
-                format!("[agents.owner]\nclassifier_provider = '{family}.private_alias'\n"),
+                format!("[agents.owner]\nadvisor = 'model:{family}.private_alias'\n"),
                 format!("[providers.models.openai.home]\nfallback = ['{family}.private_alias']\n"),
             ] {
                 let raw = format!("schema_version = 3\n{body}");

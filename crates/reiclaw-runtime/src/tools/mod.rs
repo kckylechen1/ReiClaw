@@ -967,11 +967,6 @@ pub fn all_tools_with_runtime(
         ));
     }
 
-    // MCSS Security Operations: no longer registered as a model tool. The
-    // diagnostics module stays compiled; `security_ops.enabled` no longer
-    // admits it to any registry (the daemon notes the withheld section at
-    // boot and reload instead).
-
     if let Ok(backend) = reiclaw_infra::make_session_backend(&config.data_dir) {
         tool_arcs.push(Arc::new(SessionSearchTool::new(backend, agent_alias)));
     }

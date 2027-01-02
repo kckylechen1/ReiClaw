@@ -10,7 +10,6 @@ fn empty_config() -> Config {
     c.peer_groups.clear();
     c.model_routes.clear();
     c.embedding_routes.clear();
-    c.escalation.alert_channels.clear();
     c.heartbeat.enabled = false;
     c.heartbeat.agent.clear();
     c
@@ -37,7 +36,9 @@ fn provider_models_hard_and_soft() {
         "triage".to_string(),
         AliasedAgentConfig {
             model_provider: "openai.fast".into(), // unrelated, must not match
-            classifier_provider: "openai.default".into(),
+            advisor: Some(crate::advisor::AdvisorTarget::Model(
+                "openai.default".into(),
+            )),
             ..Default::default()
         },
     );
@@ -50,7 +51,7 @@ fn provider_models_hard_and_soft() {
 
     let kind = provider_kind("openai");
     let sites = find_all_references(&cfg, &kind, "default");
-    assert_eq!(sites.len(), 3, "model_provider + classifier + route");
+    assert_eq!(sites.len(), 3, "model_provider + advisor + route");
 
     let hard: Vec<_> = sites
         .iter()
@@ -84,9 +85,6 @@ fn channel_hard_and_soft() {
         ..Default::default()
     };
     cfg.peer_groups.insert("crew".to_string(), group);
-    cfg.escalation
-        .alert_channels
-        .push("telegram.main".to_string());
 
     let kind = AliasKind::Channel {
         channel_type: "telegram".to_string(),
@@ -98,7 +96,7 @@ fn channel_hard_and_soft() {
         "peer_groups channel is a hard ref"
     );
     assert_eq!(report.blockers[0].path, "peer_groups.crew.channel");
-    assert_eq!(report.scrubs.len(), 2, "agent channel + alert_channel");
+    assert_eq!(report.scrubs.len(), 1, "agent channel");
     assert!(!report.allowed);
 }
 
@@ -173,7 +171,9 @@ fn ref_sites_are_sorted_by_owner() {
         cfg.agents.insert(
             name.to_string(),
             AliasedAgentConfig {
-                classifier_provider: "openai.default".into(),
+                advisor: Some(crate::advisor::AdvisorTarget::Model(
+                    "openai.default".into(),
+                )),
                 ..Default::default()
             },
         );
@@ -183,9 +183,9 @@ fn ref_sites_are_sorted_by_owner() {
     assert_eq!(
         paths,
         vec![
-            "agents.alpha.classifier_provider",
-            "agents.mid.classifier_provider",
-            "agents.zeta.classifier_provider",
+            "agents.alpha.advisor",
+            "agents.mid.advisor",
+            "agents.zeta.advisor",
         ]
     );
 }
@@ -199,7 +199,9 @@ fn whitespace_padded_provider_refs_are_found() {
         "researcher".to_string(),
         AliasedAgentConfig {
             model_provider: "  openai.default  ".into(),
-            classifier_provider: " openai.default ".into(),
+            advisor: Some(crate::advisor::AdvisorTarget::Model(
+                " openai.default ".into(),
+            )),
             ..Default::default()
         },
     );
@@ -214,7 +216,7 @@ fn whitespace_padded_provider_refs_are_found() {
     assert_eq!(
         sites.len(),
         3,
-        "padded model_provider + classifier + route still found"
+        "padded model_provider + advisor + route still found"
     );
     // raw_value preserves the actual stored (padded) text.
     let mp = sites
@@ -469,7 +471,9 @@ fn cascade_scrubs_soft_refs_and_removes_entry() {
     cfg.agents.insert(
         "triage".to_string(),
         AliasedAgentConfig {
-            classifier_provider: "openai.default".into(),
+            advisor: Some(crate::advisor::AdvisorTarget::Model(
+                "openai.default".into(),
+            )),
             ..Default::default()
         },
     );
@@ -493,14 +497,14 @@ fn cascade_scrubs_soft_refs_and_removes_entry() {
     assert_eq!(
         report.applied.len(),
         4,
-        "classifier + fallback + model_route + embedding_route"
+        "advisor + fallback + model_route + embedding_route"
     );
     assert_eq!(
         report.deleted_entry.as_deref(),
         Some("providers.models.openai.default")
     );
     assert!(cfg.providers.models.find("openai", "default").is_none());
-    assert!(cfg.agents["triage"].classifier_provider.is_empty());
+    assert!(cfg.agents["triage"].advisor.is_none());
     assert!(
         cfg.providers
             .models
@@ -522,7 +526,9 @@ fn cascade_scrubs_whitespace_padded_refs() {
     cfg.agents.insert(
         "triage".to_string(),
         AliasedAgentConfig {
-            classifier_provider: "  openai.default  ".into(),
+            advisor: Some(crate::advisor::AdvisorTarget::Model(
+                "  openai.default  ".into(),
+            )),
             ..Default::default()
         },
     );
@@ -536,7 +542,7 @@ fn cascade_scrubs_whitespace_padded_refs() {
     let report = delete_with_cascade(&mut cfg, &kind, "default", CascadePolicy::RefuseOnHard)
         .expect("padded soft refs scrubbed, post-condition passes");
     assert_eq!(report.applied.len(), 2);
-    assert!(cfg.agents["triage"].classifier_provider.is_empty());
+    assert!(cfg.agents["triage"].advisor.is_none());
     assert!(cfg.model_routes.is_empty());
 }
 
@@ -578,7 +584,9 @@ fn cascade_dry_run_mutates_nothing() {
     cfg.agents.insert(
         "triage".to_string(),
         AliasedAgentConfig {
-            classifier_provider: "openai.default".into(),
+            advisor: Some(crate::advisor::AdvisorTarget::Model(
+                "openai.default".into(),
+            )),
             ..Default::default()
         },
     );
@@ -589,7 +597,13 @@ fn cascade_dry_run_mutates_nothing() {
     assert_eq!(report.plan.scrubs.len(), 1);
     assert!(cfg.providers.models.find("openai", "default").is_some());
     assert_eq!(
-        cfg.agents["triage"].classifier_provider.as_str(),
+        cfg.agents["triage"]
+            .advisor
+            .as_ref()
+            .unwrap()
+            .model_ref()
+            .unwrap()
+            .as_str(),
         "openai.default"
     );
 }
@@ -847,9 +861,6 @@ fn cascade_channel_scrubs_soft_refs_and_removes_entry() {
             ..Default::default()
         },
     );
-    cfg.escalation
-        .alert_channels
-        .push("telegram.main".to_string());
 
     let report = delete_with_cascade(
         &mut cfg,
@@ -858,14 +869,13 @@ fn cascade_channel_scrubs_soft_refs_and_removes_entry() {
         CascadePolicy::RefuseOnHard,
     )
     .expect("soft-only channel delete succeeds");
-    assert_eq!(report.applied.len(), 2, "agent channel + alert_channel");
+    assert_eq!(report.applied.len(), 1, "agent channel");
     assert_eq!(
         report.deleted_entry.as_deref(),
         Some("channels.telegram.main")
     );
     assert!(!has_channel(&cfg, "main"));
     assert!(cfg.agents["ops"].channels.is_empty());
-    assert!(cfg.escalation.alert_channels.is_empty());
     assert!(find_all_references(&cfg, &channel_kind(), "main").is_empty());
 }
 
@@ -1226,7 +1236,9 @@ fn rename_model_provider_rewrites_dotted_refs() {
         "researcher".to_string(),
         AliasedAgentConfig {
             model_provider: "openai.default".into(), // HARD — rewritten, not refused
-            classifier_provider: "openai.default".into(),
+            advisor: Some(crate::advisor::AdvisorTarget::Model(
+                "openai.default".into(),
+            )),
             ..Default::default()
         },
     );
@@ -1258,7 +1270,13 @@ fn rename_model_provider_rewrites_dotted_refs() {
         "openai.prod"
     );
     assert_eq!(
-        cfg.agents["researcher"].classifier_provider.as_str(),
+        cfg.agents["researcher"]
+            .advisor
+            .as_ref()
+            .unwrap()
+            .model_ref()
+            .unwrap()
+            .as_str(),
         "openai.prod"
     );
     assert_eq!(cfg.model_routes[0].model_provider, "openai.prod");
@@ -1296,7 +1314,7 @@ fn rename_channel_rewrites_refs_and_preserves_bare_group_membership() {
     };
     group.agents.push(AgentAlias::new("ops"));
     cfg.peer_groups.insert("crew".to_string(), group);
-    // also a dotted peer-group channel + an alert channel
+    // Also a dotted peer-group channel.
     cfg.peer_groups.insert(
         "ops_team".to_string(),
         PeerGroupConfig {
@@ -1304,9 +1322,6 @@ fn rename_channel_rewrites_refs_and_preserves_bare_group_membership() {
             ..Default::default()
         },
     );
-    cfg.escalation
-        .alert_channels
-        .push("telegram.main".to_string());
 
     let kind = channel_kind();
     let report = rename_with_cascade(&mut cfg, &kind, "main", "primary")
@@ -1326,10 +1341,6 @@ fn rename_channel_rewrites_refs_and_preserves_bare_group_membership() {
     assert_eq!(
         cfg.peer_groups["ops_team"].channel.as_str(),
         "telegram.primary"
-    );
-    assert_eq!(
-        cfg.escalation.alert_channels,
-        vec!["telegram.primary".to_string()]
     );
     assert!(find_all_references(&cfg, &kind, "main").is_empty());
 }
@@ -1351,10 +1362,6 @@ fn dirty_entry_for_truncates_ref_paths_to_persistable_entries() {
     );
     // scalars / whole-vector fields → the field/section, index stripped.
     assert_eq!(dirty_entry_for("heartbeat.agent"), "heartbeat.agent");
-    assert_eq!(
-        dirty_entry_for("escalation.alert_channels[3]"),
-        "escalation.alert_channels"
-    );
     assert_eq!(
         dirty_entry_for("model_routes[0].model_provider"),
         "model_routes"
