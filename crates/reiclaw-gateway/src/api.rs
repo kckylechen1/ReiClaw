@@ -6,7 +6,7 @@ use super::AppState;
 use axum::http::header;
 use axum::{
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Json},
 };
 use reiclaw_memory::MemoryEntry;
@@ -1259,6 +1259,17 @@ pub async fn handle_api_health(
 
 // ── Session API handlers ─────────────────────────────────────────
 
+fn session_api_error(status: StatusCode, error: impl Into<String>) -> axum::response::Response {
+    (status, Json(serde_json::json!({"error": error.into()}))).into_response()
+}
+
+fn session_task_error(error: tokio::task::JoinError) -> axum::response::Response {
+    session_api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!("Session task failed: {error}"),
+    )
+}
+
 /// GET /api/sessions — list gateway sessions
 pub async fn handle_api_sessions_list(
     State(state): State<AppState>,
@@ -1280,7 +1291,12 @@ pub async fn handle_api_sessions_list(
     // or a channel_id that resolves to an owning agent).
     // Pre-migration rows with neither set are skipped as orphans.
     let config = state.config.read().clone();
-    let all_metadata = backend.list_sessions_with_metadata();
+    let backend = backend.clone();
+    let all_metadata =
+        match tokio::task::spawn_blocking(move || backend.list_sessions_with_metadata()).await {
+            Ok(metadata) => metadata,
+            Err(error) => return session_task_error(error),
+        };
     let sessions: Vec<serde_json::Value> = all_metadata
         .into_iter()
         .filter(|meta| meta.agent_alias.is_some() || meta.channel_id.is_some())
@@ -1346,8 +1362,10 @@ fn resolve_session_key(
 }
 
 #[derive(Deserialize)]
-pub struct SessionMessagesQuery {
-    pub view: Option<String>,
+struct SessionMessagesQuery {
+    view: Option<String>,
+    limit: Option<usize>,
+    before_id: Option<i64>,
 }
 
 // The materialized model input can include whole files. Only compact a row
@@ -1378,27 +1396,70 @@ pub async fn handle_api_session_messages(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(query): Query<SessionMessagesQuery>,
+    uri: Uri,
 ) -> impl IntoResponse {
     if let Err(e) = require_auth(&state, &headers) {
         return e.into_response();
     }
 
-    let Some(ref backend) = state.session_backend else {
-        return Json(serde_json::json!({
-            "session_id": id,
-            "messages": [],
-            "session_persistence": false,
-        }))
-        .into_response();
+    let query = match Query::<SessionMessagesQuery>::try_from_uri(&uri) {
+        Ok(Query(query)) => query,
+        Err(error) => return session_api_error(StatusCode::BAD_REQUEST, error.to_string()),
     };
+    if query.limit.is_some_and(|limit| !(1..=500).contains(&limit))
+        || query
+            .before_id
+            .is_some_and(|id| id <= 0 || query.limit.is_none())
+    {
+        return session_api_error(StatusCode::BAD_REQUEST, "Invalid session history page");
+    }
 
-    let session_key = resolve_session_key(backend.as_ref(), &id);
-    let msgs = backend.load_with_timestamps(&session_key);
+    let backend = state.session_backend;
+    let persistence = backend.is_some();
+    let session_id = id.clone();
+    let read = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+        let Some(backend) = backend else {
+            return Ok((Vec::new(), None));
+        };
+        let key = resolve_session_key(backend.as_ref(), &session_id);
+        if let Some(limit) = query.limit {
+            let rows = backend.load_recent_messages(&key, query.before_id, limit + 1)?;
+            let extra = usize::from(rows.len() > limit);
+            let kept = &rows[extra..];
+            let next = kept.first().filter(|_| extra != 0).map(|(id, _)| *id);
+            Ok((
+                rows.into_iter()
+                    .skip(extra)
+                    .map(|(id, row)| (Some(id), row))
+                    .collect(),
+                next,
+            ))
+        } else {
+            Ok((
+                backend
+                    .load_with_timestamps(&key)
+                    .into_iter()
+                    .map(|row| (None, row))
+                    .collect(),
+                None,
+            ))
+        }
+    })
+    .await;
+    let (msgs, next_before_id) = match read {
+        Ok(Ok(page)) => page,
+        Ok(Err(error)) => {
+            return session_api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to load session messages: {error}"),
+            );
+        }
+        Err(error) => return session_task_error(error),
+    };
     let chat_view = query.view.as_deref() == Some("chat");
     let messages: Vec<serde_json::Value> = msgs
         .into_iter()
-        .map(|m| {
+        .map(|(message_id, m)| {
             let caption = if chat_view {
                 chat_attachment_caption(&m)
             } else {
@@ -1412,16 +1473,23 @@ pub async fn handle_api_session_messages(
             if caption.is_some() {
                 row["has_attachments"] = serde_json::Value::Bool(true);
             }
+            if let Some(message_id) = message_id {
+                row["id"] = serde_json::json!(message_id);
+            }
             row
         })
         .collect();
 
-    Json(serde_json::json!({
+    let mut response = serde_json::json!({
         "session_id": id,
         "messages": messages,
-        "session_persistence": true,
-    }))
-    .into_response()
+        "session_persistence": persistence,
+    });
+    if query.limit.is_some() {
+        response["next_before_id"] = serde_json::json!(next_before_id);
+        response["has_more"] = serde_json::json!(next_before_id.is_some());
+    }
+    Json(response).into_response()
 }
 
 /// POST /api/sessions/{id}/messages — push a visible notification into a gateway session
@@ -1451,12 +1519,19 @@ pub async fn handle_api_session_message_post(
             .into_response();
     };
 
+    let backend = backend.clone();
     let session_key = format!("gw_{id}");
-    if !backend
-        .list_sessions()
-        .iter()
-        .any(|key| key == &session_key)
+    let probe_key = session_key.clone();
+    let probe_backend = backend.clone();
+    let exists = match tokio::task::spawn_blocking(move || {
+        probe_backend.list_sessions().contains(&probe_key)
+    })
+    .await
     {
+        Ok(exists) => exists,
+        Err(error) => return session_task_error(error),
+    };
+    if !exists {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "Session not found"})),
@@ -1464,7 +1539,7 @@ pub async fn handle_api_session_message_post(
             .into_response();
     }
 
-    let _session_guard = match state.session_queue.acquire(&session_key).await {
+    let session_guard = match state.session_queue.acquire(&session_key).await {
         Ok(guard) => guard,
         Err(crate::session_queue::SessionQueueError::QueueFull { .. }) => {
             return (
@@ -1482,26 +1557,33 @@ pub async fn handle_api_session_message_post(
         }
     };
 
-    let message = reiclaw_providers::ChatMessage::assistant(&body.content);
-    if let Err(e) = backend.append(&session_key, &message) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": format!("Failed to append session message: {e}")})),
-        )
-            .into_response();
-    }
-
-    // Use the raw dashboard session ID here to match the WS `?session_id=`
-    // query parameter; the `gw_` storage key is only for persistence.
-    let event = serde_json::json!({
-        "type": "message",
-        "session_id": id.clone(),
-        "role": "assistant",
-        "content": body.content.clone(),
-        "source": "api",
-        "timestamp": reiclaw_api::time::format_rfc3339(jiff::Timestamp::now()),
-    });
-    let _ = state.event_tx.send(event);
+    let session_id = id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let _session_guard = session_guard;
+        let message = reiclaw_providers::ChatMessage::assistant(&body.content);
+        backend.append(&session_key, &message)?;
+        // Use the raw dashboard ID to match the WebSocket query parameter.
+        let _ = state.event_tx.send(serde_json::json!({
+            "type": "message",
+            "session_id": session_id,
+            "role": "assistant",
+            "content": message.content,
+            "source": "api",
+            "timestamp": reiclaw_api::time::format_rfc3339(jiff::Timestamp::now()),
+        }));
+        Ok::<_, std::io::Error>(message)
+    })
+    .await;
+    let message = match result {
+        Ok(Ok(message)) => message,
+        Ok(Err(error)) => {
+            return session_api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to append session message: {error}"),
+            );
+        }
+        Err(error) => return session_task_error(error),
+    };
 
     Json(serde_json::json!({
         "status": "ok",
@@ -1533,13 +1615,23 @@ pub async fn handle_api_session_delete(
             .into_response();
     };
 
-    let session_key = resolve_session_key(backend.as_ref(), &id);
+    let backend = backend.clone();
+    let probe_backend = backend.clone();
+    let session_id = id.clone();
+    let session_key = match tokio::task::spawn_blocking(move || {
+        resolve_session_key(probe_backend.as_ref(), &session_id)
+    })
+    .await
+    {
+        Ok(key) => key,
+        Err(error) => return session_task_error(error),
+    };
 
     // Keep new sockets/admissions from racing the deletion while the existing
     // execution queue drains. This guard is local to the session, not an epoch
     // change: other sessions and replay-prevention receipts stay intact.
     let lifecycle = state.ws_conversations.session_lifecycle(&session_key);
-    let _lifecycle = lifecycle.lock().await;
+    let lifecycle_guard = lifecycle.lock_owned().await;
     let conversations = state.ws_conversations.session_conversations(&session_key);
     for conversation in &conversations {
         conversation.cancel_current();
@@ -1549,7 +1641,7 @@ pub async fn handle_api_session_delete(
     let token = state
         .cancel_tokens
         .lock()
-        .expect("cancel_tokens lock poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&session_key);
     if let Some(token) = token {
         token.cancel();
@@ -1563,7 +1655,7 @@ pub async fn handle_api_session_delete(
 
     // A turn holds this permit through persistence. Waiting after cancellation
     // prevents a late append from recreating the session after DELETE succeeds.
-    let _session_guard = match state.session_queue.acquire(&session_key).await {
+    let session_guard = match state.session_queue.acquire(&session_key).await {
         Ok(guard) => guard,
         Err(error) => {
             return (
@@ -1574,30 +1666,43 @@ pub async fn handle_api_session_delete(
         }
     };
 
-    match backend.delete_session(&session_key) {
-        Ok(true) => {
+    // Once deletion starts, finish transport cleanup even if the HTTP client
+    // disconnects. Move both guards through the blocking write and back.
+    let cleanup = ::reiclaw_log::spawn!(async move {
+        let key = session_key.clone();
+        let (_guards, result) = tokio::task::spawn_blocking(move || {
+            let result = backend.delete_session(&key);
+            ((lifecycle_guard, session_guard), result)
+        })
+        .await?;
+        if matches!(result, Ok(true)) {
             for conversation in conversations {
                 conversation.agent.lock().await.clear_history();
                 conversation.reset();
             }
-            // The backend call has released its lock before the transport
-            // journal is redacted. Preserve only replay-prevention tombstones.
             state
                 .ws_conversations
                 .turn_control
                 .redact_session(&session_key);
+        }
+        Ok::<_, tokio::task::JoinError>(result)
+    })
+    .await;
+    match cleanup {
+        Ok(Ok(Ok(true))) => {
             Json(serde_json::json!({"deleted": true, "session_id": id})).into_response()
         }
-        Ok(false) => (
+        Ok(Ok(Ok(false))) => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "Session not found"})),
         )
             .into_response(),
-        Err(e) => (
+        Ok(Ok(Err(e))) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error": format!("Failed to delete session: {e}")})),
         )
             .into_response(),
+        Ok(Err(error)) | Err(error) => session_task_error(error),
     }
 }
 
@@ -1620,7 +1725,7 @@ pub async fn handle_api_session_rename(
             .into_response();
     };
 
-    let name = body["name"].as_str().unwrap_or("").trim();
+    let name = body["name"].as_str().unwrap_or("").trim().to_owned();
     if name.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -1631,23 +1736,30 @@ pub async fn handle_api_session_rename(
 
     let session_key = format!("gw_{id}");
 
-    // Verify the session exists before renaming
-    let sessions = backend.list_sessions();
-    if !sessions.contains(&session_key) {
-        return (
+    let backend = backend.clone();
+    let new_name = name.clone();
+    let rename = tokio::task::spawn_blocking(move || {
+        if !backend.list_sessions().contains(&session_key) {
+            return Ok(false);
+        }
+        backend
+            .set_session_name(&session_key, &new_name)
+            .map(|()| true)
+    })
+    .await;
+    match rename {
+        Ok(Ok(false)) => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "Session not found"})),
         )
-            .into_response();
-    }
-
-    match backend.set_session_name(&session_key, name) {
-        Ok(()) => Json(serde_json::json!({"session_id": id, "name": name})).into_response(),
-        Err(e) => (
+            .into_response(),
+        Ok(Ok(true)) => Json(serde_json::json!({"session_id": id, "name": name})).into_response(),
+        Ok(Err(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error": format!("Failed to rename session: {e}")})),
         )
             .into_response(),
+        Err(error) => session_task_error(error),
     }
 }
 
@@ -1668,7 +1780,11 @@ pub async fn handle_api_sessions_running(
         .into_response();
     };
 
-    let running = backend.list_running_sessions();
+    let backend = backend.clone();
+    let running = match tokio::task::spawn_blocking(move || backend.list_running_sessions()).await {
+        Ok(running) => running,
+        Err(error) => return session_task_error(error),
+    };
     let sessions: Vec<serde_json::Value> = running
         .into_iter()
         .filter_map(|meta| {
@@ -1704,8 +1820,9 @@ pub async fn handle_api_session_state(
     };
 
     let session_key = format!("gw_{id}");
-    match backend.get_session_state(&session_key) {
-        Ok(Some(ss)) => {
+    let backend = backend.clone();
+    match tokio::task::spawn_blocking(move || backend.get_session_state(&session_key)).await {
+        Ok(Ok(Some(ss))) => {
             let mut resp = serde_json::json!({
                 "session_id": id,
                 "state": ss.state,
@@ -1719,16 +1836,17 @@ pub async fn handle_api_session_state(
             }
             Json(resp).into_response()
         }
-        Ok(None) => (
+        Ok(Ok(None)) => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "Session not found"})),
         )
             .into_response(),
-        Err(e) => (
+        Ok(Err(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error": format!("Failed to get session state: {e}")})),
         )
             .into_response(),
+        Err(error) => session_task_error(error),
     }
 }
 
@@ -2718,10 +2836,10 @@ pub(crate) mod tests {
                 State(state.clone()),
                 HeaderMap::new(),
                 Path("attachment-test".into()),
-                Query(SessionMessagesQuery { view }),
+                view,
             )
         };
-        let chat = response_json(load(Some("chat".into())).await.into_response()).await;
+        let chat = response_json(load("/?view=chat".parse().unwrap()).await.into_response()).await;
         let rows = chat["messages"].as_array().unwrap();
         assert_eq!(rows[0]["content"], prompt);
         assert_eq!(rows[0]["has_attachments"], true);
@@ -2735,10 +2853,141 @@ pub(crate) mod tests {
             assert_eq!(row["content"], raw);
         }
         assert!(!chat.to_string().contains("different original"));
-        let original = response_json(load(None).await.into_response()).await;
+        let original = response_json(load(Uri::from_static("/")).await.into_response()).await;
         assert_eq!(original["messages"][0]["content"], raw);
         assert!(original["messages"][0].get("has_attachments").is_none());
         assert_eq!(backend.load(key)[0].content, raw);
+
+        let mut expected_chat = original.clone();
+        expected_chat["messages"][0]["content"] = serde_json::json!(prompt);
+        expected_chat["messages"][0]["has_attachments"] = serde_json::json!(true);
+        expected_chat["messages"][1]["content"] = serde_json::json!("");
+        expected_chat["messages"][1]["has_attachments"] = serde_json::json!(true);
+        assert_eq!(chat, expected_chat);
+    }
+
+    #[tokio::test]
+    async fn session_messages_cursor_pages_preserve_legacy_and_require_auth() {
+        use axum::{Router, body::Body, http::Request, routing::get};
+        use tower::ServiceExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let backend = Arc::new(SqliteSessionBackend::new(tmp.path()).unwrap());
+        let key = "gw_multi_turn";
+        for (role, content) in [
+            ("user", "first"),
+            ("assistant", "second"),
+            ("user", "third"),
+            ("assistant", "fourth"),
+            ("user", "fifth"),
+        ] {
+            backend
+                .append(
+                    key,
+                    &reiclaw_providers::ChatMessage {
+                        role: role.into(),
+                        content: content.into(),
+                    },
+                )
+                .unwrap();
+            backend
+                .append(
+                    "gw_other",
+                    &reiclaw_providers::ChatMessage::user("other session"),
+                )
+                .unwrap();
+        }
+        let legacy: Vec<_> = backend
+            .load_with_timestamps(key)
+            .into_iter()
+            .map(|row| {
+                serde_json::json!({
+                    "role": row.message.role,
+                    "content": row.message.content,
+                    "created_at": row.created_at.map(reiclaw_api::time::format_rfc3339),
+                })
+            })
+            .collect();
+        let mut state = test_state_with_session_backend(Default::default(), backend);
+        state.pairing = Arc::new(PairingGuard::new(true, &["test-token".into()]));
+        let app = Router::new()
+            .route(
+                "/api/sessions/{id}/messages",
+                get(handle_api_session_messages),
+            )
+            .with_state(state);
+        let load = |query: &str, authenticated| {
+            let mut request =
+                Request::builder().uri(format!("/api/sessions/multi_turn/messages{query}"));
+            if authenticated {
+                request = request.header(header::AUTHORIZATION, "Bearer test-token");
+            }
+            app.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+        for query in ["", "?view=chat"] {
+            let response = load(query, true).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response_json(response).await,
+                serde_json::json!({
+                    "session_id": "multi_turn",
+                    "messages": legacy,
+                    "session_persistence": true,
+                })
+            );
+        }
+
+        let mut query = "?limit=2".to_string();
+        for (start, ids, next) in [
+            (3, &[7_i64, 9][..], Some(7_i64)),
+            (1, &[3, 5][..], Some(3)),
+            (0, &[1][..], None),
+        ] {
+            let response = load(&query, true).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let page = response_json(response).await;
+            let messages: Vec<_> = ids
+                .iter()
+                .zip(&legacy[start..])
+                .map(|(id, legacy_row)| {
+                    let mut row = legacy_row.clone();
+                    row["id"] = serde_json::json!(id);
+                    row
+                })
+                .collect();
+            assert_eq!(
+                page,
+                serde_json::json!({
+                    "session_id": "multi_turn",
+                    "messages": messages,
+                    "session_persistence": true,
+                    "next_before_id": next,
+                    "has_more": next.is_some(),
+                })
+            );
+            if let Some(cursor) = page["next_before_id"].as_i64() {
+                query = format!("?limit=2&before_id={cursor}");
+            }
+        }
+        for query in [
+            "?limit=0",
+            "?limit=501",
+            "?limit=bogus",
+            "?limit=-1",
+            "?before_id=1",
+            "?limit=2&before_id=0",
+            "?limit=2&before_id=-1",
+            "?limit=2&before_id=bogus",
+        ] {
+            assert_eq!(
+                load(query, false).await.unwrap().status(),
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                load(query, true).await.unwrap().status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
     }
 
     #[tokio::test]
