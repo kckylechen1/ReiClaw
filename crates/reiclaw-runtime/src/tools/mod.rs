@@ -1,6 +1,7 @@
 //! Tool subsystem for agent-callable capabilities.
 
 pub mod attribution;
+pub mod config_manage;
 pub mod cron_add;
 pub(crate) mod cron_common;
 pub mod cron_list;
@@ -12,6 +13,7 @@ pub mod delegation;
 pub mod file_read;
 pub mod notify;
 pub mod param_options;
+pub mod personal_file;
 #[cfg(test)]
 mod provider_wire_budget;
 pub mod read_skill;
@@ -31,7 +33,6 @@ pub use reiclaw_tools::ask_user::AskUserTool;
 pub use reiclaw_tools::ask_user::ChannelMapHandle;
 pub use reiclaw_tools::content_search::ContentSearchTool;
 pub use reiclaw_tools::episode_read::EpisodeReadTool;
-pub use reiclaw_tools::escalate::EscalateToHumanTool;
 pub use reiclaw_tools::file_edit::FileEditTool;
 pub use reiclaw_tools::file_write::FileWriteTool;
 pub use reiclaw_tools::glob_search::GlobSearchTool;
@@ -49,21 +50,17 @@ pub use reiclaw_tools::memory_forget::MemoryForgetTool;
 pub use reiclaw_tools::memory_recall::MemoryRecallTool;
 pub use reiclaw_tools::memory_store::MemoryStoreTool;
 pub use reiclaw_tools::propose_soul_change::ProposeSoulChangeTool;
-pub use reiclaw_tools::screenshot::ScreenshotTool;
 pub use reiclaw_tools::session_search::SessionSearchTool;
-pub use reiclaw_tools::sessions::{
-    SessionsCurrentTool, SessionsHistoryTool, SessionsListTool, SessionsSendTool,
-};
 pub use reiclaw_tools::tool_search::ToolSearchTool;
 pub use reiclaw_tools::web_fetch::WebFetchTool;
 pub use reiclaw_tools::web_search_tool::WebSearchTool;
 pub use reiclaw_tools::wrappers::{PathGuardedTool, RateLimitedTool};
 
 // Traits from zeroclaw-api
-pub use reiclaw_api::schema::{CleaningStrategy, SchemaCleanr};
 pub use reiclaw_api::tool::{Tool, ToolOutput, ToolResult, ToolSpec};
 
 // Local tool re-exports (tools with root deps, kept in misc)
+pub use config_manage::ConfigManageTool;
 pub use cron_add::CronAddTool;
 pub use cron_list::CronListTool;
 pub use cron_remove::CronRemoveTool;
@@ -72,6 +69,7 @@ pub use cron_runs::CronRunsTool;
 pub use cron_update::CronUpdateTool;
 pub use file_read::FileReadTool;
 pub use notify::NotifyTool;
+pub use personal_file::PersonalFileTool;
 pub use read_skill::ReadSkillTool;
 pub use schedule::ScheduleTool;
 pub use send_message_to_peer::SendMessageToPeerTool;
@@ -469,6 +467,12 @@ fn reasoning_spawn_tool_for_registry(
 /// and runtime tool dispatch refuses bare calls matching these names so deferred
 /// MCP suffix resolution cannot hijack them.
 pub(crate) const RETIRED_OPERATOR_TOOL_NAMES: &[&str] = &[
+    "escalate_to_human",
+    "sessions_list",
+    "sessions_history",
+    "sessions_send",
+    "sessions_current",
+    "screenshot",
     "model_routing_config",
     "model_switch",
     "proxy_config",
@@ -758,6 +762,31 @@ pub fn all_tools_with_runtime(
         // implementations and their private mutation protocols are retired.
     ];
 
+    if persistent_writes
+        && spawn_lineage
+            .as_ref()
+            .is_none_or(|lineage| lineage.depth() == 0)
+        && let Some(tool) = ConfigManageTool::for_install(
+            shared_root_config.clone(),
+            live_config.clone(),
+            security.clone(),
+            agent_alias,
+        )
+    {
+        tool_arcs.push(Arc::new(tool));
+    }
+
+    // Gate before admission so excluded profiles never create a notes directory.
+    if persistent_writes
+        && reiclaw_config::composition::Composition::effective(root_config.composition)
+            == reiclaw_config::composition::Composition::Full
+        && root_config.affect_mode_for_agent(agent_alias)
+            != reiclaw_api::affect::AffectMode::Intimate
+        && let Some(tool) = PersonalFileTool::for_workspace(security.clone())
+    {
+        tool_arcs.push(Arc::new(tool));
+    }
+
     // Proactive messages through channel bridges; only offered when a
     // `[gateway.bridges.<name>]` exists to deliver them.
     if !root_config.gateway.bridges.is_empty() {
@@ -938,42 +967,15 @@ pub fn all_tools_with_runtime(
         ));
     }
 
-    // MCSS Security Operations: no longer registered as a model tool. The
-    // diagnostics module stays compiled; `security_ops.enabled` no longer
-    // admits it to any registry (the daemon notes the withheld section at
-    // boot and reload instead).
-    //
-    // Vision tools are always available
-    tool_arcs.push(Arc::new(ScreenshotTool::new(security.clone())));
-
     if let Ok(backend) = reiclaw_infra::make_session_backend(&config.data_dir) {
-        tool_arcs.push(Arc::new(SessionsCurrentTool::new(backend.clone())));
-        tool_arcs.push(Arc::new(SessionsListTool::new(backend.clone())));
-        tool_arcs.push(Arc::new(SessionsHistoryTool::new(
-            backend.clone(),
-            security.clone(),
-        )));
-        tool_arcs.push(Arc::new(SessionSearchTool::new(
-            backend.clone(),
-            agent_alias,
-        )));
-        tool_arcs.push(Arc::new(SessionsSendTool::new(backend, security.clone())));
+        tool_arcs.push(Arc::new(SessionSearchTool::new(backend, agent_alias)));
     }
 
-    // Interactive ask_user tool — always registered; owns its own late-bound channel map.
-    let ask_user_handle: Option<PerToolChannelHandle> = Some(Arc::new(RwLock::new(HashMap::new())));
-    let ask_user_tool =
-        AskUserTool::new(security.clone(), ask_user_handle.as_ref().cloned().unwrap());
-    tool_arcs.push(Arc::new(ask_user_tool));
-
-    // Human escalation tool — always registered; owns its own late-bound channel map.
-    let escalate_handle: Option<PerToolChannelHandle> = Some(Arc::new(RwLock::new(HashMap::new())));
-    let escalate_tool = EscalateToHumanTool::new(
+    let ask_user_handle: PerToolChannelHandle = Arc::new(RwLock::new(HashMap::new()));
+    tool_arcs.push(Arc::new(AskUserTool::new(
         security.clone(),
-        root_config.escalation.alert_channels.clone(),
-        escalate_handle.as_ref().cloned().unwrap(),
-    );
-    tool_arcs.push(Arc::new(escalate_tool));
+        ask_user_handle.clone(),
+    )));
 
     // `knowledge` is retired: the graph tool and its private knowledge.db
     // store were deleted (relationship memory belongs to the Tachi memory
@@ -1004,10 +1006,15 @@ pub fn all_tools_with_runtime(
             .iter()
             .any(|tool| tool.name() == "task_list")
             .then_some(task_owner),
-        unfiltered_tool_arcs: tool_arcs.clone(),
+        // Config changes must go through the named tool's own approval rule.
+        unfiltered_tool_arcs: tool_arcs
+            .iter()
+            .filter(|tool| tool.name() != ConfigManageTool::NAME)
+            .cloned()
+            .collect(),
         tools: boxed_registry_from_arcs(tool_arcs),
-        ask_user_handle,
-        escalate_handle,
+        ask_user_handle: Some(ask_user_handle),
+        escalate_handle: None,
     }
 }
 

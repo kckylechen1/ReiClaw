@@ -1,16 +1,9 @@
 use super::*;
 
 #[tokio::test]
-async fn list_keeps_retention_controls_visible_across_backend_changes() {
+async fn list_keeps_memory_controls_visible_across_backend_changes() {
     let tmp = tempfile::tempdir().expect("temporary config directory");
-    let mut config = temp_config(&tmp);
-    config
-        .storage
-        .markdown
-        .insert("fixture".into(), Default::default());
-    let state = test_state(config);
-
-    // Keep the retention control available while reflecting the current selector.
+    let state = test_state(temp_config(&tmp));
     for backend in ["memorycore", "markdown", "markdown.fixture", ""] {
         state.config.write().memory.backend = backend.into();
         let (status, listed) = response_json(
@@ -26,12 +19,6 @@ async fn list_keeps_retention_controls_visible_across_backend_changes() {
         .await;
         assert_eq!(status, StatusCode::OK);
         let entries = listed["entries"].as_array().expect("memory list entries");
-        assert!(
-            entries
-                .iter()
-                .any(|entry| entry["path"] == "memory.conversation_retention_days"),
-            "retention visibility for backend {backend:?}"
-        );
         let backend_entry = entries
             .iter()
             .find(|entry| entry["path"] == "memory.backend")

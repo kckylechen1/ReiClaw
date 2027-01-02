@@ -147,7 +147,8 @@ impl TachiStaffSettings {
 /// lifetime. A transport failure drops it so the next call opens a fresh one.
 pub struct TachiStaffClient {
     settings: TachiStaffSettings,
-    session: Mutex<Option<StaffSession>>,
+    session: Mutex<Option<Arc<StaffSession>>>,
+    next_session_gen: AtomicU64,
     next_id: AtomicU64,
     request_guard: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -169,6 +170,7 @@ enum Exchange {
 
 /// Negotiated wire facts belong to the transport session, never to a run.
 struct StaffSession {
+    generation: u64,
     transport: Box<dyn SharedMcpTransportConn>,
     peer: PeerProtocol,
 }
@@ -213,6 +215,7 @@ impl TachiStaffClient {
         Self {
             settings,
             session: Mutex::new(None),
+            next_session_gen: AtomicU64::new(1),
             // Canonical bootstrap reserves discover=0 and initialize=1.
             next_id: AtomicU64::new(2),
             request_guard: None,
@@ -277,6 +280,19 @@ impl TachiStaffClient {
             .ok_or_else(|| TachiStaffError::UnknownHarness(harness.trim().to_string()))
     }
 
+    /// Start a delegated run on `harness` using a freshly negotiated MCP session
+    /// so an idle peer restart cannot strand a durable `TachiDelegation` claim
+    /// in `submission_unresolved`, and publish that session on success.
+    pub async fn start_fresh(
+        &self,
+        harness: &str,
+        task: &str,
+        reason: StaffingReason,
+        refs: &StaffRefs,
+    ) -> Result<StaffReceipt, TachiStaffError> {
+        self.start_inner(harness, task, reason, refs, true).await
+    }
+
     /// Start a delegated run on `harness`.
     ///
     /// # Errors
@@ -290,6 +306,17 @@ impl TachiStaffClient {
         task: &str,
         reason: StaffingReason,
         refs: &StaffRefs,
+    ) -> Result<StaffReceipt, TachiStaffError> {
+        self.start_inner(harness, task, reason, refs, false).await
+    }
+
+    async fn start_inner(
+        &self,
+        harness: &str,
+        task: &str,
+        reason: StaffingReason,
+        refs: &StaffRefs,
+        force_fresh_session: bool,
     ) -> Result<StaffReceipt, TachiStaffError> {
         let profile = self.profile_for(harness)?.to_string();
         let task = task.trim();
@@ -338,7 +365,12 @@ impl TachiStaffClient {
                 }
             }
         }
-        let payload = self.call("start", TACHI_STAFF_TOOL, args).await?;
+        let op = if force_fresh_session {
+            "start_fresh"
+        } else {
+            "start"
+        };
+        let payload = self.call(op, TACHI_STAFF_TOOL, args).await?;
         let receipt: StaffReceipt = decode("start", payload)
             .map_err(|error| TachiStaffError::SubmissionUnknown(error.to_string()))?;
         if receipt.dispatch_id.trim().is_empty() || receipt.run_dir.trim().is_empty() {
@@ -746,9 +778,21 @@ impl TachiStaffClient {
         .map_err(|_| TachiStaffError::Unavailable("MCP bootstrap timed out".to_string()))?
         .map_err(|err| TachiStaffError::Unavailable(format!("{err:#}")))?;
         Ok(StaffSession {
+            generation: self.next_session_gen.fetch_add(1, Ordering::Relaxed),
             transport: Box::new(transport),
             peer: opened.peer,
         })
+    }
+
+    async fn evict_session(&self, generation: u64, clear_any: bool) {
+        let mut session = self.session.lock().await;
+        if clear_any
+            || session
+                .as_ref()
+                .is_some_and(|current| current.generation == generation)
+        {
+            *session = None;
+        }
     }
 
     async fn exchange(
@@ -834,41 +878,91 @@ impl TachiStaffClient {
 
     /// Retry stale sessions for reads only. A 404/410 arrives after the POST;
     /// it does not prove that a mutating request was never dispatched.
+    ///
+    /// `start_fresh` always opens a fresh session before transmitting `tools/call`
+    /// so an idle peer restart cannot turn a new delegation claim into an
+    /// unresolved claim, and publishes the new session on success for follow-up
+    /// status/cancel/result calls. In-flight exchanges do not hold the session
+    /// mutex so `cancel` and `status` never queue behind a slow `start`.
     async fn call(&self, op: &str, tool: &str, args: Value) -> Result<Value, TachiStaffError> {
-        let mut session = self.session.lock().await;
+        let log_op = if op == "start_fresh" { "start" } else { op };
+        if op == "start_fresh" {
+            let conn = match self.open_session().await {
+                Ok(conn) => Arc::new(conn),
+                Err(error) => {
+                    // Only this path can return Unavailable for start:
+                    // tools/call has not been constructed or transmitted.
+                    let error = TachiStaffError::Unavailable(error.to_string());
+                    log_failure(log_op, &error);
+                    return Err(error);
+                }
+            };
+            return match self.exchange(&conn, tool, &args).await {
+                Ok(Exchange::Answered(payload)) => {
+                    *self.session.lock().await = Some(conn);
+                    Ok(payload)
+                }
+                Ok(Exchange::BlockedBeforeWrite) => Err(TachiStaffError::Unavailable(
+                    "current host policy blocked transmission".into(),
+                )),
+                Ok(Exchange::StaleSession) => {
+                    self.evict_session(conn.generation, true).await;
+                    let error = TachiStaffError::SubmissionUnknown(format!(
+                        "MCP session expired after {log_op} POST"
+                    ));
+                    log_failure(log_op, &error);
+                    Err(error)
+                }
+                Err(error) => {
+                    if !matches!(&error, TachiStaffError::Refused(detail)
+                        if !detail.to_ascii_lowercase().contains("session"))
+                    {
+                        self.evict_session(conn.generation, true).await;
+                    }
+                    let error = if !matches!(error, TachiStaffError::Refused(_)) {
+                        TachiStaffError::SubmissionUnknown(error.to_string())
+                    } else {
+                        error
+                    };
+                    log_failure(log_op, &error);
+                    Err(error)
+                }
+            };
+        }
+
         let mut reopened = false;
         loop {
-            let conn = match session.take() {
-                Some(conn) => conn,
-                None => match self.open_session().await {
-                    Ok(conn) => conn,
-                    Err(error) => {
-                        // Only this path can return Unavailable for start:
-                        // tools/call has not been constructed or transmitted.
-                        let error = if op == "start" {
-                            TachiStaffError::Unavailable(error.to_string())
-                        } else {
-                            error
-                        };
-                        log_failure(op, &error);
-                        return Err(error);
-                    }
-                },
+            let conn = {
+                let mut session = self.session.lock().await;
+                match session.as_ref().filter(|_| !reopened).cloned() {
+                    Some(conn) => conn,
+                    None => match self.open_session().await {
+                        Ok(conn) => {
+                            let conn = Arc::new(conn);
+                            *session = Some(Arc::clone(&conn));
+                            conn
+                        }
+                        Err(error) => {
+                            *session = None;
+                            log_failure(op, &error);
+                            return Err(error);
+                        }
+                    },
+                }
             };
             match self.exchange(&conn, tool, &args).await {
-                Ok(Exchange::Answered(payload)) => {
-                    *session = Some(conn);
-                    return Ok(payload);
-                }
+                Ok(Exchange::Answered(payload)) => return Ok(payload),
                 Ok(Exchange::BlockedBeforeWrite) => {
                     return Err(TachiStaffError::Unavailable(
                         "current host policy blocked transmission".into(),
                     ));
                 }
                 Ok(Exchange::StaleSession) if matches!(op, "status" | "result") && !reopened => {
+                    self.evict_session(conn.generation, false).await;
                     reopened = true;
                 }
                 Ok(Exchange::StaleSession) => {
+                    self.evict_session(conn.generation, false).await;
                     let error = if is_mutating_op(op) {
                         TachiStaffError::SubmissionUnknown(format!(
                             "MCP session expired after {op} POST"
@@ -880,17 +974,20 @@ impl TachiStaffClient {
                     return Err(error);
                 }
                 Err(error) => {
+                    // A peer may report a session error as a JSON-RPC or tool
+                    // refusal instead of HTTP 404. Discard a suspect session,
+                    // but never authorize a retry based on free-form text.
+                    if !matches!(&error, TachiStaffError::Refused(detail)
+                        if !detail.to_ascii_lowercase().contains("session"))
+                    {
+                        self.evict_session(conn.generation, false).await;
+                    }
                     let error =
                         if is_mutating_op(op) && !matches!(error, TachiStaffError::Refused(_)) {
                             TachiStaffError::SubmissionUnknown(error.to_string())
                         } else {
                             error
                         };
-                    // A refusal leaves the session healthy; anything else
-                    // drops it so the next call starts clean.
-                    if matches!(error, TachiStaffError::Refused(_)) {
-                        *session = Some(conn);
-                    }
                     log_failure(op, &error);
                     return Err(error);
                 }

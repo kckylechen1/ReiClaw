@@ -74,11 +74,11 @@ impl SqliteSessionBackend {
 
     /// Recent information only. Never create a source on an unrecognised read.
     pub fn peer_inbox(&self, source: &BridgeSource) -> io::Result<Option<Vec<String>>> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         if source_cursor(&conn, source)?.is_none() {
             return Ok(None);
         }
-        let mut q = conn.prepare("SELECT payload FROM bridge_inputs WHERE source_key=? AND state='control' AND payload<>'' ORDER BY update_id DESC LIMIT 8").map_err(io::Error::other)?;
+        let mut q = conn.prepare_cached("SELECT payload FROM bridge_inputs WHERE source_key=? AND state='control' AND payload<>'' ORDER BY update_id DESC LIMIT 8").map_err(io::Error::other)?;
         let mut messages = q
             .query_map([&source.key], |r| r.get(0))
             .map_err(io::Error::other)?
@@ -100,23 +100,26 @@ impl SqliteSessionBackend {
         if !matches!(state, "done" | "outcome_unknown") {
             return Err(invalid("invalid peer terminal state"));
         }
-        let conn = self.conn.lock();
-        if source_cursor(&conn, source)?.is_none() {
+        let mut writer = self.conn.lock();
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(io::Error::other)?;
+        if source_cursor(&tx, source)?.is_none() {
             return Err(invalid("unknown peer conversation"));
         }
-        let changed = conn.execute("UPDATE bridge_inputs SET state=?3,peer_report=?4 WHERE source_key=?1 AND update_id=?2 AND state='running' AND payload<>''",
+        let changed = tx.execute("UPDATE bridge_inputs SET state=?3,peer_report=?4 WHERE source_key=?1 AND update_id=?2 AND state='running' AND payload<>''",
             params![source.key,id,state,report]).map_err(io::Error::other)?;
         if changed != 1 {
             return Err(invalid("peer request no longer accepts a terminal result"));
         }
-        Ok(())
+        tx.commit().map_err(io::Error::other)
     }
     pub fn peer_result(
         &self,
         source: &BridgeSource,
         id: i64,
     ) -> io::Result<Option<(String, Option<String>)>> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         if source_cursor(&conn, source)?.is_none() {
             return Err(invalid("unknown peer conversation"));
         }

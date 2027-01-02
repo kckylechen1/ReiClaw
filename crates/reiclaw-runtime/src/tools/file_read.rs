@@ -4,6 +4,7 @@ use reiclaw_api::tool::{Tool, ToolOutput, ToolResult, with_ephemeral_workspace_w
 use serde_json::json;
 use std::sync::Arc;
 
+const DEFAULT_LINE_LIMIT: usize = 800;
 const MAX_FILE_SIZE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Keep the admitted inode alive so replacing the path cannot recycle its identity.
@@ -234,7 +235,8 @@ impl Tool for FileReadTool {
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of lines to return (default: all). Ignored when encoding is 'base64'."
+                    "default": DEFAULT_LINE_LIMIT,
+                    "description": "Maximum lines to return. Ignored when encoding is 'base64'."
                 },
                 "encoding": {
                     "type": "string",
@@ -436,66 +438,8 @@ fn format_read_bytes(
         };
     }
 
-    match String::from_utf8(bytes) {
-        Ok(contents) => {
-            let lines: Vec<&str> = contents.lines().collect();
-            let total = lines.len();
-
-            if total == 0 {
-                return ToolResult {
-                    success: true,
-                    output: ToolOutput::default(),
-                    error: None,
-                };
-            }
-
-            let offset = args
-                .get("offset")
-                .and_then(|v| v.as_u64())
-                .map(|v| {
-                    usize::try_from(v.max(1))
-                        .unwrap_or(usize::MAX)
-                        .saturating_sub(1)
-                })
-                .unwrap_or(0);
-            let start = offset.min(total);
-
-            let end = match args.get("limit").and_then(|v| v.as_u64()) {
-                Some(l) => {
-                    let limit = usize::try_from(l).unwrap_or(usize::MAX);
-                    (start.saturating_add(limit)).min(total)
-                }
-                None => total,
-            };
-
-            if start >= end {
-                return ToolResult {
-                    success: true,
-                    output: format!("[No lines in range, file has {total} lines]").into(),
-                    error: None,
-                };
-            }
-
-            let numbered: String = lines[start..end]
-                .iter()
-                .enumerate()
-                .map(|(i, line)| format!("{}: {}", start + i + 1, line))
-                .collect::<Vec<_>>()
-                .join("\n");
-
-            let partial = start > 0 || end < total;
-            let summary = if partial {
-                format!("\n[Lines {}-{} of {total}]", start + 1, end)
-            } else {
-                format!("\n[{total} lines total]")
-            };
-
-            ToolResult {
-                success: true,
-                output: format!("{numbered}{summary}").into(),
-                error: None,
-            }
-        }
+    let contents = match String::from_utf8(bytes) {
+        Ok(contents) => contents,
         Err(utf8_err) => {
             let bytes = utf8_err.into_bytes();
 
@@ -528,13 +472,66 @@ fn format_read_bytes(
             // Not confidently binary — most likely text in a non-UTF-8 encoding
             // (e.g. Windows-1251, Latin-1). Decode leniently for now; proper
             // charset detection/transcoding is tracked as a follow-up.
-            let lossy = String::from_utf8_lossy(&bytes).into_owned();
-            ToolResult {
-                success: true,
-                output: lossy.into(),
-                error: None,
-            }
+            String::from_utf8_lossy(&bytes).into_owned()
         }
+    };
+    let total = contents.lines().count();
+
+    if total == 0 {
+        return ToolResult {
+            success: true,
+            output: ToolOutput::default(),
+            error: None,
+        };
+    }
+
+    let offset = args
+        .get("offset")
+        .and_then(|v| v.as_u64())
+        .map(|v| {
+            usize::try_from(v.max(1))
+                .unwrap_or(usize::MAX)
+                .saturating_sub(1)
+        })
+        .unwrap_or(0);
+    let start = offset.min(total);
+
+    let end = match args.get("limit").and_then(|v| v.as_u64()) {
+        Some(l) => {
+            let limit = usize::try_from(l).unwrap_or(usize::MAX);
+            (start.saturating_add(limit)).min(total)
+        }
+        None => start.saturating_add(DEFAULT_LINE_LIMIT).min(total),
+    };
+
+    if start >= end {
+        return ToolResult {
+            success: true,
+            output: format!("[No lines in range, file has {total} lines]").into(),
+            error: None,
+        };
+    }
+
+    let numbered: String = contents
+        .lines()
+        .skip(start)
+        .take(end - start)
+        .enumerate()
+        .map(|(i, line)| format!("{}: {}", start + i + 1, line))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let partial = start > 0 || end < total;
+    let summary = if partial {
+        format!("\n[Lines {}-{} of {total}]", start + 1, end)
+    } else {
+        format!("\n[{total} lines total]")
+    };
+
+    ToolResult {
+        success: true,
+        output: format!("{numbered}{summary}").into(),
+        error: None,
     }
 }
 
@@ -1169,6 +1166,26 @@ mod tests {
         assert!(result.output.contains("[5 lines total]"));
 
         let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn file_read_default_page_can_be_continued_or_overridden() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("long.txt"), "line\n".repeat(801)).unwrap();
+        let tool = test_tool(tmp.path().to_owned());
+        let first = tool.execute(json!({"path": "long.txt"})).await.unwrap();
+        assert!(first.success);
+        assert!(first.output.ends_with("800: line\n[Lines 1-800 of 801]"));
+        let last = tool
+            .execute(json!({"path": "long.txt", "offset": 801}))
+            .await
+            .unwrap();
+        assert_eq!(last.output, "801: line\n[Lines 801-801 of 801]");
+        let full = tool
+            .execute(json!({"path": "long.txt", "limit": 801}))
+            .await
+            .unwrap();
+        assert!(full.output.ends_with("801: line\n[801 lines total]"));
     }
 
     #[tokio::test]

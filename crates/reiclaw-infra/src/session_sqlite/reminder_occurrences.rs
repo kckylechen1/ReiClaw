@@ -178,8 +178,8 @@ impl super::SqliteSessionBackend {
         limit: usize,
     ) -> Result<Vec<ReminderOccurrence>> {
         anyhow::ensure!(limit > 0, "limit must be positive");
-        let conn = self.conn.lock();
-        let mut query = conn.prepare(
+        let conn = self.read_conn();
+        let mut query = conn.prepare_cached(
             "SELECT occurrence_id, agent_identity, task_id, due_at, expires_at,
                     bridge, recipient, thread_id, state
              FROM reminder_occurrences
@@ -208,7 +208,7 @@ impl super::SqliteSessionBackend {
     /// producer re-checks before enqueueing and the delivery gate re-checks
     /// before the send claim. A removed task is closed by definition.
     pub fn reminder_task_open(&self, agent_identity: &str, task_id: &str) -> Result<bool> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         let status: Option<String> = conn
             .query_row(
                 "SELECT status FROM agent_tasks WHERE agent_identity = ?1 AND task_id = ?2",
@@ -341,7 +341,7 @@ impl super::SqliteSessionBackend {
         agent_identity: &str,
         task_id: &str,
     ) -> Result<Option<ReminderOccurrence>> {
-        let conn = self.conn.lock();
+        let conn = self.read_conn();
         let row = conn
             .query_row(
                 "SELECT occurrence_id, agent_identity, task_id, due_at, expires_at,

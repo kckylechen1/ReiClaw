@@ -22,10 +22,6 @@ A provider entry on its own does nothing. To use it, an agent references it by `
 
 For multi-agent deployments, give each agent its own `model_provider`. Channels that ingest messages bind to one agent at a time via the agent's `channels` list; see [Channels](../channels/overview.md) for the full picture.
 
-## Per-agent voice (TTS) and transcription
-
-Voice synthesis and speech-to-text follow the same pattern: a typed-family provider entry, then a per-agent reference. There are no global TTS or transcription selector fields. Each agent that wants voice sets its own routing.
-
 ## Where to next
 
 - [Configuration](./configuration.md): the full `[providers.*]` schema, Azure typed config, regional and OAuth variants

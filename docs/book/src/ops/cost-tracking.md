@@ -37,15 +37,12 @@ validators.
 
 ### Slot lists are the single source of truth
 
-The per-provider-type slots under `[cost.rates.providers.models.<type>]`,
-`[cost.rates.providers.tts.<type>]`, and `[cost.rates.providers.transcription.<type>]`
-expand from the same macros that drive the `[providers.*]` slot wrappers:
+The per-provider-type slots under `[cost.rates.providers.models.<type>]`
+expand from the same macro that drives the `[providers.models.*]` slot wrappers:
 
 ```rust
 // crates/zeroclaw-config/src/providers.rs
 for_each_model_provider_slot!(emit_model_cost_rates_struct);
-for_each_tts_provider_slot!(emit_tts_cost_rates_struct, super::schema::TtsCostRates);
-for_each_transcription_provider_slot!(emit_transcription_cost_rates_struct, super::schema::TranscriptionCostRates);
 ```
 
 Adding a new model provider type is one row in `for_each_model_provider_slot!`;

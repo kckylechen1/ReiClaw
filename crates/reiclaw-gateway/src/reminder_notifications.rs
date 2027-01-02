@@ -66,7 +66,7 @@ pub(crate) fn describe(row: &reiclaw_infra::bridge_outbox::OutboxItem) -> serde_
 
 /// One scan-and-enqueue pass. Returns how many occurrences were enqueued.
 pub(crate) fn reconcile_pass(data_dir: &Path, now: i64) -> anyhow::Result<usize> {
-    let sessions = SqliteSessionBackend::new(data_dir)?;
+    let sessions = SqliteSessionBackend::shared_initialized(data_dir)?;
     let outbox = BridgeOutbox::shared(data_dir)?;
     let due = sessions.due_reminder_occurrences(now, PAGE_SIZE)?;
     let mut enqueued = 0;
@@ -163,8 +163,8 @@ pub(crate) fn claim(
             .claim(&row.bridge, &row.id, now)
             .map_err(|_| "attention_store_unavailable");
     }
-    let sessions =
-        SqliteSessionBackend::new(data_dir).map_err(|_| "attention_store_unavailable")?;
+    let sessions = SqliteSessionBackend::shared_initialized(data_dir)
+        .map_err(|_| "attention_store_unavailable")?;
     let occurrence = occurrence_of(&row.source_id);
     sessions
         .with_reminder_gate(occurrence, now, |_description| {
@@ -293,6 +293,16 @@ mod tests {
             ),
             ApplyOutcome::Conflict(_) => panic!("unexpected conflict"),
         }
+    }
+
+    #[test]
+    fn first_scan_initializes_missing_store_and_observes_later_tasks() {
+        let (tmp, config) = fixture();
+        let now = 1_000_000;
+        assert_eq!(reconcile_pass(tmp.path(), now).unwrap(), 0);
+        let backend = SqliteSessionBackend::open_existing(tmp.path()).unwrap();
+        arm_due_task(&backend, mint_identity(&config).as_str(), now);
+        assert_eq!(reconcile_pass(tmp.path(), now).unwrap(), 1);
     }
 
     #[test]

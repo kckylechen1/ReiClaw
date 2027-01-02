@@ -1586,9 +1586,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sleep_decorator_chain_roundtrip_enforces_scope_cache_audit_and_scan() {
+    async fn sleep_decorator_chain_roundtrip_enforces_scope_audit_and_scan() {
         use crate::audit::AuditedMemory;
-        use crate::retrieval::{RetrievalConfig, RetrievalPipeline};
         use crate::scanned::ScannedMemory;
         use crate::traits::{ActionCandidateStatus, EpisodeSourceKind};
         use reiclaw_config::schema::MemoryPolicyConfig;
@@ -1607,15 +1606,8 @@ mod tests {
         };
         let scanned = ScannedMemory::new(tachi, &policy);
         let audited = AuditedMemory::new(scanned, tmp.path()).unwrap();
-        let pipeline = Arc::new(RetrievalPipeline::new(
-            Arc::new(audited),
-            RetrievalConfig {
-                cache_enabled: true,
-                ..RetrievalConfig::default()
-            },
-        ));
         let memory: Arc<dyn Memory> = Arc::new(AgentScopedMemory::new(
-            pipeline.clone(),
+            Arc::new(audited),
             &alpha,
             Vec::<String>::new(),
         ));
@@ -1646,8 +1638,7 @@ mod tests {
         assert!(!loaded_eps[0].summary.contains("alice@example.com"));
         assert!(loaded_eps[0].summary.contains("[REDACTED:email]"));
 
-        // 2. Store + recall (populates RetrievalPipeline hot cache) + supersede_fact
-        //    (invalidates cache and supersedes old fact).
+        // 2. Recall the scoped fact before superseding it.
         memory
             .store(
                 "office_city",
@@ -1668,11 +1659,6 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(
-            pipeline.cache_size(),
-            0,
-            "supersede_fact must invalidate RetrievalPipeline cache"
-        );
         let old_fact = memory
             .get_for_agent("office_city", &alpha)
             .await

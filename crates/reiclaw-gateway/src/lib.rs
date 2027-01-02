@@ -16,7 +16,6 @@ pub mod api_node_identity;
 pub mod api_pairing;
 pub mod api_personality;
 pub mod api_review;
-pub mod api_sections;
 pub mod api_skills;
 pub mod api_soul;
 pub mod api_user_model;
@@ -432,9 +431,8 @@ pub struct AppState {
     pub temperature: Option<f64>,
     pub mem: Arc<dyn Memory>,
     pub memory_strategy: Arc<DefaultMemoryStrategy>,
-    /// Companion PortableKernel store. `None` when `memorycore` is off or
-    /// `[companion_memory].enable` is false.
-    pub companion_store: Option<Arc<reiclaw_memory::CompanionStore>>,
+    /// Reserved for existing AppState initializers. The retired outbox has no handle.
+    pub companion_store: Option<std::convert::Infallible>,
     pub auto_save: bool,
     /// SHA-256 hash of `X-Webhook-Secret` (hex-encoded), never plaintext.
     pub webhook_secret_hash: Option<Arc<str>>,
@@ -575,10 +573,8 @@ pub async fn run_gateway(
     // releases its socket before the replacement gateway binds. /admin/reload
     // writes to both controls directly. Standalone gateway passes `None`.
     reload_controls: Option<reiclaw_runtime::daemon::GatewayReloadControls>,
-    // Companion PortableKernel handle from the composition root. Daemon
-    // constructs once and injects the same Arc into channels. Standalone
-    // gateway constructs at `run_gateway_if_enabled`. Never opened here.
-    companion_store: Option<Arc<reiclaw_memory::CompanionStore>>,
+    // Existing callers pass None in the retired store slot.
+    companion_store: Option<std::convert::Infallible>,
 ) -> Result<()> {
     // ── Security: public bind posture ──
     match public_bind_posture(
@@ -796,17 +792,6 @@ pub async fn run_gateway(
         config.memory.clone(),
         config.data_dir.clone(),
     ));
-    if let Some(store) = companion_store.as_ref() {
-        ::reiclaw_log::record!(
-            INFO,
-            ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note).with_attrs(
-                ::serde_json::json!({
-                    "path": store.path().display().to_string(),
-                })
-            ),
-            "gateway holding companion store"
-        );
-    }
     let agent_alias_opt = default_agent_alias(&config);
 
     let agent_setup: Option<(
@@ -1411,42 +1396,6 @@ pub async fn run_gateway(
         .route("/api/status", get(api::handle_api_status))
         .route("/api/logs", get(api_logs::handle_api_logs))
         .merge(api_config::routes())
-        .route("/api/config/list", get(api_config::handle_list))
-        .route("/api/config/drift", get(api_config::handle_drift))
-        .route(
-            "/api/config/reload-status",
-            get(api_config::handle_reload_status),
-        )
-        .route("/api/config/templates", get(api_config::handle_templates))
-        .route("/api/config/map-keys", get(api_config::handle_get_map_keys))
-        .route(
-            "/api/config/resolve-alias-source",
-            get(api_config::handle_resolve_alias_source),
-        )
-        .route(
-            "/api/config/map-key",
-            post(api_config::handle_map_key).delete(api_config::handle_delete_map_key),
-        )
-        .route("/api/config/rename-map-key", post(api_config::handle_rename_map_key))
-        .route("/api/config/delete-plan", get(api_config::handle_delete_plan))
-        .route("/api/config/catalog", get(api_sections::handle_catalog))
-        .route(
-            "/api/config/catalog/models",
-            get(api_sections::handle_catalog_models),
-        )
-        .route(
-            "/api/config/agent-options",
-            get(api_sections::handle_agent_options),
-        )
-        .route("/api/config/sections", get(api_sections::handle_sections))
-        .route(
-            "/api/config/sections/{section}",
-            get(api_sections::handle_section_picker),
-        )
-        .route(
-            "/api/config/sections/{section}/items/{key}",
-            post(api_sections::handle_section_select),
-        )
         .route("/api/personality", get(api_personality::handle_index))
         .route(
             "/api/personality/templates",
@@ -1462,18 +1411,12 @@ pub async fn run_gateway(
         )
         .route("/api/skills/bundles", get(api_skills::handle_list_bundles))
         .route(
-            "/api/skills/slash-option-kinds",
-            get(api_skills::handle_slash_option_kinds),
-        )
-        .route(
             "/api/skills/bundles/{alias}/skills",
-            get(api_skills::handle_list_skills).post(api_skills::handle_create_skill),
+            get(api_skills::handle_list_skills),
         )
         .route(
             "/api/skills/bundles/{alias}/skills/{name}",
-            get(api_skills::handle_read_skill)
-                .put(api_skills::handle_write_skill)
-                .delete(api_skills::handle_delete_skill),
+            get(api_skills::handle_read_skill),
         )
         .route("/api/tools", get(api::handle_api_tools))
         .route("/api/cron", get(api::handle_api_cron_list))
@@ -1559,7 +1502,9 @@ pub async fn run_gateway(
         .route("/api/events", get(sse::handle_sse_events))
         .route("/api/events/history", get(sse::handle_events_history))
         // ── WebSocket agent chat ──
-        .route("/ws/chat", get(ws::handle_ws_chat))
+        .route("/ws/chat", get(ws::handle_ws_chat).layer(axum::Extension(
+            ws::activity::Access::from_env(&state.config.read()),
+        )))
         .route("/ws/bridge", get(ws_bridge::handle_ws_bridge));
     #[cfg(feature = "voice-surface")]
     let inner = inner.merge(api_user_model::voice::routes());

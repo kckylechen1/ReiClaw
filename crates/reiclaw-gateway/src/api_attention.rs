@@ -48,16 +48,20 @@ async fn list(
     Query(query): Query<ListQuery>,
 ) -> Response {
     let data_dir = state.config.read().data_dir.clone();
-    match BridgeOutbox::shared(&data_dir).and_then(|outbox| {
-        Ok((
-            outbox.list(&bridge, query.after_seq, 100)?,
-            outbox.mutes(&bridge)?,
-        ))
-    }) {
-        Ok((items, mutes)) => {
+    let result = tokio::task::spawn_blocking(move || {
+        BridgeOutbox::shared(&data_dir).and_then(|outbox| {
+            Ok((
+                outbox.list(&bridge, query.after_seq, 100)?,
+                outbox.mutes(&bridge)?,
+            ))
+        })
+    })
+    .await;
+    match result {
+        Ok(Ok((items, mutes))) => {
             axum::Json(serde_json::json!({"items":items,"mutes":mutes})).into_response()
         }
-        Err(_) => failure(
+        Ok(Err(_)) | Err(_) => failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "attention_store_unavailable",
         ),
@@ -70,10 +74,14 @@ async fn inspect(
     _auth: OperatorAuth,
 ) -> Response {
     let data_dir = state.config.read().data_dir.clone();
-    match BridgeOutbox::shared(&data_dir).and_then(|outbox| outbox.inspect(&bridge, &id)) {
-        Ok(Some(item)) => axum::Json(item).into_response(),
-        Ok(None) => failure(StatusCode::NOT_FOUND, "attention_candidate_not_found"),
-        Err(_) => failure(
+    let result = tokio::task::spawn_blocking(move || {
+        BridgeOutbox::shared(&data_dir).and_then(|outbox| outbox.inspect(&bridge, &id))
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(item))) => axum::Json(item).into_response(),
+        Ok(Ok(None)) => failure(StatusCode::NOT_FOUND, "attention_candidate_not_found"),
+        Ok(Err(_)) | Err(_) => failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "attention_store_unavailable",
         ),
@@ -108,6 +116,22 @@ async fn act(
     let Ok(action) = serde_json::from_slice::<Action>(&body) else {
         return failure(StatusCode::BAD_REQUEST, "attention_invalid_action");
     };
+    match tokio::task::spawn_blocking(move || apply_action(state, bridge, id, auth, action)).await {
+        Ok(response) => response,
+        Err(_) => failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "attention_store_unavailable",
+        ),
+    }
+}
+
+fn apply_action(
+    state: AppState,
+    bridge: String,
+    id: String,
+    auth: OperatorAuth,
+    action: Action,
+) -> Response {
     let owner = reiclaw_runtime::security::pairing::PairingGuard::token_hash(auth.token());
     let data_dir = state.config.read().data_dir.clone();
     let outbox = match BridgeOutbox::shared(&data_dir) {
