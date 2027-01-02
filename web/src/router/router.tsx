@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import Layout from '../components/layout/Layout';
-import { AgentChat, Monitor, Pairing, Review } from './lazyPages';
+import { AgentChat, Monitor, Pairing, Quickstart, Review } from './lazyPages';
 
 function RouteFallback() {
   return (
@@ -24,6 +24,7 @@ export const Router = () => (
         <Route path="/review" element={<Review />} />
         <Route path="/monitor" element={<Monitor />} />
         <Route path="/pairing" element={<Pairing />} />
+        <Route path="/quickstart" element={<Quickstart />} />
         <Route path="*" element={<Navigate to="/agent" replace />} />
       </Route>
     </Routes>

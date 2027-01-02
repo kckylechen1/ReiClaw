@@ -121,9 +121,23 @@ function ChatLaunch() {
       )) : (
         <>
           <p role="status">{t(agents ? 'agent.none_enabled' : 'workspace.picker_error')}</p>
-          <Button onClick={() => { setAgents(undefined); setAttempt(n => n + 1); }}>
-            {t('common.retry')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {agents && (
+              <Link
+                to="/quickstart"
+                className="inline-flex items-center justify-center rounded-lg px-3.5 py-2 text-sm font-medium transition-colors"
+                style={{
+                  background: 'var(--pc-accent)',
+                  color: 'var(--pc-accent-text, #09090b)',
+                }}
+              >
+                {t('quickstart.start_cta')}
+              </Link>
+            )}
+            <Button onClick={() => { setAgents(undefined); setAttempt(n => n + 1); }}>
+              {t('common.retry')}
+            </Button>
+          </div>
         </>
       )}
     </section>

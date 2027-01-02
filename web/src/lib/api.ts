@@ -335,6 +335,52 @@ export function getMapKeys(
   return read(`/api/config/map-keys?path=${encodeURIComponent(path)}`);
 }
 
+export interface PatchOp {
+  op: "add" | "remove" | "replace" | "test" | "comment";
+  path: string;
+  value?: unknown;
+  comment?: string;
+}
+
+export interface PatchResponse {
+  saved: boolean;
+  results: Array<{
+    op: string;
+    path: string;
+    value?: unknown;
+    populated?: boolean;
+    comment?: string;
+  }>;
+  warnings?: Array<{ code: string; message: string; path?: string }>;
+}
+
+export function patchConfig(ops: PatchOp[]): Promise<PatchResponse> {
+  return apiFetch<PatchResponse>("/api/config", {
+    method: "PATCH",
+    body: JSON.stringify(ops),
+  });
+}
+
+export function putPersonalityFile(
+  filename: string,
+  content: string,
+  expectedMtimeMs?: number | null,
+  agent?: string,
+): Promise<unknown> {
+  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : "";
+  return apiFetch(`/api/personality/${encodeURIComponent(filename)}${qs}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      content,
+      expected_mtime_ms: expectedMtimeMs ?? null,
+    }),
+  });
+}
+
+export async function reloadDaemon(): Promise<void> {
+  await apiFetch("/admin/reload", { method: "POST" });
+}
+
 // ---------------------------------------------------------------------------
 // Attachments
 // ---------------------------------------------------------------------------

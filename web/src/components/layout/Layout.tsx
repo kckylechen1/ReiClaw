@@ -20,7 +20,7 @@ export default function Layout() {
   const { alias } = useParams();
   const section = pathname.split('/')[1];
   const page = navigation.find(item => item.to === `/${section}`);
-  const titleKey = page?.labelKey ?? 'nav.chat';
+  const titleKey = page?.labelKey ?? (section === 'quickstart' ? 'nav.quickstart' : 'nav.chat');
   const isChat = section === 'agent' && !!alias;
   const [phoneSize, setPhoneSize] = useState(() => window.matchMedia(PHONE_CHAT_MEDIA).matches);
   const phone = isChat && phoneSize;
