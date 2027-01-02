@@ -3,7 +3,7 @@ import { Outlet, useLocation, useParams } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import Sidebar from '@/components/layout/Sidebar';
 import Header from '@/components/layout/Header';
-import { ChatDrafts } from '@/lib/chatSessions';
+import { ChatDrafts, type ChatDraft } from '@/lib/chatSessions';
 import { navigation } from '@/router/navigation';
 import CommandPalette, { useCommandPalette } from '@/components/CommandPalette';
 import { ErrorBoundary } from '@/App';
@@ -16,7 +16,7 @@ export default function Layout() {
   const { pathname } = useLocation();
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [drafts] = useState(() => new Map<string, string>());
+  const [drafts] = useState(() => new Map<string, ChatDraft>());
   const { alias } = useParams();
   const section = pathname.split('/')[1];
   const page = navigation.find(item => item.to === `/${section}`);

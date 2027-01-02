@@ -1,9 +1,9 @@
 import { memo, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { Link, Navigate, useNavigate, useOutletContext, useParams } from 'react-router-dom';
-import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Minimize2, Maximize2, ChevronDown, Wrench, BarChart2, Quote, Paperclip, Camera, Ellipsis, MessagesSquare } from 'lucide-react';
+import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Minimize2, Maximize2, ChevronDown, Wrench, BarChart2, Quote, Paperclip, Camera, Ellipsis, MessagesSquare, RotateCcw, Pencil } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
+import { useAgent, type ChatMessage, type RetryPayload } from '@/contexts/AgentContext';
 import { useOutsideDismiss } from '@/hooks/useOutsideDismiss';
 import { t } from '@/lib/i18n';
 import {
@@ -12,7 +12,7 @@ import {
   attachmentMaxBytes,
   uploadAttachment,
 } from '@/lib/api';
-import { ChatDrafts, draftKey } from '@/lib/chatSessions';
+import { ChatDrafts, draftKey, type DraftAttachment } from '@/lib/chatSessions';
 import { ConversationPicker } from '@/components/ConversationPicker';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { pinnedExemplarDraft, type ChatRow } from '@/lib/review';
@@ -194,11 +194,17 @@ export function AgentChatInner({
   const [dialog, setDialog] = useState<'picker' | 'delete' | null>(null);
   const drafts = useContext(ChatDrafts);
   const key = draftKey(agentAlias, sessionId);
-  const [input, setInput] = useState(() => drafts.get(key) ?? '');
+  const [input, setInput] = useState(() => drafts.get(key)?.text ?? '');
   // The gateway also reserves /btw after the documented // escape is removed.
   const sideQuestion = sideQueryQuestion(input.trim().replace(/^\/\//, '/'));
   const isSideQuery = sideQuestion !== null;
-  const [attachments, setAttachments] = useState<{ id: string; name: string }[]>([]);
+  const [attachments, setAttachments] = useState<DraftAttachment[]>(() => drafts.get(key)?.attachments ?? []);
+  const [sendNotice, setSendNotice] = useState<string | null>(null);
+  const [pendingComposerDraft, setPendingComposerDraft] = useState<{
+    text: string;
+    attachments?: DraftAttachment[];
+  } | null>(null);
+  const [focusComposerTick, setFocusComposerTick] = useState(0);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -285,13 +291,42 @@ export function AgentChatInner({
   const followLatest = useRef(true);
   const toolsRef = useRef<HTMLDetailsElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputValueRef = useRef(input);
+  const attachmentsRef = useRef(attachments);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
 
-  // Persist draft to in-memory store so it survives route changes
   useEffect(() => {
-    if (input) drafts.set(key, input);
+    inputValueRef.current = input;
+  }, [input]);
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  // Persist draft text and attachment handles to in-memory store so they survive route changes
+  useEffect(() => {
+    if (input || attachments.length > 0) drafts.set(key, { text: input, attachments });
     else drafts.delete(key);
-  }, [drafts, key, input]);
+  }, [drafts, key, input, attachments]);
+
+  // Clear the unsent-draft notice once both input and attachments are cleared
+  useEffect(() => {
+    if (!input.trim() && attachments.length === 0) {
+      setSendNotice(null);
+    }
+  }, [input, attachments.length]);
+
+  // Focus composer after ConfirmDialog closes so its focus-restoration cleanup does not steal focus back
+  useEffect(() => {
+    if (focusComposerTick === 0 || pendingComposerDraft !== null) return;
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [focusComposerTick, pendingComposerDraft]);
 
   const waitingForApproval = Boolean(pendingApproval);
   useEffect(() => {
@@ -407,23 +442,42 @@ export function AgentChatInner({
     // unavailable or awaiting a receipt. They must never enter the steer path.
     const attachmentIds = attachments.map((attachment) => attachment.id);
     const captionIds = attachmentIds.length > 0 ? attachmentIds : undefined;
+    const attachmentMeta = attachments.length > 0 ? attachments : undefined;
+    const keptNotice = () => t(
+      attachments.length > 0 ? 'agent.send_not_sent_with_attachments' : 'agent.send_not_sent',
+    );
     if (sideQuestion !== null) {
-      if (!sendSideQuery(sideQuestion, attachmentIds)) return;
+      if (!sendSideQuery(sideQuestion, attachmentIds)) {
+        setSendNotice(keptNotice());
+        return;
+      }
     } else if (typing && !/^\/(new|clear)(?:\s|$)/i.test(trimmed)) {
-      if (!steerMessage(trimmed, captionIds)) return;
+      if (!steerMessage(trimmed, captionIds)) {
+        setSendNotice(keptNotice());
+        return;
+      }
     } else if (isSlashCommand(trimmed)) {
       if (!runCommand(trimmed)) return;
     } else {
-      if (!connected) return;
+      if (!connected) {
+        setSendNotice(keptNotice());
+        return;
+      }
       // `//` is the documented escape for a literal leading slash (#7223);
       // strip one `/` so `//foo` is sent to the agent as `/foo`.
       // Attachments ride the same frame; the text stays the caption the
       // agent reads first.
-      sendMessage(
+      const accepted = sendMessage(
         trimmed.startsWith('//') ? trimmed.slice(1) : trimmed,
         captionIds,
+        attachmentMeta,
       );
+      if (!accepted) {
+        setSendNotice(keptNotice());
+        return;
+      }
     }
+    setSendNotice(null);
     setShowCommandHint(false);
     setInput('');
     setAttachments([]);
@@ -518,6 +572,56 @@ export function AgentChatInner({
   const handleDeleteMessage = useCallback((msgId: string) => {
     deleteMessage(msgId);
   }, [deleteMessage]);
+
+  const applyComposerDraft = useCallback((text: string, nextAttachments?: DraftAttachment[]) => {
+    setInput(text);
+    if (nextAttachments !== undefined) {
+      setAttachments(nextAttachments);
+    }
+    setSendNotice(null);
+    setShowCommandHint(false);
+    const el = inputRef.current;
+    if (el) {
+      el.focus();
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    }
+    setFocusComposerTick((n) => n + 1);
+  }, []);
+
+  const handleEditMessage = useCallback((text: string) => {
+    if (inputValueRef.current.trim().length > 0) {
+      setPendingComposerDraft({ text });
+      return;
+    }
+    applyComposerDraft(text);
+  }, [applyComposerDraft]);
+
+  const handleRestoreDraft = useCallback((payload: RetryPayload) => {
+    if (inputValueRef.current.trim().length > 0 || attachmentsRef.current.length > 0) {
+      setPendingComposerDraft({ text: payload.content, attachments: payload.attachments });
+      return;
+    }
+    applyComposerDraft(payload.content, payload.attachments);
+  }, [applyComposerDraft]);
+
+  const handleRetryMessage = useCallback((msgId: string, payload: RetryPayload) => {
+    const attachmentIds = payload.attachments.map((attachment) => attachment.id);
+    const captionIds = attachmentIds.length > 0 ? attachmentIds : undefined;
+    const attachmentMeta = payload.attachments.length > 0 ? payload.attachments : undefined;
+    const accepted = sendMessage(payload.content, captionIds, attachmentMeta);
+    if (accepted) {
+      deleteMessage(msgId);
+      setSendNotice(null);
+      followLatest.current = true;
+    } else {
+      setSendNotice(t(
+        payload.attachments.length > 0 ? 'agent.send_not_sent_with_attachments' : 'agent.send_not_sent',
+      ));
+    }
+  }, [sendMessage, deleteMessage]);
+
+  const canRetryFailedTurn = connected && !typing && !uploadingAttachment;
 
   const showConversations = () => {
     if (phone && toolsRef.current) toolsRef.current.open = false;
@@ -704,6 +808,18 @@ export function AgentChatInner({
           setDialog(null);
           if (!blocked) clearAllMessages();
         }} />
+      <ConfirmDialog
+        open={visible && pendingComposerDraft !== null}
+        title={t('agent.replace_draft_title')}
+        message={t('agent.replace_draft_message')}
+        confirmLabel={t('agent.replace_draft_confirm')}
+        onClose={() => setPendingComposerDraft(null)}
+        onConfirm={() => {
+          const next = pendingComposerDraft;
+          setPendingComposerDraft(null);
+          if (next) applyComposerDraft(next.text, next.attachments);
+        }}
+      />
 
       {/* Connection status bar */}
       {error && (
@@ -742,9 +858,13 @@ export function AgentChatInner({
               compact={compact}
               phone={phone}
               isCopied={copiedId === msg.id}
+              canRetry={canRetryFailedTurn}
               onCopy={handleCopy}
               onDelete={handleDeleteMessage}
               onToneExample={handleUseAsToneExample}
+              onEdit={handleEditMessage}
+              onRetry={handleRetryMessage}
+              onRestoreDraft={handleRestoreDraft}
             />
           ))}
 
@@ -826,8 +946,8 @@ export function AgentChatInner({
             <input ref={photoInputRef} type="file" accept="image/*" capture="environment"
               className="hidden" onChange={pickFiles} />
           )}
-          {(attachments.length > 0 || attachmentError) && (
-            <div className="chat-attachments flex flex-wrap items-center gap-1 pb-1 text-xs">
+          {(attachments.length > 0 || attachmentError || sendNotice) && (
+            <div className="chat-attachments flex flex-wrap items-center gap-1.5 pb-1.5 text-xs">
               {attachments.map((a) => (
                 <span
                   key={a.id}
@@ -844,6 +964,14 @@ export function AgentChatInner({
                   </button>
                 </span>
               ))}
+              {sendNotice && (
+                <span
+                  role="status"
+                  className="chat-send-notice inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-status-error/30 bg-status-error/10 px-2.5 py-1 text-xs font-medium text-status-error"
+                >
+                  {sendNotice}
+                </span>
+              )}
               {attachmentError && (
                 <span className="w-full text-status-error" role="alert">{attachmentError}</span>
               )}
@@ -878,7 +1006,6 @@ export function AgentChatInner({
                 : typing
                   ? canSteer ? t(phone ? 'agent.steer' : 'agent.steer_placeholder') : t(phone ? 'agent.btw_send' : 'agent.btw_placeholder')
                   : t('agent.type_message')}
-              disabled={!connected}
               className="chat-message-input flex-1 min-w-0 px-4 text-sm resize-none rounded-[var(--radius-md)] border border-pc-border bg-pc-input text-pc-text placeholder:text-pc-text-muted transition-colors focus:outline-none focus:border-pc-accent focus:ring-2 focus:ring-pc-accent/30 disabled:opacity-40"
             />
             <Button
@@ -995,9 +1122,13 @@ interface MessageItemProps {
   compact: boolean;
   phone: boolean;
   isCopied: boolean;
+  canRetry: boolean;
   onCopy: (id: string, content: string) => void;
   onDelete: (id: string) => void;
   onToneExample: (id: string) => void;
+  onEdit: (content: string) => void;
+  onRetry: (id: string, payload: RetryPayload) => void;
+  onRestoreDraft: (payload: RetryPayload) => void;
 }
 
 const MessageItem = memo(function MessageItem({
@@ -1006,11 +1137,17 @@ const MessageItem = memo(function MessageItem({
   compact,
   phone,
   isCopied,
+  canRetry,
   onCopy,
   onDelete,
   onToneExample,
+  onEdit,
+  onRetry,
+  onRestoreDraft,
 }: MessageItemProps) {
   const cleanContent = messageText(msg);
+  const retryPayload = msg.retryPayload;
+  const isFailedTurn = Boolean(retryPayload);
 
   return (
     <div
@@ -1022,14 +1159,18 @@ const MessageItem = memo(function MessageItem({
       {!compact && (
         <div
           className={`chat-message-avatar flex-shrink-0 w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center border ${
-            msg.notice
+            isFailedTurn
+              ? 'bg-status-error/10 border-status-error/30'
+              : msg.notice
               ? 'bg-status-warning/10 border-status-warning/30'
               : msg.role === 'user'
               ? 'bg-pc-accent/15 border-pc-accent/30'
               : 'bg-pc-elevated border-pc-border'
           }`}
         >
-          {msg.notice ? (
+          {isFailedTurn ? (
+            <AlertCircle className="h-4 w-4 text-status-error" />
+          ) : msg.notice ? (
             <AlertCircle className="h-4 w-4 text-status-warning" />
           ) : msg.role === 'user' ? (
             <User className="h-4 w-4 text-pc-accent" />
@@ -1040,39 +1181,72 @@ const MessageItem = memo(function MessageItem({
       )}
       <div className="chat-bubble relative min-w-0 max-w-[75%]">
         <div
-          className={`${compact ? 'rounded-[var(--radius-md)] px-3 py-1.5 border' : 'rounded-[var(--radius-lg)] px-4 py-3 border'} text-pc-text ${
-            msg.notice
+          className={`${compact ? 'rounded-[var(--radius-md)] border' : 'rounded-[var(--radius-lg)] border'} text-pc-text overflow-hidden ${
+            isFailedTurn
+              ? 'chat-failed-turn bg-status-error/10 border-status-error/30'
+              : msg.notice
               ? 'bg-status-warning/5 border-status-warning/30'
               : msg.role === 'user'
               ? 'bg-pc-accent/10 border-pc-accent/20'
               : 'bg-pc-elevated border-pc-border'
           }`}
         >
-          {msg.sideQuery && (
-            <p className="text-[10px] mb-1 text-pc-text-muted">{t('agent.btw_label')}</p>
-          )}
-          {msg.hasAttachments && (
-            <p className="flex items-center gap-1 text-xs text-pc-text-secondary">
-              <Paperclip size={13} aria-hidden="true" /> Attachments
-            </p>
-          )}
-          {msg.thinking && (
-            <details className="mb-2">
-              <summary className="text-xs cursor-pointer select-none text-pc-text-muted">{t('agentchat.thinking')}</summary>
-              <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">{msg.thinking}</pre>
-            </details>
-          )}
-          {msg.toolCall ? (
-            <ToolCallCard toolCall={msg.toolCall} />
-          ) : msg.markdown ? (
-            <div className={`${compact ? 'text-xs' : 'text-sm'} break-words leading-relaxed chat-markdown`}><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{cleanContent}</ReactMarkdown></div>
-          ) : (
-            <p className={`${compact ? 'text-xs' : 'text-sm'} whitespace-pre-wrap break-words leading-relaxed`}>{cleanContent}</p>
-          )}
-          {!compact && (
-            <p className={phone ? 'text-[11px] mt-1 text-pc-text-secondary' : 'text-[10px] mt-1.5 text-pc-text-faint'}>
-              {msg.timestamp.toLocaleTimeString(undefined, phone ? { hour: '2-digit', minute: '2-digit' } : undefined)}
-            </p>
+          <div className={compact ? 'px-3 py-1.5' : 'px-4 py-3'}>
+            {msg.sideQuery && (
+              <p className="text-[10px] mb-1 text-pc-text-muted">{t('agent.btw_label')}</p>
+            )}
+            {msg.hasAttachments && (
+              <p className="flex items-center gap-1 text-xs text-pc-text-secondary">
+                <Paperclip size={13} aria-hidden="true" /> Attachments
+              </p>
+            )}
+            {msg.thinking && (
+              <details className="mb-2">
+                <summary className="text-xs cursor-pointer select-none text-pc-text-muted">{t('agentchat.thinking')}</summary>
+                <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">{msg.thinking}</pre>
+              </details>
+            )}
+            {msg.toolCall ? (
+              <ToolCallCard toolCall={msg.toolCall} />
+            ) : isFailedTurn ? (
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-status-error" aria-hidden="true" />
+                <p className={`${compact ? 'text-xs' : 'text-sm'} whitespace-pre-wrap break-words leading-relaxed`}>{cleanContent}</p>
+              </div>
+            ) : msg.markdown ? (
+              <div className={`${compact ? 'text-xs' : 'text-sm'} break-words leading-relaxed chat-markdown`}><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{cleanContent}</ReactMarkdown></div>
+            ) : (
+              <p className={`${compact ? 'text-xs' : 'text-sm'} whitespace-pre-wrap break-words leading-relaxed`}>{cleanContent}</p>
+            )}
+            {!compact && !isFailedTurn && (
+              <p className={phone ? 'text-[11px] mt-1 text-pc-text-secondary' : 'text-[10px] mt-1.5 text-pc-text-faint'}>
+                {msg.timestamp.toLocaleTimeString(undefined, phone ? { hour: '2-digit', minute: '2-digit' } : undefined)}
+              </p>
+            )}
+          </div>
+          {retryPayload && (
+            <div className={`chat-failed-actions flex flex-wrap items-center gap-2 border-t border-status-error/20 bg-pc-surface/60 ${compact ? 'px-3 py-1.5' : 'px-4 py-2'}`}>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!canRetry}
+                onClick={() => onRetry(msg.id, retryPayload)}
+                aria-label={t('agent.retry')}
+                title={t('agent.retry')}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t('agent.retry')}</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onRestoreDraft(retryPayload)}
+                aria-label={t('agent.restore_to_composer')}
+                title={t('agent.restore_to_composer')}
+              >
+                <span>{t('agent.restore_to_composer')}</span>
+              </Button>
+            </div>
           )}
         </div>
         <details open={!phone} className={phone ? '' : 'contents'}>
@@ -1082,8 +1256,21 @@ const MessageItem = memo(function MessageItem({
             <Ellipsis size={17} aria-hidden="true" />
           </summary>
           <div className="chat-message-actions flex items-center justify-end gap-1 mt-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
-            {msg.role === 'agent' && !msg.toolCall && !msg.notice && !msg.ephemeral && cleanContent.trim() && (
+            {msg.role === 'user' && cleanContent.trim() && (
               <button
+                type="button"
+                onClick={() => onEdit(cleanContent)}
+                aria-label={t('agent.edit_message')}
+                title={t('agent.edit_message')}
+                className="flex items-center gap-1 px-1.5 py-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text hover:bg-[var(--pc-hover)] transition-colors"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t('agent.edit')}</span>
+              </button>
+            )}
+            {msg.role === 'agent' && !msg.toolCall && !msg.notice && !msg.ephemeral && !isFailedTurn && cleanContent.trim() && (
+              <button
+                type="button"
                 onClick={() => onToneExample(msg.id)}
                 className="flex items-center gap-1 p-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
               >
@@ -1092,22 +1279,28 @@ const MessageItem = memo(function MessageItem({
               </button>
             )}
             <button
+              type="button"
               onClick={() => onCopy(msg.id, cleanContent)}
               aria-label={t('agent.copy_message')}
-              className="p-1 rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text transition-colors"
+              title={t('agent.copy_message')}
+              className="flex items-center gap-1 px-1.5 py-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-pc-text hover:bg-[var(--pc-hover)] transition-colors"
             >
               {isCopied ? (
-                <Check className="h-3.5 w-3.5 text-status-success" />
+                <Check className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
               ) : (
-                <Copy className="h-3.5 w-3.5" />
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               )}
+              <span>{isCopied ? t('agent.copied') : t('agent.copy')}</span>
             </button>
             <button
+              type="button"
               onClick={() => onDelete(msg.id)}
               aria-label={t('agent.delete_message')}
-              className="p-1 rounded-[var(--radius-sm)] text-pc-text-muted hover:text-status-error transition-colors"
+              title={t('agent.delete_message')}
+              className="flex items-center gap-1 px-1.5 py-1 text-[11px] rounded-[var(--radius-sm)] text-pc-text-muted hover:text-status-error hover:bg-status-error/10 transition-colors"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t('agent.delete')}</span>
             </button>
           </div>
         </details>
