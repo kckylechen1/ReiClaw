@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { Save, X } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, ConfirmDialog } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import { ApiError, getSections, type ValidationWarning } from '@/lib/api';
 import {
@@ -32,6 +32,7 @@ export default function UnsavedChangesBanner() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ValidationWarning[]>([]);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // Load section labels once so "channels" renders as "Channels", etc.
   useEffect(() => {
@@ -58,10 +59,17 @@ export default function UnsavedChangesBanner() {
     };
   }, []);
 
-  if (dirtyCount === 0) return null;
+  useEffect(() => {
+    if (dirtyCount === 0 && confirmDiscard) {
+      setConfirmDiscard(false);
+    }
+  }, [dirtyCount, confirmDiscard]);
+
+  if (dirtyCount === 0 && warnings.length === 0) return null;
 
   const labelFor = (key: string) => labels[key] ?? humanize(key);
   const sectionList = dirtySections.map(labelFor).join(', ');
+  const sectionCount = dirtySections.length;
 
   const onSave = async () => {
     setSaving(true);
@@ -85,54 +93,82 @@ export default function UnsavedChangesBanner() {
 
   return (
     <div className="border-b border-status-warning/25 bg-status-warning/[0.08] px-4 py-2 flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="text-sm text-pc-text">
-          <span className="font-semibold text-status-warning">
-            {dirtyCount} {dirtyCount === 1 ? t('unsaved_banner.unsaved_change') : t('unsaved_banner.unsaved_changes')}
-          </span>
-          {sectionList && (
-            <span className="text-pc-text-secondary"> {t('unsaved_banner.in_sections_prefix')}{sectionList}</span>
-          )}
+      {dirtyCount > 0 && (
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="text-sm text-pc-text">
+            <span className="font-semibold text-status-warning">
+              {dirtyCount} {dirtyCount === 1 ? t('unsaved_banner.unsaved_change') : t('unsaved_banner.unsaved_changes')}
+            </span>
+            {sectionList && (
+              <span className="text-pc-text-secondary"> {t('unsaved_banner.in_sections_prefix')}{sectionList}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setConfirmDiscard(true)}
+              disabled={saving}
+            >
+              <X className="h-3.5 w-3.5" />
+              {t('unsaved_banner.discard_all')}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => void onSave()}
+              disabled={saving}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? t('unsaved_banner.saving') : t('unsaved_banner.save_all')}
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              discardAll();
-              setError(null);
-              setWarnings([]);
-            }}
-            disabled={saving}
-          >
-            <X className="h-3.5 w-3.5" />
-            {t('unsaved_banner.discard_all')}
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => void onSave()}
-            disabled={saving}
-          >
-            <Save className="h-3.5 w-3.5" />
-            {saving ? t('unsaved_banner.saving') : t('unsaved_banner.save_all')}
-          </Button>
-        </div>
-      </div>
+      )}
       {error && (
         <p className="text-xs text-status-error">
           {error}
         </p>
       )}
       {warnings.length > 0 && (
-        <ul className="text-xs flex flex-col gap-0.5 text-pc-text-secondary">
-          {warnings.map((w, i) => (
-            <li key={`${w.path}-${i}`}>
-              ⚠ {w.path}: {w.message}
-            </li>
-          ))}
-        </ul>
+        <div className="flex items-start justify-between gap-3">
+          <ul className="text-xs flex flex-col gap-0.5 text-pc-text-secondary">
+            {warnings.map((w, i) => (
+              <li key={`${w.path}-${i}`}>
+                ⚠ {w.path}: {w.message}
+              </li>
+            ))}
+          </ul>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setWarnings([])}
+            aria-label="Dismiss warnings"
+          >
+            <X className="h-3.5 w-3.5" />
+            Dismiss
+          </Button>
+        </div>
       )}
+      <ConfirmDialog
+        open={confirmDiscard}
+        danger={true}
+        title="Discard all unsaved changes?"
+        message={
+          `This will discard ${dirtyCount} ${dirtyCount === 1 ? 'unsaved change' : 'unsaved changes'}` +
+          (sectionCount > 0
+            ? ` across ${sectionCount} ${sectionCount === 1 ? 'section' : 'sections'} (${sectionList}).`
+            : '.')
+        }
+        confirmLabel={t('unsaved_banner.discard_all')}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          discardAll();
+          setError(null);
+          setWarnings([]);
+        }}
+        onClose={() => setConfirmDiscard(false)}
+      />
     </div>
   );
 }

@@ -1,23 +1,31 @@
 // Cross-section draft store for the config dashboard.
 //
-// Each field's unsaved value lives here keyed by its dotted prop path so
+// Each config field's unsaved value lives here keyed by its dotted prop path so
 // drafts survive section navigation (clicking Channels then Memory and
 // back doesn't lose the half-typed Channels webhook). The store also
-// holds the tombstones (paths the operator clicked "unset" on but hasn't
+// holds tombstones (paths the operator clicked "unset" on but hasn't
 // committed yet).
 //
 // The top "unsaved changes" banner (rendered in Layout) subscribes to
-// `useConfigDirtyCount`; FieldForm reads/writes drafts through `useConfigDraft`.
+// `useConfigDirtyCount`; FieldForm reads/writes drafts through `useConfigDraft`
+// and syncs on `revision` / `lastAction` updates. One global `beforeunload`
+// listener protects all dirty config drafts from any route.
 
 import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react';
-import { ApiError, patchConfig, type PatchOp, type PatchResponse } from './api';
+import {
+  ApiError,
+  patchConfig,
+  type PatchOp,
+  type PatchResponse,
+} from './api';
 
 type DraftEntry = {
   /** Raw input text the user has typed, as it appears in the input box. */
@@ -28,9 +36,30 @@ type DraftEntry = {
   value?: unknown;
 };
 
+export type DraftSyncAction = 'save' | 'discard' | null;
+
+export function hasConfigPrefixDraft(
+  drafts: Record<string, DraftEntry>,
+  tombstones: Set<string>,
+  prefix: string,
+): boolean {
+  const matches = (k: string) => k === prefix || k.startsWith(`${prefix}.`);
+  for (const k of Object.keys(drafts)) {
+    if (matches(k)) return true;
+  }
+  for (const k of tombstones) {
+    if (matches(k)) return true;
+  }
+  return false;
+}
+
 type ConfigDraftState = {
   drafts: Record<string, DraftEntry>;
   tombstones: Set<string>;
+  /** Monotonic counter incremented when `saveAll()` or `discardAll()` completes. */
+  revision: number;
+  /** Latest global banner action that incremented `revision`. */
+  lastAction: DraftSyncAction;
 };
 
 type ConfigDraftCtx = ConfigDraftState & {
@@ -51,6 +80,10 @@ const Context = createContext<ConfigDraftCtx | null>(null);
 export function ConfigDraftProvider({ children }: { children: ReactNode }) {
   const [drafts, setDrafts] = useState<Record<string, DraftEntry>>({});
   const [tombstones, setTombstones] = useState<Set<string>>(() => new Set());
+  const [syncState, setSyncState] = useState<{
+    revision: number;
+    lastAction: DraftSyncAction;
+  }>({ revision: 0, lastAction: null });
 
   const setDraft = useCallback((path: string, input: string, value?: unknown) => {
     setDrafts((prev) => ({ ...prev, [path]: { input, value } }));
@@ -121,6 +154,7 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
   const discardAll = useCallback(() => {
     setDrafts({});
     setTombstones(new Set());
+    setSyncState((prev) => ({ revision: prev.revision + 1, lastAction: 'discard' }));
   }, []);
 
   const saveAll = useCallback(async (): Promise<PatchResponse> => {
@@ -139,9 +173,10 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
     }
     try {
       const resp = await patchConfig(ops);
-      // Successful save: clear everything that just landed.
+      // Successful save: clear everything that just landed and notify mounted forms.
       setDrafts({});
       setTombstones(new Set());
+      setSyncState((prev) => ({ revision: prev.revision + 1, lastAction: 'save' }));
       return resp;
     } catch (e) {
       // Surface ApiError unchanged so the banner can display field-bound errors.
@@ -150,10 +185,28 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
     }
   }, [drafts, tombstones]);
 
+  // One global unload guard active whenever any config draft or tombstone
+  // is dirty — regardless of the active route.
+  const hasAnyDirty =
+    Object.keys(drafts).length > 0 ||
+    tombstones.size > 0;
+
+  useEffect(() => {
+    if (!hasAnyDirty || typeof window === 'undefined') return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [hasAnyDirty]);
+
   const value = useMemo<ConfigDraftCtx>(
     () => ({
       drafts,
       tombstones,
+      revision: syncState.revision,
+      lastAction: syncState.lastAction,
       setDraft,
       clearDraft,
       stageTombstone,
@@ -165,6 +218,8 @@ export function ConfigDraftProvider({ children }: { children: ReactNode }) {
     [
       drafts,
       tombstones,
+      syncState.revision,
+      syncState.lastAction,
       setDraft,
       clearDraft,
       stageTombstone,

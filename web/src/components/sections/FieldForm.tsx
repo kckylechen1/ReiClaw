@@ -3,7 +3,7 @@
 // PATCH. Inputs follow the server's `kind`; reference fields list the live
 // aliases. A refused save binds to the field named by the error's path.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ExternalLink,
@@ -440,6 +440,9 @@ export default function FieldForm({
   inlineSaveBar = false,
 }: FieldFormProps) {
   const configDraft = useConfigDraft();
+  const configDraftsRef = useRef(configDraft.drafts);
+  configDraftsRef.current = configDraft.drafts;
+  const lastRevisionRef = useRef(configDraft.revision);
   const [fields, setFields] = useState<Field[]>([]);
   const [drift, setDrift] = useState<DriftEntry[]>([]);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -460,7 +463,7 @@ export default function FieldForm({
     };
   }, []);
 
-  const reload = async () => {
+  const reload = async ({ useStoreDrafts = true }: { useStoreDrafts?: boolean } = {}) => {
     setLoading(true);
     setTopError(null);
     try {
@@ -474,7 +477,11 @@ export default function FieldForm({
       setDrift(showDrift ? resp.drifted ?? [] : []);
       setDraft(
         Object.fromEntries(
-          next.map((f) => [f.path, configDraft.drafts[f.path]?.input ?? defaultInputValue(f.entry)]),
+          next.map((f) => [
+            f.path,
+            (useStoreDrafts ? configDraftsRef.current[f.path]?.input : undefined) ??
+              defaultInputValue(f.entry),
+          ]),
         ),
       );
     } catch (e) {
@@ -493,6 +500,24 @@ export default function FieldForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefix, showDrift]);
 
+  // Sync mounted form state when UnsavedChangesBanner completes Save all or Discard all.
+  useEffect(() => {
+    if (configDraft.revision === lastRevisionRef.current) return;
+    lastRevisionRef.current = configDraft.revision;
+    setTopError(null);
+    setFieldErrors({});
+    setSavedAt(null);
+    if (configDraft.lastAction === "save") {
+      void reload({ useStoreDrafts: false });
+      onSaved?.();
+    } else if (configDraft.lastAction === "discard") {
+      setDraft(
+        Object.fromEntries(fields.map((f) => [f.path, defaultInputValue(f.entry)])),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configDraft.revision, configDraft.lastAction]);
+
   const handleSave = async () => {
     const ops = fields.flatMap(({ path, entry }): PatchOp[] => {
       if (configDraft.tombstones.has(path)) return [{ op: "remove", path }];
@@ -508,7 +533,7 @@ export default function FieldForm({
       const resp = await patchConfig(ops);
       setSavedAt(`${t("fieldform.saved_prefix")}${resp.results.length}${t("fieldform.saved_suffix")}`);
       configDraft.discardSection(prefix);
-      await reload();
+      await reload({ useStoreDrafts: false });
       onSaved?.();
     } catch (e) {
       let message = e instanceof Error ? e.message : String(e);
@@ -550,16 +575,6 @@ export default function FieldForm({
       ).length,
     [fields, draft, configDraft.tombstones],
   );
-
-  useEffect(() => {
-    if (unsavedCount === 0) return;
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [unsavedCount]);
 
   if (loading) {
     return (

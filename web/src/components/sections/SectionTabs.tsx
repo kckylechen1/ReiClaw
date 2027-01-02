@@ -13,6 +13,8 @@ export interface SectionTabSpec {
   key: string;
   /** Display label for the tab button. */
   label: string;
+  /** Show a subtle dirty indicator dot when this tab has unsaved edits. */
+  dirty?: boolean;
   /** Rendered when this tab is active. */
   render: () => ReactNode;
 }
@@ -66,7 +68,7 @@ export default function SectionTabs({ tabs, defaultKey }: SectionTabsProps) {
               aria-selected={isActive}
               onClick={() => setActive(t.key)}
               className={[
-                'px-3 py-2 text-sm border-b-2 -mb-px transition-colors',
+                'px-3 py-2 text-sm border-b-2 -mb-px transition-colors inline-flex items-center gap-1.5',
                 'focus-visible:outline-none focus-visible:ring-2',
                 'focus-visible:ring-[var(--pc-focus)] focus-visible:rounded-sm',
                 isActive
@@ -74,7 +76,14 @@ export default function SectionTabs({ tabs, defaultKey }: SectionTabsProps) {
                   : 'border-transparent text-pc-text-muted hover:text-pc-text-secondary',
               ].join(' ')}
             >
-              {t.label}
+              <span>{t.label}</span>
+              {t.dirty && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-status-warning"
+                  aria-label="Unsaved changes"
+                  title="Unsaved changes"
+                />
+              )}
             </button>
           );
         })}
