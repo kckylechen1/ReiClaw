@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Plus, X, Columns2, Square, Bot, Loader2, ChevronDown } from 'lucide-react';
 import { t } from '@/lib/i18n';
-import { Button } from '@/components/ui';
+import { Button, IconButton } from '@/components/ui';
 import { getMapKeys } from '@/lib/api';
 import { useOutsideDismiss } from '@/hooks/useOutsideDismiss';
 
@@ -95,7 +95,7 @@ export function ChatTabBar({
       .finally(() => setPickerLoading(false));
   }
 
-  function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
+  function handleTabKeyDown(e: React.KeyboardEvent, idx: number, alias: string) {
     const forward = phone ? 'ArrowDown' : 'ArrowRight';
     const backward = phone ? 'ArrowUp' : 'ArrowLeft';
     if (e.key === forward || e.key === backward) {
@@ -114,6 +114,11 @@ export function ChatTabBar({
       e.preventDefault();
       const last = openChats[openChats.length - 1];
       if (last) { onSelect(last); tabRefs.current[last]?.focus(); }
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && !closableLast) {
+      e.preventDefault();
+      const fallback = openChats[idx + 1] ?? openChats[idx - 1];
+      onClose(alias);
+      if (fallback) tabRefs.current[fallback]?.focus();
     }
   }
 
@@ -171,54 +176,57 @@ export function ChatTabBar({
             const active = alias === activeAlias;
             const ind = indicators[alias];
             return (
-              <button
+              <div
                 key={alias}
-                ref={(el) => { tabRefs.current[alias] = el; }}
-                role="tab"
-                id={`chat-tab-${alias}`}
-                aria-selected={active}
-                aria-controls={`chat-panel-${alias}`}
-                tabIndex={active ? 0 : -1}
-                onClick={() => selectChat(alias)}
-                onKeyDown={(e) => handleTabKeyDown(e, idx)}
                 className={[
-                  'group flex items-center gap-2 pl-2.5 pr-1.5 rounded-[var(--radius-md)]',
-                  phone ? 'min-h-11 w-full text-left' : 'h-8',
-                  'text-xs font-medium whitespace-nowrap transition-colors',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]',
+                  'group flex items-center gap-1 pr-1.5 rounded-[var(--radius-md)]',
+                  phone ? 'min-h-11 w-full' : 'h-8',
+                  'transition-colors',
                   active
                     ? 'bg-pc-accent/10 text-pc-accent border border-pc-accent/30'
                     : 'border border-transparent text-pc-text-secondary hover:bg-[var(--pc-hover)] hover:text-pc-text',
                 ].join(' ')}
               >
-                <StatusDot {...ind} active={active} />
-                <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className={phone ? 'flex-1 min-w-0' : 'max-w-[160px] truncate'}>
-                  <span className="block truncate">{alias}</span>
-                  {phone && <span className="block truncate text-pc-text-secondary">{chatStatus(ind)}</span>}
-                </span>
-                <span
-                  role="button"
-                  tabIndex={-1}
-                  aria-label={t('workspace.close_chat')}
-                  title={t('workspace.close_chat')}
-                  aria-disabled={closableLast}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!closableLast) onClose(alias);
-                  }}
+                <button
+                  type="button"
+                  ref={(el) => { tabRefs.current[alias] = el; }}
+                  role="tab"
+                  id={`chat-tab-${alias}`}
+                  aria-selected={active}
+                  aria-controls={`chat-panel-${alias}`}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => selectChat(alias)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx, alias)}
                   className={[
-                    'inline-flex items-center justify-center rounded-[var(--radius-sm)] shrink-0',
+                    'flex items-center gap-2 pl-2.5 pr-1 h-full rounded-[var(--radius-md)]',
+                    phone ? 'flex-1 min-w-0 min-h-11 text-left' : '',
+                    'text-xs font-medium whitespace-nowrap cursor-pointer',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]',
+                  ].filter(Boolean).join(' ')}
+                >
+                  <StatusDot {...ind} active={active} />
+                  <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className={phone ? 'flex-1 min-w-0' : 'max-w-[160px] truncate'}>
+                    <span className="block truncate">{alias}</span>
+                    {phone && <span className="block truncate text-pc-text-secondary">{chatStatus(ind)}</span>}
+                  </span>
+                </button>
+                <IconButton
+                  label={`${t('workspace.close_chat')} · ${alias}`}
+                  title={t('workspace.close_chat')}
+                  disabled={closableLast}
+                  onClick={() => onClose(alias)}
+                  className={[
+                    'rounded-[var(--radius-sm)] shrink-0 focus-visible:ring-offset-0',
                     phone ? (closableLast ? 'hidden' : 'h-11 w-11') : 'h-5 w-5',
-                    'text-pc-text-muted transition-colors',
                     closableLast
-                      ? 'opacity-30 cursor-not-allowed'
-                      : 'hover:bg-status-error/15 hover:text-status-error cursor-pointer',
+                      ? 'opacity-30'
+                      : 'hover:bg-status-error/15 hover:text-status-error',
                   ].join(' ')}
                 >
-                  <X className="h-3 w-3" />
-                </span>
-              </button>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </IconButton>
+              </div>
             );
           })}
         </div>

@@ -4,8 +4,14 @@
 export { Card } from './Card';
 export type { CardProps } from './Card';
 
-export { Button } from './Button';
-export type { ButtonProps, ButtonVariant, ButtonSize } from './Button';
+export { Button, IconButton, ButtonLink } from './Button';
+export type {
+  ButtonProps,
+  ButtonVariant,
+  ButtonSize,
+  IconButtonProps,
+  ButtonLinkProps,
+} from './Button';
 
 export { Badge } from './Badge';
 export type { BadgeProps, BadgeTone } from './Badge';
