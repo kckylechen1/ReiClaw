@@ -144,13 +144,9 @@ fn print_no_command_help(cmd: clap::Command) -> Result<()> {
 
 #[cfg(feature = "agent-runtime")]
 mod alias_cli;
-#[cfg(feature = "agent-runtime")]
-mod browse;
 mod commands;
 #[cfg(feature = "agent-runtime")]
 mod gateway_helpers;
-#[cfg(feature = "agent-runtime")]
-mod integrations;
 #[cfg(feature = "agent-runtime")]
 mod security_status;
 #[cfg(feature = "agent-runtime")]
@@ -176,9 +172,8 @@ use gateway_helpers::{
 
 // Re-export so binary modules can use crate::<CommandEnum> while keeping a single source of truth.
 pub use reiclaw::{
-    AgentsCommands, BridgeCommands, ChannelCommands, CronCommands, GatewayCommands,
-    IntegrationCommands, MemoryCommands, ProvidersCommands, ServiceCommands, SkillBundleCommands,
-    SkillCommands,
+    AgentsCommands, BridgeCommands, ChannelCommands, CronCommands, GatewayCommands, MemoryCommands,
+    ProvidersCommands, ServiceCommands, SkillBundleCommands, SkillCommands,
 };
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -397,34 +392,10 @@ Examples:
     },
 
     #[command(long_about = "\
-Start the ACP server (JSON-RPC 2.0 over stdio).
-
-Launches a JSON-RPC 2.0 server on stdin/stdout for IDE and tool \
-integration. Supports session management and streaming agent \
-responses as notifications.
-
-Methods: initialize, session/new, session/prompt, session/stop.
-
-Examples:
-  rei acp                        # start ACP server
-  rei acp --max-sessions 5       # limit concurrent sessions")]
-    #[command(about = "Start the ACP server (JSON-RPC 2.0 over stdio)")]
-    Acp {
-        /// Maximum concurrent sessions (default: 10)
-        #[arg(long)]
-        max_sessions: Option<usize>,
-
-        /// Session inactivity timeout in seconds (default: 3600)
-        #[arg(long)]
-        session_timeout: Option<u64>,
-    },
-
-    #[command(long_about = "\
 Start the long-running autonomous daemon.
 
-Launches the full ReiClaw runtime: gateway server, all configured \
-channel surfaces (Telegram bridge, webhook ingress), heartbeat monitor, and \
-the cron scheduler. This is the recommended way to run ReiClaw in \
+Launches the gateway server, heartbeat monitor, and cron scheduler. \
+External channel bridges connect to the gateway separately. This is the recommended way to run ReiClaw in \
 production or as an always-on assistant.
 
 Use 'rei service install' to register the daemon as an OS \
@@ -565,39 +536,10 @@ Examples:
         agents_command: AgentsCommands,
     },
 
-    /// Browse 50+ integrations
-    Integrations {
-        #[command(subcommand)]
-        integration_command: IntegrationCommands,
-    },
-
     /// Manage skills (user-defined capabilities)
     Skills {
         #[command(subcommand)]
         skill_command: SkillCommands,
-    },
-
-    /// Browse the shared workspace one directory at a time
-    #[command(long_about = "\
-List children of a directory under `<install>`/shared/. Paths are relative \
-to the shared workspace root; `..` traversal that escapes the root is \
-rejected. Used by the dashboard's skill-bundle directory picker and by \
-operators who want to inspect what's installed.
-
-Examples:
-  rei browse                  # list shared/ root
-  rei browse skills           # list shared/skills/
-  rei browse skills/coding    # list shared/skills/coding/")]
-    Browse {
-        /// Path relative to `<install>/shared/`. Empty = root.
-        #[arg(default_value = "")]
-        path: String,
-    },
-
-    #[command(hide = true)]
-    Auth {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        _legacy_args: Vec<String>,
     },
 
     #[command(long_about = "\
@@ -645,23 +587,6 @@ Property path tab completion is included automatically in `rei completions <shel
     Config {
         #[command(subcommand)]
         config_command: ConfigCommands,
-    },
-
-    /// Run diagnostic self-tests
-    #[command(long_about = "\
-Run diagnostic self-tests to verify the ReiClaw installation.
-
-By default, runs the full test suite including network checks \
-(gateway health, memory round-trip). Use --quick to skip network \
-checks for faster offline validation.
-
-Examples:
-  rei self-test             # full suite
-  rei self-test --quick     # quick checks only (no network)")]
-    SelfTest {
-        /// Run quick checks only (no network)
-        #[arg(long)]
-        quick: bool,
     },
 
     #[cfg(feature = "agent-runtime")]
@@ -1080,7 +1005,7 @@ async fn async_main(command: clap::Command) -> Result<()> {
     }
 
     let default_floor = match &cli.command {
-        Commands::Acp { .. } | Commands::Agent { message: None, .. } => "warn",
+        Commands::Agent { message: None, .. } => "warn",
         _ => "info",
     };
 
@@ -1128,13 +1053,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
     {
         let config = reiclaw_config::estop::LocalEstopConfig::load().await?;
         return handle_estop_command(&config, estop_command, level, domains, tools);
-    }
-
-    if matches!(&cli.command, Commands::Auth { .. }) {
-        anyhow::bail!(
-            "Provider subscription authentication is retired. {}",
-            reiclaw_config::providers::RESPONSES_MIGRATION
-        );
     }
 
     // All other commands need config loaded first
@@ -1390,17 +1308,6 @@ async fn async_main(command: clap::Command) -> Result<()> {
             ))
             .await
             .map(|_| ())
-        }
-
-        Commands::Acp {
-            max_sessions,
-            session_timeout,
-        } => {
-            let _ = (max_sessions, session_timeout);
-            anyhow::bail!(
-                "Legacy in-process `rei acp` has been retired; run the `rei-acp-bridge` \
-                 binary to connect ACP clients to the gateway."
-            )
         }
 
         Commands::Gateway { gateway_command } => {
@@ -1898,34 +1805,10 @@ async fn async_main(command: clap::Command) -> Result<()> {
             Box::pin(alias_cli::handle_agents(agents_command, &mut config)).await
         }
 
-        Commands::Integrations {
-            integration_command,
-        } => integrations::handle_command(integration_command, &config),
-
         Commands::Skills { skill_command } => skills::handle_command(skill_command, &config).await,
-
-        Commands::Browse { path } => browse::handle_browse(path, &config),
 
         Commands::Memory { memory_command } => {
             memory::cli::handle_command(memory_command, &config).await
-        }
-
-        Commands::Auth { .. } => {
-            unreachable!("retired provider auth is handled before config load")
-        }
-
-        Commands::SelfTest { quick } => {
-            let results = if quick {
-                reiclaw::commands::self_test::run_quick(&config).await?
-            } else {
-                reiclaw::commands::self_test::run_full(&config).await?
-            };
-            reiclaw::commands::self_test::print_results(&results);
-            let failed = results.iter().filter(|r| !r.passed).count();
-            if failed > 0 {
-                std::process::exit(1);
-            }
-            Ok(())
         }
 
         #[cfg(feature = "agent-runtime")]

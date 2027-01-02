@@ -52,13 +52,8 @@ const ISOLATED_SESSION_PURGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// must not hold `locked_at` indefinitely.
 const CRON_DELIVERY_TIMEOUT: Duration = Duration::from_secs(30);
 const SCHEDULER_COMPONENT: &str = "scheduler";
-const CRON_AGENT_DEFAULT_EXCLUDED_TOOLS: &[&str] = &[
-    "cron_add",
-    "cron_update",
-    "cron_remove",
-    "cron_run",
-    "schedule",
-];
+const CRON_AGENT_DEFAULT_EXCLUDED_TOOLS: &[&str] =
+    &["cron_add", "cron_update", "cron_remove", "cron_run"];
 
 // Test-only seam: lets a scheduler test shorten the agent-job wall-clock
 // timeout so hung-provider regressions run in milliseconds instead of the

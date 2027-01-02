@@ -4538,7 +4538,6 @@ pub enum RuntimeKind {
     #[default]
     Native,
     Docker,
-    Cloudflare,
 }
 
 impl RuntimeKind {
@@ -4547,9 +4546,19 @@ impl RuntimeKind {
         match self {
             Self::Native => "native",
             Self::Docker => "docker",
-            Self::Cloudflare => "cloudflare",
         }
     }
+}
+
+fn deserialize_runtime_kind<'de, D>(deserializer: D) -> std::result::Result<RuntimeKind, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    if let Some(kind) = raw.as_str() {
+        crate::current::reject_retired_runtime_kind(kind).map_err(serde::de::Error::custom)?;
+    }
+    Ok(RuntimeKind::deserialize(raw).unwrap_or_default())
 }
 
 /// Runtime adapter configuration (`[runtime]` section).
@@ -4557,8 +4566,8 @@ impl RuntimeKind {
 #[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
 #[prefix = "runtime"]
 pub struct RuntimeConfig {
-    /// Runtime kind: native | docker | cloudflare.
-    #[serde(default, deserialize_with = "deserialize_enum_lenient")]
+    /// Runtime kind: native | docker.
+    #[serde(default, deserialize_with = "deserialize_runtime_kind")]
     pub kind: RuntimeKind,
 
     /// Docker runtime settings (used when `kind = "docker"`).

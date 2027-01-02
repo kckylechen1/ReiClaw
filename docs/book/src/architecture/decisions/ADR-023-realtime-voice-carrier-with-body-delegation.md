@@ -255,7 +255,7 @@ The rules below define the public tier, which every device bridge gets in v1. Th
 **Profile and validation.** `[gateway.bridges.<name>.device]` names a `risk_profile`. Config validation requires all of the following:
 
 - the profile exists and its level is not `full`;
-- `allowed_tools` is `Some` and contains none of the fixed device deny set: shell and process tools, file tools, messaging and channel tools, memory tools, session tools, cron and schedule tools, and `tool_search`;
+- `allowed_tools` is `Some` and contains none of the fixed device deny set: shell and process tools, file tools, messaging and channel tools, memory tools, session tools, cron tools, and `tool_search`;
 - MCP tools are listed by their full `<server>__<tool>` name, and `mcp_discovered_tool_policy` is `explicit_only`;
 - every allowed tool is in `auto_approve`, `always_ask` is empty, and `approval_route` is unset.
 

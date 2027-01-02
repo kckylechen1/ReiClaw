@@ -345,10 +345,6 @@ pub async fn run(
         "screenshot",
         "Capture a screenshot of the current screen. Returns file path and base64-encoded PNG. Use when: visual verification, UI inspection, debugging displays.",
     ));
-        tool_descs.push((
-        "schedule",
-        "Manage scheduled tasks (create/list/get/cancel/pause/resume). Supports recurring cron and one-shot delays.",
-    ));
         retain_registered_tool_descriptions(&mut tool_descs, &tools_registry);
         let agent_workspace = config.agent_workspace_dir(agent_alias);
         // ── Approval manager (supervised mode) ───────────────────────

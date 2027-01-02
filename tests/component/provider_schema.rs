@@ -1,6 +1,6 @@
 //! TG7: ModelProvider Schema Conformance Tests
 
-use reiclaw::providers::traits::{ChatMessage, ChatResponse, ToolCall};
+use reiclaw_api::model_provider::{ChatMessage, ChatResponse, ToolCall};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ChatMessage serialization

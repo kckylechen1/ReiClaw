@@ -118,8 +118,7 @@ pub enum GatewayBindMode {
 }
 
 /// Map the configured gateway bind host to a concrete authority reachable for a
-/// local `/health` probe, formatted for a URL. Mirrors the CLI `self_test`
-/// probe: wildcard `0.0.0.0` -> `127.0.0.1`, IPv6 wildcard `::`/`[::]` ->
+/// local `/health` probe, formatted for a URL. Wildcard `0.0.0.0` -> `127.0.0.1`, IPv6 wildcard `::`/`[::]` ->
 /// `[::1]`; a bare concrete IPv6 host is bracketed.
 fn gateway_probe_authority(host: &str) -> String {
     match host {
@@ -264,7 +263,7 @@ pub async fn run(
     // (below) selects on it alongside OS signals. Cross-platform.
     let (reload_tx, reload_rx) = tokio::sync::watch::channel::<bool>(false);
 
-    let channels_cancel = tokio_util::sync::CancellationToken::new();
+    let supervisor_cancel = tokio_util::sync::CancellationToken::new();
     // Retained outside the scheduler supervisor so aborting that parent cannot
     // turn an outstanding abort request into permission to reload/clear claims.
     let cron_children = TaskTracker::new();
@@ -283,7 +282,7 @@ pub async fn run(
             "gateway",
             initial_backoff,
             max_backoff,
-            channels_cancel.clone(),
+            supervisor_cancel.clone(),
             move || {
                 let cfg = gateway_cfg.clone();
                 let host = gateway_host.clone();
@@ -319,42 +318,6 @@ pub async fn run(
         );
     }
 
-    if let Some(channels_start) = registry.take_channels_start() {
-        if has_supervised_channels(&config) {
-            let channels_cfg = config.clone();
-            let channels_start = std::sync::Arc::new(channels_start);
-            let cancel_for_supervisor = channels_cancel.clone();
-            let channel_task_identities = task_identities.clone();
-            handles.push(spawn_component_supervisor(
-                "channels",
-                initial_backoff,
-                max_backoff,
-                channels_cancel.clone(),
-                move || {
-                    let cfg = channels_cfg.clone();
-                    let start = channels_start.clone();
-                    let cancel = cancel_for_supervisor.clone();
-                    let task_identities = channel_task_identities.clone();
-                    async move { start(cfg, cancel, task_identities).await }
-                },
-            ));
-        } else {
-            crate::health::mark_component_ok("channels");
-            ::reiclaw_log::record!(
-                INFO,
-                ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note),
-                "No channels configured; channel supervisor disabled"
-            );
-        }
-    } else {
-        crate::health::mark_component_ok("channels");
-        ::reiclaw_log::record!(
-            INFO,
-            ::reiclaw_log::Event::new(module_path!(), ::reiclaw_log::Action::Note),
-            "Channels subsystem not wired; channel supervisor disabled"
-        );
-    }
-
     if config.heartbeat.enabled {
         let heartbeat_cfg = config.clone();
         let heartbeat_task_identities = task_identities.clone();
@@ -362,7 +325,7 @@ pub async fn run(
             "heartbeat",
             initial_backoff,
             max_backoff,
-            channels_cancel.clone(),
+            supervisor_cancel.clone(),
             move || {
                 let cfg = heartbeat_cfg.clone();
                 let task_identities = heartbeat_task_identities.clone();
@@ -374,14 +337,14 @@ pub async fn run(
     if config.scheduler.enabled {
         let scheduler_cfg = config.clone();
         let scheduler_event_tx = event_tx.clone();
-        let scheduler_cancel = channels_cancel.clone();
+        let scheduler_cancel = supervisor_cancel.clone();
         let scheduler_task_identities = task_identities;
         let scheduler_children = cron_children.clone();
         handles.push(spawn_component_supervisor(
             "scheduler",
             initial_backoff,
             max_backoff,
-            channels_cancel.clone(),
+            supervisor_cancel.clone(),
             move || {
                 let cfg = scheduler_cfg.clone();
                 let tx = scheduler_event_tx.clone();
@@ -412,12 +375,12 @@ pub async fn run(
     // Weekly Soul reflection (ADR-016 §4): proposes Story changes, applies nothing.
     if !config.agents.is_empty() {
         let reflection_cfg = config.clone();
-        let reflection_cancel = channels_cancel.clone();
+        let reflection_cancel = supervisor_cancel.clone();
         handles.push(spawn_component_supervisor(
             "soul_reflection",
             initial_backoff,
             max_backoff,
-            channels_cancel.clone(),
+            supervisor_cancel.clone(),
             move || {
                 let cfg = reflection_cfg.clone();
                 let cancel = reflection_cancel.clone();
@@ -427,12 +390,12 @@ pub async fn run(
 
         // Confined sleep-time compactor & 04:00 Auto Dream worker (ADR-025).
         let sleep_cfg = config.clone();
-        let sleep_cancel = channels_cancel.clone();
+        let sleep_cancel = supervisor_cancel.clone();
         handles.push(spawn_component_supervisor(
             "sleep_compactor",
             initial_backoff,
             max_backoff,
-            channels_cancel.clone(),
+            supervisor_cancel.clone(),
             move || {
                 let cfg = sleep_cfg.clone();
                 let cancel = sleep_cancel.clone();
@@ -453,7 +416,7 @@ pub async fn run(
         },
     );
 
-    channels_cancel.cancel();
+    supervisor_cancel.cancel();
 
     stop_components(
         handles,
@@ -1895,10 +1858,6 @@ fn validate_heartbeat_bridge(config: &Config, channel: &str, field: &str) -> Res
         ));
     }
     Ok(())
-}
-
-fn has_supervised_channels(config: &Config) -> bool {
-    config.channels.has_any_enabled()
 }
 
 #[cfg(test)]

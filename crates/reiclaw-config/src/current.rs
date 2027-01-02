@@ -162,6 +162,14 @@ impl std::fmt::Display for UnsupportedSchemaError {
 
 impl std::error::Error for UnsupportedSchemaError {}
 
+pub(crate) fn reject_retired_runtime_kind(kind: &str) -> Result<()> {
+    anyhow::ensure!(
+        kind != "cloudflare",
+        "runtime.kind='cloudflare' is retired. Select 'native' or 'docker' explicitly."
+    );
+    Ok(())
+}
+
 /// Reject unsupported generations before parsing, recovery or persistence.
 pub fn require_current_schema(value: &toml::Value) -> Result<()> {
     if let Some(table) = value.as_table() {
@@ -171,6 +179,13 @@ pub fn require_current_schema(value: &toml::Value) -> Result<()> {
     reject_retired_channel_config(value)?;
     crate::retired_security::reject_retired_security_config(value)?;
     crate::retired_session_backend::reject_retired_session_backend_config(value)?;
+    if let Some(kind) = value
+        .get("runtime")
+        .and_then(|runtime| runtime.get("kind"))
+        .and_then(toml::Value::as_str)
+    {
+        reject_retired_runtime_kind(kind)?;
+    }
     let version = detect_version(value).map_err(|err| UnsupportedSchemaError(err.to_string()))?;
     if version != CURRENT_SCHEMA_VERSION {
         return Err(UnsupportedSchemaError(format!(

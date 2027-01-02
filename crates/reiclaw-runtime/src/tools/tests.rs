@@ -434,7 +434,6 @@ fn minimal_composition_cuts_registry_to_membership() {
         "file_edit",
         "glob_search",
         "content_search",
-        "schedule",
         "reasoning_subagent",
     ] {
         assert!(

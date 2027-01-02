@@ -40,7 +40,7 @@ product integrations.
 | Tool(s) | Why they stay |
 |---|---|
 | `memory_store`, `memory_recall`, `memory_forget`, `episode_read` | These tools share memory ownership rules. With `agents.<alias>.recall` enabled, the parent can use `episode_read` in [archive_times mode](../agents/delegation.md#recall) to read verified timestamps for the authorized chat. |
-| `cron_add`, `cron_list`, `cron_remove`, `cron_update`, `cron_run`, `cron_runs`, `schedule` | Scheduling affects autonomous execution, ownership, and run history; keep it policy-visible in core. |
+| `cron_add`, `cron_list`, `cron_remove`, `cron_update`, `cron_run`, `cron_runs` | Scheduling affects autonomous execution, ownership, and run history; keep it policy-visible in core. |
 | `reasoning_subagent` | The default Advisor has no tools. The optional `scout` mode restricts the parent's `file_read` to designated files under the parent turn's permissions and budget. The child reports findings and blockers. The parent handles user corrections and can cancel active children. |
 | `send_message_to_peer` | Retain authorized named-peer collaboration and each recipient's identity/policy. ADR-027 replaces implicit detached launching with distinct delivery, continuation, and new-work admission; peer membership is not shared memory or tool authority. Legacy `spawn_subagent` and `delegate` remain retired. |
 | `ask_user`, `escalate_to_human`, `reaction`, `poll`, `channel_room` | These are channel-bridging operator interaction primitives with late-bound channel handles and receipts. |
@@ -144,8 +144,12 @@ for their request, polling and recovery contract.
 are removed from the runtime registry. Repository and file operations use the
 retained policy-controlled shell and file primitives; optional network/media
 workflows can be supplied by explicitly admitted MCP tools. `reasoning_subagent`
-remains the bounded reasoning entry point. `task_list` keeps durable commitments,
-and `schedule` retains its minimal-profile membership.
+remains the bounded reasoning entry point. `task_list` keeps durable commitments.
+
+The duplicate `schedule` tool is retired. In full composition, use `cron_add`
+to create shell or agent jobs, `cron_list` to inspect them, `cron_update` to edit,
+pause or resume them, and `cron_remove` to cancel them. Existing jobs use the
+same cron store and scheduler. The `rei cron` CLI also manages these jobs.
 
 The retired `pipeline`, `image_gen`, `file_upload`, `file_upload_bundle`, and
 `file_download` config sections produce retirement warnings and cannot register

@@ -42,13 +42,6 @@ pub mod agent;
 #[cfg(feature = "agent-runtime")]
 #[cfg(feature = "agent-runtime")]
 pub mod channels;
-/// Library surface of `src/commands`. CLI handler slices live in
-/// `src/commands/mod.rs` and compile only in the binary crate — they
-/// depend on clap command enums and `gateway_helpers`.
-pub mod commands {
-    #[cfg(feature = "agent-runtime")]
-    pub mod self_test;
-}
 pub mod config;
 #[cfg(feature = "agent-runtime")]
 pub mod cron;
@@ -704,14 +697,4 @@ pub enum MemoryCommands {
     // Safe to re-run; only touches entries whose vector is missing.
     // No-op for backends without a vector index.
     Reindex,
-}
-
-/// Integration subcommands
-#[derive(Subcommand, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub enum IntegrationCommands {
-    /// Show details about a specific integration
-    Info {
-        /// Integration name
-        name: String,
-    },
 }

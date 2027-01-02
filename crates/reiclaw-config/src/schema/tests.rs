@@ -1288,13 +1288,25 @@ async fn observability_backend_unknown_falls_back_to_default() {
 async fn runtime_kind_unknown_falls_back_to_default() {
     let docker: RuntimeConfig = toml::from_str("kind = \"docker\"").unwrap();
     assert_eq!(docker.kind, RuntimeKind::Docker);
-    let cf: RuntimeConfig = toml::from_str("kind = \"cloudflare\"").unwrap();
-    assert_eq!(cf.kind, RuntimeKind::Cloudflare);
     let bogus: RuntimeConfig = toml::from_str("kind = \"bogus\"").unwrap();
     assert_eq!(bogus.kind, RuntimeKind::Native);
     let empty: RuntimeConfig = toml::from_str("kind = \"\"").unwrap();
     assert_eq!(empty.kind, RuntimeKind::Native);
     assert_eq!(RuntimeKind::default(), RuntimeKind::Native);
+}
+
+#[test]
+async fn retired_cloudflare_runtime_is_never_defaulted_to_native() {
+    let section = "kind = \"cloudflare\"";
+    let runtime_error = toml::from_str::<RuntimeConfig>(section).unwrap_err();
+    assert!(runtime_error.to_string().contains("is retired"));
+
+    let mut config = Config::default();
+    assert!(config.set_prop("runtime.kind", "cloudflare").is_err());
+
+    let input = format!("schema_version = 3\n[runtime]\n{section}");
+    let error = crate::current::parse_current_resilient(&input).unwrap_err();
+    assert!(error.to_string().contains("is retired"));
 }
 
 #[test]

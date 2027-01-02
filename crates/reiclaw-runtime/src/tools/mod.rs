@@ -18,7 +18,6 @@ pub mod personal_file;
 mod provider_wire_budget;
 pub mod read_skill;
 mod runtime_command_error;
-pub mod schedule;
 pub mod scoped;
 pub mod send_message_to_peer;
 pub mod shell;
@@ -71,7 +70,6 @@ pub use file_read::FileReadTool;
 pub use notify::NotifyTool;
 pub use personal_file::PersonalFileTool;
 pub use read_skill::ReadSkillTool;
-pub use schedule::ScheduleTool;
 pub use send_message_to_peer::SendMessageToPeerTool;
 pub use shell::ShellTool;
 pub use skill_http::SkillHttpTool;
@@ -412,15 +410,6 @@ pub fn build_mcp_capability_tools(
     out
 }
 
-pub const BUILTIN_TOOL_INTEGRATIONS: &[(&str, &str)] = &[
-    ("Shell", "Terminal command execution"),
-    ("File System", "Read/write files"),
-    (
-        "Reasoning SubAgent",
-        "Run one bounded, contract-admitted reasoning child (V1 entry point)",
-    ),
-];
-
 /// The registry's reasoning-spawn construction site. Single point where the
 /// run's spawn lineage (SA-9) is threaded into the surviving spawn-capable
 /// tool, so `registry_rebuild_carries_spawn_lineage_and_cannot_reset_depth`
@@ -498,6 +487,7 @@ pub(crate) const RETIRED_OPERATOR_TOOL_NAMES: &[&str] = &[
     // (same-alias child, full `Arc<Config>` clone, parent memory UUID) —
     // retired; `reasoning_subagent` is the single spawn surface.
     "spawn_subagent",
+    "schedule",
     // Wall 2 prune epic: Parent-visible raw harness/vendor launch surfaces.
     "claude_code",
     "claude_code_runner",
@@ -718,11 +708,6 @@ pub fn all_tools_with_runtime(
         Arc::new(MemoryRecallTool::new(memory.clone())),
         Arc::new(episodes),
         Arc::new(MemoryForgetTool::new(memory.clone(), security.clone())),
-        Arc::new(ScheduleTool::new(
-            security.clone(),
-            root_config.clone(),
-            agent_alias,
-        )),
         // The model's only path into its own Soul: records a proposal for
         // owner review and changes nothing (ADR-015 §3).
         Arc::new(
