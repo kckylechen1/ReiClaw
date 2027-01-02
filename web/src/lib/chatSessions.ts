@@ -11,14 +11,28 @@ export const isDeletingChat = (id: string) => deleting.has(id);
 export const CHAT_DELETED = 'reiclaw-chat-deleted';
 // Composer drafts survive navigation within the paired shell, never a reload.
 export const ChatDrafts = createContext(new Map<string, string>());
-export const draftKey = (agent: string, id: string) => `agent-chat.${agent}.${id}`;
+export const draftKey = (agent: string, id: string) =>
+  `agent-chat.${agent}.${id}`;
 
 // The sessions endpoint includes other devices, channels and agents. Only
 // offer browser-created conversations this client already knows about.
-export function isLocalChat(session: Session, agent: string, activeId: string): boolean {
+export function isLocalChat(
+  session: Session,
+  agent: string,
+  activeId: string,
+): boolean {
   const id = session.session_id;
-  if (typeof id !== 'string' || deleting.has(id) || session.agent_alias !== agent || session.channel_id !== null || session.session_key !== `gw_${id}`
-    || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id)) return false;
+  if (
+    typeof id !== 'string' ||
+    deleting.has(id) ||
+    session.agent_alias !== agent ||
+    session.channel_id !== null ||
+    session.session_key !== `gw_${id}` ||
+    !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(
+      id,
+    )
+  )
+    return false;
   if (id === activeId) return true;
   try {
     const raw = localStorage.getItem(storageKey(id));
@@ -47,6 +61,10 @@ export async function deleteChat(agent: string, id: string) {
 
 export function clearLocalChat(agent: string, id: string) {
   forgetSession(agent, id);
-  try { localStorage.removeItem(storageKey(id)); } catch { /* Private browsing. */ }
+  try {
+    localStorage.removeItem(storageKey(id));
+  } catch {
+    /* Private browsing. */
+  }
   window.dispatchEvent(new window.CustomEvent(CHAT_DELETED, { detail: id }));
 }

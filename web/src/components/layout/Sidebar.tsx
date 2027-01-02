@@ -14,7 +14,13 @@ type NavItem = (typeof navigation)[number];
 // and a token-styled popover to the right shown on hover OR keyboard focus.
 // Active state = accent icon + a 2px left accent bar + subtle accent tint, with
 // aria-current="page" so assistive tech announces the current section.
-function RailNavItem({ item, onClick }: { item: NavItem; onClick: () => void }) {
+function RailNavItem({
+  item,
+  onClick,
+}: {
+  item: NavItem;
+  onClick: () => void;
+}) {
   const { to, icon: Icon, labelKey } = item;
   const text = t(labelKey);
   return (
@@ -72,7 +78,13 @@ function RailNavItem({ item, onClick }: { item: NavItem; onClick: () => void }) 
 // Full labelled row (icon + text) for the mobile drawer, with the same calm
 // active treatment as before: subtle accent tint, 2px left accent bar, accent
 // icon, and aria-current via NavLink.
-function DrawerNavItem({ item, onClick }: { item: NavItem; onClick: () => void }) {
+function DrawerNavItem({
+  item,
+  onClick,
+}: {
+  item: NavItem;
+  onClick: () => void;
+}) {
   const { to, icon: Icon, labelKey } = item;
   const text = t(labelKey);
   return (
@@ -120,7 +132,9 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
   useEffect(() => {
     getStatus()
       .then(setStatus)
-      .catch(() => { /* silently ignore */ });
+      .catch(() => {
+        /* silently ignore */
+      });
   }, []);
   const version = status?.version ?? null;
 
@@ -131,7 +145,9 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
         <div
           className="md:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-sm transition-opacity"
           onClick={onClose}
-          onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+          }}
           role="button"
           tabIndex={-1}
           aria-label={t('sidebar.close_menu')}
@@ -140,12 +156,18 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
 
       <aside
         className="hidden md:flex fixed top-0 left-0 h-screen w-14 flex-col border-r z-50"
-        style={{ background: 'var(--pc-bg-sidebar)', borderColor: 'var(--pc-border)' }}
+        style={{
+          background: 'var(--pc-bg-sidebar)',
+          borderColor: 'var(--pc-border)',
+        }}
         aria-label={t('nav.aria.primary')}
       >
         <RailLogo />
-        <nav className="flex-1 overflow-y-auto py-3 px-1.5" aria-label={t('nav.aria.primary')}>
-          {navigation.map(item => (
+        <nav
+          className="flex-1 overflow-y-auto py-3 px-1.5"
+          aria-label={t('nav.aria.primary')}
+        >
+          {navigation.map((item) => (
             <RailNavItem key={item.to} item={item} onClick={onClose} />
           ))}
         </nav>
@@ -158,19 +180,24 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
           'md:hidden fixed top-0 left-0 h-screen w-60 flex flex-col border-r z-50 transition-transform duration-200 ease-out',
           open ? 'translate-x-0' : '-translate-x-full',
         ].join(' ')}
-        style={{ background: 'var(--pc-bg-sidebar)', borderColor: 'var(--pc-border)' }}
+        style={{
+          background: 'var(--pc-bg-sidebar)',
+          borderColor: 'var(--pc-border)',
+        }}
         aria-label={t('sidebar.mobile_menu')}
       >
         <DrawerLogo />
-        <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5" aria-label={t('nav.aria.primary')}>
-          {navigation.map(item => (
+        <nav
+          className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5"
+          aria-label={t('nav.aria.primary')}
+        >
+          {navigation.map((item) => (
             <DrawerNavItem key={item.to} item={item} onClick={onClose} />
           ))}
         </nav>
         {mobileFooter}
         <DrawerFooter version={version} />
       </aside>
-
     </>
   );
 }
@@ -187,7 +214,10 @@ function RailLogo() {
       <div className="relative shrink-0">
         <div
           className="absolute -inset-1.5 rounded-xl"
-          style={{ background: 'linear-gradient(135deg, rgba(var(--pc-accent-rgb), 0.15), rgba(var(--pc-accent-rgb), 0.05))' }}
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(var(--pc-accent-rgb), 0.15), rgba(var(--pc-accent-rgb), 0.05))',
+          }}
         />
         <img
           src={`${basePath}/_app/rei-192.png`}
@@ -207,12 +237,20 @@ function DrawerLogo() {
   return (
     <div
       className="flex items-center border-b shrink-0 overflow-hidden"
-      style={{ borderColor: 'var(--pc-border)', height: '56px', padding: '0 16px', gap: '12px' }}
+      style={{
+        borderColor: 'var(--pc-border)',
+        height: '56px',
+        padding: '0 16px',
+        gap: '12px',
+      }}
     >
       <div className="relative shrink-0">
         <div
           className="absolute -inset-1.5 rounded-xl"
-          style={{ background: 'linear-gradient(135deg, rgba(var(--pc-accent-rgb), 0.15), rgba(var(--pc-accent-rgb), 0.05))' }}
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(var(--pc-accent-rgb), 0.15), rgba(var(--pc-accent-rgb), 0.05))',
+          }}
         />
         <img
           src={`${basePath}/_app/rei-192.png`}
@@ -242,14 +280,19 @@ interface FooterProps {
 // Rail footer — the version tag, centered, with a native tooltip carrying the
 // full "ZeroClaw Gateway vX" string since the rail has no room for the label.
 function RailFooter({ version }: FooterProps) {
-  const title = version ? `${t('sidebar.gateway')} v${version}` : t('sidebar.gateway');
+  const title = version
+    ? `${t('sidebar.gateway')} v${version}`
+    : t('sidebar.gateway');
   return (
     <div
       className="border-t shrink-0 flex items-center justify-center"
       style={{ borderColor: 'var(--pc-border)', padding: '10px 0' }}
     >
       {version && (
-        <span title={title} style={{ fontSize: '9px', color: 'var(--pc-text-faint)' }}>
+        <span
+          title={title}
+          style={{ fontSize: '9px', color: 'var(--pc-text-faint)' }}
+        >
           v{version}
         </span>
       )}
@@ -266,7 +309,10 @@ function DrawerFooter({ version }: FooterProps) {
     >
       <span>{t('sidebar.gateway')}</span>
       {version && (
-        <div className="mt-0.5 normal-case tracking-normal" style={{ fontSize: '9px' }}>
+        <div
+          className="mt-0.5 normal-case tracking-normal"
+          style={{ fontSize: '9px' }}
+        >
           v{version}
         </div>
       )}

@@ -10,7 +10,11 @@
   "scripts": {
     "build": "tsc -b && vite build",
     "build:client": "tsc -b && vite build --mode client --outDir client-dist",
+    "check": "biome ci --error-on-warnings",
     "dev": "vite",
+    "format": "biome format --write",
+    "format:check": "biome format",
+    "lint": "biome lint --error-on-warnings",
     "test:chat": "jiti src/lib/ws.logic.test.ts && jiti src/lib/turnSequencer.logic.test.ts && node scripts/chat-component.test.cjs && node --test scripts/pwa.test.cjs",
     "test:review": "jiti src/lib/review.logic.test.ts && node --test scripts/owner-key.test.cjs",
     "test:monitor": "node scripts/monitor-component.test.cjs"
@@ -33,6 +37,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^25.9.9",
     "@types/react": "^19.3.0",

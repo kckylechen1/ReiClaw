@@ -11,11 +11,16 @@ interface ApprovalBannerProps {
 
 /** Direction marks can make text read differently from what the tool receives. */
 function visible(text: string): string {
-  return text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-    mark => `\\u${mark.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return text.replace(
+    /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    (mark) => `\\u${mark.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
 }
 
-export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerProps) {
+export default function ApprovalBanner({
+  pending,
+  onRespond,
+}: ApprovalBannerProps) {
   const titleId = useId();
   const argumentsId = useId();
   const fullId = useId();
@@ -27,11 +32,16 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
   }, []);
 
   const elapsedMs = now - pending.receivedAt;
-  const remainingSec = Math.max(0, Math.ceil(pending.timeoutSecs - elapsedMs / 1000));
+  const remainingSec = Math.max(
+    0,
+    Math.ceil(pending.timeoutSecs - elapsedMs / 1000),
+  );
 
   // Say what the text below does not show. A one-shot summary is already complete.
   const notes = [
-    /\[redacted/i.test(pending.argumentsSummary + (pending.argumentsFull ?? '')) && t('agent.approval_masked'),
+    /\[redacted/i.test(
+      pending.argumentsSummary + (pending.argumentsFull ?? ''),
+    ) && t('agent.approval_masked'),
     !pending.argumentsFull && !pending.oneShot && t('agent.approval_shortened'),
     pending.argumentsRounded && t('agent.approval_rounded'),
   ].filter((note): note is string => Boolean(note));
@@ -45,13 +55,13 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
     >
       <div className="chat-approval-card max-w-4xl mx-auto flex min-h-0 flex-col gap-2">
         <div className="chat-approval-detail flex items-start gap-3">
-          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-status-warning" aria-hidden="true" />
+          <AlertTriangle
+            className="h-5 w-5 shrink-0 mt-0.5 text-status-warning"
+            aria-hidden="true"
+          />
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <p
-                id={titleId}
-                className="text-sm font-semibold text-pc-text"
-              >
+              <p id={titleId} className="text-sm font-semibold text-pc-text">
                 {t('agent.approval_title')}
               </p>
               <span
@@ -62,15 +72,14 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
               </span>
             </div>
             <p className="text-xs mt-1 text-pc-text-secondary">
-              <span className="text-pc-text-muted">{t('agent.approval_tool')}:</span>{' '}
+              <span className="text-pc-text-muted">
+                {t('agent.approval_tool')}:
+              </span>{' '}
               <span className="font-mono break-all">{pending.toolName}</span>
             </p>
             {pending.argumentsSummary && (
               <>
-                <p
-                  className="text-xs mt-1 text-pc-text-muted"
-                  id={argumentsId}
-                >
+                <p className="text-xs mt-1 text-pc-text-muted" id={argumentsId}>
                   {t('agent.approval_arguments')}:
                 </p>
                 <pre
@@ -82,8 +91,10 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
                 </pre>
               </>
             )}
-            {notes.map(note => (
-              <p key={note} className="text-xs mt-1 text-status-warning">{note}</p>
+            {notes.map((note) => (
+              <p key={note} className="text-xs mt-1 text-status-warning">
+                {note}
+              </p>
             ))}
             {pending.argumentsFull && (
               <>
@@ -103,11 +114,7 @@ export default function ApprovalBanner({ pending, onRespond }: ApprovalBannerPro
         </div>
 
         <div className="chat-approval-actions flex items-center gap-2 justify-end">
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => onRespond('deny')}
-          >
+          <Button size="sm" variant="danger" onClick={() => onRespond('deny')}>
             <X className="h-3.5 w-3.5" />
             {t('agent.approval_deny')}
           </Button>

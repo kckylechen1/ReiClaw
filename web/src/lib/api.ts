@@ -2,10 +2,10 @@ import type {
   StatusResponse,
   Session,
   SessionMessagesResponse,
-} from "../types/api";
-import { clearToken, getToken, setToken } from "./auth";
-import { apiOrigin, basePath } from "./basePath";
-import { ownerFetch } from "./ownerKey";
+} from '../types/api';
+import { clearToken, getToken, setToken } from './auth';
+import { apiOrigin, basePath } from './basePath';
+import { ownerFetch } from './ownerKey';
 
 // ---------------------------------------------------------------------------
 // Base fetch wrapper
@@ -13,8 +13,8 @@ import { ownerFetch } from "./ownerKey";
 
 export class UnauthorizedError extends Error {
   constructor() {
-    super("Unauthorized");
-    this.name = "UnauthorizedError";
+    super('Unauthorized');
+    this.name = 'UnauthorizedError';
   }
 }
 
@@ -36,7 +36,7 @@ export class ApiError extends Error {
     },
   ) {
     super(`[${envelope.code}] ${envelope.message}`);
-    this.name = "ApiError";
+    this.name = 'ApiError';
   }
 }
 
@@ -70,32 +70,32 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const token = getToken();
   const url = `${apiOrigin}${basePath}${path}`;
-  const method = (options.method ?? "GET").toUpperCase();
+  const method = (options.method ?? 'GET').toUpperCase();
   // Only idempotent, body-less GETs are safe to coalesce. Skip coalescing when
   // the request carries custom headers (which could change the response) or an
   // AbortSignal — the cached entry closes over the FIRST caller's options, so a
   // later caller would silently get the wrong response and have its signal
   // ignored. Plain header-less, signal-less GETs still share one request.
   const coalesceKey =
-    method === "GET" && !options.body && !options.headers && !options.signal
-      ? `${token ?? ""} ${url}`
+    method === 'GET' && !options.body && !options.headers && !options.signal
+      ? `${token ?? ''} ${url}`
       : null;
 
   const doFetch = async (): Promise<RawResult> => {
     const headers = new Headers(options.headers);
     if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
+      headers.set('Authorization', `Bearer ${token}`);
     }
     if (
       options.body &&
-      typeof options.body === "string" &&
-      !headers.has("Content-Type")
+      typeof options.body === 'string' &&
+      !headers.has('Content-Type')
     ) {
-      headers.set("Content-Type", "application/json");
+      headers.set('Content-Type', 'application/json');
     }
     const response = await ownerFetch(url, { ...options, headers });
     const text =
-      response.status === 204 ? "" : await response.text().catch(() => "");
+      response.status === 204 ? '' : await response.text().catch(() => '');
     return {
       ok: response.ok,
       status: response.status,
@@ -120,7 +120,7 @@ export async function apiFetch<T = unknown>(
 
   if (result.status === 401) {
     clearToken();
-    window.dispatchEvent(new Event("reiclaw-unauthorized"));
+    window.dispatchEvent(new Event('reiclaw-unauthorized'));
     throw new UnauthorizedError();
   }
 
@@ -135,9 +135,9 @@ export async function apiFetch<T = unknown>(
         const parsed = JSON.parse(result.text);
         if (
           parsed &&
-          typeof parsed === "object" &&
-          typeof parsed.code === "string" &&
-          typeof parsed.message === "string"
+          typeof parsed === 'object' &&
+          typeof parsed.code === 'string' &&
+          typeof parsed.message === 'string'
         ) {
           throw new ApiError(result.status, parsed);
         }
@@ -163,7 +163,7 @@ export async function apiFetch<T = unknown>(
 function unwrapField<T>(value: T | Record<string, T>, key: string): T {
   if (
     value !== null &&
-    typeof value === "object" &&
+    typeof value === 'object' &&
     !Array.isArray(value) &&
     key in value
   ) {
@@ -181,29 +181,29 @@ function unwrapField<T>(value: T | Record<string, T>, key: string): T {
 
 /** Best-effort human label for the paired device, shown in the device list. */
 function pairingDeviceName(): string {
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   const browser = /Edg/.test(ua)
-    ? "Edge"
+    ? 'Edge'
     : /OPR|Opera/.test(ua)
-      ? "Opera"
+      ? 'Opera'
       : /Chrome/.test(ua)
-        ? "Chrome"
+        ? 'Chrome'
         : /Firefox/.test(ua)
-          ? "Firefox"
+          ? 'Firefox'
           : /Safari/.test(ua)
-            ? "Safari"
-            : "Browser";
+            ? 'Safari'
+            : 'Browser';
   const os = /Windows/.test(ua)
-    ? "Windows"
+    ? 'Windows'
     : /Android/.test(ua)
-      ? "Android"
+      ? 'Android'
       : /iPhone|iPad|iOS/.test(ua)
-        ? "iOS"
+        ? 'iOS'
         : /Mac/.test(ua)
-          ? "macOS"
+          ? 'macOS'
           : /Linux/.test(ua)
-            ? "Linux"
-            : "";
+            ? 'Linux'
+            : '';
   return os ? `${browser} on ${os}` : browser;
 }
 
@@ -213,17 +213,17 @@ export async function pair(code: string): Promise<{ token: string }> {
   // can be revoked. /pair only persists the bearer token, leaving the device
   // invisible/unmanageable in the UI. Both are unauthenticated (code-gated).
   const response = await fetch(`${basePath}/api/pair`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       code,
       device_name: pairingDeviceName(),
-      device_type: "browser",
+      device_type: 'browser',
     }),
   });
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
+    const text = await response.text().catch(() => '');
     throw new Error(
       `Pairing failed (${response.status}): ${text || response.statusText}`,
     );
@@ -248,7 +248,7 @@ export async function getAdminPairCode(): Promise<{
     }>;
   }
 
-  const response = await fetch("/admin/paircode");
+  const response = await fetch('/admin/paircode');
   if (!response.ok) {
     throw new Error(`Failed to fetch pairing code (${response.status})`);
   }
@@ -282,7 +282,7 @@ export async function getPublicHealth(): Promise<{
 
 /** Pass the agent alias to read its resolved model instead of the gateway default. */
 export function getStatus(agent?: string): Promise<StatusResponse> {
-  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : "";
+  const qs = agent ? `?agent=${encodeURIComponent(agent)}` : '';
   return apiFetch<StatusResponse>(`/api/status${qs}`);
 }
 
@@ -311,14 +311,14 @@ export function putProp(
   value: unknown,
   comment?: string,
 ): Promise<PropResponse> {
-  return apiFetch<PropResponse>("/api/config/prop", {
-    method: "PUT",
+  return apiFetch<PropResponse>('/api/config/prop', {
+    method: 'PUT',
     body: JSON.stringify({ path, value, comment }),
   });
 }
 
 export function listProps(prefix?: string): Promise<ListResponse> {
-  const q = prefix ? `?prefix=${encodeURIComponent(prefix)}` : "";
+  const q = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
   return apiFetch<ListResponse>(`/api/config/list${q}`);
 }
 
@@ -347,14 +347,14 @@ export const ATTACHMENT_MAX_TEXT_BYTES = 64 * 1024;
 export const ATTACHMENT_MAX_PER_MESSAGE = 4;
 /** MIME types the attachment endpoint accepts. */
 export const ATTACHMENT_ACCEPTED_MIME = [
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/json',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
 ] as const;
 
 export interface UploadedAttachment {
@@ -373,7 +373,7 @@ export interface UploadedAttachment {
  */
 /** Effective server-side byte cap for one file by MIME type. */
 export function attachmentMaxBytes(mime: string): number {
-  return mime.startsWith("text/") || mime === "application/json"
+  return mime.startsWith('text/') || mime === 'application/json'
     ? ATTACHMENT_MAX_TEXT_BYTES
     : ATTACHMENT_MAX_BYTES;
 }
@@ -387,11 +387,11 @@ export async function uploadAttachment(
   const qs = new URLSearchParams({
     session_id: sessionId,
     agent,
-    file_name: file.name || "attachment",
+    file_name: file.name || 'attachment',
   });
   return apiFetch<UploadedAttachment>(`/api/attachments?${qs}`, {
-    method: "POST",
-    headers: { "Content-Type": file.type || "text/plain" },
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'text/plain' },
     body: file,
     signal,
   });
@@ -402,12 +402,12 @@ export async function uploadAttachment(
 // ---------------------------------------------------------------------------
 
 export function getSessions(signal?: AbortSignal): Promise<Session[]> {
-  return apiFetch<Session[] | { sessions: Session[] }>("/api/sessions", { signal }).then(
-    (data) => {
-      const result = unwrapField(data, "sessions");
-      return Array.isArray(result) ? result : [];
-    },
-  );
+  return apiFetch<Session[] | { sessions: Session[] }>('/api/sessions', {
+    signal,
+  }).then((data) => {
+    const result = unwrapField(data, 'sessions');
+    return Array.isArray(result) ? result : [];
+  });
 }
 
 /** Load the persisted WebSocket transcript for this conversation. */
@@ -422,9 +422,12 @@ export function getSessionMessages(
 }
 
 /** The rename handler adds gw_ itself, unlike the delete handler. */
-export function renameSession(id: string, name: string): Promise<{ session_id: string; name: string }> {
+export function renameSession(
+  id: string,
+  name: string,
+): Promise<{ session_id: string; name: string }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(id)}`, {
-    method: "PUT",
+    method: 'PUT',
     body: JSON.stringify({ name }),
   });
 }
@@ -438,10 +441,13 @@ export async function deleteSession(
   try {
     const result = await apiFetch<{ deleted: boolean; session_id?: string }>(
       `/api/sessions/${encodeURIComponent(sessionKey)}`,
-      { method: "DELETE" },
+      { method: 'DELETE' },
     );
-    if (result.deleted !== true || (result.session_id && result.session_id !== sessionKey)) {
-      throw new Error("Delete was not confirmed.");
+    if (
+      result.deleted !== true ||
+      (result.session_id && result.session_id !== sessionKey)
+    ) {
+      throw new Error('Delete was not confirmed.');
     }
     return result;
   } catch (error) {
@@ -449,8 +455,9 @@ export async function deleteSession(
       // A missing row is already gone. Persistence disabled also returns
       // 404, but it is not a receipt for deletion.
       const body = JSON.parse(error.result.text);
-      if (body?.error === "Session not found") return { deleted: false, absent: true };
-      if (body?.error === "Session persistence is disabled")
+      if (body?.error === 'Session not found')
+        return { deleted: false, absent: true };
+      if (body?.error === 'Session persistence is disabled')
         throw new SessionPersistenceDisabled(body.error);
     }
     throw error;
@@ -464,7 +471,7 @@ export async function deleteSession(
 export function abortSession(id: string): Promise<{ status: string }> {
   return apiFetch<{ status: string }>(
     `/api/sessions/${encodeURIComponent(id)}/abort`,
-    { method: "POST" },
+    { method: 'POST' },
   );
 }
 
@@ -475,7 +482,7 @@ export function abortSession(id: string): Promise<{ status: string }> {
 /** Mirrors `zeroclaw_log::event::LogEvent` (Rust is the source of truth). */
 export interface LogEvent {
   id: string;
-  "@timestamp": string;
+  '@timestamp': string;
   severity_number: number;
   severity_text: string;
   event: { category: string; action: string; outcome?: string };
@@ -504,9 +511,9 @@ interface LogsQueryParams {
 export function getLogs(params: LogsQueryParams = {}): Promise<LogsResponse> {
   const usp = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null || value === "") continue;
+    if (value === undefined || value === null || value === '') continue;
     usp.set(key, String(value));
   }
   const qs = usp.toString();
-  return apiFetch<LogsResponse>(`/api/logs${qs ? `?${qs}` : ""}`);
+  return apiFetch<LogsResponse>(`/api/logs${qs ? `?${qs}` : ''}`);
 }

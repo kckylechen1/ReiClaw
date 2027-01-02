@@ -156,8 +156,11 @@ cargo web install       # npm install in web/
 ## CI and release builds
 
 `scripts/dev/pre-push.sh --web` and CI's Policy and Web job run the same web
-checks in `web/`. Run `npm ci`, then `npm run test:review`, `npm run test:chat`
-(including PWA) and `npm run test:monitor`. Both `npm run build` and
+checks in `web/`. Run `npm ci`, then `npm run check` for Biome lint and format
+checks, followed by `npm run test:review`, `npm run test:chat` (including PWA),
+and `npm run test:monitor`. Locally in `web/`, run `npm run format` to auto-fix
+formatting, `npm run format:check` to verify formatting only, or `npm run lint`
+for strict lint and React Hook checks. Both `npm run build` and
 `npm run build:client` typecheck the client before bundling it.
 Rust jobs use a `web/dist/.gitkeep` placeholder to compile without the bundle.
 Build the client separately when packaging a release.

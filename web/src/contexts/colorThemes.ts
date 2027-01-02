@@ -1,20 +1,33 @@
 import themesData from './themes.json';
 
 export type ColorThemeId =
-  | 'operator-dark' | 'operator-light'
-  | 'default-dark' | 'default-light' | 'oled-black'
+  | 'operator-dark'
+  | 'operator-light'
+  | 'default-dark'
+  | 'default-light'
+  | 'oled-black'
   | 'icy-blue'
-  | 'nord-dark' | 'nord-light'
-  | 'dracula' | 'monokai'
-  | 'solarized-dark' | 'solarized-light'
-  | 'kanagawa-wave' | 'kanagawa-dragon' | 'kanagawa-lotus'
-  | 'rose-pine' | 'rose-pine-moon' | 'rose-pine-dawn'
+  | 'nord-dark'
+  | 'nord-light'
+  | 'dracula'
+  | 'monokai'
+  | 'solarized-dark'
+  | 'solarized-light'
+  | 'kanagawa-wave'
+  | 'kanagawa-dragon'
+  | 'kanagawa-lotus'
+  | 'rose-pine'
+  | 'rose-pine-moon'
+  | 'rose-pine-dawn'
   | 'night-owl'
-  | 'everforest-dark' | 'everforest-light'
+  | 'everforest-dark'
+  | 'everforest-light'
   | 'cobalt2'
-  | 'flexoki-dark' | 'flexoki-light'
+  | 'flexoki-dark'
+  | 'flexoki-light'
   | 'hacker-green'
-  | 'material-dark' | 'material-light';
+  | 'material-dark'
+  | 'material-light';
 
 export interface ColorThemeDef {
   id: ColorThemeId;
@@ -24,10 +37,14 @@ export interface ColorThemeDef {
   vars: Record<string, string>;
 }
 
-export const colorThemes: ColorThemeDef[] = themesData as unknown as ColorThemeDef[];
+export const colorThemes: ColorThemeDef[] =
+  themesData as unknown as ColorThemeDef[];
 
 export const colorThemeMap: Record<ColorThemeId, ColorThemeDef> =
-  Object.fromEntries(colorThemes.map(t => [t.id, t])) as Record<ColorThemeId, ColorThemeDef>;
+  Object.fromEntries(colorThemes.map((t) => [t.id, t])) as Record<
+    ColorThemeId,
+    ColorThemeDef
+  >;
 
 // "Operator Console" is the new default palette (Wave 1 redesign). The
 // existing themes remain selectable; only the fallback default changes when no

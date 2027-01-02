@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { TurnSequencer, type SequencedRelease } from './turnSequencer';
 
-type Ev = { type: 'chunk'; text: string } | { type: 'done' } | { type: 'tool_result' } | { type: 'terminal' };
+type Ev =
+  | { type: 'chunk'; text: string }
+  | { type: 'done' }
+  | { type: 'tool_result' }
+  | { type: 'terminal' };
 
 /** Minimal stand-in for the AgentContext stream state: chunks append to the
  *  streaming buffer, `done` commits it as a message and clears the buffer. */
@@ -60,7 +64,11 @@ const chunk = (text: string): Ev => ({ type: 'chunk', text });
   assert.equal(s.terminal, false, 'terminal held behind missing chunks');
   s.apply(seq.offer(2, chunk('lo')));
   s.apply(seq.offer(1, chunk('hel')));
-  assert.deepEqual(s.messages, ['hello'], 'done committed the FULL ordered text');
+  assert.deepEqual(
+    s.messages,
+    ['hello'],
+    'done committed the FULL ordered text',
+  );
   assert.equal(s.buffer, '');
   assert.equal(s.terminal, true);
   assert.equal(seq.resumeSeq, 5);

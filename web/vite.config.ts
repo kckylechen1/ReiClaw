@@ -1,21 +1,20 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
-import path from "path";
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import path from 'path';
 
-const gatewayHost = process.env.REI_GATEWAY_HOST ?? "127.0.0.1";
-const gatewayPort = process.env.REI_GATEWAY_PORT ?? "42617";
+const gatewayHost = process.env.REI_GATEWAY_HOST ?? '127.0.0.1';
+const gatewayPort = process.env.REI_GATEWAY_PORT ?? '42617';
 const gatewayTarget = `http://${gatewayHost}:${gatewayPort}`;
 
 // Extra Host header values the dev server will accept, comma-separated, e.g.
 // REI_WEB_ALLOWED_HOSTS=my-box.internal,dev.example.com. Unset → Vite default.
-const allowedHosts = process.env.REI_WEB_ALLOWED_HOSTS
-  ?.split(",")
+const allowedHosts = process.env.REI_WEB_ALLOWED_HOSTS?.split(',')
   .map((h) => h.trim())
   .filter(Boolean);
 
 export default defineConfig(({ command }) => ({
-  base: command === "serve" ? "/" : "/_app/",
+  base: command === 'serve' ? '/' : '/_app/',
   plugins: [
     react(),
     tailwindcss(),
@@ -27,12 +26,12 @@ export default defineConfig(({ command }) => ({
     // working identically in dev and prod without copying assets into a
     // `public/_app/` mirror.
     {
-      name: "reiclaw-dev-app-prefix",
-      apply: "serve",
+      name: 'reiclaw-dev-app-prefix',
+      apply: 'serve',
       configureServer(server) {
         server.middlewares.use((req, _res, next) => {
-          if (req.url?.startsWith("/_app/")) {
-            req.url = req.url.slice("/_app".length);
+          if (req.url?.startsWith('/_app/')) {
+            req.url = req.url.slice('/_app'.length);
           }
           next();
         });
@@ -41,28 +40,35 @@ export default defineConfig(({ command }) => ({
   ],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      '@': path.resolve(__dirname, './src'),
     },
   },
   build: {
-    outDir: "dist",
-    target: ["chrome111", "edge111", "firefox113", "safari16.2"],
+    outDir: 'dist',
+    target: ['chrome111', 'edge111', 'firefox113', 'safari16.2'],
   },
   server: {
     allowedHosts,
     proxy: {
-      "/api":            { target: gatewayTarget, changeOrigin: true },
-      "^/acp(?:\\?.*)?$": { target: gatewayTarget, changeOrigin: true, ws: true },
-      "/ws":             { target: gatewayTarget, changeOrigin: true, ws: true },
-      "/admin":          { target: gatewayTarget, changeOrigin: true },
-      "/health":         { target: gatewayTarget, changeOrigin: true },
+      '/api': { target: gatewayTarget, changeOrigin: true },
+      '^/acp(?:\\?.*)?$': {
+        target: gatewayTarget,
+        changeOrigin: true,
+        ws: true,
+      },
+      '/ws': { target: gatewayTarget, changeOrigin: true, ws: true },
+      '/admin': { target: gatewayTarget, changeOrigin: true },
+      '/health': { target: gatewayTarget, changeOrigin: true },
       // Exact-match the gateway pairing endpoints (/pair, /pair/code) so the
       // prefix doesn't swallow the client route /pairing — a bare "/pair" key
       // proxies /pairing to the gateway, which serves its own built UI and
       // breaks a refresh on the pairing page (same fix as the /acp regex above).
-      "^/pair(?:/code)?(?:\\?.*)?$": { target: gatewayTarget, changeOrigin: true },
-      "/webhook":        { target: gatewayTarget, changeOrigin: true },
-      "/hooks":          { target: gatewayTarget, changeOrigin: true },
+      '^/pair(?:/code)?(?:\\?.*)?$': {
+        target: gatewayTarget,
+        changeOrigin: true,
+      },
+      '/webhook': { target: gatewayTarget, changeOrigin: true },
+      '/hooks': { target: gatewayTarget, changeOrigin: true },
     },
   },
 }));

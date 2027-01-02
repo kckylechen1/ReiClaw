@@ -1,0 +1,5 @@
+# Bulk formatting commits to ignore in `git blame`.
+# Configure locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Initial Biome baseline reformat of web/ sources
+aad1a94bd1f47d66030782c9ff124726fe2cd431

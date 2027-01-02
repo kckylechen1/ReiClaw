@@ -32,8 +32,16 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: 'help', usage: '/help', descriptionKey: 'agent.cmd_help_help' },
   { name: 'clear', usage: '/clear', descriptionKey: 'agent.cmd_help_clear' },
   { name: 'new', usage: '/new', descriptionKey: 'agent.cmd_help_new' },
-  { name: 'model', usage: '/model [name]', descriptionKey: 'agent.cmd_help_model' },
-  { name: 'btw', usage: '/btw [question]', descriptionKey: 'agent.cmd_help_btw' },
+  {
+    name: 'model',
+    usage: '/model [name]',
+    descriptionKey: 'agent.cmd_help_model',
+  },
+  {
+    name: 'btw',
+    usage: '/btw [question]',
+    descriptionKey: 'agent.cmd_help_btw',
+  },
 ] as const;
 
 export interface ParsedCommand {
@@ -50,7 +58,9 @@ export interface ParsedCommand {
  */
 export function isSlashCommand(input: string): boolean {
   const trimmed = input.trimStart();
-  return trimmed.startsWith('/') && !trimmed.startsWith('//') && trimmed.length > 1;
+  return (
+    trimmed.startsWith('/') && !trimmed.startsWith('//') && trimmed.length > 1
+  );
 }
 
 /**
@@ -87,6 +97,8 @@ export function matchCommands(prefix: string): CommandSpec[] {
 
 /** Markdown body for `/help`, derived from {@link COMMANDS}. */
 export function helpText(): string {
-  const lines = COMMANDS.map((c) => `- \`${c.usage}\` — ${t(c.descriptionKey)}`);
+  const lines = COMMANDS.map(
+    (c) => `- \`${c.usage}\` — ${t(c.descriptionKey)}`,
+  );
   return `**${t('agent.cmd_help_header')}**\n${lines.join('\n')}\n\n${t('agent.cmd_help_escape')}`;
 }

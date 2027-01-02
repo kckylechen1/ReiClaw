@@ -11,7 +11,11 @@ interface CommandPaletteProps {
   onOpenSettings: () => void;
 }
 
-export default function CommandPalette({ open, onClose, onOpenSettings }: CommandPaletteProps) {
+export default function CommandPalette({
+  open,
+  onClose,
+  onOpenSettings,
+}: CommandPaletteProps) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
@@ -19,13 +23,22 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
   const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  useFocusTrap(dialogRef, { enabled: open, onClose, filterVisible: true, preventDefaultOnEscape: true });
+  useFocusTrap(dialogRef, {
+    enabled: open,
+    onClose,
+    filterVisible: true,
+    preventDefaultOnEscape: true,
+  });
 
   const search = query.trim().toLowerCase();
   const results = [
     ...navigation,
     { to: null, icon: Settings, labelKey: 'settings.title' },
-  ].filter(item => t(item.labelKey).toLowerCase().includes(search) || (item.to ?? 'settings').includes(search));
+  ].filter(
+    (item) =>
+      t(item.labelKey).toLowerCase().includes(search) ||
+      (item.to ?? 'settings').includes(search),
+  );
 
   useEffect(() => {
     if (open) {
@@ -42,9 +55,12 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
   };
 
   // Keep the highlighted row scrolled into view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll when filtered result count changes
   useEffect(() => {
     if (!open) return;
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-cmdk-index="${selected}"]`);
+    const el = listRef.current?.querySelector<HTMLElement>(
+      `[data-cmdk-index="${selected}"]`,
+    );
     el?.scrollIntoView({ block: 'nearest' });
   }, [selected, open, results.length]);
 
@@ -56,7 +72,9 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelected((s) => (results.length ? (s - 1 + results.length) % results.length : 0));
+      setSelected((s) =>
+        results.length ? (s - 1 + results.length) % results.length : 0,
+      );
       return;
     }
     if (e.key === 'Enter') {
@@ -93,12 +111,18 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
       >
         {/* Search input */}
         <div className="flex items-center gap-2.5 border-b border-pc-border px-3.5">
-          <Search className="h-4 w-4 shrink-0 text-pc-text-muted" aria-hidden="true" />
+          <Search
+            className="h-4 w-4 shrink-0 text-pc-text-muted"
+            aria-hidden="true"
+          />
           <input
             ref={inputRef}
             type="text"
             value={query}
-            onChange={(e) => { setQuery(e.target.value); setSelected(0); }}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelected(0);
+            }}
             placeholder={t('nav.cmdk.placeholder')}
             aria-label={t('nav.cmdk.placeholder')}
             autoComplete="off"
@@ -133,7 +157,9 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
                   onMouseMove={() => setSelected(i)}
                   className={[
                     'flex w-full items-center gap-3 rounded-[var(--radius-md)] px-3 py-2 text-left text-sm transition-colors',
-                    isSel ? 'bg-pc-accent/10 text-pc-text' : 'text-pc-text-secondary',
+                    isSel
+                      ? 'bg-pc-accent/10 text-pc-text'
+                      : 'text-pc-text-secondary',
                   ].join(' ')}
                 >
                   <Icon
@@ -142,7 +168,10 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
                   />
                   <span className="flex-1 truncate">{t(d.labelKey)}</span>
                   {isSel && (
-                    <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-pc-text-muted" aria-hidden="true" />
+                    <CornerDownLeft
+                      className="h-3.5 w-3.5 shrink-0 text-pc-text-muted"
+                      aria-hidden="true"
+                    />
                   )}
                 </button>
               );
@@ -153,16 +182,24 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
         {/* Footer hint */}
         <div className="flex items-center gap-3 border-t border-pc-border px-3.5 py-2 text-[11px] text-pc-text-faint">
           <span className="flex items-center gap-1">
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">↑</kbd>
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">↓</kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              ↑
+            </kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              ↓
+            </kbd>
             {t('nav.cmdk.hint.navigate')}
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">↵</kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              ↵
+            </kbd>
             {t('nav.cmdk.hint.open')}
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">esc</kbd>
+            <kbd className="rounded-[var(--radius-sm)] border border-pc-border bg-pc-elevated px-1.5 py-0.5 font-mono">
+              esc
+            </kbd>
             {t('nav.cmdk.hint.dismiss')}
           </span>
         </div>

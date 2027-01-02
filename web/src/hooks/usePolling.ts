@@ -1,4 +1,4 @@
-import { useEffect, useRef, type DependencyList } from "react";
+import { useEffect, useRef, type DependencyList } from 'react';
 
 /**
  * Poll `callback` on an interval, but only while the browser tab is visible.
@@ -39,12 +39,11 @@ export function usePolling(
     const onVisibility = () => {
       if (!document.hidden) void cbRef.current(isStale);
     };
-    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       stale = true;
       window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intervalMs, enabled, ...deps]);
 }

@@ -15,16 +15,24 @@ if (!unsupportedBrowser) {
       <BrowserRouter basename={basePath || '/'}>
         <App />
       </BrowserRouter>
-    </React.StrictMode>
+    </React.StrictMode>,
   );
 
   // Never let a development server take over an installed client.
-  if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.register(`${basePath}/_app/sw.js`, {
-      scope: `${basePath}/`,
-      updateViaCache: 'none',
-    }).catch(() => {
-      console.warn('ReiClaw could not register its offline screen. Online chat is still available.');
-    });
+  if (
+    import.meta.env.PROD &&
+    window.isSecureContext &&
+    'serviceWorker' in navigator
+  ) {
+    navigator.serviceWorker
+      .register(`${basePath}/_app/sw.js`, {
+        scope: `${basePath}/`,
+        updateViaCache: 'none',
+      })
+      .catch(() => {
+        console.warn(
+          'ReiClaw could not register its offline screen. Online chat is still available.',
+        );
+      });
   }
 }

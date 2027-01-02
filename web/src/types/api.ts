@@ -24,41 +24,41 @@ export interface Session {
 
 export interface WsMessage {
   type:
-    | "message"
-    | "chunk"
-    | "chunk_reset"
-    | "thinking"
-    | "tool_call"
-    | "tool_result"
-    | "done"
-    | "error"
-    | "ack"
-    | "btw_response"
-    | "btw_error"
-    | "session_start"
-    | "connected"
-    | "approval_request"
-    | "history_trimmed"
-    | "aborted"
-    | "turn_state"
+    | 'message'
+    | 'chunk'
+    | 'chunk_reset'
+    | 'thinking'
+    | 'tool_call'
+    | 'tool_result'
+    | 'done'
+    | 'error'
+    | 'ack'
+    | 'btw_response'
+    | 'btw_error'
+    | 'session_start'
+    | 'connected'
+    | 'approval_request'
+    | 'history_trimmed'
+    | 'aborted'
+    | 'turn_state'
     // S2 turn-control transport (#498, adopted by the web client in #549).
     // Display payloads (`chunk`, `done`, …) arrive as `WsMessage` wrapped in
     // `turn_event.event` and `turn_replay.events[]`.
-    | "turn_ready"
-    | "turn_ack"
-    | "turn_steer_ack"
-    | "turn_event"
-    | "turn_replay"
-    | "turn_cancel_ack"
-    | "turn_error"
-    | "turn_gap"
+    | 'turn_ready'
+    | 'turn_ack'
+    | 'turn_steer_ack'
+    | 'turn_event'
+    | 'turn_replay'
+    | 'turn_cancel_ack'
+    | 'turn_error'
+    | 'turn_gap'
     // Terminal marker wrapped in `turn_event.event` / `turn_replay.events[]`;
     // never a top-level wire frame.
-    | "turn_terminal";
+    | 'turn_terminal';
   content?: string;
   full_response?: string;
   name?: string;
-  args?: any;
+  args?: unknown;
   output?: string;
   id?: string;
   message?: string;
@@ -130,7 +130,7 @@ export interface WsMessage {
   outcome?: string;
 }
 
-export type ApprovalDecision = "approve" | "deny" | "always";
+export type ApprovalDecision = 'approve' | 'deny' | 'always';
 
 export interface PendingApproval {
   requestId: string;
@@ -162,4 +162,3 @@ export interface SessionMessagesResponse {
   messages: SessionMessageRow[];
   session_persistence: boolean;
 }
-

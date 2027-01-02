@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentProvider } from '@/contexts/AgentContext';
 import { AgentChatInner, type AgentChatStatus } from '@/pages/AgentChat';
-import { ChatTabBar, type TabIndicator, type WorkspaceLayout } from '@/components/ChatTabBar';
+import {
+  ChatTabBar,
+  type TabIndicator,
+  type WorkspaceLayout,
+} from '@/components/ChatTabBar';
 import { basePath } from '@/lib/basePath';
 import type { AgentPickerSummary } from '@/lib/agents';
 
@@ -42,9 +46,11 @@ function dedupe(aliases: string[]): string[] {
 
 /** Never guess between agents or open a disabled, stale stored alias. */
 export function launchAlias(agents: AgentPickerSummary[]): string | undefined {
-  const enabled = agents.filter(agent => agent.enabled);
+  const enabled = agents.filter((agent) => agent.enabled);
   const last = loadPersisted().activeAlias;
-  return enabled.length === 1 ? enabled[0]?.alias : enabled.find(agent => agent.alias === last)?.alias;
+  return enabled.length === 1
+    ? enabled[0]?.alias
+    : enabled.find((agent) => agent.alias === last)?.alias;
 }
 
 export interface ChatWorkspaceProps {
@@ -64,16 +70,23 @@ export interface ChatWorkspaceProps {
  * so background chats stay connected and keep streaming. A pane only unmounts —
  * and its socket only closes — when its tab is explicitly closed.
  */
-export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorkspaceProps) {
+export default function ChatWorkspace({
+  initialAlias,
+  phone = false,
+}: ChatWorkspaceProps) {
   const persisted = useRef<Partial<PersistedState>>(loadPersisted());
 
   const [openChats, setOpenChats] = useState<string[]>(() => {
     const saved = persisted.current.openChats;
-    const fromStorage = Array.isArray(saved) ? saved.filter(alias => typeof alias === 'string') : [];
+    const fromStorage = Array.isArray(saved)
+      ? saved.filter((alias) => typeof alias === 'string')
+      : [];
     return dedupe([...fromStorage, initialAlias]);
   });
   const [activeAlias, setActiveAlias] = useState<string>(initialAlias);
-  const [layout, setLayout] = useState<WorkspaceLayout>(persisted.current.layout ?? 'tabs');
+  const [layout, setLayout] = useState<WorkspaceLayout>(
+    persisted.current.layout ?? 'tabs',
+  );
   const [splitAliases, setSplitAliases] = useState<[string, string | null]>(
     persisted.current.splitAliases ?? [initialAlias, null],
   );
@@ -81,7 +94,9 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
   // Per-alias streaming / unread bookkeeping. Kept in a ref (source of truth,
   // mutated synchronously from onStatus) plus mirrored to state for rendering.
   const statusRef = useRef<Record<string, PaneStatus>>({});
-  const [indicators, setIndicators] = useState<Record<string, TabIndicator>>({});
+  const [indicators, setIndicators] = useState<Record<string, TabIndicator>>(
+    {},
+  );
 
   // A phone shows one conversation at a time. Retain the desktop layout and
   // every open provider when the viewport changes.
@@ -90,7 +105,9 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
   // The two aliases shown in split. Default the second to the next open chat
   // after the active one (or the active itself if it's the only chat).
   const resolvedSplit = useMemo<[string, string | null]>(() => {
-    const left = openChats.includes(splitAliases[0]) ? splitAliases[0] : activeAlias;
+    const left = openChats.includes(splitAliases[0])
+      ? splitAliases[0]
+      : activeAlias;
     let right = splitAliases[1];
     if (!right || !openChats.includes(right) || right === left) {
       right = openChats.find((a) => a !== left) ?? null;
@@ -104,7 +121,9 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
   // Set of aliases currently visible (so background panes can be `hidden`).
   const visibleAliases = useMemo<Set<string>>(() => {
     if (effectiveLayout === 'split') {
-      return new Set([resolvedSplit[0], resolvedSplit[1]].filter(Boolean) as string[]);
+      return new Set(
+        [resolvedSplit[0], resolvedSplit[1]].filter(Boolean) as string[],
+      );
     }
     return new Set([activeAlias]);
   }, [effectiveLayout, resolvedSplit, activeAlias]);
@@ -128,20 +147,25 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
   // Stable ref to the latest syncIndicators so the per-alias onStatus closures
   // (cached for identity stability) always run against current visibility.
   const syncIndicatorsRef = useRef(syncIndicators);
-  useEffect(() => { syncIndicatorsRef.current = syncIndicators; }, [syncIndicators]);
+  useEffect(() => {
+    syncIndicatorsRef.current = syncIndicators;
+  }, [syncIndicators]);
 
   // Status callback handed to each pane. Marks a hidden tab unread when its
   // live reply changes. Tracks streaming from `typing`. Cached per alias so
   // each pane receives a STABLE function identity — otherwise AgentChatInner's
   // onStatus effect would re-run on every workspace render.
-  const onStatusCacheRef = useRef<Record<string, (s: AgentChatStatus) => void>>({});
+  const onStatusCacheRef = useRef<Record<string, (s: AgentChatStatus) => void>>(
+    {},
+  );
   const onStatusFor = useCallback((alias: string) => {
     const cached = onStatusCacheRef.current[alias];
     if (cached) return cached;
     const fn = (s: AgentChatStatus) => {
       const prev = statusRef.current[alias];
       const visible = visibleAliasesRef.current.has(alias);
-      const arrived = s.latestReplyId !== null && s.latestReplyId !== prev?.latestReplyId;
+      const arrived =
+        s.latestReplyId !== null && s.latestReplyId !== prev?.latestReplyId;
       statusRef.current[alias] = {
         latestReplyId: s.latestReplyId,
         streaming: s.typing,
@@ -172,14 +196,25 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
   // Open + activate the route alias on mount and on every change, without
   // remounting the workspace (the workspace is keyed by nothing volatile).
   useEffect(() => {
-    setOpenChats((prev) => (prev.includes(initialAlias) ? prev : [...prev, initialAlias]));
+    setOpenChats((prev) =>
+      prev.includes(initialAlias) ? prev : [...prev, initialAlias],
+    );
     setActiveAlias(initialAlias);
   }, [initialAlias]);
 
   // Persist workspace shape on any structural change.
   useEffect(() => {
-    const snapshot: PersistedState = { openChats, activeAlias, layout, splitAliases: resolvedSplit };
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot)); } catch { /* noop */ }
+    const snapshot: PersistedState = {
+      openChats,
+      activeAlias,
+      layout,
+      splitAliases: resolvedSplit,
+    };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {
+      /* noop */
+    }
   }, [openChats, activeAlias, layout, resolvedSplit]);
 
   // Mirror the active alias to the URL via history.replaceState only — never a
@@ -194,7 +229,11 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
     // concatenation can't produce a double slash.
     const target = `${basePath}/agent/${activeAlias}`;
     if (window.location.pathname !== target) {
-      try { window.history.replaceState(window.history.state, '', target); } catch { /* noop */ }
+      try {
+        window.history.replaceState(window.history.state, '', target);
+      } catch {
+        /* noop */
+      }
     }
   }, [activeAlias]);
 
@@ -208,22 +247,25 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
     setActiveAlias(alias);
   }, []);
 
-  const closeChat = useCallback((alias: string) => {
-    setOpenChats((prev) => {
-      if (prev.length <= 1) return prev; // never close the last chat
-      const next = prev.filter((a) => a !== alias);
-      // If we closed the active tab, move activation to a neighbour.
-      setActiveAlias((cur) => {
-        if (cur !== alias) return cur;
-        const idx = prev.indexOf(alias);
-        return next[Math.min(idx, next.length - 1)] ?? next[0] ?? cur;
+  const closeChat = useCallback(
+    (alias: string) => {
+      setOpenChats((prev) => {
+        if (prev.length <= 1) return prev; // never close the last chat
+        const next = prev.filter((a) => a !== alias);
+        // If we closed the active tab, move activation to a neighbour.
+        setActiveAlias((cur) => {
+          if (cur !== alias) return cur;
+          const idx = prev.indexOf(alias);
+          return next[Math.min(idx, next.length - 1)] ?? next[0] ?? cur;
+        });
+        return next;
       });
-      return next;
-    });
-    delete statusRef.current[alias];
-    delete onStatusCacheRef.current[alias];
-    syncIndicators();
-  }, [syncIndicators]);
+      delete statusRef.current[alias];
+      delete onStatusCacheRef.current[alias];
+      syncIndicators();
+    },
+    [syncIndicators],
+  );
 
   const toggleLayout = useCallback(() => {
     setLayout((l) => (l === 'split' ? 'tabs' : 'split'));
@@ -231,12 +273,23 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
     setSplitAliases((prev) => {
       const left = activeAlias;
       const right = openChats.find((a) => a !== left) ?? null;
-      return prev[0] === left && prev[1] && openChats.includes(prev[1]) ? prev : [left, right];
+      return prev[0] === left && prev[1] && openChats.includes(prev[1])
+        ? prev
+        : [left, right];
     });
   }, [activeAlias, openChats]);
 
-  const attention = phone && (openChats.find(alias => alias !== activeAlias && indicators[alias]?.waitingForApproval)
-    ?? openChats.find(alias => alias !== activeAlias && indicators[alias]?.unread && !indicators[alias]?.streaming));
+  const attention =
+    phone &&
+    (openChats.find(
+      (alias) => alias !== activeAlias && indicators[alias]?.waitingForApproval,
+    ) ??
+      openChats.find(
+        (alias) =>
+          alias !== activeAlias &&
+          indicators[alias]?.unread &&
+          !indicators[alias]?.streaming,
+      ));
 
   return (
     <div translate="no" className="notranslate flex flex-col h-full min-h-0">
@@ -253,10 +306,21 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
         onToggleLayout={toggleLayout}
       />
       {attention && (
-        <div role="status" className="shrink-0 bg-pc-accent/10 border-b border-pc-accent/20">
-          <button type="button" onClick={() => selectTab(attention)}
-            className="flex items-center justify-between gap-3 w-full min-h-11 px-4 text-sm text-pc-text">
-            <span className="truncate">{indicators[attention]?.waitingForApproval ? 'Approval needed' : 'New activity'} · {attention}</span>
+        <div
+          role="status"
+          className="shrink-0 bg-pc-accent/10 border-b border-pc-accent/20"
+        >
+          <button
+            type="button"
+            onClick={() => selectTab(attention)}
+            className="flex items-center justify-between gap-3 w-full min-h-11 px-4 text-sm text-pc-text"
+          >
+            <span className="truncate">
+              {indicators[attention]?.waitingForApproval
+                ? 'Approval needed'
+                : 'New activity'}{' '}
+              · {attention}
+            </span>
             <span className="text-pc-accent">Open</span>
           </button>
         </div>
@@ -265,7 +329,13 @@ export default function ChatWorkspace({ initialAlias, phone = false }: ChatWorks
       {/* Content area. Every open chat is mounted here at all times; only CSS
           visibility changes between tab/layout switches, so background sockets
           stay alive. In split layout the two visible panes share the width. */}
-      <div className={effectiveLayout === 'split' ? 'flex flex-1 min-h-0 divide-x divide-pc-border' : 'flex-1 min-h-0'}>
+      <div
+        className={
+          effectiveLayout === 'split'
+            ? 'flex flex-1 min-h-0 divide-x divide-pc-border'
+            : 'flex-1 min-h-0'
+        }
+      >
         {openChats.map((alias) => {
           const visible = visibleAliases.has(alias);
           // In split, each visible pane takes an equal share of the row.
