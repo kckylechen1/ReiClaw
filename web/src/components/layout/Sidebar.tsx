@@ -3,6 +3,7 @@ import { basePath } from '../../lib/basePath';
 import { navigation } from '@/router/navigation';
 import { t } from '@/lib/i18n';
 import { type ReactNode, useEffect, useState } from 'react';
+import { DrawerDialog } from '@/components/ui';
 import { getStatus } from '@/lib/api';
 import type { StatusResponse } from '@/types/api';
 
@@ -126,18 +127,8 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
 
   return (
     <>
-      {/* Backdrop — mobile only */}
-      {open && (
-        <div
-          className="md:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-sm transition-opacity"
-          onClick={onClose}
-          onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
-          role="button"
-          tabIndex={-1}
-          aria-label={t('sidebar.close_menu')}
-        />
-      )}
-
+      {/* Desktop rail — permanent slim icon rail, always 56px. No collapse
+          toggle: the rail is the navigation. */}
       <aside
         className="hidden md:flex fixed top-0 left-0 h-screen w-14 flex-col border-r z-50"
         style={{ background: 'var(--pc-bg-sidebar)', borderColor: 'var(--pc-border)' }}
@@ -152,14 +143,15 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
         <RailFooter version={version} />
       </aside>
 
-      {/* Mobile drawer — labelled full version (icons + labels), slides in/out. */}
-      <aside
-        className={[
-          'md:hidden fixed top-0 left-0 h-screen w-60 flex flex-col border-r z-50 transition-transform duration-200 ease-out',
-          open ? 'translate-x-0' : '-translate-x-full',
-        ].join(' ')}
-        style={{ background: 'var(--pc-bg-sidebar)', borderColor: 'var(--pc-border)' }}
+      {/* Mobile drawer — native top-layer dialog anchored to the left edge. */}
+      <DrawerDialog
+        open={open}
+        onClose={onClose}
+        side="left"
         aria-label={t('sidebar.mobile_menu')}
+        className="w-60 backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+        panelClassName="flex flex-col border-r"
+        panelStyle={{ background: 'var(--pc-bg-sidebar)', borderColor: 'var(--pc-border)' }}
       >
         <DrawerLogo />
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5" aria-label={t('nav.aria.primary')}>
@@ -169,8 +161,7 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
         </nav>
         {mobileFooter}
         <DrawerFooter version={version} />
-      </aside>
-
+      </DrawerDialog>
     </>
   );
 }

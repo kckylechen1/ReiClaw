@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { X, Settings, Sun, Moon, Monitor, Laptop, Check, Type, CaseSensitive, Palette } from 'lucide-react';
+import { ModalDialog } from '@/components/ui';
 import { useTheme } from '@/hooks/useTheme';
 import { t } from '@/lib/i18n';
 import type { AccentColor, UiFont, MonoFont, ThemeMode } from '@/contexts/ThemeContext';
@@ -148,8 +149,7 @@ export function SettingsModal({ open, onClose }: Props) {
 
   type TabId = 'appearance' | 'themes' | 'typography';
   const [tab, setTab] = useState<TabId>('appearance');
-
-  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   const tabs: { id: TabId; label: string; icon: typeof Palette }[] = useMemo(() => [
     { id: 'appearance', label: t('settings.tab.appearance'), icon: Settings },
@@ -161,82 +161,29 @@ export function SettingsModal({ open, onClose }: Props) {
   const darkThemes = useMemo(() => colorThemes.filter(ct => ct.scheme === 'dark'), []);
   const lightThemes = useMemo(() => colorThemes.filter(ct => ct.scheme === 'light'), []);
 
-  // Focus management: focus the first control on open, restore focus to the
-  // trigger on close.
-  useEffect(() => {
-    if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const panel = panelRef.current;
-    const firstFocusable = panel?.querySelector<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    firstFocusable?.focus();
-    return () => previouslyFocused?.focus?.();
-  }, [open]);
-
-  // Esc closes; Tab is trapped within the modal panel.
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const focusable = Array.from(
-        panel.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) return;
-      const active = document.activeElement;
-      if (e.shiftKey && active === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('settings.title')}
-      className="fixed inset-0 z-50 flex items-center justify-center"
-      onClick={onClose}
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      aria-labelledby={titleId}
+      className="max-w-2xl"
+      panelClassName="flex flex-col w-full max-h-[90vh] rounded-[var(--radius-xl)] border border-pc-border bg-pc-base shadow-[var(--pc-shadow-md)] animate-fade-in"
     >
-      <div className="absolute inset-0 bg-pc-base/70 backdrop-blur-sm" />
-      <div
-        ref={panelRef}
-        className="relative flex flex-col w-full max-w-2xl mx-4 max-h-[90vh] rounded-[var(--radius-xl)] border border-pc-border bg-pc-base shadow-[var(--pc-shadow-md)] animate-fade-in"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex-shrink-0 flex items-center justify-between px-6 py-4 border-b border-pc-border">
-          <div className="flex items-center gap-2.5">
-            <Settings size={18} className="text-pc-accent-light" />
-            <h2 className="text-sm font-semibold text-pc-text">{t('settings.title')}</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="h-11 w-11 -mr-2 rounded-[var(--radius-md)] flex items-center justify-center text-pc-text-muted transition-colors hover:bg-[var(--pc-hover)] hover:text-pc-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base"
-          >
-            <X size={16} />
-          </button>
+      {/* Header */}
+      <div className="flex-shrink-0 flex items-center justify-between px-6 py-4 border-b border-pc-border">
+        <div className="flex items-center gap-2.5">
+          <Settings size={18} className="text-pc-accent-light" />
+          <h2 id={titleId} className="text-sm font-semibold text-pc-text">{t('settings.title')}</h2>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t('common.close')}
+          className="h-11 w-11 -mr-2 rounded-[var(--radius-md)] flex items-center justify-center text-pc-text-muted transition-colors hover:bg-[var(--pc-hover)] hover:text-pc-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base"
+        >
+          <X size={16} />
+        </button>
+      </div>
 
         {/* Body */}
         <div className="flex-1 min-h-0 px-6 py-4 overflow-y-auto">
@@ -494,7 +441,6 @@ export function SettingsModal({ open, onClose }: Props) {
             </>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

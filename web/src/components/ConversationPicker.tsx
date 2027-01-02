@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Check, Plus, Trash2, X } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, ModalDialog } from '@/components/ui';
 import { useAgent } from '@/contexts/AgentContext';
-import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { getSessions, renameSession } from '@/lib/api';
 import { isDeletingChat, isLocalChat } from '@/lib/chatSessions';
 import type { Session } from '@/types/api';
@@ -28,11 +27,10 @@ export function ConversationPicker({ agent, blocked, onClose, onDelete }: Props)
   const [error, setError] = useState('');
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
   const close = () => { if (!saving) onClose(); };
-  useFocusTrap(ref, { onClose: close });
   useEffect(() => {
-    ref.current?.querySelector('button')?.focus();
     const controller = new AbortController();
     getSessions(controller.signal).then(rows => {
       if (controller.signal.aborted) return;
@@ -67,13 +65,20 @@ export function ConversationPicker({ agent, blocked, onClose, onDelete }: Props)
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-pc-base/70 p-3" onClick={close}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label="Conversations" onClick={e => e.stopPropagation()}
-        className="flex w-full min-w-0 max-w-sm max-h-[85dvh] flex-col gap-3 overflow-y-auto rounded-xl border border-pc-border bg-pc-surface p-4 text-sm text-pc-text shadow-lg">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="truncate font-medium">Conversations · {agent}</h2>
-          <button className="chat-touch-icon shrink-0" aria-label="Close conversations" disabled={saving} onClick={close}><X size={18} /></button>
-        </div>
+    <ModalDialog
+      open
+      onClose={close}
+      aria-labelledby={titleId}
+      closeOnEscape={!saving}
+      closeOnBackdropClick={!saving}
+      initialFocusRef={closeBtnRef}
+      className="max-w-sm"
+      panelClassName="flex w-full min-w-0 max-h-[85dvh] flex-col gap-3 overflow-y-auto rounded-xl border border-pc-border bg-pc-surface p-4 text-sm text-pc-text shadow-lg"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 id={titleId} className="truncate font-medium">Conversations · {agent}</h2>
+        <button ref={closeBtnRef} className="chat-touch-icon shrink-0" aria-label="Close conversations" disabled={saving} onClick={close}><X size={18} /></button>
+      </div>
         {blocked && <p role="status" className="text-pc-text-muted">{blocked}</p>}
         {error && <p role="alert" className="text-status-error">{error}</p>}
         <Button className="min-h-11 shrink-0" disabled={locked} onClick={() => selectConversation()}>
@@ -125,7 +130,6 @@ export function ConversationPicker({ agent, blocked, onClose, onDelete }: Props)
             <Button className="min-h-11" type="submit" variant="ghost" disabled={saving || !name.trim() || current.name === name.trim()}>Rename</Button>
           </form>}
         </section>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

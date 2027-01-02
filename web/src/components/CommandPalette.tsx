@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CornerDownLeft, Search, Settings } from 'lucide-react';
-import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { ModalDialog } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import { navigation } from '@/router/navigation';
 
@@ -11,15 +11,22 @@ interface CommandPaletteProps {
   onOpenSettings: () => void;
 }
 
+/**
+ * Operator Console command palette.
+ *
+ * Keyboard-first navigation launcher. Opens via ⌘K / Ctrl+K (a global keydown
+ * listener installed by the parent — see useCommandPalette) or the Header
+ * trigger; closes on Esc or backdrop click. Backed by the native `<dialog>`
+ * `ModalDialog` primitive: focuses the search input on open and restores focus
+ * to the previously active element on close. Arrow keys move the selection;
+ * Enter navigates and closes.
+ */
 export default function CommandPalette({ open, onClose, onOpenSettings }: CommandPaletteProps) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-
-  useFocusTrap(dialogRef, { enabled: open, onClose, filterVisible: true, preventDefaultOnEscape: true });
 
   const search = query.trim().toLowerCase();
   const results = [
@@ -27,12 +34,11 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
     { to: null, icon: Settings, labelKey: 'settings.title' },
   ].filter(item => t(item.labelKey).toLowerCase().includes(search) || (item.to ?? 'settings').includes(search));
 
+  // Reset query and selection whenever the palette opens.
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setSelected(0);
-      inputRef.current?.focus();
-    }
+    if (!open) return;
+    setQuery('');
+    setSelected(0);
   }, [open]);
 
   const commit = (to: string | null) => {
@@ -48,7 +54,7 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
     el?.scrollIntoView({ block: 'nearest' });
   }, [selected, open, results.length]);
 
-  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDialogElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelected((s) => (results.length ? (s + 1) % results.length : 0));
@@ -63,34 +69,20 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
       e.preventDefault();
       const target = results[selected];
       if (target) commit(target.to);
-      return;
     }
   };
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-start justify-center px-4 pt-[12vh] animate-fade-in"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      aria-label={t('nav.cmdk.title')}
+      initialFocusRef={inputRef}
+      align="top"
       onKeyDown={onKeyDown}
+      className="max-w-xl mt-[12vh] backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+      panelClassName="w-full overflow-hidden rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface shadow-[var(--pc-shadow-md)] animate-fade-in"
     >
-      {/* Backdrop */}
-      <button
-        type="button"
-        aria-label={t('nav.cmdk.close')}
-        onClick={onClose}
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm cursor-default"
-        tabIndex={-1}
-      />
-
-      {/* Dialog */}
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('nav.cmdk.title')}
-        className="relative w-full max-w-xl overflow-hidden rounded-[var(--radius-lg)] border border-pc-border bg-pc-surface shadow-[var(--pc-shadow-md)]"
-      >
         {/* Search input */}
         <div className="flex items-center gap-2.5 border-b border-pc-border px-3.5">
           <Search className="h-4 w-4 shrink-0 text-pc-text-muted" aria-hidden="true" />
@@ -166,8 +158,7 @@ export default function CommandPalette({ open, onClose, onOpenSettings }: Comman
             {t('nav.cmdk.hint.dismiss')}
           </span>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
 
