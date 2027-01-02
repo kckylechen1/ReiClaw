@@ -1779,6 +1779,146 @@ test('a lost legacy reply stops blocking conversation management without replay'
   });
 });
 
+test('streaming chunks render throttled live Markdown and clear pending frames on chunk_reset and done', async () => {
+  const realRaf = window.requestAnimationFrame;
+  const realCancelRaf = window.cancelAnimationFrame;
+  const frames = new Map();
+  let nextFrameId = 0;
+  window.requestAnimationFrame = callback => {
+    const id = ++nextFrameId;
+    frames.set(id, callback);
+    return id;
+  };
+  window.cancelAnimationFrame = id => { frames.delete(id); };
+  const flushFrames = () => update(() => {
+    for (const [id, callback] of [...frames]) {
+      frames.delete(id);
+      callback(16);
+    }
+  });
+  try {
+    await withAgent(true, async ctx => {
+      await update(() => ctx.wire.receive(ready()));
+      await update(() => ctx.value.sendMessage('Summarize the release checklist'));
+      const request = sentMessages().at(-1).request_id;
+      await update(() => ctx.wire.receive({ type: 'turn_ack', request_id: request, turn_id: turnId, status: 'accepted' }));
+
+      // First chunk renders immediately on the leading edge as live Markdown.
+      await update(() => ctx.wire.receive(event(request, 1, { type: 'chunk', content: '## Release Checklist\n\n' })));
+      const markdownEl = () => ctx.container.querySelector('.chat-bubble .chat-markdown');
+      assert.ok(markdownEl(), 'streaming reply renders inside .chat-markdown');
+      assert.equal(markdownEl().querySelector('h2')?.textContent, 'Release Checklist');
+
+      // Rapid subsequent chunks coalesce until the next animation frame.
+      await update(() => ctx.wire.receive(event(request, 2, {
+        type: 'chunk',
+        content: '- **Verify:** Run `pnpm test`\n- See [docs](https://example.com)\n\n```bash\nnpx reiclaw db:migrate\n',
+      })));
+      await update(() => ctx.wire.receive(event(request, 3, { type: 'chunk', content: '```' })));
+      assert.equal(markdownEl().querySelector('ul'), null, 'subsequent chunks wait for the next animation frame');
+      assert.equal(frames.size, 1, 'rapid chunks coalesce to a single pending animation frame');
+
+      await flushFrames();
+      assert.equal(markdownEl().querySelector('strong')?.textContent, 'Verify:');
+      assert.equal(markdownEl().querySelector('li code')?.textContent, 'pnpm test');
+      const link = markdownEl().querySelector('a');
+      assert.equal(link?.getAttribute('href'), 'https://example.com');
+      assert.equal(link?.getAttribute('target'), '_blank');
+      assert.equal(link?.getAttribute('rel'), 'noopener noreferrer');
+      assert.match(markdownEl().querySelector('pre code')?.textContent ?? '', /npx reiclaw db:migrate/);
+
+      // A queued chunk followed by chunk_reset cancels the pending animation frame without flashing stale text.
+      await update(() => ctx.wire.receive(event(request, 4, { type: 'chunk', content: '\nStale tail' })));
+      await update(() => ctx.wire.receive(event(request, 5, { type: 'chunk_reset' })));
+      assert.equal(frames.size, 0, 'chunk_reset cancels pending animation frames');
+      assert.equal(ctx.container.querySelector('.chat-bubble .chat-markdown'), null);
+
+      await update(() => ctx.wire.receive(event(request, 6, { type: 'done', full_response: '## Release Checklist\n\nFinal answer.' })));
+      await update(() => ctx.wire.receive(event(request, 7, { type: 'turn_terminal', outcome: 'done' })));
+      assert.doesNotMatch(ctx.container.textContent, /Stale tail/);
+      assert.match(ctx.container.textContent, /Final answer\./);
+    }, true);
+  } finally {
+    window.requestAnimationFrame = realRaf;
+    window.cancelAnimationFrame = realCancelRaf;
+  }
+});
+
+test('scroll-to-bottom button appears when scrolled up and hides on click, send, or reduced-motion jump', async () => {
+  const realMatchMedia = window.matchMedia;
+  let reducedMotion = false;
+  window.matchMedia = query => ({
+    matches: query === '(prefers-reduced-motion: reduce)' ? reducedMotion : false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  try {
+    await withAgent(true, async ctx => {
+      await update(() => ctx.wire.receive(ready()));
+      const transcript = ctx.container.querySelector('.chat-transcript');
+      const jumpButton = () => ctx.container.querySelector('button.chat-scroll-to-bottom');
+      Object.defineProperty(transcript, 'scrollHeight', { configurable: true, get: () => 1200 });
+      Object.defineProperty(transcript, 'clientHeight', { configurable: true, get: () => 400 });
+      let currentScrollTop = 800;
+      Object.defineProperty(transcript, 'scrollTop', {
+        configurable: true,
+        get: () => currentScrollTop,
+        set: value => { currentScrollTop = value; },
+      });
+      const scrollToCalls = [];
+      transcript.scrollTo = options => {
+        scrollToCalls.push(options);
+        currentScrollTop = options.top;
+      };
+
+      // Button stays hidden when there are no messages yet.
+      assert.equal(jumpButton(), null);
+      await update(() => ctx.value.addLocalMessage('Message 1'));
+      assert.equal(jumpButton(), null);
+
+      // Scrolling up past 48px reveals the floating jump button.
+      await update(() => {
+        currentScrollTop = 200;
+        transcript.dispatchEvent(new dom.window.Event('scroll'));
+      });
+      assert.ok(jumpButton(), 'floating Scroll to bottom button appears after scrolling up');
+      assert.match(jumpButton().textContent, /Scroll to bottom/);
+
+      // Clicking the button scrolls smoothly to scrollHeight and hides the button.
+      await update(() => jumpButton().click());
+      assert.equal(jumpButton(), null);
+      assert.deepEqual(scrollToCalls, [{ top: 1200, behavior: 'smooth' }]);
+      assert.equal(currentScrollTop, 1200);
+
+      // With prefers-reduced-motion enabled, clicking jumps immediately via scrollTop.
+      reducedMotion = true;
+      await update(() => {
+        currentScrollTop = 100;
+        transcript.dispatchEvent(new dom.window.Event('scroll'));
+      });
+      assert.ok(jumpButton());
+      await update(() => jumpButton().click());
+      assert.equal(jumpButton(), null);
+      assert.equal(scrollToCalls.length, 1, 'reduced motion avoids smooth scrollTo');
+      assert.equal(currentScrollTop, 1200);
+
+      // Sending a message also resets followLatest and hides the button.
+      await update(() => {
+        currentScrollTop = 150;
+        transcript.dispatchEvent(new dom.window.Event('scroll'));
+      });
+      assert.ok(jumpButton());
+      await typeChat(ctx, 'Follow-up prompt');
+      await update(() => ctx.container.querySelector('button[aria-label="Send"]').click());
+      assert.equal(jumpButton(), null);
+      assert.equal(currentScrollTop, 1200);
+    }, true);
+  } finally {
+    window.matchMedia = realMatchMedia;
+  }
+});
+
 after(() => {
   globalThis.setTimeout = realSetTimeout;
   globalThis.clearTimeout = realClearTimeout;

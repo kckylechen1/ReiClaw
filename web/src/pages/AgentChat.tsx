@@ -43,6 +43,68 @@ const markdownComponents: Components = {
     ),
 };
 
+/**
+ * Throttle rapid WebSocket streaming chunks to at most one ReactMarkdown parse
+ * per animation frame. Renders immediately on the leading edge when idle, then
+ * coalesces subsequent updates until the next frame. Clears synchronously when
+ * `value` becomes empty (e.g. `chunk_reset` / `done`) and cancels any pending
+ * animation frame on reset or unmount so stale text never flashes.
+ */
+function useThrottledStreamingContent(value: string): string {
+  const [displayed, setDisplayed] = useState(value);
+  const latestRef = useRef(value);
+  const displayedRef = useRef(value);
+  const rafRef = useRef<number | null>(null);
+
+  const cancelPending = useCallback(() => {
+    if (rafRef.current !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(rafRef.current);
+    }
+    rafRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    latestRef.current = value;
+    if (!value) {
+      cancelPending();
+      if (displayedRef.current !== '') {
+        displayedRef.current = '';
+        setDisplayed('');
+      }
+      return;
+    }
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      if (displayedRef.current !== value) {
+        displayedRef.current = value;
+        setDisplayed(value);
+      }
+      return;
+    }
+    if (rafRef.current !== null) {
+      return;
+    }
+    if (displayedRef.current !== value) {
+      displayedRef.current = value;
+      setDisplayed(value);
+    }
+    const flush = () => {
+      rafRef.current = null;
+      if (displayedRef.current !== latestRef.current) {
+        displayedRef.current = latestRef.current;
+        setDisplayed(latestRef.current);
+        if (latestRef.current) {
+          rafRef.current = window.requestAnimationFrame(flush);
+        }
+      }
+    };
+    rafRef.current = window.requestAnimationFrame(flush);
+  }, [value, cancelPending]);
+
+  useEffect(() => cancelPending, [cancelPending]);
+
+  return value ? displayed : '';
+}
+
 /** Format token count with commas (e.g., 12345 -> "12,345"). */
 function fmtTokens(n: number): string {
   return n.toLocaleString();
@@ -283,9 +345,64 @@ export function AgentChatInner({
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
+  const [isFollowingLatest, setIsFollowingLatest] = useState(true);
+  const scrollingToBottomRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const scrollGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toolsRef = useRef<HTMLDetailsElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
+
+  const renderedStreamingContent = useThrottledStreamingContent(typing ? streamingContent : '');
+
+  const clearScrollGuard = useCallback(() => {
+    scrollingToBottomRef.current = false;
+    if (scrollGuardTimerRef.current !== null) {
+      clearTimeout(scrollGuardTimerRef.current);
+      scrollGuardTimerRef.current = null;
+    }
+  }, []);
+
+  const setFollowingLatest = useCallback((next: boolean) => {
+    followLatest.current = next;
+    setIsFollowingLatest((prev) => (prev === next ? prev : next));
+  }, []);
+
+  useEffect(() => {
+    clearScrollGuard();
+    setFollowingLatest(true);
+  }, [sessionId, clearScrollGuard, setFollowingLatest]);
+
+  useEffect(() => clearScrollGuard, [clearScrollGuard]);
+
+  const scrollToBottom = useCallback(() => {
+    setFollowingLatest(true);
+    const transcript = transcriptRef.current;
+    if (!transcript) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!prefersReducedMotion && typeof transcript.scrollTo === 'function') {
+      try {
+        clearScrollGuard();
+        scrollingToBottomRef.current = true;
+        scrollGuardTimerRef.current = setTimeout(() => {
+          scrollingToBottomRef.current = false;
+          scrollGuardTimerRef.current = null;
+        }, 600);
+        lastScrollTopRef.current = transcript.scrollTop;
+        transcript.scrollTo({ top: transcript.scrollHeight, behavior: 'smooth' });
+        if (transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48) {
+          clearScrollGuard();
+        }
+        return;
+      } catch {
+        clearScrollGuard();
+      }
+    }
+    transcript.scrollTop = transcript.scrollHeight;
+  }, [clearScrollGuard, setFollowingLatest]);
 
   // Persist draft to in-memory store so it survives route changes
   useEffect(() => {
@@ -302,7 +419,7 @@ export function AgentChatInner({
   useEffect(() => {
     const transcript = transcriptRef.current;
     if (visible && transcript && followLatest.current) transcript.scrollTop = transcript.scrollHeight;
-  }, [visible, messages, typing, streamingContent, streamingThinking]);
+  }, [visible, messages, typing, renderedStreamingContent, streamingThinking]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -429,7 +546,8 @@ export function AgentChatInner({
     setAttachments([]);
     setAttachmentError(null);
     drafts.delete(key);
-    followLatest.current = true;
+    clearScrollGuard();
+    setFollowingLatest(true);
     if (inputRef.current) {
       inputRef.current.style.height = 'auto';
       inputRef.current.focus();
@@ -714,65 +832,99 @@ export function AgentChatInner({
       )}
 
       {/* Messages area. */}
-      <div
-        ref={transcriptRef}
-        onScroll={(e) => {
-          const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
-          if (clientHeight) followLatest.current = scrollHeight - scrollTop - clientHeight < 48;
-        }}
-        className={`chat-transcript flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 ${compact ? 'space-y-1.5' : 'space-y-4'}`}
-      >
-        {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full text-center animate-fade-in text-pc-text-muted">
-            <div className="h-14 w-14 rounded-[var(--radius-lg)] flex items-center justify-center mb-4 bg-pc-accent/10">
-              <Bot className="h-7 w-7 text-pc-accent" />
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={transcriptRef}
+          onScroll={(e) => {
+            const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+            const scrollingUp = scrollTop < lastScrollTopRef.current;
+            lastScrollTopRef.current = scrollTop;
+            if (!clientHeight) return;
+            const atBottom = scrollHeight - scrollTop - clientHeight < 48;
+            if (atBottom) {
+              clearScrollGuard();
+              setFollowingLatest(true);
+            } else if (scrollingUp || !scrollingToBottomRef.current) {
+              clearScrollGuard();
+              setFollowingLatest(false);
+            }
+          }}
+          onWheel={clearScrollGuard}
+          onTouchStart={clearScrollGuard}
+          className={`chat-transcript flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 ${compact ? 'space-y-1.5' : 'space-y-4'}`}
+        >
+          {messages.length === 0 && (
+            <div className="flex flex-col items-center justify-center h-full text-center animate-fade-in text-pc-text-muted">
+              <div className="h-14 w-14 rounded-[var(--radius-lg)] flex items-center justify-center mb-4 bg-pc-accent/10">
+                <Bot className="h-7 w-7 text-pc-accent" />
+              </div>
+              <p className="text-base font-semibold mb-1 text-pc-text">{t('agentchat.empty_title')}</p>
+              <p className="text-sm text-pc-text-muted">{t('agent.start_conversation')}</p>
             </div>
-            <p className="text-base font-semibold mb-1 text-pc-text">{t('agentchat.empty_title')}</p>
-            <p className="text-sm text-pc-text-muted">{t('agent.start_conversation')}</p>
+          )}
+
+          {messages
+            .filter((msg) => showToolActivity || !msg.toolCall)
+            .map((msg, idx) => (
+              <MessageItem
+                key={msg.id}
+                msg={msg}
+                idx={idx}
+                compact={compact}
+                phone={phone}
+                isCopied={copiedId === msg.id}
+                onCopy={handleCopy}
+                onDelete={handleDeleteMessage}
+                onToneExample={handleUseAsToneExample}
+              />
+            ))}
+
+          {typing && (
+            <div className="flex items-start gap-3 animate-fade-in">
+              <div className="chat-message-avatar flex-shrink-0 w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center border border-pc-border bg-pc-elevated">
+                <Bot className="h-4 w-4 text-pc-accent" />
+              </div>
+              {renderedStreamingContent || streamingThinking ? (
+                <div className="chat-bubble rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated text-pc-text min-w-0 max-w-[75%]">
+                  {streamingThinking && (
+                    <details className="mb-2" open={!renderedStreamingContent}>
+                      <summary className="text-xs cursor-pointer select-none text-pc-text-muted">{t('agentchat.thinking')}{!renderedStreamingContent && '...'}</summary>
+                      <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">{streamingThinking}</pre>
+                    </details>
+                  )}
+                  {renderedStreamingContent && (
+                    <div className={`${compact ? 'text-xs' : 'text-sm'} break-words leading-relaxed chat-markdown`}>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                        {renderedStreamingContent}
+                      </ReactMarkdown>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated flex items-center gap-1.5">
+                  <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                  <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                  <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                </div>
+              )}
+            </div>
+          )}
+
+        </div>
+
+        {!isFollowingLatest && (messages.length > 0 || (typing && Boolean(renderedStreamingContent || streamingThinking))) && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              aria-label={t('agent.scroll_to_bottom')}
+              className="chat-scroll-to-bottom pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-pc-border-strong bg-pc-elevated px-3.5 py-1.5 text-xs font-medium text-pc-text shadow-[var(--pc-shadow-md)] transition-colors hover:bg-[var(--pc-bg-surface-elevated)] hover:border-pc-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] active:scale-[0.98]"
+            >
+              <ChevronDown className="h-4 w-4 shrink-0 text-pc-accent" aria-hidden="true" />
+              <span>{t('agent.scroll_to_bottom')}</span>
+            </button>
           </div>
         )}
-
-        {messages
-          .filter((msg) => showToolActivity || !msg.toolCall)
-          .map((msg, idx) => (
-            <MessageItem
-              key={msg.id}
-              msg={msg}
-              idx={idx}
-              compact={compact}
-              phone={phone}
-              isCopied={copiedId === msg.id}
-              onCopy={handleCopy}
-              onDelete={handleDeleteMessage}
-              onToneExample={handleUseAsToneExample}
-            />
-          ))}
-
-        {typing && (
-          <div className="flex items-start gap-3 animate-fade-in">
-            <div className="chat-message-avatar flex-shrink-0 w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center border border-pc-border bg-pc-elevated">
-              <Bot className="h-4 w-4 text-pc-accent" />
-            </div>
-            {streamingContent || streamingThinking ? (
-              <div className="chat-bubble rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated text-pc-text min-w-0 max-w-[75%]">
-                {streamingThinking && (
-                  <details className="mb-2" open={!streamingContent}>
-                    <summary className="text-xs cursor-pointer select-none text-pc-text-muted">{t('agentchat.thinking')}{!streamingContent && '...'}</summary>
-                    <pre className="text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed overflow-auto max-h-60 p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code">{streamingThinking}</pre>
-                  </details>
-                )}
-                {streamingContent && <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{streamingContent}</p>}
-              </div>
-            ) : (
-              <div className="rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated flex items-center gap-1.5">
-                <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-                <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-                <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-              </div>
-            )}
-          </div>
-        )}
-
       </div>
 
       {/* Tool approval banner — supervised-mode consent prompt (#6522). */}
