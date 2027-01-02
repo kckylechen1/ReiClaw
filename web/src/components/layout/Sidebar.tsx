@@ -1,65 +1,12 @@
 import { NavLink } from 'react-router-dom';
 import { basePath } from '../../lib/basePath';
-import {
-  Activity,
-  Radar,
-  Inbox,
-  Bot,
-  Clock,
-  LayoutDashboard,
-  MessageSquare,
-  Settings,
-  Smartphone,
-  Sparkles,
-} from 'lucide-react';
+import { navigation } from '@/router/navigation';
 import { t } from '@/lib/i18n';
 import { type ReactNode, useEffect, useState } from 'react';
 import { getStatus } from '@/lib/api';
 import type { StatusResponse } from '@/types/api';
 
-interface NavItem {
-  to: string;
-  icon: typeof LayoutDashboard;
-  labelKey: string;
-}
-
-interface NavGroup {
-  headingKey: string;
-  items: NavItem[];
-}
-
-// Grouped navigation. Every existing route/link is preserved — the flat list
-// is just organized under four clusters so the rail reads top-down by task:
-// Home → Chat → Configure → Operations. On the desktop rail the cluster
-// boundaries become thin divider rules (no text headings); the mobile drawer
-// still renders the headings as full labels.
-const navGroups: NavGroup[] = [
-  {
-    headingKey: 'nav.group.home',
-    items: [{ to: '/', icon: LayoutDashboard, labelKey: 'nav.dashboard' }],
-  },
-  {
-    headingKey: 'nav.group.chat',
-    items: [{ to: '/agents', icon: MessageSquare, labelKey: 'nav.agents' }, { to: '/review', icon: Inbox, labelKey: 'nav.review' }],
-  },
-  {
-    headingKey: 'nav.group.configure',
-    items: [
-      { to: '/config', icon: Settings, labelKey: 'nav.config' },
-      { to: '/config/agents', icon: Bot, labelKey: 'nav.agent' },
-      { to: '/skills', icon: Sparkles, labelKey: 'nav.skills' },
-      { to: '/cron', icon: Clock, labelKey: 'nav.cron' },
-    ],
-  },
-  {
-    headingKey: 'nav.group.operations',
-    items: [
-      { to: '/logs', icon: Activity, labelKey: 'nav.logs' },
-      { to: '/monitor', icon: Radar, labelKey: 'nav.monitor' },
-      { to: '/pairing', icon: Smartphone, labelKey: 'nav.pairing' },
-    ],
-  },
-];
+type NavItem = (typeof navigation)[number];
 
 // ── Desktop rail item ───────────────────────────────────────────────────────
 // Icon-only nav item for the slim rail. The icon is the affordance; the label
@@ -73,7 +20,6 @@ function RailNavItem({ item, onClick }: { item: NavItem; onClick: () => void }) 
   return (
     <NavLink
       to={to}
-      end={to === '/'}
       onClick={onClick}
       title={text}
       aria-label={text}
@@ -132,7 +78,6 @@ function DrawerNavItem({ item, onClick }: { item: NavItem; onClick: () => void }
   return (
     <NavLink
       to={to}
-      end={to === '/'}
       onClick={onClick}
       className={({ isActive }) =>
         [
@@ -161,32 +106,6 @@ function DrawerNavItem({ item, onClick }: { item: NavItem; onClick: () => void }
         </>
       )}
     </NavLink>
-  );
-}
-
-// ── Mobile drawer group ─────────────────────────────────────────────────────
-// One labelled cluster: a faint uppercase heading associated with its <ul> via
-// aria-labelledby so screen readers announce the group name.
-function DrawerGroup({ group, index, onClick }: {
-  group: NavGroup;
-  index: number;
-  onClick: () => void;
-}) {
-  const heading = t(group.headingKey);
-  const headingId = `nav-group-${index}`;
-  return (
-    <div role="group" aria-labelledby={headingId} className="space-y-0.5">
-      <h2
-        id={headingId}
-        className="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider select-none"
-        style={{ color: 'var(--pc-text-faint)' }}
-      >
-        {heading}
-      </h2>
-      {group.items.map((item) => (
-        <DrawerNavItem key={item.to} item={item} onClick={onClick} />
-      ))}
-    </div>
   );
 }
 
@@ -219,9 +138,6 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
         />
       )}
 
-      {/* Desktop rail — permanent slim icon rail, always 56px. No collapse
-          toggle: the rail is the navigation. Grouping is expressed as thin
-          divider rules between the icon clusters. */}
       <aside
         className="hidden md:flex fixed top-0 left-0 h-screen w-14 flex-col border-r z-50"
         style={{ background: 'var(--pc-bg-sidebar)', borderColor: 'var(--pc-border)' }}
@@ -229,20 +145,8 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
       >
         <RailLogo />
         <nav className="flex-1 overflow-y-auto py-3 px-1.5" aria-label={t('nav.aria.primary')}>
-          {navGroups.map((group, index) => (
-            <div key={group.headingKey} className="space-y-1" role="group" aria-label={t(group.headingKey)}>
-              {/* Thin divider between clusters (skipped before the first). */}
-              {index > 0 && (
-                <div
-                  className="mx-auto my-2 h-px w-6"
-                  style={{ background: 'var(--pc-separator)' }}
-                  role="presentation"
-                />
-              )}
-              {group.items.map((item) => (
-                <RailNavItem key={item.to} item={item} onClick={onClose} />
-              ))}
-            </div>
+          {navigation.map(item => (
+            <RailNavItem key={item.to} item={item} onClick={onClose} />
           ))}
         </nav>
         <RailFooter version={version} />
@@ -259,8 +163,8 @@ export default function Sidebar({ open, onClose, mobileFooter }: SidebarProps) {
       >
         <DrawerLogo />
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5" aria-label={t('nav.aria.primary')}>
-          {navGroups.map((group, index) => (
-            <DrawerGroup key={group.headingKey} group={group} index={index} onClick={onClose} />
+          {navigation.map(item => (
+            <DrawerNavItem key={item.to} item={item} onClick={onClose} />
           ))}
         </nav>
         {mobileFooter}
