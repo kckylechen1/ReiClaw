@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import { deleteChat } from "@/lib/chatSessions";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import type {
   StatusResponse,
+  ComponentHealth,
   CostSummary,
   Session,
   ChannelDetail,
@@ -68,10 +69,16 @@ function tabSlug(tabLabel: string): string {
   return tabLabel.toLowerCase().replace(/\s+/g, "-");
 }
 
+type HealthFixTarget = {
+  prefix: string;
+  entity: string;
+  href: string;
+};
+
 function healthFixTarget(
   err: string | null | undefined,
   tabForPath?: (path: string) => string | undefined,
-): { prefix: string; entity: string; href: string } | null {
+): HealthFixTarget | null {
   if (!err) return null;
   // Anchor at the start (like Doctor's remediationTarget) so a config path is
   // only matched when the error IS one (e.g. "agents.cronos.model_provider"),
@@ -409,6 +416,236 @@ const TABS: { id: TabId; labelKey: string; icon: typeof LayoutDashboard }[] = [
 ];
 
 // ---------------------------------------------------------------------------
+// Shared tab rendering helpers
+// ---------------------------------------------------------------------------
+
+function TabLoadingState({ message }: { message: string }) {
+  return (
+    <div className="flex items-center justify-center h-48">
+      <div className="flex items-center gap-3">
+        <div
+          className="h-6 w-6 border-2 rounded-full animate-spin"
+          style={{
+            borderColor: "var(--pc-border)",
+            borderTopColor: "var(--pc-accent)",
+          }}
+        />
+        <span className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
+          {message}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function TabErrorState({ message }: { message: string }) {
+  return (
+    <div
+      className="rounded-2xl border p-4"
+      style={{
+        background: "var(--color-status-error-alpha-08)",
+        borderColor: "var(--color-status-error-alpha-20)",
+        color: "var(--color-status-error)",
+      }}
+    >
+      {message}
+    </div>
+  );
+}
+
+function ComponentHealthList({
+  components,
+  maxErrorLength,
+  resolveFixTarget,
+  onFix,
+}: {
+  components: Record<string, ComponentHealth>;
+  maxErrorLength?: number;
+  resolveFixTarget?: (err: string) => HealthFixTarget | null;
+  onFix?: (target: HealthFixTarget) => void;
+}) {
+  // Drop `channel:<type>.<alias>` rows: per-channel health lives in
+  // the Channels tab where every channel already has its own card.
+  // Component Health is for process-level supervisors only
+  // (gateway, daemon, scheduler, ...).
+  const entries = Object.entries(components).filter(
+    ([name]) => !name.startsWith("channel:"),
+  );
+  if (entries.length === 0) {
+    return (
+      <p className="text-sm" style={{ color: "var(--pc-text-faint)" }}>
+        {t("dashboard.no_components")}
+      </p>
+    );
+  }
+  const sorted = entries.slice().sort((a, b) => a[0].localeCompare(b[0]));
+  return (
+    <div className="space-y-2">
+      {sorted.map(([name, comp]) => {
+        const lastErr = comp.last_error ?? null;
+        const lastOk = comp.last_ok ?? null;
+        const errorText =
+          lastErr &&
+          maxErrorLength !== undefined &&
+          lastErr.length > maxErrorLength
+            ? lastErr.slice(0, Math.max(0, maxErrorLength - 3)) + "…"
+            : lastErr;
+        const fix =
+          lastErr && resolveFixTarget && onFix
+            ? resolveFixTarget(lastErr)
+            : null;
+        return (
+          <div
+            key={name}
+            className="rounded-xl px-3 py-2"
+            style={{
+              border: `1px solid ${healthBorder(comp.status)}`,
+              background: healthBg(comp.status),
+            }}
+          >
+            <div className="flex items-center gap-2 mb-0.5">
+              <span
+                className="status-dot flex-shrink-0"
+                style={{
+                  background: healthColor(comp.status),
+                  boxShadow: `0 0 6px ${healthColor(comp.status)}`,
+                }}
+              />
+              <span
+                className="text-sm font-medium font-mono break-all"
+                style={{ color: "var(--pc-text-primary)" }}
+              >
+                {name}
+              </span>
+              <span
+                className="ml-auto text-[10px] uppercase font-medium px-1.5 py-0.5 rounded-full flex-shrink-0"
+                style={{
+                  color: healthColor(comp.status),
+                  background: "transparent",
+                  border: `1px solid ${healthBorder(comp.status)}`,
+                }}
+              >
+                {comp.status}
+              </span>
+            </div>
+            {lastErr ? (
+              fix && onFix ? (
+                <div className="mt-1 flex items-start gap-2">
+                  <p
+                    className="flex-1 text-[11px] font-mono break-words"
+                    style={{ color: "var(--color-status-error)" }}
+                    title={lastErr}
+                  >
+                    ⚠ {errorText}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onFix(fix)}
+                    className="inline-flex h-6 flex-shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-pc-border bg-transparent px-2 text-[11px] font-medium text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base cursor-pointer"
+                  >
+                    {t("dashboard.fix")}
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <p
+                  className="text-[11px] mt-1 font-mono break-words"
+                  style={{ color: "var(--color-status-error)" }}
+                  title={lastErr}
+                >
+                  ⚠ {errorText}
+                </p>
+              )
+            ) : null}
+            <div
+              className="flex items-center gap-3 text-[11px] mt-0.5"
+              style={{ color: "var(--pc-text-muted)" }}
+            >
+              {lastOk && (
+                <span title={`${t("dashboard.last_ok_title")} ${lastOk}`}>
+                  {t("dashboard.ok_prefix")} {formatRelative(lastOk)}
+                </span>
+              )}
+              {comp.restart_count > 0 && (
+                <span style={{ color: "var(--color-status-warning)" }}>
+                  {t("dashboard.restarts")}: {comp.restart_count}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+interface CostRollupRow {
+  cost_usd: number;
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  request_count: number;
+}
+
+function CostRollupList<T extends CostRollupRow>({
+  rows,
+  getKey,
+  renderLabel,
+}: {
+  rows: T[];
+  getKey: (row: T) => string;
+  renderLabel: (row: T) => ReactNode;
+}) {
+  return (
+    <ul className="space-y-2 text-sm">
+      {rows
+        .slice()
+        .sort((a, b) => b.cost_usd - a.cost_usd)
+        .map((row) => (
+          <li
+            key={getKey(row)}
+            className="flex flex-col gap-1 rounded-xl px-3 py-2"
+            style={{ background: "var(--pc-bg-elevated)" }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              {renderLabel(row)}
+              <span
+                className="font-mono"
+                style={{ color: "var(--pc-text-primary)" }}
+              >
+                {formatUSD(row.cost_usd)}
+              </span>
+            </div>
+            <div
+              className="flex items-center gap-3 text-xs flex-wrap"
+              style={{ color: "var(--pc-text-muted)" }}
+            >
+              <span>
+                {row.request_count} {t("dashboard.cost.exchanges")}
+              </span>
+              <span>
+                {row.input_tokens.toLocaleString()}{" "}
+                {t("dashboard.cost.input_tokens")}
+              </span>
+              {row.cached_input_tokens > 0 && (
+                <span>
+                  {row.cached_input_tokens.toLocaleString()}{" "}
+                  {t("dashboard.cost.cached")}
+                </span>
+              )}
+              <span>
+                {row.output_tokens.toLocaleString()}{" "}
+                {t("dashboard.cost.output_tokens")}
+              </span>
+            </div>
+          </li>
+        ))}
+    </ul>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Overview Tab (existing dashboard content)
 // ---------------------------------------------------------------------------
 
@@ -432,11 +669,7 @@ function OverviewTab({
 
   // Component Health → "fix in place" modal target (set when an error row's
   // last_error parses to a config entity). Same modal as the Doctor page.
-  const [healthFix, setHealthFix] = useState<{
-    prefix: string;
-    entity: string;
-    href: string;
-  } | null>(null);
+  const [healthFix, setHealthFix] = useState<HealthFixTarget | null>(null);
 
   // Index of agent config field path -> ConfigTab label, so a health "Fix"
   // deep-link routes to the field's real tab from backend metadata instead of
@@ -704,122 +937,14 @@ function OverviewTab({
               {t("dashboard.component_health")}
             </h2>
           </div>
-          {(() => {
-            const components = status.health?.components ?? {};
-            // Drop `channel:<type>.<alias>` rows: per-channel health lives in
-            // the Channels tab where every channel already has its own card.
-            // Component Health is for process-level supervisors only
-            // (gateway, daemon, scheduler, ...).
-            const entries = Object.entries(components).filter(
-              ([name]) => !name.startsWith("channel:"),
-            );
-            if (entries.length === 0) {
-              return (
-                <p
-                  className="text-sm"
-                  style={{ color: "var(--pc-text-faint)" }}
-                >
-                  {t("dashboard.no_components")}
-                </p>
-              );
+          <ComponentHealthList
+            components={status.health?.components ?? {}}
+            maxErrorLength={120}
+            resolveFixTarget={(err) =>
+              healthFixTarget(err, (p) => fieldTabs.get(p))
             }
-            const sorted = entries
-              .slice()
-              .sort((a, b) => a[0].localeCompare(b[0]));
-            return (
-              <div className="space-y-2">
-                {sorted.map(([name, comp]) => {
-                  const display = name;
-                  const lastErr = comp.last_error ?? null;
-                  const lastOk = comp.last_ok ?? null;
-                  return (
-                    <div
-                      key={name}
-                      className="rounded-xl px-3 py-2"
-                      style={{
-                        border: `1px solid ${healthBorder(comp.status)}`,
-                        background: healthBg(comp.status),
-                      }}
-                    >
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <span
-                          className="status-dot flex-shrink-0"
-                          style={{
-                            background: healthColor(comp.status),
-                            boxShadow: `0 0 6px ${healthColor(comp.status)}`,
-                          }}
-                        />
-                        <span
-                          className="text-sm font-medium font-mono break-all"
-                          style={{ color: "var(--pc-text-primary)" }}
-                        >
-                          {display}
-                        </span>
-                        <span
-                          className="ml-auto text-[10px] uppercase font-medium px-1.5 py-0.5 rounded-full flex-shrink-0"
-                          style={{
-                            color: healthColor(comp.status),
-                            background: "transparent",
-                            border: `1px solid ${healthBorder(comp.status)}`,
-                          }}
-                        >
-                          {comp.status}
-                        </span>
-                      </div>
-                      {lastErr ? (
-                        (() => {
-                          const fix = healthFixTarget(lastErr, (p) =>
-                            fieldTabs.get(p),
-                          );
-                          return (
-                            <div className="mt-1 flex items-start gap-2">
-                              <p
-                                className="flex-1 text-[11px] font-mono break-words"
-                                style={{ color: "var(--color-status-error)" }}
-                                title={lastErr}
-                              >
-                                ⚠{" "}
-                                {lastErr.length > 120
-                                  ? lastErr.slice(0, 117) + "…"
-                                  : lastErr}
-                              </p>
-                              {fix && (
-                                <button
-                                  type="button"
-                                  onClick={() => setHealthFix(fix)}
-                                  className="inline-flex h-6 flex-shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-pc-border bg-transparent px-2 text-[11px] font-medium text-pc-text-secondary transition-colors duration-150 hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base cursor-pointer"
-                                >
-                                  {t("dashboard.fix")}
-                                  <ArrowRight className="h-3 w-3" />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()
-                      ) : null}
-                      <div
-                        className="flex items-center gap-3 text-[11px] mt-0.5"
-                        style={{ color: "var(--pc-text-muted)" }}
-                      >
-                        {lastOk && (
-                          <span title={`${t("dashboard.last_ok_title")} ${lastOk}`}>
-                            {t("dashboard.ok_prefix")} {formatRelative(lastOk)}
-                          </span>
-                        )}
-                        {comp.restart_count > 0 && (
-                          <span
-                            style={{ color: "var(--color-status-warning)" }}
-                          >
-                            {t("dashboard.restarts")}: {comp.restart_count}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
+            onFix={setHealthFix}
+          />
         </div>
       </div>
 
@@ -1019,36 +1144,12 @@ function SessionsTab() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-48">
-        <div className="flex items-center gap-3">
-          <div
-            className="h-6 w-6 border-2 rounded-full animate-spin"
-            style={{
-              borderColor: "var(--pc-border)",
-              borderTopColor: "var(--pc-accent)",
-            }}
-          />
-          <span className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
-            {t("dashboard.loading_sessions")}
-          </span>
-        </div>
-      </div>
-    );
+    return <TabLoadingState message={t("dashboard.loading_sessions")} />;
   }
 
   if (error) {
     return (
-      <div
-        className="rounded-2xl border p-4"
-        style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
-        }}
-      >
-        {t("dashboard.load_sessions_error")}: {error}
-      </div>
+      <TabErrorState message={`${t("dashboard.load_sessions_error")}: ${error}`} />
     );
   }
 
@@ -1446,36 +1547,12 @@ function ChannelsTab() {
   }, [events.length, loadChannels]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-48">
-        <div className="flex items-center gap-3">
-          <div
-            className="h-6 w-6 border-2 rounded-full animate-spin"
-            style={{
-              borderColor: "var(--pc-border)",
-              borderTopColor: "var(--pc-accent)",
-            }}
-          />
-          <span className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
-            {t("dashboard.loading_channels")}
-          </span>
-        </div>
-      </div>
-    );
+    return <TabLoadingState message={t("dashboard.loading_channels")} />;
   }
 
   if (error) {
     return (
-      <div
-        className="rounded-2xl border p-4"
-        style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
-        }}
-      >
-        {t("dashboard.load_channels_error")}: {error}
-      </div>
+      <TabErrorState message={`${t("dashboard.load_channels_error")}: ${error}`} />
     );
   }
 
@@ -1816,19 +1893,16 @@ export default function Dashboard() {
 
 function HealthTab({ status }: { status: StatusResponse }) {
   const components = status.health?.components ?? {};
-  const entries = Object.entries(components).filter(
-    ([name]) => !name.startsWith("channel:"),
+  const hasComponents = Object.keys(components).some(
+    (name) => !name.startsWith("channel:"),
   );
-  if (entries.length === 0) {
+  if (!hasComponents) {
     return (
       <div className="card p-5 animate-slide-in-up">
-        <p className="text-sm" style={{ color: "var(--pc-text-faint)" }}>
-          {t("dashboard.no_components")}
-        </p>
+        <ComponentHealthList components={components} />
       </div>
     );
   }
-  const sorted = entries.slice().sort((a, b) => a[0].localeCompare(b[0]));
   return (
     <div className="card p-5 animate-slide-in-up">
       <div className="flex items-center gap-2 mb-5">
@@ -1840,72 +1914,7 @@ function HealthTab({ status }: { status: StatusResponse }) {
           {t("dashboard.component_health")}
         </h2>
       </div>
-      <div className="space-y-2">
-        {sorted.map(([name, comp]) => {
-          const lastErr = comp.last_error ?? null;
-          const lastOk = comp.last_ok ?? null;
-          return (
-            <div
-              key={name}
-              className="rounded-xl px-3 py-2"
-              style={{
-                border: `1px solid ${healthBorder(comp.status)}`,
-                background: healthBg(comp.status),
-              }}
-            >
-              <div className="flex items-center gap-2 mb-0.5">
-                <span
-                  className="status-dot flex-shrink-0"
-                  style={{
-                    background: healthColor(comp.status),
-                    boxShadow: `0 0 6px ${healthColor(comp.status)}`,
-                  }}
-                />
-                <span
-                  className="text-sm font-medium font-mono break-all"
-                  style={{ color: "var(--pc-text-primary)" }}
-                >
-                  {name}
-                </span>
-                <span
-                  className="ml-auto text-[10px] uppercase font-medium px-1.5 py-0.5 rounded-full flex-shrink-0"
-                  style={{
-                    color: healthColor(comp.status),
-                    background: "transparent",
-                    border: `1px solid ${healthBorder(comp.status)}`,
-                  }}
-                >
-                  {comp.status}
-                </span>
-              </div>
-              {lastErr && (
-                <p
-                  className="text-[11px] mt-1 font-mono break-words"
-                  style={{ color: "var(--color-status-error)" }}
-                  title={lastErr}
-                >
-                  ⚠ {lastErr}
-                </p>
-              )}
-              <div
-                className="flex items-center gap-3 text-[11px] mt-0.5"
-                style={{ color: "var(--pc-text-muted)" }}
-              >
-                {lastOk && (
-                  <span title={`${t("dashboard.last_ok_title")} ${lastOk}`}>
-                    {t("dashboard.ok_prefix")} {formatRelative(lastOk)}
-                  </span>
-                )}
-                {comp.restart_count > 0 && (
-                  <span style={{ color: "var(--color-status-warning)" }}>
-                    {t("dashboard.restarts")}: {comp.restart_count}
-                  </span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <ComponentHealthList components={components} />
     </div>
   );
 }
@@ -1989,52 +1998,20 @@ function CostTab({
               {t("dashboard.cost.no_per_agent_post")}
             </p>
           ) : (
-            <ul className="space-y-2 text-sm">
-              {byAgent
-                .slice()
-                .sort((a, b) => b.cost_usd - a.cost_usd)
-                .map((row) => (
-                  <li
-                    key={row.agent_alias}
-                    className="flex flex-col gap-1 rounded-xl px-3 py-2"
-                    style={{ background: "var(--pc-bg-elevated)" }}
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <EntityLink
-                        kind="agent"
-                        id={row.agent_alias}
-                        className="font-mono hover:underline"
-                        title={`agents.${row.agent_alias}`}
-                      >
-                        agents.{row.agent_alias}
-                      </EntityLink>
-                      <span
-                        className="font-mono"
-                        style={{ color: "var(--pc-text-primary)" }}
-                      >
-                        {formatUSD(row.cost_usd)}
-                      </span>
-                    </div>
-                    <div
-                      className="flex items-center gap-3 text-xs flex-wrap"
-                      style={{ color: "var(--pc-text-muted)" }}
-                    >
-                      <span>{row.request_count} {t("dashboard.cost.exchanges")}</span>
-                      <span>
-                        {row.input_tokens.toLocaleString()} {t("dashboard.cost.input_tokens")}
-                      </span>
-                      {row.cached_input_tokens > 0 && (
-                        <span>
-                          {row.cached_input_tokens.toLocaleString()} {t("dashboard.cost.cached")}
-                        </span>
-                      )}
-                      <span>
-                        {row.output_tokens.toLocaleString()} {t("dashboard.cost.output_tokens")}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-            </ul>
+            <CostRollupList
+              rows={byAgent}
+              getKey={(row) => row.agent_alias}
+              renderLabel={(row) => (
+                <EntityLink
+                  kind="agent"
+                  id={row.agent_alias}
+                  className="font-mono hover:underline"
+                  title={`agents.${row.agent_alias}`}
+                >
+                  agents.{row.agent_alias}
+                </EntityLink>
+              )}
+            />
           )}
         </div>
 
@@ -2056,56 +2033,24 @@ function CostTab({
               {t("dashboard.cost.no_model_usage")}
             </p>
           ) : (
-            <ul className="space-y-2 text-sm">
-              {byModel
-                .slice()
-                .sort((a, b) => b.cost_usd - a.cost_usd)
-                .map((row) => (
-                  <li
-                    key={row.model}
-                    className="flex flex-col gap-1 rounded-xl px-3 py-2"
-                    style={{ background: "var(--pc-bg-elevated)" }}
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => void openModelRates(row.model)}
-                        className="font-mono break-all hover:underline text-left"
-                        style={{
-                          color: "var(--pc-text-primary)",
-                          background: "transparent",
-                        }}
-                        title={`${t("dashboard.cost.open_rate_sheet_title")} ${row.model}`}
-                      >
-                        {row.model}
-                      </button>
-                      <span
-                        className="font-mono"
-                        style={{ color: "var(--pc-text-primary)" }}
-                      >
-                        {formatUSD(row.cost_usd)}
-                      </span>
-                    </div>
-                    <div
-                      className="flex items-center gap-3 text-xs flex-wrap"
-                      style={{ color: "var(--pc-text-muted)" }}
-                    >
-                      <span>{row.request_count} {t("dashboard.cost.exchanges")}</span>
-                      <span>
-                        {row.input_tokens.toLocaleString()} {t("dashboard.cost.input_tokens")}
-                      </span>
-                      {row.cached_input_tokens > 0 && (
-                        <span>
-                          {row.cached_input_tokens.toLocaleString()} {t("dashboard.cost.cached")}
-                        </span>
-                      )}
-                      <span>
-                        {row.output_tokens.toLocaleString()} {t("dashboard.cost.output_tokens")}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-            </ul>
+            <CostRollupList
+              rows={byModel}
+              getKey={(row) => row.model}
+              renderLabel={(row) => (
+                <button
+                  type="button"
+                  onClick={() => void openModelRates(row.model)}
+                  className="font-mono break-all hover:underline text-left"
+                  style={{
+                    color: "var(--pc-text-primary)",
+                    background: "transparent",
+                  }}
+                  title={`${t("dashboard.cost.open_rate_sheet_title")} ${row.model}`}
+                >
+                  {row.model}
+                </button>
+              )}
+            />
           )}
         </div>
       </div>
@@ -2287,37 +2232,11 @@ function MemoriesTab() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-48">
-        <div className="flex items-center gap-3">
-          <div
-            className="h-6 w-6 border-2 rounded-full animate-spin"
-            style={{
-              borderColor: "var(--pc-border)",
-              borderTopColor: "var(--pc-accent)",
-            }}
-          />
-          <span className="text-sm" style={{ color: "var(--pc-text-muted)" }}>
-            {t("dashboard.mem.loading")}
-          </span>
-        </div>
-      </div>
-    );
+    return <TabLoadingState message={t("dashboard.mem.loading")} />;
   }
 
   if (error) {
-    return (
-      <div
-        className="rounded-2xl border p-4"
-        style={{
-          background: "var(--color-status-error-alpha-08)",
-          borderColor: "var(--color-status-error-alpha-20)",
-          color: "var(--color-status-error)",
-        }}
-      >
-        {error}
-      </div>
-    );
+    return <TabErrorState message={error} />;
   }
 
   return (
