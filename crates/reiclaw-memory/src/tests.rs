@@ -617,6 +617,14 @@ fn factory_retired_backends_fail_explicitly_never_fall_back() {
             message.contains("was removed") && message.contains("memory.backend"),
             "{backend}: {message}"
         );
+        let direct_error = create_memory(&cfg, tmp.path(), None)
+            .err()
+            .unwrap_or_else(|| panic!("create_memory({backend:?}) must fail"));
+        let direct_message = direct_error.to_string();
+        assert!(
+            direct_message.contains("was removed") && direct_message.contains("memory.backend"),
+            "{backend}: {direct_message}"
+        );
         let lower = backend.to_ascii_lowercase();
         if lower.starts_with("sqlite") || lower.starts_with("lucid") {
             assert!(
@@ -625,38 +633,6 @@ fn factory_retired_backends_fail_explicitly_never_fall_back() {
             );
         }
     }
-}
-
-#[test]
-fn factory_postgres_without_storage_alias_errors() {
-    let tmp = TempDir::new().unwrap();
-    let cfg = MemoryConfig {
-        backend: "postgres.default".into(),
-        ..MemoryConfig::default()
-    };
-    let error = create_memory(&cfg, tmp.path(), None)
-        .err()
-        .expect("dotted backend references require the full Config");
-    assert!(
-        error.to_string().contains("full Config"),
-        "error should require config-aware construction: {error}"
-    );
-}
-
-#[test]
-fn factory_qdrant_without_storage_alias_errors() {
-    let tmp = TempDir::new().unwrap();
-    let cfg = MemoryConfig {
-        backend: "qdrant.default".into(),
-        ..MemoryConfig::default()
-    };
-    let error = create_memory(&cfg, tmp.path(), None)
-        .err()
-        .expect("dotted backend references require the full Config");
-    assert!(
-        error.to_string().contains("full Config"),
-        "error should require config-aware construction: {error}"
-    );
 }
 
 #[test]
